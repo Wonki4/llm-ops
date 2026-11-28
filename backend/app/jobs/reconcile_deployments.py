@@ -23,6 +23,7 @@ host is what LiteLLM gets as api_base, never a pool Service.
 """
 
 import asyncio
+import json
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -75,18 +76,42 @@ async def _ensure_catalog(db: AsyncSession, model_name: str, user_id: str) -> No
     )
 
 
+def _registration_id(dep: CustomModelDeployment, payload: dict) -> str:
+    """The LiteLLM id for this deployment registered with exactly these (non-secret) values.
+
+    Deterministic, so repeating a registration finds the entry it already made;
+    a change in what LiteLLM must be told gives a new id, never a stale entry.
+    """
+    fields = {k: payload.get(k) for k in ("model_name", "litellm_model", "api_base")}
+    return str(uuid.uuid5(dep.id, json.dumps(fields, sort_keys=True)))
+
+
 async def _register_with_litellm(
-    litellm: LiteLLMClient, dep: CustomModelDeployment, *, api_base: str | None = None
+    litellm: LiteLLMClient, dep: CustomModelDeployment, *, api_base: str | None = None, idempotent: bool = False
 ) -> str | None:
     """Call LiteLLM /model/new using the deployment's ingress URL as api_base.
 
     ``api_base`` overrides the ingress-derived URL (P/D: the router's host).
     Returns the LiteLLM-assigned deployment id, or None if the call failed.
+
+    ``idempotent`` (the reconciler's automatic attempts) registers under a
+    deterministic id and adopts an entry that already has it. An earlier attempt
+    can have reached LiteLLM without the row learning of it (a lost reply, or a
+    rolled-back pass); repeating it must not add a second deployment that
+    LiteLLM would load-balance and nothing would ever delete.
     """
     try:
-        result = await litellm.create_model(**registration(dep, api_base))
+        payload = registration(dep, api_base)
+        if not idempotent:
+            result = await litellm.create_model(**payload)
+            info = result.get("model_info") or {}
+            return info.get("id") or result.get("id")
+        model_id = _registration_id(dep, payload)
+        if any((m.get("model_info") or {}).get("id") == model_id for m in await litellm.get_model_info()):
+            return model_id
+        result = await litellm.create_model(**payload, model_id=model_id)
         info = result.get("model_info") or {}
-        return info.get("id") or result.get("id")
+        return info.get("id") or result.get("id") or model_id
     except Exception:
         logger.exception("LiteLLM /model/new failed for %s", dep.model_name)
         return None
@@ -299,7 +324,7 @@ async def _reconcile_aggregated(
     )
     failed_before = wants_registration and not transitioned and await _registration_failed(db, dep)
     if wants_registration and (transitioned or router_base or failed_before):
-        model_id = await _register_with_litellm(litellm, dep, api_base=router_base)
+        model_id = await _register_with_litellm(litellm, dep, api_base=router_base, idempotent=True)
         if model_id:
             dep.litellm_model_id = model_id
             await _ensure_catalog(db, litellm_name(dep), dep.updated_by or "system")
@@ -379,7 +404,7 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
         wants_registration and api_base and not transitioned and await _registration_failed(db, dep)
     )
     if wants_registration and api_base and (transitioned or was_waiting or failed_before):
-        model_id = await _register_with_litellm(litellm, dep, api_base=api_base)
+        model_id = await _register_with_litellm(litellm, dep, api_base=api_base, idempotent=True)
         if model_id:
             dep.litellm_model_id = model_id
             await _ensure_catalog(db, litellm_name(dep), dep.updated_by or "system")
