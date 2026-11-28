@@ -108,6 +108,9 @@ class CustomModelDeployment(CustomBase):
     service_cluster_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     litellm_model_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # True: the K8s objects predate the short -dep/-svc/-ing suffixes and keep
+    # their original names. Set by the reconciler when it finds them.
+    legacy_names: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

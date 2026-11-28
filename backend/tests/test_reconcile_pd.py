@@ -88,6 +88,7 @@ def _db(stack=None):
     res = MagicMock()
     res.scalar_one_or_none.return_value = None
     db.execute = AsyncMock(return_value=res)
+    db.scalar = AsyncMock(return_value=None)  # no unresolved registration failure on record
     return db
 
 
@@ -159,6 +160,7 @@ async def test_pd_pass_stores_per_role_status_and_mirrors_decode():
     dep = _dep()
     db = _db(stack=_stack())
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(return_value={"model_info": {"id": "m-1"}})
     transitions, registered = await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(1, 2)), dep)
     assert (transitions, registered) == (1, 0)
@@ -172,6 +174,7 @@ async def test_pd_ready_registers_via_router_host_when_healthy():
     dep = _dep()
     db = _db(stack=_stack(host="glm.example.com"))
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(return_value={"model_info": {"id": "m-1"}})
     transitions, registered = await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(2, 2)), dep)
     assert (transitions, registered) == (1, 1)
@@ -193,6 +196,7 @@ async def test_pd_registers_under_litellm_name_and_decode_served_name():
     )
     db = _db(stack=_stack(host="glm.example.com"))
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(return_value={"model_info": {"id": "m-1"}})
     await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(2, 2)), dep)
     kwargs = litellm.create_model.await_args.kwargs
@@ -208,6 +212,7 @@ async def test_pd_ready_waits_for_router_then_registers_once(monkeypatch):
     stack = _stack(health="Progressing")
     db = _db(stack=stack)
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(return_value={"model_info": {"id": "m-2"}})
     k8s = _k8s(_obs(1, 1), _obs(2, 2))
 
@@ -242,6 +247,7 @@ async def test_pd_without_router_stack_never_registers():
     dep = _dep(router_stack_id=None)
     db = _db()
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock()
     await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(2, 2)), dep)
     assert dep.status == "Ready" and "no llm-d router stack" in dep.status_message
@@ -252,13 +258,17 @@ async def test_pd_register_failure_records_error_event_once():
     dep = _dep()
     db = _db(stack=_stack(host="r.example.com"))
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(side_effect=RuntimeError("boom"))
     k8s = _k8s(_obs(1, 1), _obs(2, 2))
     await rd._reconcile_pd(db, litellm, k8s, dep)
     events = [a.args[0] for a in db.add.call_args_list if getattr(a.args[0], "event_type", None)]
     assert [e.event_type for e in events] == ["StatusChanged", "LitellmRegisterFailed"]
-    await rd._reconcile_pd(db, litellm, k8s, dep)  # no retry until the next Ready transition
-    assert litellm.create_model.await_count == 1
+    db.scalar = AsyncMock(return_value="LitellmRegisterFailed")
+    await rd._reconcile_pd(db, litellm, k8s, dep)  # retried while the failure stands, without a second event
+    assert litellm.create_model.await_count == 2
+    events = [a.args[0] for a in db.add.call_args_list if getattr(a.args[0], "event_type", None)]
+    assert [e.event_type for e in events] == ["StatusChanged", "LitellmRegisterFailed"]
 
 
 async def test_reconcile_once_routes_pd_rows_to_pd_pass(monkeypatch):
@@ -293,6 +303,7 @@ async def test_reconcile_once_routes_pd_rows_to_pd_pass(monkeypatch):
     pd_pass = AsyncMock(return_value=(1, 1))
     monkeypatch.setattr(rd, "_reconcile_pd", pd_pass)
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(return_value={"model_info": {"id": "agg-1"}})
     monkeypatch.setattr(rd, "LiteLLMClient", lambda: litellm)
 
@@ -311,6 +322,7 @@ async def test_pd_router_healthy_but_unsynced_still_waits():
     stack._sync = "Unknown"
     db = _db(stack=stack)
     litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock()
     await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(2, 2)), dep)
     assert dep.status == "Ready" and dep.litellm_model_id is None

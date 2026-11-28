@@ -28,6 +28,15 @@ def model_label(name: str) -> str:
     return f"{model_stem(name)[:52].rstrip('-')}-{hashlib.sha256(name.encode()).hexdigest()[:10]}"
 
 
+def legacy_resource_name(model: str, kind: str, role: str | None = None) -> str:
+    """The name objects were given before the short suffixes: ``<model>[-<role>]-<kind>``.
+
+    Deployments created then still run under these names, so they are never renamed.
+    """
+    safe = model.lower().replace("_", "-").replace(".", "-").replace("/", "-")
+    return f"{safe}-{role}-{kind}" if role is not None else f"{safe}-{kind}"
+
+
 _KIND_SUFFIX = {"deployment": "dep", "service": "svc", "ingress": "ing"}
 _ROLE_SUFFIX = {"prefill": "pf", "decode": "dc"}
 
