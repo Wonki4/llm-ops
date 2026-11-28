@@ -44,7 +44,8 @@ from app.services import aggregated_router, llmd_stacks, pd_serving
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
 from app.services.litellm_registration import litellm_name, registration
-from app.services.model_deployment_manifests import k8s_resource_names
+from app.services.model_deployment_manifests import LABEL_MODEL, LABEL_OWNER, PORTAL_OWNERS, k8s_resource_names
+from app.services.serving_names import model_label
 
 logger = logging.getLogger(__name__)
 
@@ -201,17 +202,28 @@ async def _adopt_legacy_names(db: AsyncSession, k8s, dep: CustomModelDeployment)
     Called only after the current names were not found. A deployment created
     before the short ``-dep`` / ``-svc`` suffixes still runs under the old ones;
     without this it reads as Missing and a delete leaves its objects behind.
+
+    A matching name is not enough: once adopted, the portal patches and deletes
+    the object. It must carry the portal's managed-by label and this model's
+    label, so neither someone else's Deployment nor another portal model whose
+    old name collides (``a_b`` / ``a-b``) is ever taken over.
     """
     if getattr(dep, "legacy_names", False):
         return False
     for key, name in k8s_resource_names(dep, legacy=True).items():
         if not key.endswith("deployment"):
             continue
-        try:
-            await k8s.read_deployment_status(dep.namespace, name)
-        except ApiException as e:
-            if e.status != 404:
-                raise
+        live = await k8s.read_deployment(dep.namespace, name)
+        if live is None:
+            continue
+        labels = live.get("labels") or {}
+        if labels.get(LABEL_OWNER) not in PORTAL_OWNERS or labels.get(LABEL_MODEL) != model_label(dep.model_name):
+            logger.warning(
+                "Deployment %s/%s has the original name of %s but not its portal labels; leaving it alone",
+                dep.namespace,
+                name,
+                dep.model_name,
+            )
             continue
         dep.legacy_names = True
         await _record_event(

@@ -36,16 +36,31 @@ def _events(db):
     return [a.args[0].event_type for a in db.add.call_args_list if getattr(a.args[0], "event_type", None)]
 
 
-def _k8s(existing: dict):
-    """K8s mock: ``existing`` maps Deployment names to their observed status."""
+def _owned(model, owner="litellm-portal"):
+    return {"llm-ops/managed-by": owner, "llm-ops/model-name": model}
+
+
+def _k8s(existing: dict, labels: dict | None = None):
+    """K8s mock: ``existing`` maps Deployment names to their observed status.
+
+    ``labels`` maps names to their metadata labels; by default every object
+    carries the portal's labels for the model in its name.
+    """
 
     async def read(ns, name):
         if name not in existing:
             raise ApiException(status=404)
         return existing[name]
 
+    async def read_object(ns, name):
+        if name not in existing:
+            return None
+        default = _owned(name.split("-prefill-")[0].split("-decode-")[0].removesuffix("-deployment"))
+        return {"name": name, "labels": (labels or {}).get(name, default)}
+
     k8s = MagicMock()
     k8s.read_deployment_status = AsyncMock(side_effect=read)
+    k8s.read_deployment = AsyncMock(side_effect=read_object)
     k8s.read_service_cluster_ip = AsyncMock(return_value="10.0.0.9")
     return k8s
 
@@ -133,3 +148,33 @@ async def test_reconciler_adopts_legacy_pd_pools(monkeypatch):
     await rd._reconcile_pd(db, MagicMock(), k8s, dep)
     assert dep.legacy_names is True and dep.status == "Ready"
     assert dep.pd_status["decode"]["ready"] == 2 and "LegacyNamesAdopted" in _events(db)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        {},  # someone else's Deployment that happens to have this name
+        {"llm-ops/managed-by": "helm", "llm-ops/model-name": "cpu-demo"},
+        _owned("cpu_demo"),  # the portal's, but another model whose legacy name collides
+    ],
+)
+async def test_reconciler_never_adopts_an_object_it_does_not_own(labels):
+    dep, db = _agg(status="Ready", legacy_names=False), _db()
+    k8s = _k8s({"cpu-demo-deployment": _obs(2, 2)}, labels={"cpu-demo-deployment": labels})
+
+    await rd._reconcile_aggregated(db, MagicMock(), k8s, dep)
+
+    assert dep.legacy_names is False and dep.status == "Missing"
+    assert "LegacyNamesAdopted" not in _events(db)
+
+
+async def test_reconciler_adopts_objects_created_under_either_portal_owner():
+    dep, db = _agg(status="Missing", legacy_names=False), _db()
+    k8s = _k8s(
+        {"cpu-demo-deployment": _obs(2, 2)}, labels={"cpu-demo-deployment": _owned("cpu-demo", "llm-ops-portal")}
+    )
+    litellm = MagicMock()
+    litellm.get_model_info = AsyncMock(return_value=[])
+    litellm.create_model = AsyncMock(return_value={"model_info": {"id": "m-1"}})
+    await rd._reconcile_aggregated(db, litellm, k8s, dep)
+    assert dep.legacy_names is True and dep.status == "Ready"
