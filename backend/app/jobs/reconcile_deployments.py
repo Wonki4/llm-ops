@@ -170,8 +170,31 @@ async def _record_event(
     return event
 
 
+async def _registration_failed(db: AsyncSession, dep: CustomModelDeployment) -> bool:
+    """True while the deployment's last registration outcome is a failure.
+
+    That is the only state retried on later passes: a Ready deployment without a
+    LiteLLM id may also have been unregistered on purpose (an update that changed
+    what LiteLLM must be told), and that one waits for its next Ready transition.
+    """
+    last = await db.scalar(
+        select(CustomModelDeploymentEvent.event_type)
+        .where(
+            CustomModelDeploymentEvent.deployment_id == dep.id,
+            CustomModelDeploymentEvent.event_type.in_(("LitellmRegistered", "LitellmRegisterFailed")),
+        )
+        .order_by(CustomModelDeploymentEvent.created_at.desc())
+        .limit(1)
+    )
+    return last == "LitellmRegisterFailed"
+
+
 async def reconcile_once() -> dict:
-    """Single pass: poll K8s, sync status, emit events, register on Ready."""
+    """Single pass: poll K8s, sync status, emit events, register on Ready.
+
+    Each deployment runs in its own savepoint: an unexpected error undoes that
+    deployment's changes only and the pass continues with the next one.
+    """
     polled = 0
     transitions = 0
     registered = 0
@@ -185,119 +208,114 @@ async def reconcile_once() -> dict:
                 if getattr(dep, "validation_state", None) in ("candidate", "retired"):
                     continue
                 polled += 1
-                names = k8s_resource_names(dep)
-                k8s = await k8s_for_cluster(db, dep.cluster_id)
-                if pd_serving.is_pd(dep):
-                    try:
-                        t, r = await _reconcile_pd(db, litellm, k8s, dep)
-                    except K8sNotConfigured:
-                        logger.warning("K8s not configured; skipping reconciler pass")
-                        return {"polled": 0, "transitions": 0, "registered": 0, "skipped": True}
-                    except ApiException:
-                        logger.exception("K8s status read failed for %s", dep.model_name)
-                        continue
-                    transitions += t
-                    registered += r
-                    continue
+                name = dep.model_name  # read before a rollback can expire the row
                 try:
-                    observed = await k8s.read_deployment_status(dep.namespace, names["deployment"])
+                    async with db.begin_nested():
+                        k8s = await k8s_for_cluster(db, dep.cluster_id)
+                        one_pass = _reconcile_pd if pd_serving.is_pd(dep) else _reconcile_aggregated
+                        t, r = await one_pass(db, litellm, k8s, dep)
                 except K8sNotConfigured:
                     logger.warning("K8s not configured; skipping reconciler pass")
                     return {"polled": 0, "transitions": 0, "registered": 0, "skipped": True}
-                except ApiException as e:
-                    if e.status == 404:
-                        # Deployment vanished from cluster; mark as missing but keep DB row
-                        if dep.status != "Missing":
-                            ev = await _record_event(
-                                db,
-                                dep,
-                                "MissingFromCluster",
-                                "warning",
-                                dep.status,
-                                "Missing",
-                                "K8s Deployment not found",
-                            )
-                            transitions += 1
-                            dep.status = "Missing"
-                            dep.status_message = "K8s Deployment not found"
-                            dep.last_synced_at = datetime.now(UTC)
-                            await db.flush()
-                            await _maybe_alert(db, ev, dep)
-                        continue
-                    logger.exception("K8s status read failed for %s", dep.model_name)
+                except ApiException:
+                    logger.exception("K8s status read failed for %s", name)
                     continue
-
-                new_status, message = classify(observed, dep.replicas)
-                router_base = None
-                if aggregated_router.enabled(dep) and new_status == "Ready":
-                    router_base, reason = await _router_target(db, dep)
-                    if reason:
-                        new_status, message = "Updating", reason
-                cluster_ip = await k8s.read_service_cluster_ip(dep.namespace, names["service"])
-
-                # Build a small set of updates so we only flush when something changed
-                changed = False
-                if cluster_ip and cluster_ip != dep.service_cluster_ip:
-                    dep.service_cluster_ip = cluster_ip
-                    changed = True
-                if observed["ready"] != dep.ready_replicas:
-                    dep.ready_replicas = observed["ready"]
-                    changed = True
-                if message != dep.status_message:
-                    dep.status_message = message
-                    changed = True
-
-                transitioned = new_status != dep.status
-                if transitioned:
-                    transition = (dep.status, new_status)
-                    severity = _severity_for(transition)
-                    ev = await _record_event(db, dep, "StatusChanged", severity, dep.status, new_status, message)
-                    transitions += 1
-                    dep.status = new_status
-                    dep.last_synced_at = datetime.now(UTC)
-                    changed = True
-                    # Slack fan-out for warning/error
-                    await _maybe_alert(db, ev, dep)
-
-                # First-time Ready: register with LiteLLM + auto-create catalog
-                if (
-                    new_status == "Ready" and not dep.litellm_model_id and (transitioned or router_base)
-                    and getattr(dep, "validation_state", None) not in ("candidate", "retired")
-                ):
-                    model_id = await _register_with_litellm(litellm, dep, api_base=router_base)
-                    if model_id:
-                        dep.litellm_model_id = model_id
-                        await _ensure_catalog(db, litellm_name(dep), dep.updated_by or "system")
-                        await _record_event(
-                            db,
-                            dep,
-                            "LitellmRegistered",
-                            "info",
-                            None,
-                            None,
-                            f"Registered as LiteLLM model id={model_id}",
-                        )
-                        registered += 1
-                    else:
-                        ev2 = await _record_event(
-                            db,
-                            dep,
-                            "LitellmRegisterFailed",
-                            "error",
-                            None,
-                            None,
-                            "LiteLLM /model/new failed; see logs",
-                        )
-                        await _maybe_alert(db, ev2, dep)
-
-                if changed:
-                    dep.last_synced_at = datetime.now(UTC)
+                except Exception:
+                    logger.exception("Reconciling %s failed; continuing with the other deployments", name)
+                    continue
+                transitions += t
+                registered += r
 
             await db.commit()
     except Exception:
         logger.exception("Reconciler pass failed")
 
     return {"polled": polled, "transitions": transitions, "registered": registered}
+
+
+async def _reconcile_aggregated(
+    db: AsyncSession, litellm: LiteLLMClient, k8s, dep: CustomModelDeployment
+) -> tuple[int, int]:
+    """One pass for a single-pool serving → ``(transitions, registered)``."""
+    names = k8s_resource_names(dep)
+    try:
+        observed = await k8s.read_deployment_status(dep.namespace, names["deployment"])
+    except ApiException as e:
+        if e.status != 404:
+            raise
+        # Deployment vanished from cluster; mark as missing but keep DB row
+        if dep.status == "Missing":
+            return 0, 0
+        ev = await _record_event(
+            db, dep, "MissingFromCluster", "warning", dep.status, "Missing", "K8s Deployment not found"
+        )
+        dep.status = "Missing"
+        dep.status_message = "K8s Deployment not found"
+        dep.last_synced_at = datetime.now(UTC)
+        await db.flush()
+        await _maybe_alert(db, ev, dep)
+        return 1, 0
+
+    transitions = 0
+    registered = 0
+    new_status, message = classify(observed, dep.replicas)
+    router_base = None
+    if aggregated_router.enabled(dep) and new_status == "Ready":
+        router_base, reason = await _router_target(db, dep)
+        if reason:
+            new_status, message = "Updating", reason
+    cluster_ip = await k8s.read_service_cluster_ip(dep.namespace, names["service"])
+
+    # Build a small set of updates so we only flush when something changed
+    changed = False
+    if cluster_ip and cluster_ip != dep.service_cluster_ip:
+        dep.service_cluster_ip = cluster_ip
+        changed = True
+    if observed["ready"] != dep.ready_replicas:
+        dep.ready_replicas = observed["ready"]
+        changed = True
+    if message != dep.status_message:
+        dep.status_message = message
+        changed = True
+
+    transitioned = new_status != dep.status
+    if transitioned:
+        transition = (dep.status, new_status)
+        severity = _severity_for(transition)
+        ev = await _record_event(db, dep, "StatusChanged", severity, dep.status, new_status, message)
+        transitions += 1
+        dep.status = new_status
+        dep.last_synced_at = datetime.now(UTC)
+        changed = True
+        # Slack fan-out for warning/error
+        await _maybe_alert(db, ev, dep)
+
+    # Register on the Ready transition (routed: as soon as the router is up), and
+    # keep retrying a registration that failed until it goes through.
+    wants_registration = (
+        new_status == "Ready"
+        and not dep.litellm_model_id
+        and getattr(dep, "validation_state", None) not in ("candidate", "retired")
+    )
+    failed_before = wants_registration and not transitioned and await _registration_failed(db, dep)
+    if wants_registration and (transitioned or router_base or failed_before):
+        model_id = await _register_with_litellm(litellm, dep, api_base=router_base)
+        if model_id:
+            dep.litellm_model_id = model_id
+            await _ensure_catalog(db, litellm_name(dep), dep.updated_by or "system")
+            await _record_event(
+                db, dep, "LitellmRegistered", "info", None, None, f"Registered as LiteLLM model id={model_id}"
+            )
+            registered += 1
+        elif not failed_before:  # one event and one alert per outage, not one per pass
+            ev2 = await _record_event(
+                db, dep, "LitellmRegisterFailed", "error", None, None, "LiteLLM /model/new failed; retrying each pass"
+            )
+            await _maybe_alert(db, ev2, dep)
+
+    if changed:
+        dep.last_synced_at = datetime.now(UTC)
+    return transitions, registered
 
 
 async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: CustomModelDeployment) -> tuple[int, int]:
@@ -307,7 +325,7 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     registration waits for the router stack: while the serving is Ready but
     the router is not Healthy the row stays Ready with a "waiting for router"
     message and the check repeats every pass; once the router is Healthy the
-    registration is attempted (once per Ready transition, like aggregated).
+    registration is attempted, and a failed attempt is retried on later passes.
     """
     names = k8s_resource_names(dep)
     transitions = 0
@@ -357,7 +375,10 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     # Register on the Ready transition, or on the first pass after the router
     # became Healthy while we were already Ready and waiting.
     was_waiting = (prev.get("router") or {}).get("ready") is False
-    if wants_registration and api_base and (transitioned or was_waiting):
+    failed_before = bool(
+        wants_registration and api_base and not transitioned and await _registration_failed(db, dep)
+    )
+    if wants_registration and api_base and (transitioned or was_waiting or failed_before):
         model_id = await _register_with_litellm(litellm, dep, api_base=api_base)
         if model_id:
             dep.litellm_model_id = model_id
@@ -372,9 +393,9 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
                 f"Registered as LiteLLM model id={model_id} via router {api_base}",
             )
             registered += 1
-        else:
+        elif not failed_before:  # one event and one alert per outage, not one per pass
             ev2 = await _record_event(
-                db, dep, "LitellmRegisterFailed", "error", None, None, "LiteLLM /model/new failed; see logs"
+                db, dep, "LitellmRegisterFailed", "error", None, None, "LiteLLM /model/new failed; retrying each pass"
             )
             await _maybe_alert(db, ev2, dep)
         changed = True

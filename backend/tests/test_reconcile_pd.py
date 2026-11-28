@@ -88,6 +88,7 @@ def _db(stack=None):
     res = MagicMock()
     res.scalar_one_or_none.return_value = None
     db.execute = AsyncMock(return_value=res)
+    db.scalar = AsyncMock(return_value=None)  # no unresolved registration failure on record
     return db
 
 
@@ -257,8 +258,11 @@ async def test_pd_register_failure_records_error_event_once():
     await rd._reconcile_pd(db, litellm, k8s, dep)
     events = [a.args[0] for a in db.add.call_args_list if getattr(a.args[0], "event_type", None)]
     assert [e.event_type for e in events] == ["StatusChanged", "LitellmRegisterFailed"]
-    await rd._reconcile_pd(db, litellm, k8s, dep)  # no retry until the next Ready transition
-    assert litellm.create_model.await_count == 1
+    db.scalar = AsyncMock(return_value="LitellmRegisterFailed")
+    await rd._reconcile_pd(db, litellm, k8s, dep)  # retried while the failure stands, without a second event
+    assert litellm.create_model.await_count == 2
+    events = [a.args[0] for a in db.add.call_args_list if getattr(a.args[0], "event_type", None)]
+    assert [e.event_type for e in events] == ["StatusChanged", "LitellmRegisterFailed"]
 
 
 async def test_reconcile_once_routes_pd_rows_to_pd_pass(monkeypatch):
