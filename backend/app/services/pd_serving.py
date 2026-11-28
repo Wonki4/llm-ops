@@ -42,7 +42,7 @@ from app.services.serving_engines import (
     sets_kv_events,
     validate_engine_args,
 )
-from app.services.serving_names import fit_name, model_stem, resource_name
+from app.services.serving_names import fit_name, legacy_resource_name, model_stem, resource_name
 from app.services.serving_probes import validate_probes
 
 Role = Literal["prefill", "decode"]
@@ -582,6 +582,7 @@ def pool_row(dep, role: Role, spec: RoleSpec | None = None) -> SimpleNamespace:
         for key in (
             "id",
             "model_name",
+            "legacy_names",
             "namespace",
             "cluster_id",
             "engine",
@@ -799,10 +800,16 @@ def _fill_name(values: dict | None, dep) -> dict[str, str]:
     return {k: MODEL_NAME_PLACEHOLDER.sub(name, str(v)) for k, v in (values or {}).items()}
 
 
-def role_resource_names(dep) -> dict[str, str]:
-    """``{prefill_deployment, decode_deployment, prefill_service, decode_service}``."""
+def role_resource_names(dep, *, legacy: bool | None = None) -> dict[str, str]:
+    """``{prefill_deployment, decode_deployment, prefill_service, decode_service}``.
+
+    ``legacy`` overrides the row's ``legacy_names`` (see ``k8s_resource_names``).
+    """
+    if legacy is None:
+        legacy = bool(getattr(dep, "legacy_names", False))
+    name = legacy_resource_name if legacy else resource_name
     return {
-        f"{role}_{kind}": resource_name(dep.model_name, kind, role)
+        f"{role}_{kind}": name(dep.model_name, kind, role)
         for role in ROLES
         for kind in ("deployment", "service")
     }

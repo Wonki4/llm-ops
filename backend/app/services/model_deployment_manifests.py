@@ -18,7 +18,7 @@ from app.services.serving_engines import (
     serving_port,
     with_pod_ip,
 )
-from app.services.serving_names import model_label, resource_name
+from app.services.serving_names import legacy_resource_name, model_label, resource_name
 from app.services.serving_probes import STARTUP_DEFAULTS_PD, render_probes
 from app.services.storage_mounts import to_volumes
 
@@ -55,14 +55,22 @@ def serving_api_key(vllm_extra_args: list | None, env: dict | None) -> str:
     return "EMPTY"
 
 
-def k8s_resource_names(dep: CustomModelDeployment) -> dict[str, str]:
-    """Map lifecycle keys (e.g. prefill_deployment) to Kubernetes object names."""
+def k8s_resource_names(dep: CustomModelDeployment, *, legacy: bool | None = None) -> dict[str, str]:
+    """Map lifecycle keys (e.g. prefill_deployment) to Kubernetes object names.
+
+    A row with ``legacy_names`` was deployed before the short suffixes and keeps
+    the names its objects were created with; ``legacy`` overrides the row's flag
+    (the reconciler uses it to look for such objects).
+    """
+    if legacy is None:
+        legacy = bool(getattr(dep, "legacy_names", False))
     if pd_serving.is_pd(dep):
-        return pd_serving.role_resource_names(dep)
+        return pd_serving.role_resource_names(dep, legacy=legacy)
     kinds = ["deployment", "service"]
     if getattr(dep, "aggregated_router", None) is None:
         kinds.append("ingress")
-    return {kind: resource_name(dep.model_name, kind) for kind in kinds}
+    name = legacy_resource_name if legacy else resource_name
+    return {kind: name(dep.model_name, kind) for kind in kinds}
 
 
 def _labels(dep: CustomModelDeployment, owner: str = OWNER) -> dict[str, str]:

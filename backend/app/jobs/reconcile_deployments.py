@@ -195,6 +195,33 @@ async def _record_event(
     return event
 
 
+async def _adopt_legacy_names(db: AsyncSession, k8s, dep: CustomModelDeployment) -> bool:
+    """Switch the row to its pre-rename object names when those are what exists.
+
+    Called only after the current names were not found. A deployment created
+    before the short ``-dep`` / ``-svc`` suffixes still runs under the old ones;
+    without this it reads as Missing and a delete leaves its objects behind.
+    """
+    if getattr(dep, "legacy_names", False):
+        return False
+    for key, name in k8s_resource_names(dep, legacy=True).items():
+        if not key.endswith("deployment"):
+            continue
+        try:
+            await k8s.read_deployment_status(dep.namespace, name)
+        except ApiException as e:
+            if e.status != 404:
+                raise
+            continue
+        dep.legacy_names = True
+        await _record_event(
+            db, dep, "LegacyNamesAdopted", "info", None, None,
+            f"Found the deployment under its original object names ({name}); keeping them",
+        )
+        return True
+    return False
+
+
 async def _registration_failed(db: AsyncSession, dep: CustomModelDeployment) -> bool:
     """True while the deployment's last registration outcome is a failure.
 
@@ -268,6 +295,11 @@ async def _reconcile_aggregated(
     except ApiException as e:
         if e.status != 404:
             raise
+        observed = None
+    if observed is None and await _adopt_legacy_names(db, k8s, dep):
+        names = k8s_resource_names(dep)
+        observed = await k8s.read_deployment_status(dep.namespace, names["deployment"])
+    if observed is None:
         # Deployment vanished from cluster; mark as missing but keep DB row
         if dep.status == "Missing":
             return 0, 0
@@ -352,10 +384,12 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     message and the check repeats every pass; once the router is Healthy the
     registration is attempted, and a failed attempt is retried on later passes.
     """
-    names = k8s_resource_names(dep)
     transitions = 0
     registered = 0
     new_status, message, per_role = await _observe_pd(k8s, dep)
+    if new_status == "Missing" and await _adopt_legacy_names(db, k8s, dep):
+        new_status, message, per_role = await _observe_pd(k8s, dep)
+    names = k8s_resource_names(dep)
     prev = dict(dep.pd_status or {})
     router_state: dict = dict(prev.get("router") or {})
 
