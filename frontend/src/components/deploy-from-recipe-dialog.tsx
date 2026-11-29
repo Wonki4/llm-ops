@@ -84,8 +84,6 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
 
   const isPd = recipe.serving_mode === "pd";
   const [modelName, setModelName] = useState("");
-  const [apiBase, setApiBase] = useState("");
-  const [litellmName, setLitellmName] = useState("");
   const [namespace, setNamespace] = useState(initialScope?.ns ?? "");
   const [clusterId, setClusterId] = useState(initialScope?.cluster === PORTAL_CLUSTER ? "" : initialScope?.cluster ?? "");
   const [ingressHost, setIngressHost] = useState("");
@@ -144,8 +142,9 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
     : null;
   const body: CreateDeploymentBody = {
     model_name: modelName.trim(),
-    litellm_api_base: apiBase.trim() || null,
-    litellm_model_name: litellmName.trim() || null,
+    // The call name and API base default on the server; model management changes them later.
+    litellm_api_base: null,
+    litellm_model_name: null,
     cluster_id: clusterId || null,
     recipe_id: recipe.id,
     namespace: nsTyped || null,
@@ -227,13 +226,6 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
         {isPd && <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="deploy-pd-note">{t("deployPdNote")}</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t("deployModelName")} span2><Input value={modelName} onChange={(e) => setModelName(e.target.value)} /></Field>
-          <Field label={t("deployLitellmName")} span2>
-            <Input
-              id="deploy-litellm-name" className="font-mono" value={litellmName} placeholder={modelName.trim() || undefined}
-              onChange={(e) => setLitellmName(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">{t("deployLitellmNameHint")}</p>
-          </Field>
           <div className="sm:col-span-2"><DeploymentScopeFields clusterId={clusterId} namespace={namespace}
             onClusterChange={id => { setClusterId(id); setGpuTypeChoice(null); }} onNamespaceChange={setNamespace} />
             {nsInvalid && <p className="text-xs text-destructive">{t("deployNamespaceInvalid")}</p>}
@@ -299,10 +291,8 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="deploy-api-base">{tr("overrideApiBase")}</Label>
-          <Input id="deploy-api-base" value={apiBase} onChange={(e) => setApiBase(e.target.value)}
-            placeholder={tr("defaultApiBase")} />
-          <RegistrationPreview preview={registration} />
+          <RegistrationPreview preview={registration} clusterOnly />
+          <p className="text-xs text-muted-foreground" data-testid="deploy-auto-register-note">{tr("deployAutoRegisterNote")}</p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={createDep.isPending}>{tc("cancel")}</Button>

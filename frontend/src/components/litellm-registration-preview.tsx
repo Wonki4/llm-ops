@@ -37,7 +37,8 @@ export function useRegistrationPreview(path: string, draft: object | null) {
   };
 }
 
-export function RegistrationPreview({ preview }: { preview: ReturnType<typeof useRegistrationPreview> }) {
+/** `clusterOnly` shows just what is created in the cluster (Ingress rule, pod selector), not the LiteLLM entry. */
+export function RegistrationPreview({ preview, clusterOnly }: { preview: ReturnType<typeof useRegistrationPreview>; clusterOnly?: boolean }) {
   const t = useTranslations("adminDeployments");
   const common = useTranslations("common");
   if (!preview.active) return null;
@@ -47,7 +48,7 @@ export function RegistrationPreview({ preview }: { preview: ReturnType<typeof us
   const route = rule?.http.paths[0];
   return (
     <section aria-live="polite" className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
-      <h4 className="font-medium">{t("registrationPreview")}</h4>
+      <h4 className="font-medium">{t(clusterOnly ? "routingPreview" : "registrationPreview")}</h4>
       {data ? (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           {ingress && rule && route && <>
@@ -59,7 +60,7 @@ export function RegistrationPreview({ preview }: { preview: ReturnType<typeof us
             <dd className="break-all font-mono">{Object.entries(data.routing.selector).map(([k, v]) => `${k}=${v}`).join(", ")}</dd>
             <dt className="text-muted-foreground">targetPort</dt><dd className="font-mono">{data.routing.target_port}</dd>
           </>}
-          {Object.entries({ model_name: data.model_name, provider: data.litellm_model.split("/", 1)[0], model: data.litellm_model, api_base: data.api_base }).map(([key, value]) => (
+          {!clusterOnly && Object.entries({ model_name: data.model_name, provider: data.litellm_model.split("/", 1)[0], model: data.litellm_model, api_base: data.api_base }).map(([key, value]) => (
             <div key={key} className="contents"><dt className="text-muted-foreground">{key}</dt><dd className="break-all font-mono">{value}</dd></div>
           ))}
         </dl>
