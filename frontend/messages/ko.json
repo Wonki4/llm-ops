@@ -1364,6 +1364,8 @@
     "estimateBasis": "레플리카 {replicas}개 기준 · 입력 {input} / 출력 {output} 토큰, 동시성 {concurrency}, 공유 프리픽스 {prefix}% 가정",
     "estimateBasisPair": "prefill·decode 한 쌍 기준 · 입력 {input} / 출력 {output} 토큰, 동시성 {concurrency}, 공유 프리픽스 {prefix}% 가정",
     "estimateUnavailable": "추정할 수 없습니다.",
+    "estimateFailed": "추정 계산이 실패했습니다. 잠시 후 다시 확인하세요.",
+    "estimateError": "레시피 추정을 불러오지 못했습니다: {message}",
     "viewRecipe": "레시피에서 보기"
   },
   "settings": {

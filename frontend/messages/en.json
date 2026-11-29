@@ -1364,6 +1364,8 @@
     "estimateBasis": "For {replicas} replicas · assuming {input} input / {output} output tokens, concurrency {concurrency}, {prefix}% shared prefix",
     "estimateBasisPair": "Per prefill/decode pair · assuming {input} input / {output} output tokens, concurrency {concurrency}, {prefix}% shared prefix",
     "estimateUnavailable": "No estimate available.",
+    "estimateFailed": "The estimate could not be calculated. Check again shortly.",
+    "estimateError": "Could not load the recipe estimate: {message}",
     "viewRecipe": "View in recipe"
   },
   "settings": {

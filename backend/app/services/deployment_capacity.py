@@ -58,12 +58,16 @@ def replica_scaling(run, dep, discount_percent: float) -> dict | None:
         return None
     affinity = aggregated_router.enabled(dep)
     discount = discount_percent if current > measured and not affinity else 0
+    factor = current / measured * (1 - discount / 100)
+    if current > measured:
+        # The measurement already ran at the measured count: more replicas never mean less than that.
+        factor = max(factor, 1)
     return {
         "measured_replicas": measured,
         "replicas": current,
         "affinity": affinity,
         "discount_percent": discount,
-        "factor": current / measured * (1 - discount / 100),
+        "factor": factor,
     }
 
 
@@ -110,6 +114,10 @@ def deployment_evidence(run, dep, discount_percent: float = DEFAULT_NO_AFFINITY_
     return {"rates": scaled, "measured_rates": rates, "scaling": scaling}, None
 
 
+def _whole(rates: dict) -> dict:
+    return {k: math.floor(rates[k]) for k in DIMENSIONS}
+
+
 def deployment_capacity_summary(dep, runs, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT) -> dict:
     """What the serving screens show for one deployment.
 
@@ -130,6 +138,9 @@ def deployment_capacity_summary(dep, runs, discount_percent: float = DEFAULT_NO_
                 "run_id": run.id,
                 "measured_at": run.created_at,
                 **entry,
+                # Limits are whole numbers; the screens show the same.
+                "rates": _whole(entry["rates"]),
+                "measured_rates": _whole(entry["measured_rates"]),
             }
         if position == 0:
             newest_reason = reason

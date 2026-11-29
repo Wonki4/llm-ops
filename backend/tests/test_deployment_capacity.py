@@ -210,3 +210,21 @@ async def test_a_failing_estimator_is_reported_not_raised(monkeypatch):
 
     out = await _estimate_through_the_endpoint(monkeypatch, broken)
     assert (out["status"], out["reason"], out["rpm"]) == ("unavailable", "estimate_failed", None)
+
+
+@pytest.mark.parametrize(("measured", "current"), [(4, 5), (5, 6), (10, 11)])
+def test_adding_a_replica_never_reports_less_than_was_measured(monkeypatch, measured, current):
+    dep, run, _ = _scaled_case(monkeypatch, measured=measured, current=current)
+    entry, reason = dc.deployment_evidence(run, dep)
+    assert reason is None
+    assert entry["rates"] == entry["measured_rates"]
+    assert entry["scaling"]["factor"] == 1
+
+
+def test_the_summary_shows_whole_numbers(monkeypatch):
+    dep, run, _, _ = _capacity_case(monkeypatch)
+    run.result["capacity_search"]["best"]["slo_rates"] = {"rpm": 479.833, "input_tpm": 600000.9, "output_tpm": 6000.2}
+    out = dc.deployment_capacity_summary(dep, [run])
+    assert out["status"] == "valid"
+    assert out["rates"] == {"rpm": 479, "input_tpm": 600000, "output_tpm": 6000}
+    assert out["measured_rates"] == out["rates"]

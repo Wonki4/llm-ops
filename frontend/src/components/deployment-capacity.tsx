@@ -47,7 +47,11 @@ const rangeCell = (range: [number, number] | null) =>
 
 function Estimate({ estimate }: { estimate: DeploymentCapacityEstimate }) {
   const t = useTranslations("deploymentCapacity");
+  const tr = useTranslations("recipeThroughput.reason");
   const s = estimate.scenario;
+  // The estimator's own reasons are already worded for the recipe screen.
+  const why = estimate.reason === "estimate_failed" ? t("estimateFailed")
+    : estimate.reason && tr.has(estimate.reason) ? tr(estimate.reason) : null;
   const basis = {
     replicas: estimate.replicas, input: s.input_tokens.toLocaleString(), output: s.output_tokens.toLocaleString(),
     concurrency: s.concurrency, prefix: s.shared_prefix_percent,
@@ -56,7 +60,9 @@ function Estimate({ estimate }: { estimate: DeploymentCapacityEstimate }) {
     <div className="space-y-2 border-t pt-4" data-testid="capacity-estimate">
       <div className="text-sm font-medium">{t("estimateTitle")}</div>
       {estimate.status !== "estimated" ? (
-        <p className="text-sm text-muted-foreground">{t("estimateUnavailable")}</p>
+        <p className="text-sm text-muted-foreground" data-testid="capacity-estimate-unavailable">
+          {t("estimateUnavailable")}{why && ` ${why}`}
+        </p>
       ) : (
         <>
           <RatesTable rows={[{
@@ -149,6 +155,11 @@ export function DeploymentCapacityCard({ deploymentId }: { deploymentId: string 
         {error && !data && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
         {data && <Measured capacity={data} />}
         {unmeasured && estimate.data && <Estimate estimate={estimate.data} />}
+        {unmeasured && !estimate.data && estimate.error && (
+          <p role="alert" className="border-t pt-4 text-sm text-muted-foreground">
+            {t("estimateError", { message: estimate.error.message })}
+          </p>
+        )}
       </CardContent>
     </Card>
   );
