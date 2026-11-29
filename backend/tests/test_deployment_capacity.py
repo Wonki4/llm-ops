@@ -119,3 +119,39 @@ def test_the_limit_proposal_sees_the_scaled_rates(monkeypatch):
     dep, run, rows = _scaled_case(monkeypatch, measured=1, current=3)
     entry = api.eligible_capacity(run, dep, rows)
     assert entry["rates"]["rpm"] == 14 and entry["scaling"]["measured_replicas"] == 1
+
+
+def test_summary_uses_the_newest_passing_run(monkeypatch):
+    dep, run, result, rows = _capacity_case(monkeypatch)
+    newer = SimpleNamespace(**{**vars(run), "id": uuid4(), "serving_snapshot": {"image": "old"}})
+    out = dc.deployment_capacity_summary(dep, [newer, run])
+    assert (out["status"], out["reason"], out["run_id"]) == ("valid", None, run.id)
+    assert out["rates"] == out["measured_rates"] == {"rpm": 6, "input_tpm": 600000, "output_tpm": 6000}
+    assert out["scaling"] is None
+
+
+def test_summary_distinguishes_stale_from_never_measured(monkeypatch):
+    dep, run, result, rows = _capacity_case(monkeypatch)
+    run.serving_snapshot["image"] = "old"
+    stale = dc.deployment_capacity_summary(dep, [run])
+    assert (stale["status"], stale["reason"], stale["run_id"]) == ("stale", "snapshot_changed", run.id)
+    assert stale["rates"] is None and stale["measured_rates"] is None and stale["scaling"] is None
+    assert dc.deployment_capacity_summary(dep, []) == {
+        "status": "none", "reason": None, "run_id": None, "measured_at": None,
+        "measured_rates": None, "rates": None, "scaling": None,
+    }
+
+
+def test_summary_marks_a_replica_scaled_measurement(monkeypatch):
+    dep, run, _ = _scaled_case(monkeypatch, measured=1, current=3)
+    out = dc.deployment_capacity_summary(dep, [run])
+    assert out["status"] == "scaled" and out["rates"]["rpm"] == 14 and out["measured_rates"]["rpm"] == 6
+    assert dc.deployment_capacity_summary(dep, [run], 0)["rates"]["rpm"] == 18
+
+
+def test_capacity_route_is_declared_before_the_id_routes():
+    from app.api.model_deployments import router
+
+    paths = [r.path for r in router.routes]
+    assert paths.index("/api/model-deployments/capacity") < paths.index("/api/model-deployments/{deployment_id}")
+    assert "/api/model-deployments/{deployment_id}/capacity" in paths

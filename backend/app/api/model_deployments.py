@@ -22,6 +22,7 @@ from app.auth.deps import require_super_user
 from app.clients.k8s import K8sClient, K8sNotConfigured, get_k8s_client  # noqa: F401
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
+from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_external_serving import CustomExternalServing
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
@@ -38,6 +39,7 @@ from app.services import (
     recipe_reapply,
     serving_rollout,
 )
+from app.services.deployment_capacity import deployment_capacity_summary
 from app.services.kv_observations import deployment_observations
 from app.services.aggregated_router import RouterOption
 from app.services.clusters import (
@@ -387,6 +389,54 @@ async def list_deployments(
     return {"deployments": out}
 
 
+_CAPACITY_RUNS_PER_DEPLOYMENT = 20
+
+
+async def _capacity_summaries(db: AsyncSession, deployments: list[CustomModelDeployment]) -> dict[str, dict]:
+    """Measured capacity per deployment id, judged against the deployment as it is now."""
+    from app.api.portal_settings import no_affinity_discount
+
+    if not deployments:
+        return {}
+    rows = await db.execute(
+        select(CustomBenchmarkRun)
+        .where(
+            CustomBenchmarkRun.deployment_id.in_([d.id for d in deployments]),
+            CustomBenchmarkRun.status == "succeeded",
+            CustomBenchmarkRun.result.has_key("capacity_search"),
+        )
+        .order_by(CustomBenchmarkRun.created_at.desc(), CustomBenchmarkRun.id.desc())
+    )
+    runs: dict = {}
+    for run in rows.scalars().all():
+        kept = runs.setdefault(run.deployment_id, [])
+        if len(kept) < _CAPACITY_RUNS_PER_DEPLOYMENT:
+            kept.append(run)
+    discount = await no_affinity_discount(db)
+    out = {}
+    for dep in deployments:
+        summary = deployment_capacity_summary(dep, runs.get(dep.id, []), discount)
+        out[str(dep.id)] = {
+            **summary,
+            "run_id": str(summary["run_id"]) if summary["run_id"] else None,
+            "measured_at": summary["measured_at"].isoformat() if summary["measured_at"] else None,
+        }
+    return out
+
+
+@router.get("/capacity")
+async def list_deployment_capacity(
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Measured capacity of every live deployment, for the deployment list."""
+    result = await db.execute(select(CustomModelDeployment))
+    deployments = [
+        d for d in result.scalars().all() if getattr(d, "validation_state", None) not in ("candidate", "retired")
+    ]
+    return {"items": await _capacity_summaries(db, deployments)}
+
+
 @router.get("/external")
 async def list_external_servings(
     user: CustomUser = Depends(require_super_user),
@@ -546,6 +596,17 @@ async def unregister_external_serving(
     await db.delete(reg)
     await db.flush()
     return {"deleted": True, "litellm_deleted": litellm_deleted}
+
+
+@router.get("/{deployment_id}/capacity")
+async def deployment_capacity(
+    deployment_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The deployment's measured capacity, or why its measurement no longer counts."""
+    dep = await _deployment_or_404(db, str(deployment_id))
+    return (await _capacity_summaries(db, [dep]))[str(dep.id)]
 
 
 @router.get("/{deployment_id}/pods")

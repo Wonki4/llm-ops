@@ -108,3 +108,30 @@ def deployment_evidence(run, dep, discount_percent: float = DEFAULT_NO_AFFINITY_
         return None, "snapshot_changed"
     scaled = {k: math.floor(round(rates[k] * scaling["factor"], 6)) for k in DIMENSIONS} if scaling else rates
     return {"rates": scaled, "measured_rates": rates, "scaling": scaling}, None
+
+
+def deployment_capacity_summary(dep, runs, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT) -> dict:
+    """What the serving screens show for one deployment.
+
+    ``runs`` are its succeeded capacity-search runs, newest first. The newest
+    one that still counts wins, as in the limit proposal; when none does, the
+    newest run's reason explains why.
+    """
+    summary = dict.fromkeys(("reason", "run_id", "measured_at", "measured_rates", "rates", "scaling"))
+    if not runs:
+        return {"status": "none", **summary}
+    newest_reason = None
+    for position, run in enumerate(runs):
+        entry, reason = deployment_evidence(run, dep, discount_percent)
+        if entry:
+            return {
+                "status": "scaled" if entry["scaling"] else "valid",
+                **summary,
+                "run_id": run.id,
+                "measured_at": run.created_at,
+                **entry,
+            }
+        if position == 0:
+            newest_reason = reason
+    return {"status": "stale", **summary, "reason": newest_reason, "run_id": runs[0].id,
+            "measured_at": runs[0].created_at}
