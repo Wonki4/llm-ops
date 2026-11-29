@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.key_limits import effective_model_limits
+from app.api.portal_settings import no_affinity_discount
 from app.auth.deps import get_current_user, require_super_user
 from app.auth.permissions import get_team_access, require_team_admin
 from app.clients.litellm import LiteLLMClient, get_litellm_client
@@ -230,7 +231,8 @@ async def capacities(db, litellm, run_id=None, offset=0):
         connections = await litellm.get_model_info()
     except Exception as exc:
         raise HTTPException(502, "Could not verify the current proxy connections") from exc
-    items = [entry for run, dep in raw[:100] if (entry := eligible_capacity(run, dep, connections))]
+    discount = await no_affinity_discount(db)
+    items = [entry for run, dep in raw[:100] if (entry := eligible_capacity(run, dep, connections, discount))]
     return items, offset + 100 if len(raw) > 100 else None
 
 

@@ -760,6 +760,7 @@ export interface PortalSettings {
   personal_keys_beta_enabled?: boolean;
   default_tpm_limit: number;
   default_rpm_limit: number;
+  capacity_no_affinity_discount_percent?: number;
   default_team_id: string;
   hidden_teams: string[];
 }
