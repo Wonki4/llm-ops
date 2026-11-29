@@ -155,3 +155,58 @@ def test_capacity_route_is_declared_before_the_id_routes():
     paths = [r.path for r in router.routes]
     assert paths.index("/api/model-deployments/capacity") < paths.index("/api/model-deployments/{deployment_id}")
     assert "/api/model-deployments/{deployment_id}/capacity" in paths
+
+
+def test_estimate_is_multiplied_by_replicas_for_ordinary_serving():
+    t = {"status": "estimated", "reason": None, "scope": "replica",
+         "rpm": [60.5, 220], "input_tpm": [6050000, 22000000], "output_tpm": [60500, 220000]}
+    out = dc.deployment_estimate_summary(t, 2, recipe_id="r1")
+    assert out["rpm"] == [121, 440] and out["input_tpm"] == [12100000, 44000000]
+    assert out["output_tpm"] == [121000, 440000]
+    assert (out["status"], out["scope"], out["replicas"], out["recipe_id"]) == ("estimated", "replica", 2, "r1")
+    assert out["scenario"] == {"input_tokens": 100000, "output_tokens": 1000, "concurrency": 8,
+                               "shared_prefix_percent": 90}
+
+
+def test_disaggregated_estimate_is_shown_per_pair():
+    t = {"status": "estimated", "reason": None, "scope": "pd_pair",
+         "rpm": [60, 220], "input_tpm": [6000000, 22000000], "output_tpm": [60000, 220000]}
+    assert dc.deployment_estimate_summary(t, 3)["rpm"] == [60, 220]
+
+
+def test_unavailable_estimate_has_no_numbers():
+    t = {"status": "unavailable", "reason": "model_unknown", "scope": "replica",
+         "rpm": None, "input_tpm": None, "output_tpm": None}
+    out = dc.deployment_estimate_summary(t, 2)
+    assert (out["status"], out["reason"]) == ("unavailable", "model_unknown")
+    assert out["rpm"] is None and out["input_tpm"] is None and out["output_tpm"] is None
+
+
+async def _estimate_through_the_endpoint(monkeypatch, estimator):
+    from app.api import model_deployments as md
+
+    dep = SimpleNamespace(id=uuid4(), replicas=2, recipe_id=None)
+    monkeypatch.setattr(md, "_deployment_or_404", AsyncMock(return_value=dep))
+    monkeypatch.setattr(md, "deployment_estimate", estimator)
+    return await md.deployment_capacity_estimate(deployment_id=dep.id, user=None, db=None)
+
+
+async def test_estimate_endpoint_never_starts_a_metadata_job(monkeypatch):
+    seen = {}
+
+    async def fake(db, dep, **kw):
+        seen.update(kw)
+        return {"throughput": {"status": "unavailable", "reason": "model_unknown", "scope": "replica",
+                               "rpm": None, "input_tpm": None, "output_tpm": None}}
+
+    out = await _estimate_through_the_endpoint(monkeypatch, fake)
+    assert seen["start_metadata"] is False and seen["throughput_scenario"] == dc.ESTIMATE_SCENARIO
+    assert (out["status"], out["reason"], out["recipe_id"]) == ("unavailable", "model_unknown", None)
+
+
+async def test_a_failing_estimator_is_reported_not_raised(monkeypatch):
+    async def broken(db, dep, **kw):
+        raise RuntimeError("no manifests")
+
+    out = await _estimate_through_the_endpoint(monkeypatch, broken)
+    assert (out["status"], out["reason"], out["rpm"]) == ("unavailable", "estimate_failed", None)

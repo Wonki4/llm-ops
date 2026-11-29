@@ -135,3 +135,28 @@ def deployment_capacity_summary(dep, runs, discount_percent: float = DEFAULT_NO_
             newest_reason = reason
     return {"status": "stale", **summary, "reason": newest_reason, "run_id": runs[0].id,
             "measured_at": runs[0].created_at}
+
+
+# The defaults of the recipe screen's throughput scenario.
+ESTIMATE_SCENARIO = {"input_tokens": 100_000, "output_tokens": 1_000, "concurrency": 8, "shared_prefix_percent": 90}
+_ESTIMATE_RANGES = ("rpm", "input_tpm", "output_tpm")
+
+
+def deployment_estimate_summary(throughput: dict, replicas: int, recipe_id=None) -> dict:
+    """The recipe estimate as a reference figure for the whole deployment.
+
+    The estimator answers per replica, so ordinary serving is multiplied by
+    the replica count. A disaggregated pair is reported as one pair.
+    """
+    status_, scope = throughput.get("status"), throughput.get("scope")
+    factor = replicas if scope == "replica" and isinstance(replicas, int) and replicas >= 1 else 1
+    ranges = dict.fromkeys(_ESTIMATE_RANGES)
+    if status_ == "estimated":
+        for key in _ESTIMATE_RANGES:
+            value = throughput.get(key)
+            if isinstance(value, (list, tuple)) and len(value) == 2:
+                ranges[key] = [math.floor(round(v * factor, 6)) for v in value]
+    return {
+        "status": status_, "reason": throughput.get("reason"), "scope": scope, "replicas": replicas,
+        **ranges, "scenario": dict(ESTIMATE_SCENARIO), "recipe_id": recipe_id,
+    }

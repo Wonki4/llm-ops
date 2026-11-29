@@ -39,8 +39,6 @@ from app.services import (
     recipe_reapply,
     serving_rollout,
 )
-from app.services.deployment_capacity import deployment_capacity_summary
-from app.services.kv_observations import deployment_observations
 from app.services.aggregated_router import RouterOption
 from app.services.clusters import (
     argocd_placement_for,
@@ -49,9 +47,15 @@ from app.services.clusters import (
     validate_namespace,
 )
 from app.services.common_labels import load_deployment_copy
+from app.services.deployment_capacity import (
+    ESTIMATE_SCENARIO,
+    deployment_capacity_summary,
+    deployment_estimate_summary,
+)
 from app.services.external_servings import discover_servings, serialize_registration
 from app.services.gpu_profile_store import UnknownGpuTypeError, cluster_label_key, list_profiles, resolve_gpu_type
 from app.services.gpu_profiles import apply_profile, match_profile, resolve_placement, validate_profile_name
+from app.services.kv_observations import deployment_observations
 from app.services.litellm_registration import (
     ApiBase,
     litellm_name,
@@ -69,6 +73,7 @@ from app.services.model_deployment_manifests import (
     k8s_resource_names,
     live_owner,
 )
+from app.services.recipe_capacity import deployment_estimate
 from app.services.recipe_import import attach_storages, build_recipe_draft
 from app.services.serving_engines import (
     DEFAULT_IMAGES,
@@ -607,6 +612,25 @@ async def deployment_capacity(
     """The deployment's measured capacity, or why its measurement no longer counts."""
     dep = await _deployment_or_404(db, str(deployment_id))
     return (await _capacity_summaries(db, [dep]))[str(dep.id)]
+
+
+@router.get("/{deployment_id}/capacity-estimate")
+async def deployment_capacity_estimate(
+    deployment_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The recipe estimate for a deployment with no usable measurement. Reference only."""
+    dep = await _deployment_or_404(db, str(deployment_id))
+    recipe_id = str(dep.recipe_id) if dep.recipe_id else None
+    try:
+        # start_metadata=False: opening a screen must not launch a metadata job.
+        result = await deployment_estimate(db, dep, throughput_scenario=ESTIMATE_SCENARIO, start_metadata=False)
+        throughput = result["throughput"]
+    except Exception:
+        logger.exception("capacity estimate failed for deployment %s", deployment_id)
+        throughput = {"status": "unavailable", "reason": "estimate_failed"}
+    return deployment_estimate_summary(throughput, dep.replicas, recipe_id=recipe_id)
 
 
 @router.get("/{deployment_id}/pods")
