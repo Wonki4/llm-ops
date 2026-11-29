@@ -108,6 +108,14 @@ function DeploymentsList() {
     clusterName,
   );
   const hasErrors = !!(deploymentsError || externalError || scanErrors.length);
+  // Cluster-side totals for the selected scope: workloads, and the pods and GPUs behind them.
+  const workloads = groups.flatMap((g) => [...g.deployments, ...g.servings]);
+  const stats = {
+    workloads: workloads.length,
+    ready: workloads.filter((w) => w.status === "Ready").length,
+    pods: `${workloads.reduce((n, w) => n + (w.ready_replicas ?? 0), 0)} / ${workloads.reduce((n, w) => n + (w.replicas ?? 0), 0)}`,
+    gpus: groups.reduce((n, g) => n + g.deployments.reduce((sum, d) => sum + deploymentGpus(d), 0), 0),
+  };
 
   return (
     <div className="space-y-6">
@@ -122,6 +130,17 @@ function DeploymentsList() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ServingDeployTabs scope={scope} />
         <ServingScopeFilter scope={scope} onChange={setScope} items={scopeItems} settings={settings.data} />
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="workload-stats">
+        {(["workloads", "ready", "pods", "gpus"] as const).map((k) => (
+          <Card key={k}>
+            <CardContent className="pt-6">
+              <div className="text-sm text-muted-foreground" title={k === "gpus" ? ts("groupGpuHint") : undefined}>{t(`stat.${k}`)}</div>
+              <div className="text-2xl font-bold tabular-nums">{loading ? "–" : stats[k]}</div>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
       <Card>
@@ -157,7 +176,7 @@ function DeploymentsList() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>{t("colModel")}</TableHead>
+                    <TableHead>{t("colWorkload")}</TableHead>
                     <TableHead>{t("colStatus")}</TableHead>
                     <TableHead className="text-right">{t("colReplicas")}</TableHead>
                     <TableHead>{t("colCluster")}</TableHead>

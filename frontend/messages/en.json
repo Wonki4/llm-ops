@@ -1095,6 +1095,13 @@
     "retired": "Historical replica"
   },
   "adminDeployments": {
+    "colWorkload": "Workload",
+    "stat": {
+      "workloads": "Workloads",
+      "ready": "Ready",
+      "pods": "Pods ready / desired",
+      "gpus": "Requested GPUs"
+    },
     "deployAutoRegisterNote": "Once Ready it is registered in model management under the deployment's model name. Change the call name and API base in the model's connections tab.",
     "routingPreview": "Cluster route preview",
     "modelManagementHint": "LiteLLM registration, the call name and the API base are handled in model management.",
@@ -2423,41 +2430,20 @@
   },
   "serving": {
     "title": "Serving home",
-    "subtitle": "Every self-served model and where it sits in the pipeline: recipe → deployment → benchmark.",
-    "stat": {
-      "models": "Models",
-      "ready": "Ready deployments",
-      "benchmarked": "Benchmarked"
-    },
     "empty": "Nothing is being served yet.",
-    "emptyCta": "Start with a recipe",
-    "colModel": "Model",
-    "colRecipe": "Recipe",
-    "colDeploy": "Deployment",
-    "colBenchmark": "Benchmark",
     "next": {
-      "recipe": "Create a recipe",
-      "deploy": "Deploy",
       "profileSummary": "Input {inputs} · output {outputs} · concurrency {concurrency} · shared {cache}%",
     "unknownAccounting": "To fill a TPM limit, verify token_rate_limit_type in LiteLLM. For a file-based setting, set APP_LITELLM_TOKEN_RATE_LIMIT_TYPE in the portal to the same value.",
     "benchmark": "Run a benchmark"
     },
-    "perf": "Perf",
-    "acc": "Acc",
     "tabDeployments": "Serving deployments",
     "tabLlmd": "Routers & llm-d",
-    "unlinkedTitle": "{count} llm-d stack(s) not linked to any server",
-    "unlinkedHint": "Their label selector picks no portal deployment or scanned external serving.",
-    "unlinkedTarget": "target: {model}",
-    "unlinkedNoSelector": "no selector",
     "scopeCluster": "Cluster",
     "scopeNamespace": "Namespace",
     "scopeAllClusters": "All clusters",
     "scopeAllNamespaces": "All namespaces",
     "scopePortalCluster": "Portal default",
     "scopeReset": "Clear",
-    "externalServing": "External",
-    "loadError": "Could not load the complete serving overview.",
     "scopeEmpty": "Nothing runs in this cluster/namespace.",
     "groupSummary": "{count} servings · {ready} Ready · {gpus} GPU",
     "groupGpuHint": "GPUs requested by portal deployments (external servings are not counted)."

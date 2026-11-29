@@ -21,8 +21,9 @@ export const navigation: NavigationItem[] = [
   { key: "discoverTeams", href: "/teams/discover", roles: everyone },
   { key: "myKeys", href: "/keys", roles: everyone },
   { key: "myRequests", href: "/requests", roles: everyone },
-  { key: "servingHome", href: "/admin/serving", roles: admin, group: "serving" },
-  { key: "adminDeployments", href: "/admin/deployments", matches: ["/admin/llmd"], roles: admin, group: "serving" },
+  // Team members with a serving scope only; administrators start from the deployment list.
+  { key: "servingHome", href: "/admin/serving", roles: [], group: "serving" },
+  { key: "adminDeployments", href: "/admin/deployments", matches: ["/admin/llmd", "/admin/serving"], roles: admin, group: "serving" },
   { key: "adminRecipes", href: "/admin/recipes", roles: admin, group: "serving" },
   { key: "adminBenchmarks", href: "/admin/benchmarks", roles: admin, group: "serving" },
   { key: "infrastructure", href: "/admin/infrastructure", matches: ["/admin/storages"], roles: admin, group: "serving" },

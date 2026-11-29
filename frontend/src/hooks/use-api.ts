@@ -74,7 +74,6 @@ import type {
   ServingRecipePreviewBody,
   RouterDefaults,
   PdRouterConfig,
-  ServingOverview,
   CreateDeploymentBody,
   PersonalAccess,
   PersonalAccessBody,
@@ -1918,17 +1917,6 @@ export function useLlmdDefaultValues() {
         method: "POST",
         body: JSON.stringify(body),
       }),
-  });
-}
-
-// ─── Serving home ─────────────────────────────────────────────
-
-export function useServingOverview(scope: ServingScope | null) {
-  const query = scope ? scopeQuery(scope, true) : "";
-  return useQuery({
-    queryKey: ["serving-overview", query],
-    queryFn: () => apiFetch<ServingOverview>(`/api/admin/serving/overview${query}`),
-    enabled: scope !== null,
   });
 }
 
