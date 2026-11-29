@@ -1095,6 +1095,8 @@
     "retired": "Historical replica"
   },
   "adminDeployments": {
+    "modelManagementHint": "LiteLLM registration, the call name and the API base are handled in model management.",
+    "modelManagementLink": "Open connections in model management",
     "pageTitle": "Serving Deployments",
     "pageDescription": "Model server deployments the portal manages on Kubernetes — runtime status, config, and events.",
     "listTitle": "Deployments",
@@ -1106,7 +1108,6 @@
     "colGpu": "GPU",
     "colNamespace": "Namespace",
     "colImage": "Image",
-    "colRegistered": "Registered",
     "backToList": "Deployments",
     "notFound": "Deployment not found.",
     "deleteButton": "Delete",
@@ -1122,8 +1123,6 @@
     "configSection": "Configuration",
     "eventsSection": "Events",
     "noEvents": "No events recorded.",
-    "litellmRegistered": "LiteLLM model",
-    "notRegistered": "Not registered",
     "serviceIp": "Service IP",
     "lastSynced": "Last synced",
     "modelPath": "Model path",
@@ -1138,9 +1137,7 @@
     "externalBadge": "External",
     "externalHint": "External serving discovered in the selected scope. All namespaces includes the cluster's configured namespace and namespaces with a portal deployment, serving registration, or llm-d stack.",
     "scanErrors": "Could not load the complete deployment list.",
-    "register": "Register",
     "registered": "Registered",
-    "unregister": "Unregister",
     "registerDialogTitle": "Register with LiteLLM",
     "registerDialogDesc": "Route traffic to this external serving through the LiteLLM proxy.",
     "fieldModelName": "Model name (LiteLLM alias)",
@@ -2428,12 +2425,11 @@
   },
   "serving": {
     "title": "Serving home",
-    "subtitle": "Every self-served model and where it sits in the pipeline: recipe → deployment → benchmark → catalog.",
+    "subtitle": "Every self-served model and where it sits in the pipeline: recipe → deployment → benchmark.",
     "stat": {
       "models": "Models",
       "ready": "Ready deployments",
-      "benchmarked": "Benchmarked",
-      "catalogued": "In catalog"
+      "benchmarked": "Benchmarked"
     },
     "empty": "Nothing is being served yet.",
     "emptyCta": "Start with a recipe",
@@ -2441,19 +2437,15 @@
     "colRecipe": "Recipe",
     "colDeploy": "Deployment",
     "colBenchmark": "Benchmark",
-    "colCatalog": "Catalog",
     "next": {
       "recipe": "Create a recipe",
       "deploy": "Deploy",
       "profileSummary": "Input {inputs} · output {outputs} · concurrency {concurrency} · shared {cache}%",
     "unknownAccounting": "To fill a TPM limit, verify token_rate_limit_type in LiteLLM. For a file-based setting, set APP_LITELLM_TOKEN_RATE_LIMIT_TYPE in the portal to the same value.",
-    "benchmark": "Run a benchmark",
-      "catalog": "Register in catalog"
+    "benchmark": "Run a benchmark"
     },
     "perf": "Perf",
     "acc": "Acc",
-    "registered": "Registered in LiteLLM",
-    "hidden": "Hidden",
     "tabDeployments": "Serving deployments",
     "tabLlmd": "Routers & llm-d",
     "unlinkedTitle": "{count} llm-d stack(s) not linked to any server",
@@ -2881,7 +2873,6 @@
     "publishedHint": "The restored candidate passed required measurements and an exact-deployment LiteLLM smoke test.",
     "deployment": "Deployment",
     "catalog": "Catalog",
-    "routing": "Routing graph",
     "tableHint": "Values are repetition medians from linked measurements. Table sorting does not change server-side eligibility or selection.",
     "candidate": "Candidate · weights · GPU",
     "startup": "Startup time",

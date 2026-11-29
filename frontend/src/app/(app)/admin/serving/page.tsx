@@ -2,12 +2,11 @@
 
 import { Suspense } from "react";
 import Link from "next/link";
-import { CheckCircle2, Workflow } from "lucide-react";
+import { Workflow } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { useK8sClusterSettings, useServingOverview } from "@/hooks/use-api";
 import type { ServingOverviewRow } from "@/types";
-import { ModelStatusBadge } from "@/components/model-status-badge";
 import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dialog";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
 import { ServingScopeFilter, useServingScope } from "@/components/serving-scope-filter";
@@ -68,7 +67,6 @@ function ServingHome() {
     models: rows.length,
     ready: rows.filter((r) => [...r.deployments, ...r.external_servings].some(d => d.status === "Ready")).length,
     benchmarked: rows.filter(r => r.performance || r.accuracy).length,
-    catalogued: rows.filter(r => r.catalog).length,
   };
 
   if (!settings.data) {
@@ -90,8 +88,8 @@ function ServingHome() {
 
       <ServingScopeFilter scope={scope} onChange={setScope} items={data?.scopes ?? []} settings={settings.data} />
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {(["models", "ready", "benchmarked", "catalogued"] as const).map((k) => (
+      <div className="grid grid-cols-3 gap-4">
+        {(["models", "ready", "benchmarked"] as const).map((k) => (
           <Card key={k}>
             <CardContent className="pt-6">
               <div className="text-sm text-muted-foreground">{t(`stat.${k}`)}</div>
@@ -123,7 +121,6 @@ function ServingHome() {
                 <TableHead>{t("colRecipe")}</TableHead>
                 <TableHead>{t("colDeploy")}</TableHead>
                 <TableHead>{t("colBenchmark")}</TableHead>
-                <TableHead>{t("colCatalog")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -176,20 +173,11 @@ function OverviewRow({ row }: { row: ServingOverviewRow }) {
     <TableRow>
       <TableCell className="align-top">
         <div className="flex items-center gap-2">
-          {row.catalog ? (
-            <Link href={`/models/${row.model_name.split("/").map(encodeURIComponent).join("/")}`} className="font-medium hover:underline">
-              {row.catalog.display_name || row.model_name}
-            </Link>
-          ) : (
-            <span className="font-medium">{row.model_name}</span>
-          )}
+          <span className="font-medium">{row.model_name}</span>
           {engine && <Badge variant="secondary" className="font-mono text-[10px] uppercase">{engine}</Badge>}
           {isPd && <Badge variant="outline" className="text-[10px]">P/D</Badge>}
           {gpuType && <Badge variant="outline" className="font-mono text-[10px]">{gpuType}</Badge>}
         </div>
-        {row.catalog && row.catalog.display_name !== row.model_name && (
-          <div className="font-mono text-xs text-muted-foreground">{row.model_name}</div>
-        )}
       </TableCell>
 
       <TableCell className="align-top">
@@ -217,7 +205,6 @@ function OverviewRow({ row }: { row: ServingOverviewRow }) {
                 <span className="tabular-nums text-muted-foreground">
                   {d.serving_mode === "pd" && d.pd_summary ? d.pd_summary : `${d.ready_replicas}/${d.replicas}`}
                 </span>
-                {d.litellm_model_id && <CheckCircle2 className="size-3.5 text-green-600" aria-label={t("registered")} />}
               </Link>
             ))}
             {row.external_servings.map(s => {
@@ -228,7 +215,6 @@ function OverviewRow({ row }: { row: ServingOverviewRow }) {
                 <span>{s.deployment_name}</span>
                 <Badge variant={deployVariant(s.status)}>{s.status}</Badge>
                 <span className="tabular-nums text-muted-foreground">{s.ready_replicas}/{s.replicas}</span>
-                {s.litellm_model_id && <CheckCircle2 className="size-3.5 text-green-600" aria-label={t("registered")} />}
               </Link>;
             })}
             {row.llmd_stacks.map((s) => (
@@ -270,16 +256,6 @@ function OverviewRow({ row }: { row: ServingOverviewRow }) {
         )}
       </TableCell>
 
-      <TableCell className="align-top">
-        {row.catalog ? (
-          <div className="flex items-center gap-2">
-            <ModelStatusBadge status={row.catalog.status} />
-            {!row.catalog.visible && <Badge variant="outline" className="text-[10px]">{t("hidden")}</Badge>}
-          </div>
-        ) : (
-          <NextStep href="/admin/models" label={t("next.catalog")} />
-        )}
-      </TableCell>
     </TableRow>
   );
 }

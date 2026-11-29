@@ -2,8 +2,7 @@
 
 import { Fragment, Suspense, useState } from "react";
 import Link from "next/link";
-import { ServingApiBaseEditor } from "@/components/model-api-base-editor";
-import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, ScrollText, Server } from "lucide-react";
+import { AlertTriangle, ChevronRight, Loader2, ScrollText, Server } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import {
@@ -11,12 +10,10 @@ import {
   useExternalServings,
   useK8sClusterSettings,
   useModelDeployments,
-  useUnregisterExternalServing,
 } from "@/hooks/use-api";
 import type { ModelDeployment } from "@/types";
 import { ServingScopeFilter, useClusterName, useServingScope } from "@/components/serving-scope-filter";
 import { clusterKey, inScope, isScoped } from "@/lib/serving-scope";
-import { ExternalServingRegisterDialog } from "@/components/external-serving-register-dialog";
 import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dialog";
 import { Badge } from "@/components/ui/badge";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
@@ -93,9 +90,7 @@ function DeploymentsList() {
   const clusterName = useClusterName();
   const { data: deployments, isLoading, error: deploymentsError } = useModelDeployments();
   const { data: external, isLoading: externalLoading, error: externalError } = useExternalServings(settings.data ? scope : null);
-  const unregister = useUnregisterExternalServing();
 
-  const [registerTarget, setRegisterTarget] = useState<ExternalServing | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   if (!settings.data) {
@@ -168,7 +163,6 @@ function DeploymentsList() {
                     <TableHead>{t("colCluster")}</TableHead>
                     <TableHead>{t("colNamespace")}</TableHead>
                     <TableHead>{t("colImage")}</TableHead>
-                    <TableHead>{t("colRegistered")}</TableHead>
                     <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>
@@ -179,7 +173,7 @@ function DeploymentsList() {
                     return (
                       <Fragment key={g.key}>
                         <TableRow className="bg-muted/40 hover:bg-muted/40" data-testid="scope-group">
-                          <TableCell colSpan={8} className="py-1.5">
+                          <TableCell colSpan={7} className="py-1.5">
                             <span className="font-mono text-xs font-medium">{clusterName(g.clusterId)} / {g.namespace}</span>
                             <span className="ml-3 text-xs text-muted-foreground" title={ts("groupGpuHint")}>
                               {ts("groupSummary", { count: g.deployments.length + g.servings.length, ready, gpus })}
@@ -222,13 +216,6 @@ function DeploymentsList() {
                       <TableCell className="font-mono text-xs">{d.namespace}</TableCell>
                       <TableCell className="font-mono text-xs max-w-[200px] truncate" title={d.image}>{d.image}</TableCell>
                       <TableCell>
-                        {d.litellm_model_id ? (
-                          <CheckCircle2 className="size-4 text-green-600" />
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
                         <span className="flex items-center justify-end gap-1">
                           <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
                             <Link href={`/admin/recipes/new?from=deployment&id=${d.id}`} onClick={(e) => e.stopPropagation()}>
@@ -251,7 +238,7 @@ function DeploymentsList() {
                         >
                           <TableCell className="font-medium">
                             <span className="flex items-center gap-2">
-                              {s.registration?.model_name ?? s.deployment_name}
+                              {s.deployment_name}
                               <Badge variant="outline">{t("externalBadge")}</Badge>
                               <Badge variant="secondary">{s.engine}</Badge>
                             </span>
@@ -261,34 +248,6 @@ function DeploymentsList() {
                           <TableCell className="font-mono text-xs">{s.cluster_name}</TableCell>
                           <TableCell className="font-mono text-xs">{s.namespace}</TableCell>
                           <TableCell className="font-mono text-xs max-w-[200px] truncate" title={s.image}>{s.image}</TableCell>
-                          <TableCell>
-                            {s.registration ? (
-                              <span className="flex items-center gap-2">
-                                <CheckCircle2 className="size-4 text-green-600" />
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-7 text-xs"
-                                  disabled={unregister.isPending}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    unregister.mutate(s.registration!.id);
-                                  }}
-                                >
-                                  {t("unregister")}
-                                </Button>
-                              </span>
-                            ) : (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs"
-                                onClick={(e) => { e.stopPropagation(); setRegisterTarget(s); }}
-                              >
-                                {t("register")}
-                              </Button>
-                            )}
-                          </TableCell>
                           <TableCell>
                             <span className="flex items-center justify-end">
                               <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
@@ -301,7 +260,7 @@ function DeploymentsList() {
                         </TableRow>
                         {expanded && (
                           <TableRow className="bg-muted/30 hover:bg-muted/30">
-                            <TableCell colSpan={8}>
+                            <TableCell colSpan={7}>
                               <div className="space-y-1 py-2 text-xs font-mono">
                                 <p className="text-muted-foreground font-sans">{t("externalHint")}</p>
                                 {s.model_path && <p>--model: {s.model_path}</p>}
@@ -309,7 +268,6 @@ function DeploymentsList() {
                                 {Object.keys(s.labels).length > 0 && (
                                   <p>labels: {Object.entries(s.labels).map(([k, v]) => `${k}=${v}`).join(", ")}</p>
                                 )}
-                                {s.registration && <ServingApiBaseEditor modelId={s.registration.litellm_model_id} modelName={s.registration.model_name} />}
                                 <p className="pt-1 font-sans">
                                   <Link href={externalRecipeHref(s)} className="inline-flex items-center gap-1 text-primary hover:underline">
                                     <ScrollText className="size-3.5" />{t("saveAsRecipeExternal")}
@@ -332,7 +290,6 @@ function DeploymentsList() {
         </CardContent>
       </Card>
 
-      <ExternalServingRegisterDialog serving={registerTarget} onClose={() => setRegisterTarget(null)} />
     </div>
   );
 }

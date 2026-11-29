@@ -26,7 +26,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ManifestYamlView } from "@/components/manifest-yaml-view";
-import { LitellmRegistrationCard } from "@/components/litellm-registration-card";
 import { LIVENESS_DEFAULTS, READINESS_DEFAULTS, STARTUP_DEFAULTS, rolloutSummary } from "@/components/pool-config-cards";
 
 function StatusBadge({ status }: { status: string }) {
@@ -255,7 +254,6 @@ function AdminDeploymentDetail() {
             <Field label={t("colReplicas")} mono>
               {dep.serving_mode === "pd" && dep.pd_summary ? dep.pd_summary : `${dep.ready_replicas}/${dep.replicas}`}
             </Field>
-            <Field label={t("litellmRegistered")}>{dep.litellm_model_id ? `✅ ${dep.litellm_model_id}` : t("notRegistered")}</Field>
             <Field label={t("serviceIp")} mono>{dep.service_cluster_ip || "-"}</Field>
             <Field label={t("lastSynced")}>{fmt(dep.last_synced_at)}</Field>
             {dep.serving_mode !== "pd" && !["candidate", "retired"].includes(dep.validation_state ?? "") && (
@@ -365,7 +363,15 @@ function AdminDeploymentDetail() {
 
       <DeploymentYaml key={dep.id} id={dep.id} />
 
-      <LitellmRegistrationCard dep={dep} />
+      {!["candidate", "retired"].includes(dep.validation_state ?? "") && (
+        <p className="text-sm text-muted-foreground">
+          {t("modelManagementHint")}{" "}
+          <Link
+            className="text-primary hover:underline" data-testid="model-management-link"
+            href={`/admin/models/detail/${(dep.litellm_model_name || dep.model_name).split("/").map(encodeURIComponent).join("/")}?tab=connections`}
+          >{t("modelManagementLink")}</Link>
+        </p>
+      )}
 
       <details className="rounded-xl border bg-card py-4">
         <summary className="cursor-pointer px-6 text-sm font-medium">{t("configSection")}</summary>

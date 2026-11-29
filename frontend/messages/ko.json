@@ -1095,6 +1095,8 @@
     "retired": "이전 복제본"
   },
   "adminDeployments": {
+    "modelManagementHint": "LiteLLM 등록, 호출명, API 주소는 모델 관리에서 다룹니다.",
+    "modelManagementLink": "모델 관리에서 연결 보기",
     "pageTitle": "서빙 디플로이먼트",
     "pageDescription": "포털이 Kubernetes에 관리하는 모델 서버 디플로이먼트 — 런타임 상태·설정·이벤트.",
     "listTitle": "디플로이먼트",
@@ -1106,7 +1108,6 @@
     "colGpu": "GPU",
     "colNamespace": "네임스페이스",
     "colImage": "이미지",
-    "colRegistered": "등록",
     "backToList": "디플로이먼트",
     "notFound": "디플로이먼트를 찾을 수 없습니다.",
     "deleteButton": "삭제",
@@ -1122,8 +1123,6 @@
     "configSection": "설정",
     "eventsSection": "이벤트",
     "noEvents": "기록된 이벤트가 없습니다.",
-    "litellmRegistered": "LiteLLM 모델",
-    "notRegistered": "미등록",
     "serviceIp": "서비스 IP",
     "lastSynced": "마지막 동기화",
     "modelPath": "모델 경로",
@@ -1138,9 +1137,7 @@
     "externalBadge": "External",
     "externalHint": "선택한 범위에서 발견한 외부 서빙입니다. 전체 네임스페이스를 선택하면 클러스터의 기본 네임스페이스와 포털에 배포, 외부 서빙 등록 또는 llm-d 스택이 있는 네임스페이스를 조회합니다.",
     "scanErrors": "배포 목록을 모두 불러오지 못했습니다.",
-    "register": "등록",
     "registered": "등록됨",
-    "unregister": "등록 해제",
     "registerDialogTitle": "LiteLLM에 등록",
     "registerDialogDesc": "이 외부 서빙을 LiteLLM 프록시 경유로 호출할 수 있게 등록합니다.",
     "fieldModelName": "모델 이름 (LiteLLM 별칭)",
@@ -2428,12 +2425,11 @@
   },
   "serving": {
     "title": "서빙 홈",
-    "subtitle": "자체 서빙 중인 모델이 레시피 → 배포 → 벤치마크 → 카탈로그 파이프라인의 어디까지 왔는지 한눈에 봅니다.",
+    "subtitle": "자체 서빙 중인 모델이 레시피 → 배포 → 벤치마크 파이프라인의 어디까지 왔는지 한눈에 봅니다.",
     "stat": {
       "models": "모델",
       "ready": "Ready 배포",
-      "benchmarked": "벤치마크 완료",
-      "catalogued": "카탈로그 등록"
+      "benchmarked": "벤치마크 완료"
     },
     "empty": "아직 서빙 중인 모델이 없습니다.",
     "emptyCta": "레시피부터 만들기",
@@ -2441,19 +2437,15 @@
     "colRecipe": "레시피",
     "colDeploy": "배포",
     "colBenchmark": "벤치마크",
-    "colCatalog": "카탈로그",
     "next": {
       "recipe": "레시피 만들기",
       "deploy": "배포하기",
       "profileSummary": "입력 {inputs} · 출력 {outputs} · 동시 {concurrency} · 공통 입력 {cache}%",
     "unknownAccounting": "권장 TPM을 폼에 채우려면 LiteLLM의 token_rate_limit_type을 확인하세요. 파일 설정을 쓰면 운영자가 동일 값을 포털의 APP_LITELLM_TOKEN_RATE_LIMIT_TYPE에 지정할 수 있습니다.",
-    "benchmark": "벤치마크 실행",
-      "catalog": "카탈로그 등록"
+    "benchmark": "벤치마크 실행"
     },
     "perf": "성능",
     "acc": "정확도",
-    "registered": "LiteLLM 등록됨",
-    "hidden": "숨김",
     "tabDeployments": "서빙 디플로이먼트",
     "tabLlmd": "라우터·llm-d",
     "unlinkedTitle": "어느 서버에도 연결되지 않은 llm-d 스택 {count}개",
@@ -2881,7 +2873,6 @@
     "publishedHint": "동일 자산으로 복원한 후보가 필수 측정과 LiteLLM 실제 응답 확인을 통과했습니다.",
     "deployment": "배포 상세",
     "catalog": "카탈로그",
-    "routing": "라우팅 그래프",
     "tableHint": "수치는 개별 측정 기록에서 계산한 반복 중앙값입니다. 표 정렬은 서버의 합격 판정·선정 순서를 바꾸지 않습니다.",
     "candidate": "후보 · 가중치 · GPU",
     "startup": "기동 시간",
