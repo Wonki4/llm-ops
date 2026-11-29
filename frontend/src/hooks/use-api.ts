@@ -1456,7 +1456,7 @@ export function useRegisterExternalServing() {
         method: "POST",
         body: JSON.stringify(body),
       }),
-    onSuccess: () => Promise.all(["external-servings", "serving-overview"].map(key =>
+    onSuccess: () => Promise.all(["external-servings", "serving-overview", "model-connections"].map(key =>
       queryClient.invalidateQueries({ queryKey: [key] })
     )),
   });
@@ -1467,7 +1467,7 @@ export function useUnregisterExternalServing() {
   return useMutation({
     mutationFn: (registrationId: string) =>
       apiFetch(`/api/model-deployments/external/register/${registrationId}`, { method: "DELETE" }),
-    onSuccess: () => Promise.all(["external-servings", "serving-overview"].map(key =>
+    onSuccess: () => Promise.all(["external-servings", "serving-overview", "model-connections"].map(key =>
       queryClient.invalidateQueries({ queryKey: [key] })
     )),
   });
@@ -1491,7 +1491,9 @@ export function useDeleteModelDeployment() {
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<{ deleted: boolean; id: string }>(`/api/model-deployments/${id}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1504,7 +1506,9 @@ export function useUpdateDeploymentLitellmName(id: string) {
         method: "PUT",
         body: JSON.stringify({ litellm_model_name }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1521,7 +1525,9 @@ export function useReregisterDeployment(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => apiFetch<ModelDeployment>(`/api/model-deployments/${id}/litellm-registration`, { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1545,7 +1551,9 @@ export function useReapplyDeployment(id: string) {
         method: "POST",
         body: JSON.stringify({ recipe_id }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 

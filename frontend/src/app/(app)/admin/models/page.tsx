@@ -8,6 +8,7 @@ import { useModels, useCreateCatalogEntry } from "@/hooks/use-api";
 import { useModelConnections } from "@/hooks/use-model-connections";
 import { ModelConnectionDialog } from "@/components/model-connection-dialog";
 import { AdminPage } from "@/components/admin-page";
+import { UnregisteredServings } from "@/components/cluster-serving-registrations";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +35,7 @@ function Models() {
     <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">{t("title")}</h1><div className="flex gap-2"><Button onClick={()=>setConnecting(true)}>{t("newConnection")}</Button><Button variant="outline" onClick={() => setCreating(true)}>{t("newDocument")}</Button></div></div>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[["total",models.length],["registered",models.filter(m=>m.litellm_info).length],["catalog",models.filter(m=>m.catalog).length],["connections",connections.data?.length ?? "—"]].map(([label,value]) => <div key={label} className="rounded-lg border bg-background p-4"><p className="text-sm text-muted-foreground">{t(String(label))}</p><p className="text-2xl font-semibold">{query.isPending ? "—" : value}</p></div>)}</div>
     {(query.isError || connections.isError) && <p role="alert">{query.error?.message || connections.error?.message}</p>}
+    <UnregisteredServings />
     <div className="flex flex-wrap gap-3"><Input className="max-w-sm" aria-label={t("search")} placeholder={t("search")} value={search} onChange={e=>filter("q",e.target.value)} />
       <FormSelect aria-label={t("source")} value={source} onValueChange={selectedValue=>filter("source",selectedValue)}>{["all","cluster","cloud","unknown","document"].map(s=><FormSelectItem key={s} value={s}>{t(s)}</FormSelectItem>)}</FormSelect>
       <FormSelect aria-label={t("status")} value={status} onValueChange={selectedValue=>filter("status",selectedValue)}><FormSelectItem value="all">{t("all")}</FormSelectItem>{["testing","prerelease","lts","deprecating","deprecated"].map(s=><FormSelectItem key={s} value={s}>{statusLabel(s)}</FormSelectItem>)}</FormSelect>
