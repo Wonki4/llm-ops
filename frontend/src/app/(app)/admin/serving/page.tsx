@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import Link from "next/link";
-import { CheckCircle2, Network, Workflow } from "lucide-react";
+import { CheckCircle2, Workflow } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { useK8sClusterSettings, useServingOverview } from "@/hooks/use-api";
@@ -84,9 +84,6 @@ function ServingHome() {
         <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href={`/admin/serving/topology${scopeQuery(scope, true)}`} className="inline-flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-muted">
-            <Network className="size-4" />{t("graph.title")}
-          </Link>
           <AdminDeployFromRecipeButton scope={scope} />
         </div>
       </div>

@@ -69,7 +69,7 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
     </section>}
     {job.status === "succeeded" && final && <section className="space-y-3 rounded-lg border border-emerald-600/30 bg-emerald-600/5 p-5">
       <h2 className="font-semibold">{t("published")}: {winner?.name}</h2><p className="text-sm">{t("publishedHint")}</p>
-      <div className="flex flex-wrap gap-4 text-sm underline"><Link href={`/admin/deployments/${final.deployment_id}`}>{t("deployment")}</Link><Link href="/admin/models">{t("catalog")}</Link><Link href={`/admin/serving/topology${scopeQuery({ cluster: clusterKey(job.cluster_id), ns: job.namespace })}`}>{t("routing")}</Link></div>
+      <div className="flex flex-wrap gap-4 text-sm underline"><Link href={`/admin/deployments/${final.deployment_id}`}>{t("deployment")}</Link><Link href="/admin/models">{t("catalog")}</Link><Link href={`/admin/models/topology${scopeQuery({ cluster: clusterKey(job.cluster_id), ns: job.namespace })}`}>{t("routing")}</Link></div>
     </section>}
     <p className="text-xs text-muted-foreground">{t("tableHint")}</p>
     <div className="rounded-lg border"><Table><TableHeader><TableRow>

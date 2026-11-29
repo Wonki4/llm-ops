@@ -19,7 +19,7 @@ test("team management and serving scopes do not grant portal administration", ()
 test("nested and sibling routes select exactly their owning menu", () => {
   const items = visibleNavigation("super_user", false);
   for (const [path, key] of [["/teams/discover", "discoverTeams"], ["/keys/new", "myKeys"],
-    ["/admin/serving/topology", "routingGraph"], ["/models/calendar", "modelsCalendar"],
+    ["/admin/serving/topology", "routingGraph"], ["/admin/models/topology", "routingGraph"], ["/models/calendar", "modelsCalendar"],
     ["/admin/models/detail/org/model", "adminModels"],
     ["/admin/llmd/123", "adminDeployments"], ["/admin/benchmarks/validations/123", "adminBenchmarks"]]) {
     assert.equal(activeNavigation(path, items), key, path);

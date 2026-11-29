@@ -33,7 +33,7 @@ LiteLLM 권한·요금 데이터를 재사용한다.
 | | 검증·벤치마크 | `/admin/benchmarks/validations`, `/admin/benchmarks` | 레시피 검증 / 측정 실행 |
 | | 인프라 | `/admin/infrastructure?tab=clusters|storages|gpu|pods` | 클러스터·ArgoCD / 스토리지 / GPU 프로필 / Pod 기본 설정 |
 | 모델 관리 | 모델 등록·카탈로그 | `/admin/models` | 대시보드 요약·등록·카탈로그 |
-| | 라우팅 그래프 | `/admin/serving/topology` | 기존 그래프와 클러스터 범위 재사용 |
+| | 라우팅 그래프 | `/admin/models/topology` | 기존 그래프와 클러스터 범위 재사용 |
 | 팀·사용자 관리 | 팀 | `/admin/teams`, `/admin/teams/{id}` | 목록에서 팀별 숨김 전환; 상세는 멤버 / 모델 호출 권한 / 서빙 권한 / 예산·한도 / 사용량 / 설정 |
 | | 사용자 | `/admin/users/{id}?tab=teams|personal|keys` | 소속 팀 / 개인 모델 권한 / API 키 |
 | | 모델 접근 그룹 | `/admin/access-groups?group={name}&tab=models|teams|users` | 모델 / 할당된 팀 / 할당된 사용자 |
