@@ -1,5 +1,6 @@
 "use client";
 
+import { DeploymentCapacityCard } from "@/components/deployment-capacity";
 import { KVObservations } from "@/components/kv-observations";
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -263,6 +264,7 @@ function AdminDeploymentDetail() {
         </CardContent>
       </Card>
 
+      {!["candidate", "retired"].includes(dep.validation_state ?? "") && <DeploymentCapacityCard deploymentId={dep.id} />}
       <KVObservations rows={dep.kv_observations} />
       {/* Prefill / decode pools + the router they register through */}
       {dep.serving_mode === "pd" && (

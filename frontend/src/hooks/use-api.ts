@@ -40,6 +40,8 @@ import type {
   BenchmarkListResponse,
   BenchmarkModelGroup,
   CreateBenchmarkRequest,
+  DeploymentCapacity,
+  DeploymentCapacityEstimate,
   ModelDeployment,
   ModelDeploymentEvent,
   ManifestPreview,
@@ -1354,6 +1356,31 @@ export function useModelDeployment(id: string) {
     queryFn: () => apiFetch<ModelDeployment>(`/api/model-deployments/${id}`),
     enabled: !!id,
     refetchInterval: 15000,
+  });
+}
+
+export function useDeploymentCapacity(id: string) {
+  return useQuery({
+    queryKey: ["model-deployments", id, "capacity"],
+    queryFn: () => apiFetch<DeploymentCapacity>(`/api/model-deployments/${id}/capacity`),
+    enabled: !!id,
+    refetchInterval: 15000,
+  });
+}
+
+export function useDeploymentCapacities() {
+  return useQuery({
+    queryKey: ["model-deployments", "capacity"],
+    queryFn: () =>
+      apiFetch<{ items: Record<string, DeploymentCapacity> }>("/api/model-deployments/capacity").then((r) => r.items),
+  });
+}
+
+export function useDeploymentCapacityEstimate(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["model-deployments", id, "capacity-estimate"],
+    queryFn: () => apiFetch<DeploymentCapacityEstimate>(`/api/model-deployments/${id}/capacity-estimate`),
+    enabled: !!id && enabled,
   });
 }
 

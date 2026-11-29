@@ -7,11 +7,12 @@ import { useTranslations } from "next-intl";
 
 import {
   ExternalServing,
+  useDeploymentCapacities,
   useExternalServings,
   useK8sClusterSettings,
   useModelDeployments,
 } from "@/hooks/use-api";
-import type { ModelDeployment } from "@/types";
+import type { DeploymentCapacity, ModelDeployment } from "@/types";
 import { ServingScopeFilter, useClusterName, useServingScope } from "@/components/serving-scope-filter";
 import { clusterKey, inScope, isScoped } from "@/lib/serving-scope";
 import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dialog";
@@ -83,8 +84,24 @@ export default function DeploymentsPage() {
   );
 }
 
+// The list answers one question: how many requests a minute can this deployment take?
+function CapacityCell({ capacity }: { capacity?: DeploymentCapacity }) {
+  const t = useTranslations("deploymentCapacity");
+  const usable = capacity?.rates && (capacity.status === "valid" || capacity.status === "scaled");
+  return (
+    <TableCell className="text-right tabular-nums" data-testid="capacity-cell">
+      {usable ? capacity.rates!.rpm.toLocaleString() : "—"}
+      {capacity?.status === "scaled" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeScaled")}</Badge>}
+      {capacity?.status === "stale" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeStale")}</Badge>}
+    </TableCell>
+  );
+}
+
 function DeploymentsList() {
   const t = useTranslations("adminDeployments");
+  const tc = useTranslations("deploymentCapacity");
+  // A failed capacity query leaves the column blank; it must not take the list down.
+  const { data: capacities } = useDeploymentCapacities();
   const ts = useTranslations("serving");
   const settings = useK8sClusterSettings();
   const [scope, setScope] = useServingScope(settings.data);
@@ -180,6 +197,7 @@ function DeploymentsList() {
                     <TableHead>{t("colWorkload")}</TableHead>
                     <TableHead>{t("colStatus")}</TableHead>
                     <TableHead className="text-right">{t("colReplicas")}</TableHead>
+                    <TableHead className="text-right">{tc("colCapacity")}</TableHead>
                     <TableHead>{t("colCluster")}</TableHead>
                     <TableHead>{t("colNamespace")}</TableHead>
                     <TableHead>{t("colImage")}</TableHead>
@@ -193,7 +211,7 @@ function DeploymentsList() {
                     return (
                       <Fragment key={g.key}>
                         <TableRow className="bg-muted/40 hover:bg-muted/40" data-testid="scope-group">
-                          <TableCell colSpan={7} className="py-1.5">
+                          <TableCell colSpan={8} className="py-1.5">
                             <span className="font-mono text-xs font-medium">{clusterName(g.clusterId)} / {g.namespace}</span>
                             <span className="ml-3 text-xs text-muted-foreground" title={ts("groupGpuHint")}>
                               {ts("groupSummary", { count: g.deployments.length + g.servings.length, ready, gpus })}
@@ -241,6 +259,7 @@ function DeploymentsList() {
                       <TableCell className="text-right tabular-nums">
                         {d.serving_mode === "pd" && d.pd_summary ? d.pd_summary : `${d.ready_replicas}/${d.replicas}`}
                       </TableCell>
+                      <CapacityCell capacity={capacities?.[d.id]} />
                       <TableCell className="font-mono text-xs">{clusterName(d.cluster_id)}</TableCell>
                       <TableCell className="font-mono text-xs">{d.namespace}</TableCell>
                       <TableCell className="font-mono text-xs max-w-[200px] truncate" title={d.image}>{d.image}</TableCell>
@@ -257,7 +276,7 @@ function DeploymentsList() {
                     </TableRow>
                     {open && (
                       <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={7}><div className="py-2"><WorkloadPods target={{ id: d.id }} /></div></TableCell>
+                        <TableCell colSpan={8}><div className="py-2"><WorkloadPods target={{ id: d.id }} /></div></TableCell>
                       </TableRow>
                     )}
                     </Fragment>
@@ -281,6 +300,7 @@ function DeploymentsList() {
                           </TableCell>
                           <TableCell><StatusBadge status={s.status} /></TableCell>
                           <TableCell className="text-right tabular-nums">{s.ready_replicas}/{s.replicas}</TableCell>
+                          <CapacityCell />
                           <TableCell className="font-mono text-xs">{s.cluster_name}</TableCell>
                           <TableCell className="font-mono text-xs">{s.namespace}</TableCell>
                           <TableCell className="font-mono text-xs max-w-[200px] truncate" title={s.image}>{s.image}</TableCell>
@@ -296,7 +316,7 @@ function DeploymentsList() {
                         </TableRow>
                         {expanded && (
                           <TableRow className="bg-muted/30 hover:bg-muted/30">
-                            <TableCell colSpan={7}>
+                            <TableCell colSpan={8}>
                               <div className="space-y-1 py-2 text-xs font-mono">
                                 <p className="text-muted-foreground font-sans">{t("externalHint")}</p>
                                 {s.model_path && <p>--model: {s.model_path}</p>}
