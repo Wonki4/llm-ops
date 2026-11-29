@@ -1095,6 +1095,15 @@
     "retired": "이전 복제본"
   },
   "adminDeployments": {
+    "k8sObjectHint": "클러스터에 만들어진 Kubernetes Deployment 이름",
+    "podsLoading": "파드 조회 중…",
+    "podsEmpty": "이 워크로드에 파드가 없습니다.",
+    "podName": "파드",
+    "podReady": "Ready",
+    "podStatus": "상태",
+    "podRestarts": "재시작",
+    "podAge": "경과",
+    "podNode": "노드",
     "colWorkload": "워크로드",
     "stat": {
       "workloads": "워크로드",

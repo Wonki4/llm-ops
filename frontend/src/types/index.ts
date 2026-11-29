@@ -781,6 +781,8 @@ export interface ModelDeployment {
   validation_state?: string | null;
   id: string;
   model_name: string;
+  /** Kubernetes object names by role (deployment, service, ingress; P/D: per pool). */
+  k8s_names?: Record<string, string>;
   cluster_id: string | null;
   /** Recipe this deployment was launched from, or captured into. Informational. */
   recipe_id?: string | null;

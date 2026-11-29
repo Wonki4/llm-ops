@@ -86,6 +86,7 @@ from app.services.storage_store import (
     resolve_pool_storages,
     stale_storage_ids,
 )
+from app.services.workload_pods import workload_pods
 
 logger = logging.getLogger(__name__)
 
@@ -307,6 +308,7 @@ def _serialize(d: CustomModelDeployment, recipe_names: dict[uuid.UUID, str] | No
         "validation_id": str(d.validation_id) if getattr(d, "validation_id", None) else None,
         "validation_state": getattr(d, "validation_state", None),
         "model_name": d.model_name,
+        "k8s_names": k8s_resource_names(d),
         "litellm_api_base": getattr(d, "litellm_api_base", None),
         "litellm_model_name": getattr(d, "litellm_model_name", None),
         "cluster_id": str(d.cluster_id) if d.cluster_id else None,
@@ -398,6 +400,28 @@ async def list_external_servings(
     Callers without a selection use the representative and registered servings.
     """
     return await discover_servings(db, cluster, ns)
+
+
+@router.get("/external/pods")
+async def external_serving_pods(
+    namespace: str,
+    deployment_name: str,
+    cluster_id: str | None = None,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Pods behind a discovered (non-portal) Deployment."""
+    k8s = await k8s_for_cluster(db, cluster_id)
+    return {"pods": await _pods_or_503(k8s, namespace, [deployment_name])}
+
+
+async def _pods_or_503(k8s: K8sClient, namespace: str, deployments: list[str]) -> list[dict]:
+    try:
+        return await workload_pods(k8s, namespace, deployments)
+    except K8sNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ApiException as exc:
+        raise HTTPException(status_code=503, detail=f"Kubernetes pod lookup failed (HTTP {exc.status})") from exc
 
 
 @router.get("/external/recipe-draft")
@@ -522,6 +546,19 @@ async def unregister_external_serving(
     await db.delete(reg)
     await db.flush()
     return {"deleted": True, "litellm_deleted": litellm_deleted}
+
+
+@router.get("/{deployment_id}/pods")
+async def deployment_pods(
+    deployment_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Pods behind the deployment's Kubernetes Deployment(s); P/D has one per pool."""
+    dep = await _deployment_or_404(db, str(deployment_id))
+    k8s = await k8s_for_cluster(db, dep.cluster_id)
+    names = [name for key, name in k8s_resource_names(dep).items() if key.endswith("deployment")]
+    return {"pods": await _pods_or_503(k8s, dep.namespace, names)}
 
 
 @router.get("/{deployment_id}/manifests")

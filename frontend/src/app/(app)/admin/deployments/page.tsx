@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
 import { Button } from "@/components/ui/button";
+import { WorkloadPods } from "@/components/workload-pods";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
   Table,
@@ -199,11 +200,15 @@ function DeploymentsList() {
                             </span>
                           </TableCell>
                         </TableRow>
-                  {g.deployments.map((d) => (
+                  {g.deployments.map((d) => {
+                    const open = expandedKey === d.id;
+                    const objects = Object.entries(d.k8s_names ?? {}).filter(([kind]) => kind.endsWith("deployment")).map(([, name]) => name);
+                    return (
+                    <Fragment key={d.id}>
                     <TableRow
-                      key={d.id}
                       className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => { window.location.href = `/admin/deployments/${d.id}`; }}
+                      aria-expanded={open}
+                      onClick={() => setExpandedKey(open ? null : d.id)}
                     >
                       <TableCell className="font-medium">
                         <Link
@@ -226,6 +231,11 @@ function DeploymentsList() {
                             </Link>
                           </Badge>
                         )}
+                        {objects.length > 0 && (
+                          <div className="font-mono text-xs font-normal text-muted-foreground" data-testid="k8s-object-names" title={t("k8sObjectHint")}>
+                            {objects.map((name) => `deploy/${name}`).join(" · ")}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell><StatusBadge status={d.status} /></TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -241,11 +251,18 @@ function DeploymentsList() {
                               <ScrollText className="size-3.5" />
                             </Link>
                           </Button>
-                          <ChevronRight className="size-4 text-muted-foreground" />
+                          <ChevronRight className={`size-4 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
                         </span>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    {open && (
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                        <TableCell colSpan={7}><div className="py-2"><WorkloadPods target={{ id: d.id }} /></div></TableCell>
+                      </TableRow>
+                    )}
+                    </Fragment>
+                    );
+                  })}
                   {g.servings.map((s) => {
                     const key = externalKey(s);
                     const expanded = expandedKey === key;
@@ -287,6 +304,9 @@ function DeploymentsList() {
                                 {Object.keys(s.labels).length > 0 && (
                                   <p>labels: {Object.entries(s.labels).map(([k, v]) => `${k}=${v}`).join(", ")}</p>
                                 )}
+                                <div className="py-1 font-sans">
+                                  <WorkloadPods target={{ cluster_id: s.cluster_id, namespace: s.namespace, deployment_name: s.deployment_name }} />
+                                </div>
                                 <p className="pt-1 font-sans">
                                   <Link href={externalRecipeHref(s)} className="inline-flex items-center gap-1 text-primary hover:underline">
                                     <ScrollText className="size-3.5" />{t("saveAsRecipeExternal")}

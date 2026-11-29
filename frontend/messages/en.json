@@ -1095,6 +1095,15 @@
     "retired": "Historical replica"
   },
   "adminDeployments": {
+    "k8sObjectHint": "Name of the Kubernetes Deployment created in the cluster",
+    "podsLoading": "Loading pods…",
+    "podsEmpty": "This workload has no pods.",
+    "podName": "Pod",
+    "podReady": "Ready",
+    "podStatus": "Status",
+    "podRestarts": "Restarts",
+    "podAge": "Age",
+    "podNode": "Node",
     "colWorkload": "Workload",
     "stat": {
       "workloads": "Workloads",
