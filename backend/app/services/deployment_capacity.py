@@ -4,6 +4,9 @@ The one judgement shared by the serving screens and the limit proposal: a
 measurement counts only while the deployment it was taken on is unchanged.
 """
 
+import math
+
+from app.services import aggregated_router, pd_serving
 from app.services.benchmark_credentials import public_snapshot
 
 DIMENSIONS = ("rpm", "input_tpm", "output_tpm")
@@ -23,14 +26,58 @@ def measurement_matches(run, dep) -> bool:
     return stored == deployment_identity(dep)
 
 
+def matches_at_replicas(run, dep, replicas: int) -> bool:
+    """The measurement matches the deployment as it would be with ``replicas`` replicas."""
+    stored = (run.params or {}).get("_capacity_identity")
+    if not stored:
+        return False
+    from app.services.capacity_identity import deployment_identity
+
+    return stored == deployment_identity(dep, replicas=replicas)
+
+
+def replica_scaling(run, dep, discount_percent: float) -> dict | None:
+    """How to scale a measurement whose only difference is the replica count.
+
+    Replicas multiply capacity. Without a router that keeps a prefix on one
+    replica, more replicas spread each prefix thinner and the cache hit rate
+    falls below the measured one, so scaling up is discounted.
+    """
+    if pd_serving.is_pd(dep):
+        return None
+    measured = (run.serving_snapshot or {}).get("replicas")
+    current = dep.replicas
+    if (
+        type(measured) is not int
+        or measured < 1
+        or type(current) is not int
+        or current < 1
+        or measured == current
+        or not matches_at_replicas(run, dep, measured)
+    ):
+        return None
+    affinity = aggregated_router.enabled(dep)
+    discount = discount_percent if current > measured and not affinity else 0
+    return {
+        "measured_replicas": measured,
+        "replicas": current,
+        "affinity": affinity,
+        "discount_percent": discount,
+        "factor": current / measured * (1 - discount / 100),
+    }
+
+
 def deployment_evidence(run, dep, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT):
     """``(entry, None)`` while the measurement counts, otherwise ``(None, reason)``."""
     from app.api.benchmarks import _serving_snapshot
 
     search = (run.result or {}).get("capacity_search") or {}
     rates = (search.get("best") or {}).get("slo_rates") or {}
+    scaling = None
     if not measurement_matches(run, dep):
-        return None, "config_changed"
+        scaling = replica_scaling(run, dep, discount_percent)
+        if scaling is None:
+            return None, "config_changed"
     if (
         search.get("scope") != "deployment"
         or search.get("confirmed") is not True
@@ -57,6 +104,7 @@ def deployment_evidence(run, dep, discount_percent: float = DEFAULT_NO_AFFINITY_
         return None, "superseded"
     expected = public_snapshot(_serving_snapshot(dep))
     measured = public_snapshot(run.serving_snapshot or {})
-    if any(measured.get(k) != v for k, v in expected.items()):
+    if any(measured.get(k) != v for k, v in expected.items() if not (scaling and k == "replicas")):
         return None, "snapshot_changed"
-    return {"rates": rates, "measured_rates": rates, "scaling": None}, None
+    scaled = {k: math.floor(round(rates[k] * scaling["factor"], 6)) for k in DIMENSIONS} if scaling else rates
+    return {"rates": scaled, "measured_rates": rates, "scaling": scaling}, None
