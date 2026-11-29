@@ -18,7 +18,7 @@ from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
-from app.services.benchmark_credentials import public_snapshot
+from app.services.deployment_capacity import DEFAULT_NO_AFFINITY_DISCOUNT, deployment_evidence
 from app.services.litellm_registration import registration_preview
 from app.services.model_demand import (
     DIMENSIONS,
@@ -155,55 +155,12 @@ async def submit(
     return value
 
 
-def measurement_matches(run, dep):
-    stored = (run.params or {}).get("_capacity_identity")
-    if not stored:
-        return False
-    try:
-        from app.services.capacity_identity import deployment_identity
-    except ModuleNotFoundError as exc:
-        if exc.name != "app.services.capacity_identity":
-            raise
-        return False
-    return stored == deployment_identity(dep)
-
-
-def eligible_capacity(run, dep, connections):
-    from app.api.benchmarks import _serving_snapshot
-
-    search = (run.result or {}).get("capacity_search") or {}
-    best = search.get("best") or {}
-    rates = best.get("slo_rates") or {}
-    if (
-        not measurement_matches(run, dep)
-        or search.get("scope") != "deployment"
-        or search.get("confirmed") is not True
-        or not all(isinstance(rates.get(k), (float, int)) and 0 <= rates[k] < float("inf") for k in DIMENSIONS)
-    ):
-        return None
-    if (
-        run.cluster_id != dep.cluster_id
-        or run.k8s_namespace != dep.namespace
-        or dep.status != "Ready"
-        or not dep.ready_replicas
-        or (dep.serving_mode != "pd" and dep.ready_replicas < dep.replicas)
-    ):
-        return None
-    # Retired candidate measurements and URL-only/router measurements cannot establish a live deployment's capacity.
-    if not (
-        run.ephemeral
-        or (
-            run.validation_attempt_id
-            and dep.validation_state == "published"
-            and run.validation_attempt_id == dep.validation_attempt_id
-        )
-    ):
-        return None
-    expected = public_snapshot(_serving_snapshot(dep))
-    measured = public_snapshot(run.serving_snapshot or {})
-    if any(measured.get(k) != v for k, v in expected.items()):
-        return None
-
+def capacity_evidence(run, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT):
+    """The deployment-level judgement plus the alias condition: ``(entry, None)`` or ``(None, reason)``."""
+    evidence, reason = deployment_evidence(run, dep, discount_percent)
+    if evidence is None:
+        return None, reason
+    best = ((run.result or {}).get("capacity_search") or {}).get("best") or {}
     intended = registration_preview(dep)
     endpoint = intended["api_base"].rstrip("/")
     aliases = {}
@@ -217,14 +174,16 @@ def eligible_capacity(run, dep, connections):
             aliases[name] = aliases.get(name, True) and matches
     names = sorted(name for name, same in aliases.items() if same)
     if not names:
-        return None
+        return None, "alias_shared"
     params = run.params or {}
     return {
         "id": run.id,
         "deployment_id": dep.id,
         "deployment": dep.model_name,
         "aliases": names,
-        "rates": rates,
+        "rates": evidence["rates"],
+        "measured_rates": evidence["measured_rates"],
+        "scaling": evidence["scaling"],
         "created_at": run.created_at,
         "cluster_id": run.cluster_id,
         "namespace": dep.namespace,
@@ -248,7 +207,11 @@ def eligible_capacity(run, dep, connections):
         },
         "mixed_profiles": best.get("mixed_profiles") or [],
         "repetitions": best.get("repetitions"),
-    }
+    }, None
+
+
+def eligible_capacity(run, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT):
+    return capacity_evidence(run, dep, connections, discount_percent)[0]
 
 
 async def capacities(db, litellm, run_id=None, offset=0):
