@@ -6,6 +6,8 @@
 #   - Reconciler           -> deployments/status, services    (get)
 #   - Benchmarks           -> Job (create/get/delete), jobs/status (get),
 #                             Pod (list), pods/log (get), Secret (create)
+#   - GPU nodes            -> Node (list): GPU profile discovery, and choosing the
+#                             node a recipe validation checks its model assets on
 #   - Cluster probe        -> GET /version
 #   - llm-d stacks         -> applications.argoproj.io  (get/create/patch/delete)
 #
@@ -67,6 +69,11 @@ rules:
   # Serving diagnostics read events for the selected resource or pod UID.
   - apiGroups: [""]
     resources: ["events"]
+    verbs: ["list"]
+  # --- GPU nodes: capacity and labels, read-only. Without this, GPU profile discovery
+  #     reports an error and recipe validation never gets past its asset check (403). ---
+  - apiGroups: [""]
+    resources: ["nodes"]
     verbs: ["list"]
   # --- Storage: list PVCs for storage bindings (K8sClient.list_pvcs, read-only) ---
   - apiGroups: [""]

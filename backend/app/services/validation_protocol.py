@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.services.benchmark_workload import AccuracyWorkload, PerformanceWorkload, default_objectives
 from app.services.clusters import validate_namespace
+from app.services.serving_names import ingress_hostname
 
 
 class StrictModel(BaseModel):
@@ -144,6 +145,12 @@ class CandidateInput(StrictModel):
 
 class CurrentValidationConditions(ValidationConditions):
     version: Literal[2] = 2
+
+    @field_validator("ingress_host")
+    @classmethod
+    def publishable_host(cls, value):
+        # The Ingress is only created at publication, after every measurement has run.
+        return ingress_hostname(value)
 
 
 class ValidationCreate(StrictModel):

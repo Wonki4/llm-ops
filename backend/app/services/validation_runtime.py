@@ -1,6 +1,8 @@
 """Idempotent Kubernetes/LiteLLM actions used by the durable validation worker."""
 
+import asyncio
 import json
+import logging
 import math
 import re
 import uuid
@@ -24,6 +26,8 @@ from app.services.model_deployment_manifests import build_all, k8s_resource_name
 from app.services.recipe_validations import unpack
 from app.services.serving_engines import engine_flags
 from app.services.validation_protocol import effective_flag, without_flags
+
+logger = logging.getLogger(__name__)
 
 
 def stable_id(attempt, key):
@@ -283,6 +287,16 @@ def pinned_image(original, image_id):
     raise ValueError("The runtime did not report an immutable image digest")
 
 
+async def gpus_in_use(k8s, resource_key):
+    """GPUs requested on each node by scheduled pods; empty when the cluster does not show them."""
+    try:
+        nodes = await asyncio.wait_for(k8s.list_gpu_nodes("", [resource_key]), timeout=15)
+    except Exception as exc:  # noqa: BLE001 - usage only orders the choice, it never blocks it
+        logger.warning("GPU usage lookup failed, placing by node size only: %s", exc)
+        return {}
+    return {node["name"]: node["requested"].get(resource_key, 0) for node in nodes}
+
+
 async def asset_placement(k8s, dep, index, manifest, checked):
     pod = manifest["spec"]["template"]["spec"]
     if index == "accuracy":
@@ -290,21 +304,43 @@ async def asset_placement(k8s, dep, index, manifest, checked):
         return
     pool = pd_serving.pool_row(dep, pd_serving.ROLES[index]) if pd_serving.is_pd(dep) else dep
     needed = pool.gpu_count * pool.replicas
+    # Every pool is later pinned to its asset-checked node, so a pool checked earlier
+    # has already claimed GPUs on that node.
+    claimed, reserved = {}, ""
+    for earlier in range(index) if pd_serving.is_pd(dep) else ():
+        role = pd_serving.ROLES[earlier]
+        other = pd_serving.pool_row(dep, role)
+        node_name = checked.get(str(earlier), {}).get("node_name")
+        if node_name and other.gpu_resource_key == pool.gpu_resource_key:
+            gpus = other.gpu_count * other.replicas
+            claimed[node_name] = claimed.get(node_name, 0) + gpus
+            reserved += f"; {gpus} of them on {node_name} are reserved for the {role} pool"
     async with await k8s._api_client() as api:
         nodes = await client.CoreV1Api(api).list_node(_request_timeout=15)
-    eligible = [
-        node.metadata.name
+    room = {
+        node.metadata.name: int((node.status.allocatable or {}).get(pool.gpu_resource_key, 0))
+        - claimed.get(node.metadata.name, 0)
         for node in nodes.items
         if not node.spec.unschedulable
-        and int((node.status.allocatable or {}).get(pool.gpu_resource_key, 0)) >= needed
         and all((node.metadata.labels or {}).get(k) == v for k, v in pod.get("nodeSelector", {}).items())
-    ]
+    }
+    eligible = [name for name, gpus in room.items() if gpus >= needed]
     if not eligible:
-        raise ValueError(f"No schedulable node matches the recipe and provides {needed} {pool.gpu_resource_key}")
+        raise ValueError(
+            f"No schedulable node matches the recipe and provides {needed} {pool.gpu_resource_key}{reserved}"
+        )
+    # The asset Job requests no GPU, so the scheduler cannot avoid a node whose GPUs are busy.
+    # When nothing is free, keep every large-enough node: GPUs may free up before the candidate starts.
+    in_use = await gpus_in_use(k8s, pool.gpu_resource_key)
+    eligible = [name for name in eligible if room[name] - in_use.get(name, 0) >= needed] or eligible
     if not pod.get("affinity", {}).get("nodeAffinity"):
+        # A node field selector takes exactly one name; terms are alternatives, so one term per node.
         pod.setdefault("affinity", {})["nodeAffinity"] = {
             "requiredDuringSchedulingIgnoredDuringExecution": {
-                "nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": eligible}]}]
+                "nodeSelectorTerms": [
+                    {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [name]}]}
+                    for name in eligible
+                ]
             }
         }
 
