@@ -680,6 +680,33 @@ async def test_asset_placement_excludes_nodes_too_small_for_the_gpu_pool(monkeyp
         await runtime.asset_placement(k8s, dep, 0, manifest, {})
 
 
+async def test_asset_placement_names_one_node_per_term(monkeypatch):
+    """The API server rejects a node field selector that lists several names (HTTP 422)."""
+    from unittest.mock import MagicMock
+
+    def node(name):
+        return SimpleNamespace(
+            metadata=SimpleNamespace(name=name, labels={}),
+            spec=SimpleNamespace(unschedulable=False),
+            status=SimpleNamespace(allocatable={"nvidia.com/gpu": "8"}),
+        )
+
+    core = SimpleNamespace(list_node=AsyncMock(return_value=SimpleNamespace(items=[node("a"), node("b"), node("c")])))
+    monkeypatch.setattr(runtime.client, "CoreV1Api", lambda _: core)
+    scope = MagicMock()
+    scope.__aenter__ = AsyncMock(return_value=object())
+    scope.__aexit__ = AsyncMock(return_value=False)
+    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope))
+    dep = SimpleNamespace(serving_mode="aggregated", gpu_count=8, replicas=1, gpu_resource_key="nvidia.com/gpu")
+    manifest = {"spec": {"template": {"spec": {}}}}
+    await runtime.asset_placement(k8s, dep, 0, manifest, {})
+    terms = manifest["spec"]["template"]["spec"]["affinity"]["nodeAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+    assert [t["matchFields"] for t in terms] == [
+        [{"key": "metadata.name", "operator": "In", "values": [name]}] for name in ("a", "b", "c")
+    ]
+
+
 async def test_mcp_uses_the_same_create_and_resume_endpoints(protocol, monkeypatch):
     from app.mcp import tools
 

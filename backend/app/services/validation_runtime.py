@@ -302,9 +302,13 @@ async def asset_placement(k8s, dep, index, manifest, checked):
     if not eligible:
         raise ValueError(f"No schedulable node matches the recipe and provides {needed} {pool.gpu_resource_key}")
     if not pod.get("affinity", {}).get("nodeAffinity"):
+        # A node field selector takes exactly one name; terms are alternatives, so one term per node.
         pod.setdefault("affinity", {})["nodeAffinity"] = {
             "requiredDuringSchedulingIgnoredDuringExecution": {
-                "nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": eligible}]}]
+                "nodeSelectorTerms": [
+                    {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [name]}]}
+                    for name in eligible
+                ]
             }
         }
 
