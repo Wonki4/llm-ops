@@ -4,7 +4,7 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,7 @@ from app.auth.deps import get_current_user, require_super_user
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
 from app.services import common_labels
+from app.services.deployment_capacity import DEFAULT_NO_AFFINITY_DISCOUNT
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -21,9 +22,29 @@ class UpdateSettingsRequest(BaseModel):
     default_rpm_limit: int | None = None
     default_team_id: str | None = None
     personal_keys_beta_enabled: bool | None = None
+    capacity_no_affinity_discount_percent: float | None = Field(None, ge=0, le=90)
 
 
 PERSONAL_KEYS_BETA_KEY = "personal_keys_beta_enabled"
+
+
+NO_AFFINITY_DISCOUNT_KEY = "capacity_no_affinity_discount_percent"
+
+
+def _as_discount(value: str | None) -> float:
+    try:
+        percent = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_NO_AFFINITY_DISCOUNT
+    return percent if 0 <= percent <= 90 else DEFAULT_NO_AFFINITY_DISCOUNT
+
+
+async def no_affinity_discount(db: AsyncSession) -> float:
+    """Percent taken off a measurement scaled up to more replicas without affinity routing."""
+    result = await db.execute(
+        text("SELECT value FROM custom_portal_settings WHERE key = :key"), {"key": NO_AFFINITY_DISCOUNT_KEY}
+    )
+    return _as_discount(result.scalar_one_or_none())
 
 
 def _as_bool(value: str | None) -> bool:
@@ -46,7 +67,7 @@ async def get_settings(
     """Get portal settings. All authenticated users can read."""
     visible_keys = [
         "default_tpm_limit", "default_rpm_limit", "default_team_id", "hidden_teams",
-        "hidden_teams_strict", PERSONAL_KEYS_BETA_KEY,
+        "hidden_teams_strict", PERSONAL_KEYS_BETA_KEY, NO_AFFINITY_DISCOUNT_KEY,
     ]
     result = await db.execute(
         text("SELECT key, value FROM custom_portal_settings WHERE key = ANY(:keys)"), {"keys": visible_keys}
@@ -59,6 +80,7 @@ async def get_settings(
         "hidden_teams": json.loads(settings.get("hidden_teams", "[]")),
         "hidden_teams_strict": json.loads(settings.get("hidden_teams_strict", "[]")),
         PERSONAL_KEYS_BETA_KEY: _as_bool(settings.get(PERSONAL_KEYS_BETA_KEY)),
+        NO_AFFINITY_DISCOUNT_KEY: _as_discount(settings.get(NO_AFFINITY_DISCOUNT_KEY)),
     }
 
 

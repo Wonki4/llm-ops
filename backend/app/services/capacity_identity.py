@@ -43,8 +43,11 @@ _FIELDS = (
 )
 
 
-def deployment_identity(dep) -> str:
+def deployment_identity(dep, replicas: int | None = None) -> str:
+    """``replicas`` recomputes the identity as if the deployment ran that many replicas."""
     fields = {key: getattr(dep, key, None) for key in _FIELDS}
+    if replicas is not None:
+        fields["replicas"] = replicas
     payload = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str).encode()
     secret = (settings.encryption_key or settings.session_secret_key).encode()
     # The input can include secret-backed configuration; a published hash must

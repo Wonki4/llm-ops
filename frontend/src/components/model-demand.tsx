@@ -60,6 +60,8 @@ type Baseline = {
   aliases: string[];
   preset: string | null;
   rates: Rates;
+  // Set when the rates were scaled from a measurement taken at another replica count.
+  scaling?: { measured_replicas: number; replicas: number } | null;
   created_at: string;
   workload: Record<string, string | number>;
 };
@@ -471,6 +473,7 @@ function Simulator({ target, days }: { target: Target; days: number }) {
                       cache: r.workload.cache_ratio ?? "—",
                     })}{" "}
                   · {new Date(r.created_at).toLocaleString()}
+                  {r.scaling ? ` · ${t("scaled")}` : ""}
                 </FormSelectItem>
               ))}
             </FormSelect>

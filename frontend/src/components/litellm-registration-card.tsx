@@ -57,10 +57,10 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
       <CardContent className="space-y-3">
         {dep.litellm_model_id && <ServingApiBaseEditor modelId={dep.litellm_model_id} modelName={dep.litellm_model_name || dep.model_name} />}
         <div className="space-y-1">
-          <label htmlFor="litellm-name" className="text-xs text-muted-foreground">{t("litellmName")}</label>
+          <label htmlFor={`litellm-name-${dep.id}`} className="text-xs text-muted-foreground">{t("litellmName")}</label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
-              id="litellm-name" className="font-mono" value={draft} placeholder={dep.model_name}
+              id={`litellm-name-${dep.id}`} className="font-mono" value={draft} placeholder={dep.model_name}
               onChange={(e) => setDraft(e.target.value)}
             />
             <Button size="sm" onClick={save} disabled={!changed || rename.isPending} data-testid="litellm-name-save">

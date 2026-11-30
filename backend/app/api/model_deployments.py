@@ -22,6 +22,7 @@ from app.auth.deps import require_super_user
 from app.clients.k8s import K8sClient, K8sNotConfigured, get_k8s_client  # noqa: F401
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
+from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_external_serving import CustomExternalServing
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
@@ -38,7 +39,6 @@ from app.services import (
     recipe_reapply,
     serving_rollout,
 )
-from app.services.kv_observations import deployment_observations
 from app.services.aggregated_router import RouterOption
 from app.services.clusters import (
     argocd_placement_for,
@@ -47,9 +47,15 @@ from app.services.clusters import (
     validate_namespace,
 )
 from app.services.common_labels import load_deployment_copy
+from app.services.deployment_capacity import (
+    ESTIMATE_SCENARIO,
+    deployment_capacity_summary,
+    deployment_estimate_summary,
+)
 from app.services.external_servings import discover_servings, serialize_registration
 from app.services.gpu_profile_store import UnknownGpuTypeError, cluster_label_key, list_profiles, resolve_gpu_type
 from app.services.gpu_profiles import apply_profile, match_profile, resolve_placement, validate_profile_name
+from app.services.kv_observations import deployment_observations
 from app.services.litellm_registration import (
     ApiBase,
     litellm_name,
@@ -67,6 +73,7 @@ from app.services.model_deployment_manifests import (
     k8s_resource_names,
     live_owner,
 )
+from app.services.recipe_capacity import deployment_estimate
 from app.services.recipe_import import attach_storages, build_recipe_draft
 from app.services.serving_engines import (
     DEFAULT_IMAGES,
@@ -86,6 +93,7 @@ from app.services.storage_store import (
     resolve_pool_storages,
     stale_storage_ids,
 )
+from app.services.workload_pods import workload_pods
 
 logger = logging.getLogger(__name__)
 
@@ -307,6 +315,7 @@ def _serialize(d: CustomModelDeployment, recipe_names: dict[uuid.UUID, str] | No
         "validation_id": str(d.validation_id) if getattr(d, "validation_id", None) else None,
         "validation_state": getattr(d, "validation_state", None),
         "model_name": d.model_name,
+        "k8s_names": k8s_resource_names(d),
         "litellm_api_base": getattr(d, "litellm_api_base", None),
         "litellm_model_name": getattr(d, "litellm_model_name", None),
         "cluster_id": str(d.cluster_id) if d.cluster_id else None,
@@ -385,6 +394,54 @@ async def list_deployments(
     return {"deployments": out}
 
 
+_CAPACITY_RUNS_PER_DEPLOYMENT = 20
+
+
+async def _capacity_summaries(db: AsyncSession, deployments: list[CustomModelDeployment]) -> dict[str, dict]:
+    """Measured capacity per deployment id, judged against the deployment as it is now."""
+    from app.api.portal_settings import no_affinity_discount
+
+    if not deployments:
+        return {}
+    rows = await db.execute(
+        select(CustomBenchmarkRun)
+        .where(
+            CustomBenchmarkRun.deployment_id.in_([d.id for d in deployments]),
+            CustomBenchmarkRun.status == "succeeded",
+            CustomBenchmarkRun.result.has_key("capacity_search"),
+        )
+        .order_by(CustomBenchmarkRun.created_at.desc(), CustomBenchmarkRun.id.desc())
+    )
+    runs: dict = {}
+    for run in rows.scalars().all():
+        kept = runs.setdefault(run.deployment_id, [])
+        if len(kept) < _CAPACITY_RUNS_PER_DEPLOYMENT:
+            kept.append(run)
+    discount = await no_affinity_discount(db)
+    out = {}
+    for dep in deployments:
+        summary = deployment_capacity_summary(dep, runs.get(dep.id, []), discount)
+        out[str(dep.id)] = {
+            **summary,
+            "run_id": str(summary["run_id"]) if summary["run_id"] else None,
+            "measured_at": summary["measured_at"].isoformat() if summary["measured_at"] else None,
+        }
+    return out
+
+
+@router.get("/capacity")
+async def list_deployment_capacity(
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Measured capacity of every live deployment, for the deployment list."""
+    result = await db.execute(select(CustomModelDeployment))
+    deployments = [
+        d for d in result.scalars().all() if getattr(d, "validation_state", None) not in ("candidate", "retired")
+    ]
+    return {"items": await _capacity_summaries(db, deployments)}
+
+
 @router.get("/external")
 async def list_external_servings(
     user: CustomUser = Depends(require_super_user),
@@ -398,6 +455,28 @@ async def list_external_servings(
     Callers without a selection use the representative and registered servings.
     """
     return await discover_servings(db, cluster, ns)
+
+
+@router.get("/external/pods")
+async def external_serving_pods(
+    namespace: str,
+    deployment_name: str,
+    cluster_id: str | None = None,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Pods behind a discovered (non-portal) Deployment."""
+    k8s = await k8s_for_cluster(db, cluster_id)
+    return {"pods": await _pods_or_503(k8s, namespace, [deployment_name])}
+
+
+async def _pods_or_503(k8s: K8sClient, namespace: str, deployments: list[str]) -> list[dict]:
+    try:
+        return await workload_pods(k8s, namespace, deployments)
+    except K8sNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ApiException as exc:
+        raise HTTPException(status_code=503, detail=f"Kubernetes pod lookup failed (HTTP {exc.status})") from exc
 
 
 @router.get("/external/recipe-draft")
@@ -522,6 +601,49 @@ async def unregister_external_serving(
     await db.delete(reg)
     await db.flush()
     return {"deleted": True, "litellm_deleted": litellm_deleted}
+
+
+@router.get("/{deployment_id}/capacity")
+async def deployment_capacity(
+    deployment_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The deployment's measured capacity, or why its measurement no longer counts."""
+    dep = await _deployment_or_404(db, str(deployment_id))
+    return (await _capacity_summaries(db, [dep]))[str(dep.id)]
+
+
+@router.get("/{deployment_id}/capacity-estimate")
+async def deployment_capacity_estimate(
+    deployment_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The recipe estimate for a deployment with no usable measurement. Reference only."""
+    dep = await _deployment_or_404(db, str(deployment_id))
+    recipe_id = str(dep.recipe_id) if dep.recipe_id else None
+    try:
+        # start_metadata=False: opening a screen must not launch a metadata job.
+        result = await deployment_estimate(db, dep, throughput_scenario=ESTIMATE_SCENARIO, start_metadata=False)
+        throughput = result["throughput"]
+    except Exception:
+        logger.exception("capacity estimate failed for deployment %s", deployment_id)
+        throughput = {"status": "unavailable", "reason": "estimate_failed"}
+    return deployment_estimate_summary(throughput, dep.replicas, recipe_id=recipe_id)
+
+
+@router.get("/{deployment_id}/pods")
+async def deployment_pods(
+    deployment_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Pods behind the deployment's Kubernetes Deployment(s); P/D has one per pool."""
+    dep = await _deployment_or_404(db, str(deployment_id))
+    k8s = await k8s_for_cluster(db, dep.cluster_id)
+    names = [name for key, name in k8s_resource_names(dep).items() if key.endswith("deployment")]
+    return {"pods": await _pods_or_503(k8s, dep.namespace, names)}
 
 
 @router.get("/{deployment_id}/manifests")

@@ -2,26 +2,25 @@
 
 import { Fragment, Suspense, useState } from "react";
 import Link from "next/link";
-import { ServingApiBaseEditor } from "@/components/model-api-base-editor";
-import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, ScrollText, Server } from "lucide-react";
+import { AlertTriangle, ChevronRight, Loader2, ScrollText, Server } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import {
   ExternalServing,
+  useDeploymentCapacities,
   useExternalServings,
   useK8sClusterSettings,
   useModelDeployments,
-  useUnregisterExternalServing,
 } from "@/hooks/use-api";
-import type { ModelDeployment } from "@/types";
+import type { DeploymentCapacity, ModelDeployment } from "@/types";
 import { ServingScopeFilter, useClusterName, useServingScope } from "@/components/serving-scope-filter";
 import { clusterKey, inScope, isScoped } from "@/lib/serving-scope";
-import { ExternalServingRegisterDialog } from "@/components/external-serving-register-dialog";
 import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dialog";
 import { Badge } from "@/components/ui/badge";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
 import { Button } from "@/components/ui/button";
+import { WorkloadPods } from "@/components/workload-pods";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
   Table,
@@ -85,17 +84,31 @@ export default function DeploymentsPage() {
   );
 }
 
+// The list answers one question: how many requests a minute can this deployment take?
+function CapacityCell({ capacity }: { capacity?: DeploymentCapacity }) {
+  const t = useTranslations("deploymentCapacity");
+  const usable = capacity?.rates && (capacity.status === "valid" || capacity.status === "scaled");
+  return (
+    <TableCell className="text-right tabular-nums" data-testid="capacity-cell">
+      {usable ? capacity.rates!.rpm.toLocaleString() : "—"}
+      {capacity?.status === "scaled" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeScaled")}</Badge>}
+      {capacity?.status === "stale" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeStale")}</Badge>}
+    </TableCell>
+  );
+}
+
 function DeploymentsList() {
   const t = useTranslations("adminDeployments");
+  const tc = useTranslations("deploymentCapacity");
+  // A failed capacity query leaves the column blank; it must not take the list down.
+  const { data: capacities } = useDeploymentCapacities();
   const ts = useTranslations("serving");
   const settings = useK8sClusterSettings();
   const [scope, setScope] = useServingScope(settings.data);
   const clusterName = useClusterName();
   const { data: deployments, isLoading, error: deploymentsError } = useModelDeployments();
   const { data: external, isLoading: externalLoading, error: externalError } = useExternalServings(settings.data ? scope : null);
-  const unregister = useUnregisterExternalServing();
 
-  const [registerTarget, setRegisterTarget] = useState<ExternalServing | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   if (!settings.data) {
@@ -113,6 +126,14 @@ function DeploymentsList() {
     clusterName,
   );
   const hasErrors = !!(deploymentsError || externalError || scanErrors.length);
+  // Cluster-side totals for the selected scope: workloads, and the pods and GPUs behind them.
+  const workloads = groups.flatMap((g) => [...g.deployments, ...g.servings]);
+  const stats = {
+    workloads: workloads.length,
+    ready: workloads.filter((w) => w.status === "Ready").length,
+    pods: `${workloads.reduce((n, w) => n + (w.ready_replicas ?? 0), 0)} / ${workloads.reduce((n, w) => n + (w.replicas ?? 0), 0)}`,
+    gpus: groups.reduce((n, g) => n + g.deployments.reduce((sum, d) => sum + deploymentGpus(d), 0), 0),
+  };
 
   return (
     <div className="space-y-6">
@@ -127,6 +148,17 @@ function DeploymentsList() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ServingDeployTabs scope={scope} />
         <ServingScopeFilter scope={scope} onChange={setScope} items={scopeItems} settings={settings.data} />
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="workload-stats">
+        {(["workloads", "ready", "pods", "gpus"] as const).map((k) => (
+          <Card key={k}>
+            <CardContent className="pt-6">
+              <div className="text-sm text-muted-foreground" title={k === "gpus" ? ts("groupGpuHint") : undefined}>{t(`stat.${k}`)}</div>
+              <div className="text-2xl font-bold tabular-nums">{loading ? "–" : stats[k]}</div>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
       <Card>
@@ -162,13 +194,13 @@ function DeploymentsList() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>{t("colModel")}</TableHead>
+                    <TableHead>{t("colWorkload")}</TableHead>
                     <TableHead>{t("colStatus")}</TableHead>
                     <TableHead className="text-right">{t("colReplicas")}</TableHead>
+                    <TableHead className="text-right">{tc("colCapacity")}</TableHead>
                     <TableHead>{t("colCluster")}</TableHead>
                     <TableHead>{t("colNamespace")}</TableHead>
                     <TableHead>{t("colImage")}</TableHead>
-                    <TableHead>{t("colRegistered")}</TableHead>
                     <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>
@@ -186,11 +218,15 @@ function DeploymentsList() {
                             </span>
                           </TableCell>
                         </TableRow>
-                  {g.deployments.map((d) => (
+                  {g.deployments.map((d) => {
+                    const open = expandedKey === d.id;
+                    const objects = Object.entries(d.k8s_names ?? {}).filter(([kind]) => kind.endsWith("deployment")).map(([, name]) => name);
+                    return (
+                    <Fragment key={d.id}>
                     <TableRow
-                      key={d.id}
                       className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => { window.location.href = `/admin/deployments/${d.id}`; }}
+                      aria-expanded={open}
+                      onClick={() => setExpandedKey(open ? null : d.id)}
                     >
                       <TableCell className="font-medium">
                         <Link
@@ -213,21 +249,20 @@ function DeploymentsList() {
                             </Link>
                           </Badge>
                         )}
+                        {objects.length > 0 && (
+                          <div className="font-mono text-xs font-normal text-muted-foreground" data-testid="k8s-object-names" title={t("k8sObjectHint")}>
+                            {objects.map((name) => `deploy/${name}`).join(" · ")}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell><StatusBadge status={d.status} /></TableCell>
                       <TableCell className="text-right tabular-nums">
                         {d.serving_mode === "pd" && d.pd_summary ? d.pd_summary : `${d.ready_replicas}/${d.replicas}`}
                       </TableCell>
+                      <CapacityCell capacity={capacities?.[d.id]} />
                       <TableCell className="font-mono text-xs">{clusterName(d.cluster_id)}</TableCell>
                       <TableCell className="font-mono text-xs">{d.namespace}</TableCell>
                       <TableCell className="font-mono text-xs max-w-[200px] truncate" title={d.image}>{d.image}</TableCell>
-                      <TableCell>
-                        {d.litellm_model_id ? (
-                          <CheckCircle2 className="size-4 text-green-600" />
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
                       <TableCell>
                         <span className="flex items-center justify-end gap-1">
                           <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
@@ -235,11 +270,18 @@ function DeploymentsList() {
                               <ScrollText className="size-3.5" />
                             </Link>
                           </Button>
-                          <ChevronRight className="size-4 text-muted-foreground" />
+                          <ChevronRight className={`size-4 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
                         </span>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    {open && (
+                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                        <TableCell colSpan={8}><div className="py-2"><WorkloadPods target={{ id: d.id }} /></div></TableCell>
+                      </TableRow>
+                    )}
+                    </Fragment>
+                    );
+                  })}
                   {g.servings.map((s) => {
                     const key = externalKey(s);
                     const expanded = expandedKey === key;
@@ -251,44 +293,17 @@ function DeploymentsList() {
                         >
                           <TableCell className="font-medium">
                             <span className="flex items-center gap-2">
-                              {s.registration?.model_name ?? s.deployment_name}
+                              {s.deployment_name}
                               <Badge variant="outline">{t("externalBadge")}</Badge>
                               <Badge variant="secondary">{s.engine}</Badge>
                             </span>
                           </TableCell>
                           <TableCell><StatusBadge status={s.status} /></TableCell>
                           <TableCell className="text-right tabular-nums">{s.ready_replicas}/{s.replicas}</TableCell>
+                          <CapacityCell />
                           <TableCell className="font-mono text-xs">{s.cluster_name}</TableCell>
                           <TableCell className="font-mono text-xs">{s.namespace}</TableCell>
                           <TableCell className="font-mono text-xs max-w-[200px] truncate" title={s.image}>{s.image}</TableCell>
-                          <TableCell>
-                            {s.registration ? (
-                              <span className="flex items-center gap-2">
-                                <CheckCircle2 className="size-4 text-green-600" />
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-7 text-xs"
-                                  disabled={unregister.isPending}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    unregister.mutate(s.registration!.id);
-                                  }}
-                                >
-                                  {t("unregister")}
-                                </Button>
-                              </span>
-                            ) : (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs"
-                                onClick={(e) => { e.stopPropagation(); setRegisterTarget(s); }}
-                              >
-                                {t("register")}
-                              </Button>
-                            )}
-                          </TableCell>
                           <TableCell>
                             <span className="flex items-center justify-end">
                               <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
@@ -309,7 +324,9 @@ function DeploymentsList() {
                                 {Object.keys(s.labels).length > 0 && (
                                   <p>labels: {Object.entries(s.labels).map(([k, v]) => `${k}=${v}`).join(", ")}</p>
                                 )}
-                                {s.registration && <ServingApiBaseEditor modelId={s.registration.litellm_model_id} modelName={s.registration.model_name} />}
+                                <div className="py-1 font-sans">
+                                  <WorkloadPods target={{ cluster_id: s.cluster_id, namespace: s.namespace, deployment_name: s.deployment_name }} />
+                                </div>
                                 <p className="pt-1 font-sans">
                                   <Link href={externalRecipeHref(s)} className="inline-flex items-center gap-1 text-primary hover:underline">
                                     <ScrollText className="size-3.5" />{t("saveAsRecipeExternal")}
@@ -332,7 +349,6 @@ function DeploymentsList() {
         </CardContent>
       </Card>
 
-      <ExternalServingRegisterDialog serving={registerTarget} onClose={() => setRegisterTarget(null)} />
     </div>
   );
 }

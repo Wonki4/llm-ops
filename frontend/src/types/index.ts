@@ -775,12 +775,48 @@ export interface KVObservation {
   observed_at: string | null; last_seen: string;
 }
 
+export interface CapacityRates { rpm: number; input_tpm: number; output_tpm: number }
+
+export interface CapacityScaling {
+  measured_replicas: number;
+  replicas: number;
+  affinity: boolean;
+  discount_percent: number;
+  factor: number;
+}
+
+// Measured capacity of one deployment, derived on read from its capacity-search runs.
+export interface DeploymentCapacity {
+  status: "valid" | "scaled" | "stale" | "none";
+  reason: string | null;
+  run_id: string | null;
+  measured_at: string | null;
+  measured_rates: CapacityRates | null;
+  rates: CapacityRates | null;
+  scaling: CapacityScaling | null;
+}
+
+// Recipe estimate shown for reference where no measurement counts.
+export interface DeploymentCapacityEstimate {
+  status: string;
+  reason: string | null;
+  scope: "replica" | "pd_pair" | null;
+  replicas: number;
+  rpm: [number, number] | null;
+  input_tpm: [number, number] | null;
+  output_tpm: [number, number] | null;
+  scenario: { input_tokens: number; output_tokens: number; concurrency: number; shared_prefix_percent: number };
+  recipe_id: string | null;
+}
+
 export interface ModelDeployment {
   kv_observations?: KVObservation[];
   validation_id?: string | null;
   validation_state?: string | null;
   id: string;
   model_name: string;
+  /** Kubernetes object names by role (deployment, service, ingress; P/D: per pool). */
+  k8s_names?: Record<string, string>;
   cluster_id: string | null;
   /** Recipe this deployment was launched from, or captured into. Informational. */
   recipe_id?: string | null;

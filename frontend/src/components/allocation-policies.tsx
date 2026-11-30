@@ -45,6 +45,7 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
 
   const [tpmLimit, setTpmLimit] = useState(String(settings.default_tpm_limit));
   const [rpmLimit, setRpmLimit] = useState(String(settings.default_rpm_limit));
+  const [noAffinityDiscount, setNoAffinityDiscount] = useState(String(settings.capacity_no_affinity_discount_percent ?? 20));
   const [personalKeysBeta, setPersonalKeysBeta] = useState(!!settings.personal_keys_beta_enabled);
   const [defaultTeamIds, setDefaultTeamIds] = useState<string[]>((settings.default_team_id || "").split(",").map(s=>s.trim()).filter(Boolean));
   const { data: teamRules } = useDefaultTeamRules();
@@ -56,6 +57,7 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
     updateMutation.mutate(
       tab === "teams" ? {default_team_id: defaultTeamIds.join(",")} : {
         default_tpm_limit: Number(tpmLimit), default_rpm_limit: Number(rpmLimit), personal_keys_beta_enabled: personalKeysBeta,
+        capacity_no_affinity_discount_percent: Math.min(90, Math.max(0, Number(noAffinityDiscount) || 0)),
       },
       {
         onSuccess: () => toast.success(t("saveSuccess")),
@@ -111,6 +113,19 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
                     onChange={(e) => setRpmLimit(e.target.value)}
                   />
                 </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="no-affinity-discount">{t("noAffinityDiscount")}</Label>
+                <Input
+                  id="no-affinity-discount"
+                  type="number"
+                  min="0"
+                  max="90"
+                  className="max-w-40"
+                  value={noAffinityDiscount}
+                  onChange={(e) => setNoAffinityDiscount(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">{t("noAffinityDiscountHint")}</p>
               </div>
               <div className="flex items-start gap-3 rounded-md border p-3">
                 <input

@@ -40,6 +40,8 @@ import type {
   BenchmarkListResponse,
   BenchmarkModelGroup,
   CreateBenchmarkRequest,
+  DeploymentCapacity,
+  DeploymentCapacityEstimate,
   ModelDeployment,
   ModelDeploymentEvent,
   ManifestPreview,
@@ -74,7 +76,6 @@ import type {
   ServingRecipePreviewBody,
   RouterDefaults,
   PdRouterConfig,
-  ServingOverview,
   CreateDeploymentBody,
   PersonalAccess,
   PersonalAccessBody,
@@ -761,6 +762,7 @@ export interface PortalSettings {
   personal_keys_beta_enabled?: boolean;
   default_tpm_limit: number;
   default_rpm_limit: number;
+  capacity_no_affinity_discount_percent?: number;
   default_team_id: string;
   hidden_teams: string[];
 }
@@ -1357,6 +1359,31 @@ export function useModelDeployment(id: string) {
   });
 }
 
+export function useDeploymentCapacity(id: string) {
+  return useQuery({
+    queryKey: ["model-deployments", id, "capacity"],
+    queryFn: () => apiFetch<DeploymentCapacity>(`/api/model-deployments/${id}/capacity`),
+    enabled: !!id,
+    refetchInterval: 15000,
+  });
+}
+
+export function useDeploymentCapacities() {
+  return useQuery({
+    queryKey: ["model-deployments", "capacity"],
+    queryFn: () =>
+      apiFetch<{ items: Record<string, DeploymentCapacity> }>("/api/model-deployments/capacity").then((r) => r.items),
+  });
+}
+
+export function useDeploymentCapacityEstimate(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["model-deployments", id, "capacity-estimate"],
+    queryFn: () => apiFetch<DeploymentCapacityEstimate>(`/api/model-deployments/${id}/capacity-estimate`),
+    enabled: !!id && enabled,
+  });
+}
+
 export function useDeploymentManifests(id: string) {
   return useQuery({
     queryKey: ["model-deployments", id, "manifests"],
@@ -1456,7 +1483,7 @@ export function useRegisterExternalServing() {
         method: "POST",
         body: JSON.stringify(body),
       }),
-    onSuccess: () => Promise.all(["external-servings", "serving-overview"].map(key =>
+    onSuccess: () => Promise.all(["external-servings", "serving-overview", "model-connections"].map(key =>
       queryClient.invalidateQueries({ queryKey: [key] })
     )),
   });
@@ -1467,7 +1494,7 @@ export function useUnregisterExternalServing() {
   return useMutation({
     mutationFn: (registrationId: string) =>
       apiFetch(`/api/model-deployments/external/register/${registrationId}`, { method: "DELETE" }),
-    onSuccess: () => Promise.all(["external-servings", "serving-overview"].map(key =>
+    onSuccess: () => Promise.all(["external-servings", "serving-overview", "model-connections"].map(key =>
       queryClient.invalidateQueries({ queryKey: [key] })
     )),
   });
@@ -1491,7 +1518,9 @@ export function useDeleteModelDeployment() {
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<{ deleted: boolean; id: string }>(`/api/model-deployments/${id}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1504,7 +1533,9 @@ export function useUpdateDeploymentLitellmName(id: string) {
         method: "PUT",
         body: JSON.stringify({ litellm_model_name }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1521,7 +1552,9 @@ export function useReregisterDeployment(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => apiFetch<ModelDeployment>(`/api/model-deployments/${id}/litellm-registration`, { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1545,7 +1578,9 @@ export function useReapplyDeployment(id: string) {
         method: "POST",
         body: JSON.stringify({ recipe_id }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
@@ -1910,17 +1945,6 @@ export function useLlmdDefaultValues() {
         method: "POST",
         body: JSON.stringify(body),
       }),
-  });
-}
-
-// ─── Serving home ─────────────────────────────────────────────
-
-export function useServingOverview(scope: ServingScope | null) {
-  const query = scope ? scopeQuery(scope, true) : "";
-  return useQuery({
-    queryKey: ["serving-overview", query],
-    queryFn: () => apiFetch<ServingOverview>(`/api/admin/serving/overview${query}`),
-    enabled: scope !== null,
   });
 }
 

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api import model_demand as api
 from app.db.models.custom_user import GlobalRole
+from app.services import deployment_capacity as dc
 from app.services.model_demand import (
     Consumer,
     DemandScope,
@@ -75,8 +76,8 @@ async def test_permissions_and_overlapping_consumers():
         api.Simulation(run_id=uuid4(), consumers=[Consumer(**TEAM), Consumer(**TEAM)])
 
 
-def test_baseline_requires_isolation_and_exclusive_live_routes(monkeypatch):
-    monkeypatch.setattr(api, "measurement_matches", lambda run, dep: True)
+def _capacity_case(monkeypatch):
+    monkeypatch.setattr(dc, "measurement_matches", lambda run, dep: True)
     from app.api import benchmarks
 
     monkeypatch.setattr(benchmarks, "_serving_snapshot", lambda _: {"image": "A", "engine_args": {"dtype": "auto"}})
@@ -92,6 +93,7 @@ def test_baseline_requires_isolation_and_exclusive_live_routes(monkeypatch):
         serving_mode="aggregated",
         replicas=1,
         model_name="a",
+        aggregated_router=None,
     )
     result = {
         "scope": "deployment",
@@ -119,6 +121,11 @@ def test_baseline_requires_isolation_and_exclusive_live_routes(monkeypatch):
         row("mixed", "https://server/v1"),
         row("mixed", "https://other/v1"),
     ]
+    return dep, run, result, rows
+
+
+def test_baseline_requires_isolation_and_exclusive_live_routes(monkeypatch):
+    dep, run, result, rows = _capacity_case(monkeypatch)
     assert api.eligible_capacity(run, dep, rows)["aliases"] == ["a", "b"]
     run.serving_snapshot["image"] = "old"
     assert api.eligible_capacity(run, dep, rows) is None
@@ -128,6 +135,17 @@ def test_baseline_requires_isolation_and_exclusive_live_routes(monkeypatch):
     run.ephemeral = True
     result["scope"] = "endpoint"
     assert api.eligible_capacity(run, dep, rows) is None
+
+
+def test_capacity_evidence_adds_only_the_alias_condition(monkeypatch):
+    dep, run, result, rows = _capacity_case(monkeypatch)
+    entry, reason = api.capacity_evidence(run, dep, rows)
+    assert reason is None and entry["aliases"] == ["a", "b"]
+    assert entry == api.eligible_capacity(run, dep, rows)
+    assert api.capacity_evidence(run, dep, [rows[2], rows[3]]) == (None, "alias_shared")
+    assert api.capacity_evidence(run, dep, []) == (None, "alias_shared")
+    run.serving_snapshot["image"] = "old"
+    assert api.capacity_evidence(run, dep, rows) == (None, "snapshot_changed")
 
 
 async def test_simulation_never_writes_and_unknown_tpm_stays_unknown(monkeypatch):

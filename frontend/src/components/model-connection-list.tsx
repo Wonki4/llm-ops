@@ -12,6 +12,7 @@ import { useTranslations } from "next-intl";
 import { useModelConnections } from "@/hooks/use-model-connections";
 import { Table, TableHeader, TableHead, TableRow, TableBody, TableCell } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { ModelServingRegistrations } from "@/components/cluster-serving-registrations";
 
 export function ModelConnectionList({modelName}: {modelName: string}) {
   const t = useTranslations("portalModels");
@@ -30,5 +31,6 @@ export function ModelConnectionList({modelName}: {modelName: string}) {
       <TableCell>{c.managed ? <Link className="underline" href={c.managed.kind === "deployment" ? `/admin/deployments/${c.managed.id}` : `/admin/deployments?cluster=${c.managed.cluster_id || "default"}&ns=${encodeURIComponent(c.managed.namespace)}`}>{t("serving")}</Link> : <Badge variant="outline">{t(c.db_model ? "database" : "configuration")}</Badge>}</TableCell>
       <TableCell>{c.editable ? <div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={()=>setEditing(c)}>{t("editConnection")}</Button><Button variant="destructive" size="sm" disabled={deleting} onClick={async()=>{if(!window.confirm(t("deleteConnectionConfirm",{id:c.id}))) return;setDeleting(true);try{await apiFetch(`/api/admin/model-connections/${encodeURIComponent(c.id)}`,{method:"DELETE"});await cache.invalidateQueries();}catch(e){toast.error((e as Error).message);}finally{setDeleting(false);}}}>{t("deleteConnection")}</Button></div> : <ModelApiBaseEditor connection={c} />}</TableCell>
     </TableRow>)}</TableBody></Table>}
+    <ModelServingRegistrations modelName={modelName} />
   </div>;
 }
