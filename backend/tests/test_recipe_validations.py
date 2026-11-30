@@ -740,6 +740,9 @@ async def test_asset_placement_leaves_room_for_the_pool_already_pinned_to_a_node
 
     assert await decode_nodes("small") == ["large"]  # 4 - 2 left on small, decode needs 4
     assert await decode_nodes("large") == ["small", "large"]  # 8 - 2 left on large still fits decode
+    dep.pd_config["decode"]["gpu_count"] = 8  # Only large is big enough, and prefill already sits there.
+    with pytest.raises(ValueError, match="2 of them on large are reserved for the prefill pool"):
+        await decode_nodes("large")
 
 
 async def test_asset_placement_prefers_nodes_whose_gpus_are_free(monkeypatch):

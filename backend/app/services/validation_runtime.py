@@ -306,12 +306,15 @@ async def asset_placement(k8s, dep, index, manifest, checked):
     needed = pool.gpu_count * pool.replicas
     # Every pool is later pinned to its asset-checked node, so a pool checked earlier
     # has already claimed GPUs on that node.
-    claimed = {}
+    claimed, reserved = {}, ""
     for earlier in range(index) if pd_serving.is_pd(dep) else ():
-        other = pd_serving.pool_row(dep, pd_serving.ROLES[earlier])
+        role = pd_serving.ROLES[earlier]
+        other = pd_serving.pool_row(dep, role)
         node_name = checked.get(str(earlier), {}).get("node_name")
         if node_name and other.gpu_resource_key == pool.gpu_resource_key:
-            claimed[node_name] = claimed.get(node_name, 0) + other.gpu_count * other.replicas
+            gpus = other.gpu_count * other.replicas
+            claimed[node_name] = claimed.get(node_name, 0) + gpus
+            reserved += f"; {gpus} of them on {node_name} are reserved for the {role} pool"
     async with await k8s._api_client() as api:
         nodes = await client.CoreV1Api(api).list_node(_request_timeout=15)
     room = {
@@ -323,7 +326,9 @@ async def asset_placement(k8s, dep, index, manifest, checked):
     }
     eligible = [name for name, gpus in room.items() if gpus >= needed]
     if not eligible:
-        raise ValueError(f"No schedulable node matches the recipe and provides {needed} {pool.gpu_resource_key}")
+        raise ValueError(
+            f"No schedulable node matches the recipe and provides {needed} {pool.gpu_resource_key}{reserved}"
+        )
     # The asset Job requests no GPU, so the scheduler cannot avoid a node whose GPUs are busy.
     # When nothing is free, keep every large-enough node: GPUs may free up before the candidate starts.
     in_use = await gpus_in_use(k8s, pool.gpu_resource_key)
