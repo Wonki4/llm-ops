@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import { defaultCapacityScenario, initialDSparkScenario } from "@/lib/recipe-capacity-scenario";
@@ -235,28 +235,38 @@ export function RecipeKvCapacity({ data, scenario, onChange }: {
 }) {
   const t = useTranslations("recipeCapacity");
   const ts = useTranslations("savedRecipeCapacity");
+  const id = useId();
   const fields = ["context_tokens", "requests", "shared_prefix_tokens"] as const;
   return <section className="space-y-3" aria-label={t("title")}>
     <h3 className="text-base font-semibold">{t("title")}</h3>
+    <div role="group" aria-labelledby={`${id}-scenario`} data-testid="recipe-kv-scenario"
+      className="space-y-3 rounded-lg border bg-card p-4">
+      <div>
+        <h4 id={`${id}-scenario`} className="text-sm font-semibold">{t("scenarioTitle")}</h4>
+        <p className="mt-1 break-keep text-sm text-muted-foreground">{t("scenarioDescription")}</p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+        {fields.map(key => <div key={key} className="space-y-1">
+          <label htmlFor={`${id}-${key}`}>{t(key)}</label>
+          <Input id={`${id}-${key}`} aria-describedby={`${id}-${key}-hint`} className="h-7 text-xs" type="number"
+            min={key === "shared_prefix_tokens" ? 0 : 1}
+            max={key === "shared_prefix_tokens" ? scenario.context_tokens : key === "requests" ? 1000000 : 100000000}
+            defaultValue={scenario[key]} key={scenario[key]}
+            onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+            onBlur={e => {
+              const n = e.currentTarget.valueAsNumber;
+              if (Number.isSafeInteger(n) && e.currentTarget.validity.valid) {
+                const next = { ...scenario, [key]: n };
+                next.shared_prefix_tokens = Math.min(next.context_tokens, next.shared_prefix_tokens);
+                onChange(next);
+              } else e.currentTarget.value = String(scenario[key]);
+            }} />
+          <p id={`${id}-${key}-hint`} className="break-keep text-xs text-muted-foreground">{t(`${key}_hint`)}</p>
+        </div>)}
+      </div>
+    </div>
     {data?.pools.length === 0 && <p role="status" className="text-sm text-muted-foreground">{ts("emptyPools")}</p>}
     {data?.pools.map(pool => <PoolCapacity key={pool.role} pool={pool} ruleVersion={data.rule_version} />)}
-    <div className="grid max-w-2xl grid-cols-1 gap-3 text-sm sm:grid-cols-3">
-      {fields.map(key => <label key={key} className="space-y-1">
-        <span>{t(key)}</span>
-        <Input className="h-7 text-xs" type="number" min={key === "shared_prefix_tokens" ? 0 : 1}
-          max={key === "shared_prefix_tokens" ? scenario.context_tokens : key === "requests" ? 1000000 : 100000000}
-          defaultValue={scenario[key]} key={scenario[key]}
-          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-          onBlur={e => {
-            const n = e.currentTarget.valueAsNumber;
-            if (Number.isSafeInteger(n) && e.currentTarget.validity.valid) {
-              const next = { ...scenario, [key]: n };
-              next.shared_prefix_tokens = Math.min(next.context_tokens, next.shared_prefix_tokens);
-              onChange(next);
-            } else e.currentTarget.value = String(scenario[key]);
-          }} />
-      </label>)}
-    </div>
   </section>;
 }
 
