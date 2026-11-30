@@ -633,7 +633,7 @@ async def test_existing_ingress_collision_is_rejected_before_publication(monkeyp
     scope = MagicMock()
     scope.__aenter__ = AsyncMock(return_value=object())
     scope.__aexit__ = AsyncMock(return_value=False)
-    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope))
+    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope), list_gpu_nodes=AsyncMock(return_value=[]))
     networking = SimpleNamespace(
         list_ingress_for_all_namespaces=AsyncMock(return_value=SimpleNamespace(items=[existing]))
     )
@@ -670,7 +670,7 @@ async def test_asset_placement_excludes_nodes_too_small_for_the_gpu_pool(monkeyp
     scope = MagicMock()
     scope.__aenter__ = AsyncMock(return_value=object())
     scope.__aexit__ = AsyncMock(return_value=False)
-    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope))
+    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope), list_gpu_nodes=AsyncMock(return_value=[]))
     dep = SimpleNamespace(serving_mode="aggregated", gpu_count=8, replicas=1, gpu_resource_key="nvidia.com/gpu")
     manifest = {"spec": {"template": {"spec": {"nodeSelector": {"gpu-type": "h200"}}}}}
     await runtime.asset_placement(k8s, dep, 0, manifest, {})
@@ -696,7 +696,7 @@ async def test_asset_placement_names_one_node_per_term(monkeypatch):
     scope = MagicMock()
     scope.__aenter__ = AsyncMock(return_value=object())
     scope.__aexit__ = AsyncMock(return_value=False)
-    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope))
+    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope), list_gpu_nodes=AsyncMock(return_value=[]))
     dep = SimpleNamespace(serving_mode="aggregated", gpu_count=8, replicas=1, gpu_resource_key="nvidia.com/gpu")
     manifest = {"spec": {"template": {"spec": {}}}}
     await runtime.asset_placement(k8s, dep, 0, manifest, {})
@@ -705,6 +705,85 @@ async def test_asset_placement_names_one_node_per_term(monkeypatch):
     assert [t["matchFields"] for t in terms] == [
         [{"key": "metadata.name", "operator": "In", "values": [name]}] for name in ("a", "b", "c")
     ]
+
+
+async def test_asset_placement_leaves_room_for_the_pool_already_pinned_to_a_node(monkeypatch):
+    """Each P/D pool is later pinned to its asset-checked node, so the second pool
+    can only count on the GPUs the first pool leaves there."""
+    from unittest.mock import MagicMock
+
+    from tests.test_pd_serving import _dep as pd_dep
+
+    def node(name, gpus):
+        return SimpleNamespace(
+            metadata=SimpleNamespace(name=name, labels={}),
+            spec=SimpleNamespace(unschedulable=False),
+            status=SimpleNamespace(allocatable={"nvidia.com/gpu": str(gpus)}),
+        )
+
+    core = SimpleNamespace(
+        list_node=AsyncMock(return_value=SimpleNamespace(items=[node("small", 4), node("large", 8)]))
+    )
+    monkeypatch.setattr(runtime.client, "CoreV1Api", lambda _: core)
+    scope = MagicMock()
+    scope.__aenter__ = AsyncMock(return_value=object())
+    scope.__aexit__ = AsyncMock(return_value=False)
+    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope), list_gpu_nodes=AsyncMock(return_value=[]))
+    dep = pd_dep(pd_config={"prefill": {"replicas": 1, "gpu_count": 2}, "decode": {"replicas": 1, "gpu_count": 4}})
+
+    async def decode_nodes(prefill_node):
+        manifest = {"spec": {"template": {"spec": {}}}}
+        await runtime.asset_placement(k8s, dep, 1, manifest, {"0": {"node_name": prefill_node}})
+        terms = manifest["spec"]["template"]["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+        return [t["matchFields"][0]["values"][0] for t in terms]
+
+    assert await decode_nodes("small") == ["large"]  # 4 - 2 left on small, decode needs 4
+    assert await decode_nodes("large") == ["small", "large"]  # 8 - 2 left on large still fits decode
+
+
+async def test_asset_placement_prefers_nodes_whose_gpus_are_free(monkeypatch):
+    """The asset Job requests no GPU, so the scheduler cannot tell a busy node from a free one,
+    and the candidate is then pinned to whichever node the asset Job ran on."""
+    from unittest.mock import MagicMock
+
+    def node(name):
+        return SimpleNamespace(
+            metadata=SimpleNamespace(name=name, labels={}),
+            spec=SimpleNamespace(unschedulable=False),
+            status=SimpleNamespace(allocatable={"nvidia.com/gpu": "8"}),
+        )
+
+    def usage(busy, free):
+        return [
+            {"name": "busy", "requested": {"nvidia.com/gpu": busy}},
+            {"name": "free", "requested": {"nvidia.com/gpu": free}},
+        ]
+
+    core = SimpleNamespace(list_node=AsyncMock(return_value=SimpleNamespace(items=[node("busy"), node("free")])))
+    monkeypatch.setattr(runtime.client, "CoreV1Api", lambda _: core)
+    scope = MagicMock()
+    scope.__aenter__ = AsyncMock(return_value=object())
+    scope.__aexit__ = AsyncMock(return_value=False)
+    k8s = SimpleNamespace(_api_client=AsyncMock(return_value=scope), list_gpu_nodes=AsyncMock())
+    dep = SimpleNamespace(serving_mode="aggregated", gpu_count=4, replicas=1, gpu_resource_key="nvidia.com/gpu")
+
+    async def chosen():
+        manifest = {"spec": {"template": {"spec": {}}}}
+        await runtime.asset_placement(k8s, dep, 0, manifest, {})
+        terms = manifest["spec"]["template"]["spec"]["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+        return [t["matchFields"][0]["values"][0] for t in terms]
+
+    k8s.list_gpu_nodes.return_value = usage(busy=6, free=2)
+    assert await chosen() == ["free"]
+    # Nothing is free right now: keep every node that is large enough, as a one-node cluster
+    # frees its GPUs only when the workload it replaces goes away.
+    k8s.list_gpu_nodes.return_value = usage(busy=8, free=8)
+    assert await chosen() == ["busy", "free"]
+    # The cluster does not let the portal see pod usage: same.
+    k8s.list_gpu_nodes.side_effect = runtime.ApiException(status=403, reason="Forbidden")
+    assert await chosen() == ["busy", "free"]
 
 
 async def test_mcp_uses_the_same_create_and_resume_endpoints(protocol, monkeypatch):
