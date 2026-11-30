@@ -82,6 +82,7 @@ from app.services.serving_engines import (
     validate_engine_args,
     validate_port_flag,
 )
+from app.services.serving_names import ingress_hostname
 from app.services.serving_probes import validate_probes
 from app.services.serving_rollout import check_rollout
 from app.services.storage_fields import pvc_access_warnings, recipe_warnings, reject_legacy_pvc
@@ -148,9 +149,10 @@ class CreateDeploymentRequest(BaseModel):
     @field_validator("ingress_host")
     @classmethod
     def _host_only(cls, value: str) -> str:
+        value = value.strip()
         if not value or any(c.isspace() or c in "/:?#@" for c in value):
             raise ValueError("Enter only the ingress hostname. Set the full URL in LiteLLM API base.")
-        return value
+        return ingress_hostname(value)
 
     @field_validator("ingress_path")
     @classmethod
@@ -256,6 +258,11 @@ class UpdateDeploymentRequest(BaseModel):
     @classmethod
     def _no_legacy_pvc(cls, data):
         return reject_legacy_pvc(data)
+
+    @field_validator("ingress_host")
+    @classmethod
+    def _check_ingress_host(cls, v: str | None) -> str | None:
+        return ingress_hostname(v) if v and v.strip() else v
 
     @field_validator("litellm_model_name")
     @classmethod
@@ -877,9 +884,15 @@ def _apply_error(e: Exception, dep: CustomModelDeployment) -> HTTPException:
     """The HTTP error for a failed K8s apply: the namespace cases get their own message."""
     if isinstance(e, ApiException):
         try:
-            details = (json.loads(e.body or "{}") or {}).get("details") or {}
+            answer = json.loads(e.body or "{}") or {}
         except (TypeError, ValueError):
-            details = {}
+            answer = {}
+        details = answer.get("details") or {}
+        if e.status in (400, 422):
+            # The API server names the field and the rule, and retrying the same input cannot succeed.
+            reason = str(answer.get("message") or e.reason or "invalid resource")[:1000]
+            logger.warning("K8s rejected the resources for %s: %s", dep.model_name, reason)
+            return HTTPException(status_code=400, detail=f"Kubernetes rejected the resources: {reason}")
         if e.status == 409:
             return HTTPException(status_code=409, detail=f"Kubernetes resource conflict: {e.reason}")
         if e.status == 404 and details.get("kind") == "namespaces":

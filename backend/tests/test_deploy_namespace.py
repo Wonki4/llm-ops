@@ -70,10 +70,17 @@ async def test_omitted_namespace_uses_the_cluster_default(client_for_user, super
     assert k8s.create_or_patch.await_args.args[0] == "gpu-serving"
 
 
-def _api_error(status, details):
+def _api_error(status, details, message=None):
     e = ApiException(status=status, reason="x")
-    e.body = json.dumps({"kind": "Status", "reason": "NotFound", "details": details})
+    e.body = json.dumps({"kind": "Status", "reason": "NotFound", "details": details, "message": message})
     return e
+
+
+# What the API server answers for a toleration the portal passes through unchecked.
+INVALID = (
+    'Deployment.apps "glm-dep" is invalid: spec.template.spec.tolerations[0].operator: '
+    "Invalid value: \"present\": value must be empty when `operator` is 'Exists'"
+)
 
 
 @pytest.mark.parametrize(
@@ -81,6 +88,9 @@ def _api_error(status, details):
     [
         (_api_error(404, {"name": "team-b", "kind": "namespaces"}), 400, "Namespace 'team-b' does not exist"),
         (_api_error(403, {}), 502, "not allowed to create resources in namespace 'team-b'"),
+        # A rejected manifest is the admin's input to fix, so they get the server's own reason.
+        (_api_error(422, {}, INVALID), 400, "value must be empty when `operator` is 'Exists'"),
+        (_api_error(400, {}, "quantities must match the regular expression"), 400, "quantities must match"),
         (_api_error(404, {"name": "x", "kind": "deployments"}), 502, "Failed to apply K8s resources"),
         (RuntimeError("boom"), 502, "Failed to apply K8s resources"),
     ],

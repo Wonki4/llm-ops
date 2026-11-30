@@ -11,7 +11,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from app.services.clusters import argocd_placement_for, k8s_for_cluster, scan_sc
 from app.services.external_servings import scan_clusters
 from app.services.llmd_links import external_server, link_stacks, portal_server
 from app.services.llmd_manifests import default_llmd_values, direct_service_name
+from app.services.serving_names import ingress_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,11 @@ class CreateLlmdStackRequest(BaseModel):
     direct_route_enabled: bool = False
     direct_ingress_host: str | None = None
 
+    @field_validator("ingress_host", "direct_ingress_host")
+    @classmethod
+    def _check_host(cls, v: str | None) -> str | None:
+        return ingress_hostname(v) if v and v.strip() else v
+
 
 class UpdateLlmdStackRequest(BaseModel):
     namespace: str | None = None
@@ -63,6 +69,11 @@ class UpdateLlmdStackRequest(BaseModel):
     ingress_class: str | None = None
     direct_route_enabled: bool | None = None
     direct_ingress_host: str | None = None
+
+    @field_validator("ingress_host", "direct_ingress_host")
+    @classmethod
+    def _check_host(cls, v: str | None) -> str | None:
+        return ingress_hostname(v) if v and v.strip() else v
 
 
 class DefaultValuesRequest(BaseModel):
