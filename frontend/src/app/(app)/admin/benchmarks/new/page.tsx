@@ -36,6 +36,8 @@ function RunForm({ presets, source, initialCluster, initialNamespace }: { preset
   const [models, setModels] = useState<string[]>([]), [manualModel, setManualModel] = useState(!!source);
   const [discovering, setDiscovering] = useState(false), [discoveryError, setDiscoveryError] = useState("");
   const [label, setLabel] = useState(source?.label ?? ""), [note, setNote] = useState(source?.note ?? "");
+  // Sites without access to public registries point the runner at their own image.
+  const [image, setImage] = useState(source?.bench_image ?? "");
   const matching = matchedPresetKey(presets.presets, perf);
   const busy = discovering || create.isPending;
   const validUrl = /^https?:\/\/\S+$/i.test(url.trim());
@@ -47,6 +49,7 @@ function RunForm({ presets, source, initialCluster, initialNamespace }: { preset
       params: { ...endpointWorkloadParams(perf), ...(matching ? { preset: matching, preset_name: presets.presets[matching].name ?? matching } : {}) },
       cluster_id: cluster || undefined, namespace: namespace.trim() || undefined,
       api_key: apiKey.trim() || undefined,
+      image: image.trim() || undefined,
       label: label.trim() || undefined, note: note.trim() || undefined,
     };
   }
@@ -99,6 +102,7 @@ function RunForm({ presets, source, initialCluster, initialNamespace }: { preset
         <div className="space-y-3 border-t pt-4">
           <p className="text-xs text-muted-foreground">{s("runnerPlacement")}</p>
           <div className="grid gap-4 sm:grid-cols-2"><Field label={t("clusterLabel")}><FormSelect aria-label={t("clusterLabel")} className="w-full" disabled={busy} placeholder={t("clusterDefault")} value={cluster} onValueChange={v => { setCluster(v); setNamespace(""); }}><FormSelectItem value="">{t("clusterDefault")}</FormSelectItem>{clusters.data?.map(c => <FormSelectItem value={c.id} key={c.id}>{c.name}</FormSelectItem>)}</FormSelect></Field><Field label={t("namespaceLabel")} id="benchmark-namespace"><Input id="benchmark-namespace" disabled={busy} placeholder="default" value={namespace} onChange={e => setNamespace(e.target.value)} /></Field></div>
+          <Field label={t("imageLabel")} id="benchmark-image"><Input id="benchmark-image" className="font-mono text-sm" disabled={busy} maxLength={512} placeholder={t("imagePlaceholder")} value={image} onChange={e => setImage(e.target.value)} /><p className="text-xs text-muted-foreground">{t("imageHint")}</p></Field>
         </div>
       </div></details>
       <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm">{s("runNotes")}</summary><div className="mt-4 grid gap-4 sm:grid-cols-2"><Field label={s("runName")} id="benchmark-label"><Input id="benchmark-label" disabled={busy} maxLength={256} value={label} onChange={e => setLabel(e.target.value)} /></Field><Field label={t("noteLabel")} id="benchmark-note"><Input id="benchmark-note" disabled={busy} value={note} onChange={e => setNote(e.target.value)} /></Field></div></details>
