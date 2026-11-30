@@ -102,7 +102,7 @@ export function RecipeYamlPanel({
             onChange={(e) => setModelName(e.target.value)} onKeyDown={onEnter}
           />
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={() => { apply(); if (target.clusterId === clusterId && target.namespace === namespace && target.modelName === modelName) void preview.refetch(); }} disabled={!recipe || preview.isFetching} title={t("previewRender")}>
+        <Button type="button" size="sm" variant="outline" onClick={() => { apply(); if (target.clusterId === clusterId && target.namespace === namespace && target.modelName === modelName) void preview.rerender().catch(() => undefined); }} disabled={!recipe || preview.isFetching} title={t("previewRender")}>
           {preview.isFetching ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
           <span className="sm:sr-only xl:not-sr-only">{t("previewRender")}</span>
         </Button>

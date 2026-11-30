@@ -195,7 +195,7 @@ def test_metadata_job_reuses_revision_regardless_of_load_flags_and_requests_no_g
         "volumeMounts": [{"name": "models", "mountPath": "/models"}],
         "env": [{"name": "HF_TOKEN", "value": "private"}, {"name": "VLLM_API_KEY", "value": "unused"}],
     }
-    name, job, secret, _ = metadata_job(dep, pod, c, "/models/qwen", "rev")
+    name, job, secret, *_ = metadata_job(dep, pod, c, "/models/qwen", "rev")
     assert name == metadata_job(dep, pod, {**c, "args": ["-tp", "8"]}, "/models/qwen", "rev")[0]
     assert "unused" not in str(job) and "private" not in str(job) and secret.manifest()
     helper = job["spec"]["template"]["spec"]["containers"][0]

@@ -71,6 +71,24 @@ async def test_preview_aggregated_renders_deployment_service_ingress(client_for_
     assert "&id" not in data["manifests"][0]["yaml"]  # shared label dicts are written out, not aliased
 
 
+async def test_rendering_again_with_capacity_shown_asks_for_a_fresh_metadata_read(client_for_user, super_user, mock_db):
+    mock_db.execute = AsyncMock(return_value=_result(None))
+    read = AsyncMock(return_value={"error": "config_missing"})
+    with (
+        patch("app.api.serving_recipes.resolve_entries", AsyncMock(side_effect=_bound)),
+        patch("app.services.recipe_capacity.metadata_for", read),
+    ):
+        async with client_for_user(super_user) as client:
+            body = {**RECIPE, "namespace": "prod", "capacity_scenario": {}}
+            first = await client.post(URL, json=body)
+            assert first.status_code == 200, first.text
+            assert read.await_args.kwargs["refresh"] is False
+
+            again = await client.post(URL, json={**body, "refresh_metadata": True})
+            assert again.status_code == 200, again.text
+            assert read.await_args.kwargs["refresh"] is True
+
+
 async def test_preview_pd_renders_both_pools_and_services(client_for_user, super_user, mock_db):
     mock_db.execute = AsyncMock(return_value=_result(None))
     with (

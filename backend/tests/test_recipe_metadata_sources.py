@@ -125,7 +125,7 @@ def test_job_reads_scoped_env_from_and_explicit_ca_mounts(monkeypatch):
         ]
     }
     assert not uses_public_hub(pod, engine)
-    _, job, _, _ = metadata_job(SimpleNamespace(cluster_id="west", namespace="a"), pod, engine, "/models/q", None)
+    _, job, *_ = metadata_job(SimpleNamespace(cluster_id="west", namespace="a"), pod, engine, "/models/q", None)
     helper = job["spec"]["template"]["spec"]["containers"][0]
     assert all(m["readOnly"] for m in helper["volumeMounts"])
     assert {m["name"] for m in helper["volumeMounts"]} == {"ca", "models"}
