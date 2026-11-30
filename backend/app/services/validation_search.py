@@ -28,10 +28,14 @@ def progress(job, candidates, *, current=None):
     remaining = max(0, int(policy["max_search_seconds"] - seconds))
     metric = job.conditions["selection_metric"]
     best = rank(candidates, metric)
+    # A candidate that never became ready measured nothing: it takes no place among the
+    # candidates and is no trial without improvement. Such candidates have a limit of their own.
+    unstarted = sum(c.status == "not_started" for c in candidates)
+    tried = len(candidates) - unstarted
     # Compare improvements to the last meaningful best, so several small gains can accumulate.
     reference, stale = None, 0
     for candidate in sorted(candidates, key=lambda c: c.position):
-        if candidate.status in {"queued", "validating"}:
+        if candidate.status in {"queued", "validating", "not_started"}:
             continue
         eligible = rank([candidate], metric)
         value = candidate.assessment["metrics"][metric] if eligible else None
@@ -48,14 +52,17 @@ def progress(job, candidates, *, current=None):
         "search_time_limit"
         if remaining == 0
         else "candidate_limit"
-        if len(candidates) >= policy["max_candidates"]
+        if tried >= policy["max_candidates"]
+        else "start_failure_limit"
+        if unstarted >= policy["max_candidates"]
         else "no_improvement"
         if stale >= policy["patience"]
         else None
     )
     return {
-        "candidate_count": len(candidates),
-        "remaining_candidates": max(0, policy["max_candidates"] - len(candidates)),
+        "candidate_count": len(candidates),  # the history a client submits against, start failures included
+        "not_started_candidates": unstarted,
+        "remaining_candidates": max(0, policy["max_candidates"] - tried),
         "remaining_search_seconds": remaining,
         "stale_candidates": stale,
         "best_candidate_id": str(best[0].id) if best else None,

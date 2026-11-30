@@ -44,7 +44,7 @@ to manufacture a performance improvement.
 
 In airgap mode, use internal image references and mounted model/tokenizer/dataset assets.
 Inspect preflight failures for missing assets. Repeating an identical image pull or missing-file
-failure cannot repair it; report the required asset rather than consuming the remaining trials.
+failure cannot repair it; report the required asset rather than spending the search on start failures.
 
 ## Propose, measure, improve
 
@@ -76,6 +76,14 @@ The server stops exploration at the candidate/time limit or after the configured
 trials without meaningful improvement following a successful trial. The threshold controls
 stopping; the actual best eligible median still wins. A single successful trial is not proof of
 a global optimum. Failed/missing measurements cannot win.
+
+A candidate whose server never became ready (asset check, apply, scheduling or startup failed)
+ends as `not_started`. It measured nothing, so it uses none of the candidate limit and is not a
+trial without improvement: `remaining_candidates` stays as it was and you may propose another
+candidate in its place. The same configuration is still rejected, so change what the diagnostics
+show to be wrong. Such candidates have a limit of their own, as many as the candidate limit
+(`not_started_candidates` counts them), after which the search closes with `start_failure_limit`.
+`candidate_count` still counts every submitted candidate; pass it as `expected_candidate_count`.
 
 ## Finish and recover
 

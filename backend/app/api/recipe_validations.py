@@ -245,7 +245,8 @@ async def list_validations(
                 **service.serialize_job(j),
                 "candidate_count": sum(c.validation_id == j.id for c in candidates),
                 "completed_count": sum(
-                    c.validation_id == j.id and c.status in ("passed", "failed", "selected", "revalidating")
+                    c.validation_id == j.id
+                    and c.status in ("passed", "failed", "not_started", "selected", "revalidating")
                     for c in candidates
                 ),
                 "selected_candidate": next((c.name for c in candidates if c.id == j.selected_candidate_id), None),
