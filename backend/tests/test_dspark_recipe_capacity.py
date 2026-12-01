@@ -94,7 +94,9 @@ async def test_reference_reuse_respects_the_recipe_storage_and_hub():
         ]:
             result = await _with_draft_metadata(None, SimpleNamespace(), pod, container, target, draft, False)
             assert result["resolved_draft"] is None and result["draft_error"] == "offline"
-            read.assert_awaited_with(None, SimpleNamespace(), pod, container, DRAFT, None, start=False)
+            read.assert_awaited_with(None, SimpleNamespace(), pod, container, DRAFT, None, start=False, refresh=False)
+        await _with_draft_metadata(None, SimpleNamespace(), pod, container, target, draft, True, refresh=True)
+        read.assert_awaited_with(None, SimpleNamespace(), pod, container, DRAFT, None, start=True, refresh=True)
 
 
 def test_local_draft_metadata_reads_tensor_directory_and_excludes_shared_weights(tmp_path):

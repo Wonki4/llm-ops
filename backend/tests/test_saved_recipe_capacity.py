@@ -60,6 +60,26 @@ async def test_saved_recipe_reuses_target_and_reacts_to_gpu_and_engine_edits(adm
     mock_db.add.assert_not_called()
 
 
+async def test_recalculating_a_saved_recipe_asks_for_a_fresh_metadata_read(admin_client, mock_db):
+    recipe = _recipe(model_path="/team/project", gpu_count=1, gpu_type="A100")
+    mock_db.execute.return_value = _result(scalar=recipe)
+    profile = SimpleNamespace(name="A100", label_value="A100-80GB", vram_gb=80)
+    read = AsyncMock(return_value={"config": QWEN})
+    with (
+        patch("app.api.serving_recipes.default_namespace", AsyncMock(return_value="research")),
+        patch("app.api.serving_recipes.resolve_gpu_type", AsyncMock(return_value=(profile, "gpu"))),
+        patch("app.services.recipe_capacity.metadata_for", read),
+        patch("app.services.recipe_capacity._saved_pool_observation", AsyncMock(return_value=None)),
+    ):
+        opened = await admin_client.post(path(recipe), json={})
+        assert opened.status_code == 200, opened.text
+        assert read.await_args.kwargs["refresh"] is False
+
+        recalculated = await admin_client.post(path(recipe), json={"refresh_metadata": True})
+        assert recalculated.status_code == 200, recalculated.text
+        assert read.await_args.kwargs["refresh"] is True
+
+
 async def test_saved_recipe_unbound_storage_does_not_launch_a_metadata_job(admin_client, mock_db):
     recipe = _recipe(storages=[{"storage_id": str(uuid.uuid4()), "mount_path": "/models"}])
     mock_db.execute.return_value = _result(scalar=recipe)

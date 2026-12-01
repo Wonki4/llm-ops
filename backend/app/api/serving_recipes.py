@@ -1,13 +1,16 @@
 """Serving recipe CRUD (Super User only). Reusable vLLM/SGLang serving templates."""
 
+import asyncio
+import logging
 import re
+import time
 import uuid
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.api.model_deployments import _apply_pool_profiles, pvc_warnings
 from app.auth.deps import require_super_user
@@ -35,6 +38,7 @@ from app.services.storage_fields import recipe_warnings, reject_legacy_pvc
 from app.services.storage_mounts import all_entries, validate_entries
 from app.services.storage_store import UnknownStorageError, check_known, resolve_entries, resolve_pool_storages
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/serving-recipes", tags=["serving-recipes"])
 
 _REPO_SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
@@ -173,12 +177,15 @@ class PreviewRecipeBody(RecipeBody, RecipeTarget):
 
     name: str = ""
     capacity_scenario: CapacityScenario | None = None
+    refresh_metadata: bool = False  # with capacity_scenario: read the model metadata again
     model_name: str | None = None  # None = the recipe name
 
 
 class SavedRecipeCapacityBody(RecipeTarget):
     model_config = {"extra": "forbid"}
     capacity_scenario: CapacityScenario = Field(default_factory=CapacityScenario)
+    # Discard the stored model metadata and read it again. Send it once, not on every poll.
+    refresh_metadata: bool = False
 
 
 class SavedRecipeThroughputBody(RecipeTarget):
@@ -255,6 +262,52 @@ async def list_recipes(
     return {"recipes": [_serialize(r) for r in rows]}
 
 
+# Saving a recipe is what reads its model metadata; opening it shows what was stored.
+METADATA_POLL_SECONDS = 3
+METADATA_READ_SECONDS = 240  # the metadata Job itself gives up after 180
+_METADATA_READS: dict[uuid.UUID, asyncio.Task] = {}
+
+
+def read_metadata_after_save(db: AsyncSession, recipe) -> asyncio.Task | None:
+    """Read the saved recipe's model metadata now, so that it is stored before anyone opens the recipe.
+
+    It is read for the default cluster and namespace, the target the recipe screens open
+    with. Another target is read when someone chooses it there.
+    """
+    bind = getattr(db, "bind", None)
+    if not isinstance(bind, AsyncEngine):
+        return None
+    recipe_id = recipe.id
+    earlier = _METADATA_READS.get(recipe_id)
+    if earlier:
+        earlier.cancel()  # it reads what the recipe said before this save
+    # Its own sessions, because the read outlives the request. It takes the recipe from
+    # here and not from its row, which this request has not committed yet.
+    read = asyncio.create_task(_read_metadata(async_sessionmaker(bind, expire_on_commit=False), _serialize(recipe)))
+    _METADATA_READS[recipe_id] = read
+    read.add_done_callback(lambda done: _METADATA_READS.get(recipe_id) is done and _METADATA_READS.pop(recipe_id))
+    return read
+
+
+async def _read_metadata(sessions, recipe: dict) -> None:
+    deadline = time.monotonic() + METADATA_READ_SECONDS
+    try:
+        target = PreviewRecipeBody(**recipe)
+        while True:
+            async with sessions() as db:
+                dep, profile, manifests, _ = await _render_recipe_target(db, target)
+                sized = await deployment_estimate(
+                    db, dep, manifests=manifests, base_profile=profile, start_metadata=True,
+                )
+            # The result is stored by the call that finds the Job finished, so follow it to its end.
+            if time.monotonic() >= deadline or not any(pool.get("pending") for pool in sized["pools"]):
+                return
+            await asyncio.sleep(METADATA_POLL_SECONDS)
+    except Exception as exc:
+        # The recipe is saved either way. Its screen reads the metadata when it finds none stored.
+        logger.info("Model metadata of recipe %s not read after saving (%s)", recipe.get("name"), type(exc).__name__)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_recipe(
     body: CreateRecipeBody,
@@ -279,6 +332,7 @@ async def create_recipe(
         if dep is not None and dep.recipe_id is None:
             dep.recipe_id = recipe.id
             linked = True
+    read_metadata_after_save(db, recipe)
     warnings = recipe_warnings(recipe.model_path, recipe.storages, recipe.pd_config)
     return {**_serialize(recipe), "linked_deployment": linked, "warnings": warnings}
 
@@ -295,7 +349,7 @@ async def _render_recipe_target(db: AsyncSession, body: PreviewRecipeBody):
     fields = body.model_dump(
         exclude={
             "name", "description", "hf_repo_id", "cluster_id", "namespace", "model_name",
-            "storages", "capacity_scenario",
+            "storages", "capacity_scenario", "refresh_metadata",
         }
     )
     dep = CustomModelDeployment(
@@ -379,7 +433,7 @@ async def preview_recipe(
     if request := body.capacity_scenario:
         capacity["kv_capacity"] = await deployment_estimate(
             db, dep, manifests=manifests, base_profile=gpu_profile, start_metadata=True,
-            scenario=request.scenario(),
+            scenario=request.scenario(), refresh_metadata=body.refresh_metadata,
         )
     if router_images:
         capacity["router_images"] = router_images
@@ -406,6 +460,7 @@ async def saved_recipe_capacity(
     result = await deployment_estimate(
         db, dep, manifests=manifests, base_profile=profile, start_metadata=True,
         scenario=body.capacity_scenario.scenario(), saved_recipe_id=recipe_id,
+        refresh_metadata=body.refresh_metadata,
     )
     return {
         **result,
@@ -514,6 +569,7 @@ async def save_recipe_update(
     recipe.updated_by = user.user_id
     await db.flush()
     await db.refresh(recipe)  # updated_at is server-generated on update; load it before serialising
+    read_metadata_after_save(db, recipe)
     return {**_serialize(recipe), "warnings": recipe_warnings(recipe.model_path, recipe.storages, recipe.pd_config)}
 
 

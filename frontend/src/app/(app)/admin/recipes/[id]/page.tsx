@@ -71,8 +71,10 @@ function SavedCapacity({ recipe }: { recipe: ServingRecipe }) {
 
   function applyTarget(clusterId: string, nextNamespace: string) {
     if (clusterId === cluster && nextNamespace === namespace) {
-      void result.refetch();
-      void queryClient.invalidateQueries({ queryKey: ["saved-recipe-throughput", recipe.id] });
+      // Read the model metadata again. The throughput estimate follows, so that it waits
+      // for that read instead of answering from the result being replaced.
+      void result.recalculate().catch(() => undefined).then(() =>
+        queryClient.invalidateQueries({ queryKey: ["saved-recipe-throughput", recipe.id] }));
       return;
     }
     const url = new URLSearchParams(params.toString());

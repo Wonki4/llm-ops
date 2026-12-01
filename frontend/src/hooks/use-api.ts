@@ -1968,16 +1968,24 @@ export function useServingRecipe(id: string) {
 export function useSavedRecipeCapacity(recipe: ServingRecipe, body: {
   cluster_id: string | null; namespace: string | null; capacity_scenario: CapacityScenario;
 }, enabled: boolean) {
-  return useQuery({
-    queryKey: ["saved-recipe-capacity", recipe.id, recipe.updated_at, body],
-    queryFn: () => apiFetch<SavedRecipeCapacity>(`/api/admin/serving-recipes/${recipe.id}/kv-capacity`, {
+  const qc = useQueryClient();
+  const queryKey = ["saved-recipe-capacity", recipe.id, recipe.updated_at, body];
+  const load = (refresh_metadata: boolean) =>
+    apiFetch<SavedRecipeCapacity>(`/api/admin/serving-recipes/${recipe.id}/kv-capacity`, {
       method: "POST",
-      body: JSON.stringify(body),
-    }),
+      body: JSON.stringify(refresh_metadata ? { ...body, refresh_metadata } : body),
+    });
+  const query = useQuery({
+    queryKey,
+    queryFn: () => load(false),
     enabled,
     retry: false,
     refetchInterval: query => query.state.data?.pools.some(pool => pool.pending) ? 4000 : false,
   });
+  // The portal keeps what it read about the model. This reads it again, once; the polls
+  // that follow wait for that read instead of asking for another.
+  const recalculate = () => qc.fetchQuery({ queryKey, queryFn: () => load(true), staleTime: 0, retry: false });
+  return { ...query, recalculate };
 }
 
 export function useSavedRecipeThroughput(recipe: ServingRecipe, clusterId: string | null, namespace: string | null,
@@ -2013,18 +2021,24 @@ export function useCreateServingRecipe() {
 
 /** Render the manifests a deploy of an unsaved recipe would apply (no writes); off while `body` is null. */
 export function usePreviewServingRecipe(body: ServingRecipePreviewBody | null) {
-  return useQuery({
-    queryKey: ["serving-recipe-preview", body],
-    queryFn: () =>
-      apiFetch<ServingRecipePreview>("/api/admin/serving-recipes/preview", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
+  const qc = useQueryClient();
+  const queryKey = ["serving-recipe-preview", body];
+  const load = (refresh_metadata: boolean) =>
+    apiFetch<ServingRecipePreview>("/api/admin/serving-recipes/preview", {
+      method: "POST",
+      body: JSON.stringify(refresh_metadata ? { ...body, refresh_metadata } : body),
+    });
+  const query = useQuery({
+    queryKey,
+    queryFn: () => load(false),
     enabled: body !== null,
     refetchInterval: q => q.state.data?.kv_capacity?.pools.some(p => p.pending) ? 4000 : false,
     retry: false,
     placeholderData: keepPreviousData, // live preview: keep the last YAML while the next one renders
   });
+  // Render again and, when capacity is shown, read the model metadata again instead of the stored result.
+  const rerender = () => qc.fetchQuery({ queryKey, queryFn: () => load(true), staleTime: 0, retry: false });
+  return { ...query, rerender };
 }
 
 /** The portal's router chart + starter values.yaml (cached; seeds new P/D recipes). */

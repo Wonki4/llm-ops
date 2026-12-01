@@ -81,7 +81,7 @@ async def _saved_pool_observation(db, recipe_id, dep, role, fingerprint, contain
     }
 
 
-async def _with_draft_metadata(db, dep, pod, container, target, draft, start):
+async def _with_draft_metadata(db, dep, pod, container, target, draft, start, *, refresh=False):
     model, revision = draft.get("model"), draft.get("revision")
     if not isinstance(model, str) or not model.strip() or (revision is not None and not isinstance(revision, str)):
         return {**target, "resolved_draft": None, "draft_error": "Invalid DSpark checkpoint or revision."}
@@ -89,7 +89,7 @@ async def _with_draft_metadata(db, dep, pod, container, target, draft, start):
         reference = resolve_draft(model, revision)
         if reference is not None:
             return {**target, "resolved_draft": reference}
-    metadata = await metadata_for(db, dep, pod, container, model, revision, start=start)
+    metadata = await metadata_for(db, dep, pod, container, model, revision, start=start, refresh=refresh)
     descriptor = draft_from_metadata(metadata)
     return {
         **target, "resolved_draft": descriptor, "pending": bool(metadata.get("pending")), "_draft_metadata": metadata,
@@ -134,8 +134,9 @@ def _shorter_workload(workload, pools):
 
 async def deployment_estimate(
     db, dep, *, manifests=None, scenario=Scenario(), start_metadata=False, base_profile=None, saved_recipe_id=None,
-    throughput_scenario=None,
+    throughput_scenario=None, refresh_metadata=False,
 ):
+    """refresh_metadata discards the stored model metadata and reads it again."""
     if manifests is None:
         manifests = build_all(dep, sidecar_image=settings.llmd_sidecar_image)
     pools = []
@@ -197,7 +198,8 @@ async def deployment_estimate(
             meta = {"error": "Model storage has no binding for this cluster and namespace.",
                     "metadata_issue": "mount_unavailable"}
         else:
-            meta = await metadata_for(db, dep, pod, container, model or "", flags.get("revision"), start=start_metadata)
+            meta = await metadata_for(db, dep, pod, container, model or "", flags.get("revision"),
+                                      start=start_metadata, refresh=refresh_metadata)
             if throughput_scenario is not None:
                 from app.services.recipe_throughput_evidence import throughput_metadata
 
@@ -211,7 +213,8 @@ async def deployment_estimate(
             and draft.get("model") in (None, model) and draft.get("revision") in (None, flags.get("revision"))
         )
         if draft and not integrated and meta.get("config"):
-            meta = await _with_draft_metadata(db, dep, pod, container, meta, draft, start_metadata)
+            meta = await _with_draft_metadata(db, dep, pod, container, meta, draft, start_metadata,
+                                              refresh=refresh_metadata)
         info["pending"] = bool(meta.get("pending"))
         # A saved observation still describes its own Pod. Reuse its memory budget
         # for another launch only when the draft weights also identify a fixed revision.
@@ -270,7 +273,7 @@ async def deployment_estimate(
                     and meta.get("config")
                     and not (public_hub and public_draft_known(opts["model"], opts.get("revision")))):
                 draft_meta = await metadata_for(db, dep, pod, container, opts["model"], opts.get("revision"),
-                                                start=start_metadata)
+                                                start=start_metadata, refresh=refresh_metadata)
                 info["pending"] |= bool(draft_meta.get("pending"))
             # Keep the raw model inputs and sizing function private. Re-evaluate a
             # shorter scenario on the same evidence without another metadata Job or DB read.
