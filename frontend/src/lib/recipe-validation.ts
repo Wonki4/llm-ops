@@ -49,7 +49,7 @@ export interface RecipeValidation {
   conditions: ValidationConditions; selected_candidate_id: string | null;
   candidate_count?: number; completed_count?: number; selected_candidate?: string | null;
   search_state?: { closed_reason?: string; explanation?: string; saved_recipe_id?: string } | null;
-  search_progress?: { candidate_count: number; remaining_candidates: number; remaining_search_seconds: number;
+  search_progress?: { candidate_count: number; not_started_candidates: number; remaining_candidates: number; remaining_search_seconds: number;
     stale_candidates: number; best_candidate_id: string | null; best_value: number | null;
     stop_reason: string | null; closed: boolean; next_action: string } | null;
   candidates: ValidationCandidate[];

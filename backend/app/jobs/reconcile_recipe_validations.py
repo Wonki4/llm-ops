@@ -40,9 +40,15 @@ def stage(attempt, name, current):
     attempt.status, attempt.stage_started_at = name, current
 
 
+# The stages before the server answers. A candidate that fails in one of them measured nothing.
+BEFORE_READY = {"preflight", "applying", "scheduling", "starting"}
+# Stopped from outside, which says nothing about whether the candidate would have started.
+STOPPED = {"cancelled", "total_timeout", "search_time_limit"}
+
+
 def fail(attempt, code, message, current):
     attempt.error_code, attempt.error_message = code, message[:2000]
-    attempt.state = {**attempt.state, "outcome": "failed"}
+    attempt.state = {**attempt.state, "outcome": "failed", "failed_stage": attempt.status}
     if attempt.state.get("applied_at") and "startup_seconds" not in attempt.state:
         attempt.state = {
             **attempt.state,
@@ -419,7 +425,13 @@ async def tick(db, job, *, current=None):
             active.status = "succeeded" if active.state.get("outcome") == "passed" else "failed"
             active.finished_at = current
             candidate.status = (
-                "passed" if (candidate.assessment or {}).get("passed") and active.purpose == "compare" else "failed"
+                "passed"
+                if (candidate.assessment or {}).get("passed") and active.purpose == "compare"
+                else "not_started"
+                if active.purpose == "compare"
+                and active.state.get("failed_stage") in BEFORE_READY
+                and active.error_code not in STOPPED
+                else "failed"
             )
             job.phase = "queued"
 

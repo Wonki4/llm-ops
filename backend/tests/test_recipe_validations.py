@@ -321,7 +321,7 @@ async def test_failure_cleanup_restore_and_publication_use_single_measurement_re
             break
     assert job.status == "succeeded"
     detail = await service.detail(db, job)
-    assert [c["status"] for c in detail["candidates"]] == ["failed", "selected"]
+    assert [c["status"] for c in detail["candidates"]] == ["not_started", "selected"]
     assert detail["candidates"][0]["attempts"][0]["error_code"] == "gpu_oom"
     assert len(detail["candidates"][1]["attempts"]) == 2  # comparison then restoration/revalidation
     runs = list((await db.scalars(select(CustomBenchmarkRun))).all())
@@ -578,6 +578,48 @@ async def test_stage_timeout_collects_before_cleanup_and_total_timeout_finishes_
     assert job.status == "failed"
     assert attempt.diagnostics["jobs"]["failed-job"]["events"] == ["evidence"]
     assert clean.await_count == 2
+
+
+@pytest.mark.parametrize(("stage", "expected"), [("starting", "not_started"), ("measuring", "failed")])
+async def test_only_a_candidate_that_never_became_ready_ends_as_not_started(
+    db, user, protocol, monkeypatch, stage, expected
+):
+    job, candidate, attempt, _ = await prepared_attempt(db, user, protocol)
+    attempt.status = stage
+    attempt.stage_started_at = datetime.now(UTC) - timedelta(hours=3)
+    monkeypatch.setattr(runtime, "observe", AsyncMock(return_value=({}, {})))
+    monkeypatch.setattr(runtime, "collect_jobs", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "cleanup", AsyncMock(return_value=True))
+    for _ in range(3):
+        await tick(db, job)
+        await db.flush()
+    assert attempt.error_code == f"{stage}_timeout" and attempt.finished_at
+    assert candidate.status == expected
+
+
+async def test_a_candidate_stopped_while_starting_is_not_reported_as_a_start_failure(db, user, protocol, monkeypatch):
+    job, candidate, attempt, _ = await prepared_attempt(db, user, protocol)
+    attempt.status = "starting"
+    monkeypatch.setattr(runtime, "observe", AsyncMock(return_value=({}, {})))
+    monkeypatch.setattr(runtime, "collect_jobs", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "cleanup", AsyncMock(return_value=True))
+    await api.cancel_validation(str(job.id), user, db)
+    for _ in range(4):
+        await tick(db, job)
+        await db.flush()
+    assert job.status == "cancelled" and attempt.error_code == "cancelled"
+    assert candidate.status == "failed"
+
+
+async def test_the_list_counts_a_candidate_that_did_not_start_as_finished(db, user, protocol):
+    await create_job(db, user, protocol)
+    first, second = (
+        await db.scalars(select(CustomValidationCandidate).order_by(CustomValidationCandidate.position))
+    ).all()
+    first.status, second.status = "not_started", "validating"
+    await db.flush()
+    listed = await api.list_validations(offset=0, limit=20, user=user, db=db)
+    assert (listed["items"][0]["completed_count"], listed["items"][0]["candidate_count"]) == (1, 2)
 
 
 async def test_llm_analysis_does_not_echo_source_credentials(db, user, protocol):
@@ -926,6 +968,8 @@ async def test_mcp_search_creates_drafts_repairs_then_improves_and_saves_winner(
     await advance()
     context = await tools.get_recipe_search_context(str(job.id))
     assert context["candidates"][0]["attempts"][0]["error_code"] == "gpu_oom"
+    assert context["candidates"][0]["status"] == "not_started"
+    assert context["search_progress"]["remaining_candidates"] == 4  # it used none of the four
     assert context["search_progress"]["next_action"] == "propose_candidate"
     parent = context["candidates"][0]["id"]
     for count, memory in [(1, 0.8), (2, 0.85)]:
@@ -1039,6 +1083,47 @@ def test_search_patience_uses_meaningful_cumulative_gain_and_server_metric(proto
     assert progress(job, candidates)["stop_reason"] == "no_improvement"
 
 
+def search_with(protocol, outcomes, **limits):
+    """A search and its finished candidates: a number is a measured value, None a candidate that did not start."""
+    from app.services.validation_protocol import RecipeSearch
+
+    protocol["search"] = RecipeSearch(target_model="m", **limits).model_dump()
+    job = SimpleNamespace(conditions=protocol, search_state=None, started_at=datetime.now(UTC), status="awaiting_input")
+    candidates = [
+        SimpleNamespace(
+            id=uuid4(),
+            position=i,
+            status="not_started" if value is None else "passed",
+            assessment=None if value is None else {"passed": True, "metrics": {"output_throughput": value}},
+        )
+        for i, value in enumerate(outcomes)
+    ]
+    return job, candidates
+
+
+def test_a_candidate_that_did_not_start_leaves_its_place_to_another(protocol):
+    from app.services.validation_search import progress
+
+    status = progress(*search_with(protocol, [100, None, None], max_candidates=3))
+    assert status["remaining_candidates"] == 2 and status["not_started_candidates"] == 2
+    assert status["stop_reason"] is None and status["next_action"] == "propose_candidate"
+    assert status["candidate_count"] == 3  # still the history a client submits against
+
+
+def test_a_candidate_that_did_not_start_is_not_a_trial_without_improvement(protocol):
+    from app.services.validation_search import progress
+
+    status = progress(*search_with(protocol, [100, None, None, 100], patience=2))
+    assert status["stale_candidates"] == 1 and status["stop_reason"] is None
+
+
+def test_candidates_that_never_start_end_the_search_at_a_limit_of_their_own(protocol):
+    from app.services.validation_search import progress
+
+    assert progress(*search_with(protocol, [None, 100, None], max_candidates=2))["stop_reason"] == "start_failure_limit"
+    assert progress(*search_with(protocol, [None, 100], max_candidates=2))["stop_reason"] is None
+
+
 async def test_search_time_limit_closes_disconnected_job_and_preserves_best(db, user, protocol, monkeypatch):
     protocol["search"] = {"target_model": "example/model", "max_search_seconds": 60}
     job, _, _ = await create_job(db, user, protocol, count=0)
@@ -1099,6 +1184,7 @@ async def test_search_deadline_collects_and_cleans_active_trial_before_selecting
         await tick(db, job, current=job.started_at + timedelta(seconds=61 + i))
         await db.flush()
     assert attempt.error_code == "search_time_limit" and attempt.finished_at
+    assert (await db.get(CustomValidationCandidate, attempt.candidate_id)).status == "failed"
     assert cleanup.await_count == 2
     await tick(db, job, current=job.started_at + timedelta(seconds=66))
     assert job.status == "failed"
