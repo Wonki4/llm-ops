@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 
 import type {
-  GpuTypeOption, KvEventsOptions, PoolConfig, ProbeSpec, ProbesSpec, RolloutMode, RuntimeOptions, ServingEngine,
+  GpuTypeOption, KvEventsOptions, PoolConfig, ProbeDefaults, ProbeSpec, ProbesSpec, RolloutMode, RuntimeOptions, ServingEngine,
 } from "@/types";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -86,7 +86,7 @@ export function PoolConfigCards({
 
   const probes = value.probes ?? {};
   const probeSummary = [
-    `readiness ${probes.readiness?.path ?? READINESS_DEFAULTS.path} · ${probes.readiness?.initial_delay_seconds ?? READINESS_DEFAULTS.initial_delay_seconds}s`,
+    `readiness ${probes.readiness?.port ? `:${probes.readiness.port}` : ""}${probes.readiness?.path ?? READINESS_DEFAULTS.path} · ${probes.readiness?.initial_delay_seconds ?? READINESS_DEFAULTS.initial_delay_seconds}s`,
     probes.liveness != null && "liveness",
     probes.startup != null && "startup",
   ].filter(Boolean).join(" · ");
@@ -375,14 +375,14 @@ export function PoolConfigCards({
 }
 
 /** Mirrors backend serving_probes defaults; shown as placeholders so an empty field reads as "default". */
-export const READINESS_DEFAULTS: Required<ProbeSpec> = {
+export const READINESS_DEFAULTS: ProbeDefaults = {
   path: "/health", initial_delay_seconds: 10, period_seconds: 15, timeout_seconds: 3, failure_threshold: 3, success_threshold: 1,
 };
-export const LIVENESS_DEFAULTS: Required<ProbeSpec> = {
+export const LIVENESS_DEFAULTS: ProbeDefaults = {
   path: "/health", initial_delay_seconds: 10, period_seconds: 15, timeout_seconds: 3, failure_threshold: 3, success_threshold: 1,
 };
 /** The P/D default (STARTUP_DEFAULTS_PD); aggregated servings only get a startup probe when enabled. */
-export const STARTUP_DEFAULTS: Required<ProbeSpec> = {
+export const STARTUP_DEFAULTS: ProbeDefaults = {
   path: "/health", initial_delay_seconds: 10, period_seconds: 15, timeout_seconds: 3, failure_threshold: 120, success_threshold: 1,
 };
 /** Mirrors backend serving_rollout defaults. */
@@ -406,10 +406,10 @@ const KV_QUEUE_FIELDS: { key: "buffer_steps" | "hwm" | "max_queue_size"; min: nu
   { key: "hwm", min: 0, placeholder: "100000" },
   { key: "max_queue_size", min: 1, placeholder: "100000" },
 ];
-const PROBE_NUMERIC: (keyof ProbeSpec)[] = [
+const PROBE_NUMERIC: Exclude<keyof ProbeDefaults, "path">[] = [
   "initial_delay_seconds", "period_seconds", "timeout_seconds", "failure_threshold", "success_threshold",
 ];
-const PROBE_LABEL: Record<keyof ProbeSpec, string> = {
+const PROBE_LABEL: Record<keyof ProbeDefaults, string> = {
   path: "probePath", initial_delay_seconds: "probeInitialDelay", period_seconds: "probePeriod",
   timeout_seconds: "probeTimeout", failure_threshold: "probeFailureThreshold", success_threshold: "probeSuccessThreshold",
 };
@@ -421,7 +421,7 @@ function ProbeFields({
   kind: "readiness" | "liveness" | "startup";
   title: string;
   spec: ProbeSpec | null;
-  defaults: Required<ProbeSpec>;
+  defaults: ProbeDefaults;
   onChange: (key: keyof ProbeSpec, value: string) => void;
 }) {
   const t = useTranslations("servingRecipes");
@@ -430,11 +430,18 @@ function ProbeFields({
     <div className={ROW_GRID}>
       <div className="text-xs leading-4 text-muted-foreground sm:pt-6">{title}</div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <div className="col-span-full space-y-0.5">
+        <div className="col-span-full space-y-0.5 sm:col-span-4">
           <Label htmlFor={id("path")} className="text-[11px] font-normal text-muted-foreground">{t("probePath")}</Label>
           <Input
             id={id("path")} className="font-mono" placeholder={defaults.path}
             value={spec?.path ?? ""} onChange={(e) => onChange("path", e.target.value)}
+          />
+        </div>
+        <div className="space-y-0.5">
+          <Label htmlFor={id("port")} className="text-[11px] font-normal text-muted-foreground">{t("probePort")}</Label>
+          <Input
+            id={id("port")} type="number" min={1} max={65535} step={1} placeholder={t("probePortDefault")}
+            value={spec?.port ?? ""} onChange={(e) => onChange("port", e.target.value)}
           />
         </div>
         {PROBE_NUMERIC.map((k) => (

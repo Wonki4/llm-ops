@@ -396,9 +396,15 @@ def attach_storages(draft: dict, warnings: list[dict], claim_to_storage: dict[st
 
 
 def _probes(container: dict, warnings: list[dict], port: int = SERVING_PORT) -> dict | None:
+    """``port`` is the one the source's server listened on: a probe there follows the server."""
+    names = {
+        p["name"]: p.get("containerPort") or p.get("container_port")
+        for p in container.get("ports") or []
+        if p.get("name") and isinstance(p.get("containerPort") or p.get("container_port"), int)
+    }
     out: dict = {}
     for kind in ("readiness", "liveness", "startup"):
-        spec, code = probe_from_k8s(container.get(f"{kind}_probe"), port)
+        spec, code = probe_from_k8s(container.get(f"{kind}_probe"), port, names)
         if code:
             _warn(warnings, code, kind)
         if spec is not None:
@@ -492,7 +498,12 @@ def build_recipe_draft(spec: dict) -> dict:
     _resources(container, draft, warnings)
     draft["env"] = _env(container, warnings)
     _volumes(spec, container, draft, warnings)
-    draft["probes"] = _probes(container, warnings, serving_port)
+    ports = [p.get("containerPort") for p in (container.get("ports") or []) if p.get("containerPort")]
+    if port is not None and str(port).isdigit():
+        source_port = int(port)  # also a port the portal replaces, e.g. a P/D decode server's 8200
+    else:
+        source_port = ports[0] if port is None and ports and serving_port not in ports else serving_port
+    draft["probes"] = _probes(container, warnings, source_port)
     draft["node_selector"] = dict(spec.get("node_selector") or {}) or None
     draft["tolerations"] = list(spec.get("tolerations") or []) or None
 
@@ -502,7 +513,6 @@ def build_recipe_draft(spec: dict) -> dict:
         _warn(warnings, "init_containers", ", ".join(spec["init_containers"]))
     if spec.get("affinity"):
         _warn(warnings, "affinity_dropped")
-    ports = [p.get("containerPort") for p in (container.get("ports") or []) if p.get("containerPort")]
     if ports and serving_port not in ports and port is None:
         _warn(warnings, "port_changed", f"{ports[0]} → {SERVING_PORT}")
     if not image:

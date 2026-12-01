@@ -58,11 +58,19 @@ def test_validate_drops_unset_fields_and_keeps_liveness_opt_in():
         {"readiness": {"success_threshold": 0}},
         {"liveness": {"success_threshold": 2}},
         {"startup": {"success_threshold": 2}},
+        {"readiness": {"port": 0}},
+        {"startup": {"port": 65536}},
+        {"liveness": {"port": "supervisor"}},
     ],
 )
 def test_validate_rejects_bad_values(bad):
     with pytest.raises(ValueError):
         validate_probes(bad)
+
+
+def test_validate_keeps_a_probe_port():
+    probes = {"readiness": {"path": "/readyz", "port": 8208}, "startup": {"port": 8208}}
+    assert validate_probes(probes) == probes
 
 
 # ─── defaults ─────────────────────────────────────────────────────────────────
@@ -112,6 +120,14 @@ def test_render_custom_readiness_and_liveness():
     }
 
 
+def test_a_probe_with_its_own_port_is_checked_there_and_the_others_on_the_serving_port():
+    dep = _dep(probes={"readiness": {"path": "/readyz", "port": 8208}, "liveness": {}, "startup": {"port": 8208}})
+    out = render_probes(dep, port=8200)
+    assert out["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": 8208}
+    assert out["livenessProbe"]["httpGet"] == {"path": "/health", "port": 8200}
+    assert out["startupProbe"]["httpGet"] == {"path": "/health", "port": 8208}
+
+
 def test_rows_without_the_column_render_defaults():
     dep = _dep()
     del dep.probes
@@ -149,8 +165,26 @@ def test_probe_from_k8s_http_and_unsupported():
     assert warn is None
     assert probe_from_k8s({"exec": {"command": ["true"]}}) == (None, "probe_unsupported")
     assert probe_from_k8s(None) == (None, None)
+
+
+def test_probe_from_k8s_keeps_a_port_other_than_the_servers():
     spec, warn = probe_from_k8s({"httpGet": {"path": "/health", "port": 9000}})
-    assert spec["path"] == "/health" and warn == "probe_port_changed"
+    assert spec == {"path": "/health", "port": 9000} and warn is None
+    spec, warn = probe_from_k8s({"httpGet": {"path": "/health", "port": "8208"}}, 8200)
+    assert spec == {"path": "/health", "port": 8208} and warn is None
+    spec, warn = probe_from_k8s({"httpGet": {"path": "/health", "port": 8200}}, 8200)
+    assert spec == {"path": "/health"} and warn is None
+
+
+def test_probe_from_k8s_reads_a_port_name_from_the_containers_ports():
+    names = {"http": 8200, "supervisor": 8208}
+    spec, warn = probe_from_k8s({"httpGet": {"path": "/readyz", "port": "supervisor"}}, 8200, names)
+    assert spec == {"path": "/readyz", "port": 8208} and warn is None
+    spec, warn = probe_from_k8s({"httpGet": {"path": "/health", "port": "http"}}, 8200, names)
+    assert spec == {"path": "/health"} and warn is None
+    # A name the container does not declare cannot be followed: the serving port is checked instead.
+    spec, warn = probe_from_k8s({"httpGet": {"path": "/health", "port": "mystery"}}, 8200, names)
+    assert spec == {"path": "/health"} and warn == "probe_port_changed"
 
 
 def test_import_round_trips_probes_through_build_deployment():
@@ -177,6 +211,39 @@ def test_import_round_trips_probes_through_build_deployment():
         "liveness": {"path": "/live", "initial_delay_seconds": 10, "period_seconds": 15, "timeout_seconds": 3,
                      "failure_threshold": 3, "success_threshold": 1},
     }
+
+
+def _import_spec(ports, probe_port, args=("--model", "/w/m")):
+    return {
+        "name": "x", "namespace": "ns", "labels": {}, "replicas": 1, "volumes": [],
+        "container": {
+            "image": "vllm/vllm-openai:latest", "command": [], "args": list(args), "env": [], "resources": {},
+            "ports": ports, "readiness_probe": {"httpGet": {"path": "/readyz", "port": probe_port}},
+        },
+    }
+
+
+def test_import_keeps_a_probe_on_another_port_of_the_container():
+    ports = [{"name": "http", "containerPort": 8000}, {"name": "supervisor", "containerPort": 8208}]
+    for probe_port in (8208, "supervisor"):
+        out = build_recipe_draft(_import_spec(ports, probe_port))
+        assert out["draft"]["probes"] == {"readiness": {"path": "/readyz", "port": 8208}}
+        assert "probe_port_changed" not in [w["code"] for w in out["warnings"]]
+
+
+def test_import_lets_a_probe_on_the_replaced_server_port_follow_the_serving_port():
+    # The source listened on 9000; the portal serves on 8000, so its probes move there too.
+    out = build_recipe_draft(_import_spec([{"containerPort": 9000}], 9000))
+    assert out["draft"]["probes"] == {"readiness": {"path": "/readyz"}}
+    codes = [w["code"] for w in out["warnings"]]
+    assert "port_changed" in codes and "probe_port_changed" not in codes
+
+
+def test_import_of_a_decode_pool_leaves_probes_on_its_server_port_without_a_port():
+    args = ("--model", "/w/m", "--port", "8200", "--kv-transfer-config", '{"kv_role":"kv_consumer"}')
+    out = build_recipe_draft(_import_spec([{"name": "http", "containerPort": 8200}], 8200, args))
+    assert out["draft"]["probes"] == {"readiness": {"path": "/readyz"}}
+    assert "probe_port_changed" not in [w["code"] for w in out["warnings"]]
 
 
 def test_import_without_probes_leaves_field_empty():

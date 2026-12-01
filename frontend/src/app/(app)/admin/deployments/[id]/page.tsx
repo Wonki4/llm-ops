@@ -21,7 +21,7 @@ import {
   useDeleteModelDeployment,
   useRetryAggregatedRouter,
 } from "@/hooks/use-api";
-import type { ModelDeployment, ModelDeploymentEvent, ProbeSpec } from "@/types";
+import type { ModelDeployment, ModelDeploymentEvent, ProbeDefaults, ProbeSpec } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -79,11 +79,14 @@ function ReplicaForm({ id, role, desired, name }: { id: string; role?: PdRole; d
   );
 }
 
-/** `GET /health · delay 10s · every 15s · timeout 3s · fail ×3 · success ×1` with portal defaults filled in. */
-function probeSummary(spec: ProbeSpec | null, d: Required<ProbeSpec>): string {
+/**
+ * `GET /health · delay 10s · every 15s · timeout 3s · fail ×3 · success ×1` with portal defaults filled in;
+ * `GET :8208/health` when the probe checks a port other than the serving port.
+ */
+function probeSummary(spec: ProbeSpec | null, d: ProbeDefaults): string {
   const p = spec ?? {};
   return [
-    `GET ${p.path ?? d.path}`,
+    `GET ${p.port ? `:${p.port}` : ""}${p.path ?? d.path}`,
     `delay ${p.initial_delay_seconds ?? d.initial_delay_seconds}s`,
     `every ${p.period_seconds ?? d.period_seconds}s`,
     `timeout ${p.timeout_seconds ?? d.timeout_seconds}s`,
