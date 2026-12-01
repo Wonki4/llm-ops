@@ -242,7 +242,12 @@
     "request": "request",
     "context_tokens": "Context tokens",
     "requests": "Concurrent requests",
-    "shared_prefix_tokens": "Shared prefix tokens"
+    "shared_prefix_tokens": "Shared prefix tokens",
+    "scenarioTitle": "Request conditions",
+    "scenarioDescription": "The KV memory required and the complete request counts in the cards below are calculated for these conditions. The throughput estimate does not use them.",
+    "context_tokens_hint": "Input and output tokens of one request combined.",
+    "requests_hint": "Requests of this length being processed at once.",
+    "shared_prefix_tokens_hint": "The identical beginning the requests share, such as a system prompt. It is stored once."
   },
   "teamServing": {
     "deployFromRecipe": "Deploy from recipe",
