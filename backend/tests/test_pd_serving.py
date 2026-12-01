@@ -432,6 +432,22 @@ def test_each_pool_renders_its_own_image_model_storage_probes_runtime_placement(
     assert dec["nodeSelector"] == {"gpu-type": "h200"} and "tolerations" not in dec
 
 
+def test_a_decode_pool_can_check_another_port_than_its_server():
+    # Data parallel: the ranks listen on 8200 and up, the supervisor that answers for all of them on 8208.
+    probes = {"readiness": {"path": "/readyz", "port": 8208}, "liveness": {"port": 8208}, "startup": {"port": 8208}}
+    cfg = validate_pd_config(
+        {"prefill": {"replicas": 1}, "decode": {"replicas": 1, "probes": probes}}, engine="vllm", base_extra_args=None
+    )
+    assert cfg["decode"]["probes"] == probes
+    prefill, decode = build_pd_deployments(_dep(pd_config=cfg))
+    pc = prefill["spec"]["template"]["spec"]["containers"][0]
+    dc = decode["spec"]["template"]["spec"]["containers"][0]
+    for kind in ("readinessProbe", "livenessProbe", "startupProbe"):
+        assert dc[kind]["httpGet"]["port"] == 8208
+    assert dc["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    assert pc["readinessProbe"]["httpGet"]["port"] == 8000 and pc["startupProbe"]["httpGet"]["port"] == 8000
+
+
 def test_pool_probes_and_runtime_are_validated():
     with pytest.raises(ValueError):
         validate_pd_config(

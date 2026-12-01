@@ -1229,9 +1229,11 @@ export interface ServingRecipe {
   updated_at: string | null;
 }
 
-/** One HTTP probe; every field optional (unset = portal default). Port is always the serving port. */
+/** One HTTP probe; every field optional (unset = portal default). */
 export interface ProbeSpec {
   path?: string;
+  /** Unset = the pool's serving port. A data-parallel server is checked on its supervisor port instead. */
+  port?: number;
   initial_delay_seconds?: number;
   period_seconds?: number;
   timeout_seconds?: number;
@@ -1239,6 +1241,9 @@ export interface ProbeSpec {
   /** Kubernetes only accepts 1 on liveness and startup probes. */
   success_threshold?: number;
 }
+
+/** The portal's value for every probe field that has one; the port has none, it follows the serving port. */
+export type ProbeDefaults = Required<Omit<ProbeSpec, "port">>;
 
 /** `liveness: null` = no liveness probe (default); `{}` = liveness on with defaults. */
 export interface ProbesSpec {

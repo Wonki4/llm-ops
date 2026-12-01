@@ -8,7 +8,9 @@ Recipes and deployments carry an optional ``probes`` JSON blob::
 Every field is optional: a missing readiness block (or missing fields in it)
 falls back to the defaults the portal always used; a missing liveness block
 means *no* liveness probe, which is the safe default for LLM servers whose
-startup can take minutes. The probe port is always the serving port.
+startup can take minutes. A probe checks the serving port unless it names a
+``port`` of its own, e.g. the supervisor of a data-parallel server, which
+answers for every rank.
 
 Pure functions, no I/O.
 """
@@ -48,6 +50,7 @@ class ProbeSpec(BaseModel):
     timeout_seconds: int | None = Field(None, ge=1, le=600)
     failure_threshold: int | None = Field(None, ge=1, le=1000)
     success_threshold: int | None = Field(None, ge=1, le=100)
+    port: int | None = Field(None, ge=1, le=65535)  # unset: the serving port
 
     @field_validator("path")
     @classmethod
@@ -124,7 +127,7 @@ def effective_probes(probes: dict | None, *, startup_default: dict | None = None
 
 def _k8s_probe(spec: dict, port: int = SERVING_PORT) -> dict:
     return {
-        "httpGet": {"path": spec["path"], "port": port},
+        "httpGet": {"path": spec["path"], "port": spec.get("port") or port},
         "initialDelaySeconds": spec["initial_delay_seconds"],
         "periodSeconds": spec["period_seconds"],
         "timeoutSeconds": spec["timeout_seconds"],
@@ -138,8 +141,9 @@ def render_probes(dep, *, port: int = SERVING_PORT, startup_default: dict | None
 
     Always a ``readinessProbe``; ``livenessProbe``/``startupProbe`` only when the
     row opts in (or, for startup, when the caller passes a default). ``port`` is
-    the server's listen port (8200 for a P/D decode container). Rows built
-    without the column (benchmark clones, mocks) read as None.
+    the server's listen port (8200 for a P/D decode container), checked by every
+    probe without a port of its own. Rows built without the column (benchmark
+    clones, mocks) read as None.
     """
     eff = effective_probes(getattr(dep, "probes", None), startup_default=startup_default)
     out = {"readinessProbe": _k8s_probe(eff["readiness"], port)}
@@ -150,12 +154,17 @@ def render_probes(dep, *, port: int = SERVING_PORT, startup_default: dict | None
     return out
 
 
-def probe_from_k8s(probe: dict | None, serving_port: int = SERVING_PORT) -> tuple[dict | None, str | None]:
+def probe_from_k8s(
+    probe: dict | None, serving_port: int = SERVING_PORT, port_names: dict[str, int] | None = None
+) -> tuple[dict | None, str | None]:
     """Reverse of ``_k8s_probe`` for the recipe importer.
 
     Returns ``(spec, warning_code)``. Non-HTTP probes cannot be expressed and
-    yield ``(None, "probe_unsupported")``; a probe on another port is kept but
-    flagged, since the portal always probes the serving port (``serving_port``).
+    yield ``(None, "probe_unsupported")``. A probe on the server's own port
+    (``serving_port``) carries no port, so it follows the server; one on another
+    port keeps that port. A port name is read from ``port_names`` (the
+    container's ports); a name not found there is flagged ``probe_port_changed``
+    and the probe falls back to the serving port.
     """
     if not probe:
         return None, None
@@ -173,5 +182,11 @@ def probe_from_k8s(probe: dict | None, serving_port: int = SERVING_PORT) -> tupl
         if probe.get(k8s_key) is not None:
             spec[key] = int(probe[k8s_key])
     port = http.get("port")
-    warning = "probe_port_changed" if port not in (None, serving_port, str(serving_port), "http") else None
-    return spec, warning
+    if isinstance(port, str) and not port.isdigit():
+        number = (port_names or {}).get(port)
+        if number is None and port != "http":  # an undeclared "http" has always meant the server
+            return spec, "probe_port_changed"
+        port = number
+    if port is not None and int(port) != serving_port:
+        spec["port"] = int(port)
+    return spec, None
