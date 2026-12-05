@@ -7,6 +7,7 @@ import pytest
 from kubernetes_asyncio.client.exceptions import ApiException
 
 from app.clients.k8s import K8sClient
+from app.services import engine_record as er
 from app.services.model_deployment_manifests import LABEL_MODEL, LABEL_OWNER, OWNER
 
 DEP = {
@@ -34,7 +35,7 @@ def _apis(deployment_exists: bool):
     return apps, core, api_client
 
 
-async def _apply(apps, core, api_client, manifests):
+async def _apply(apps, core, api_client, manifests, **kw):
     k8s = K8sClient()
     with (
         patch.object(K8sClient, "_api_client", AsyncMock(return_value=api_client)),
@@ -42,7 +43,7 @@ async def _apply(apps, core, api_client, manifests):
         patch("app.clients.k8s.client.CoreV1Api", return_value=core),
         patch("app.clients.k8s.client.NetworkingV1Api", return_value=MagicMock()),
     ):
-        return await k8s.create_or_patch("ns", manifests)
+        return await k8s.create_or_patch("ns", manifests, **kw)
 
 
 async def test_existing_deployment_is_replaced_not_patched():
@@ -99,3 +100,66 @@ async def test_conflicting_serving_resource_is_never_overwritten(kind):
     live.metadata.labels = labels
     await K8sClient._upsert(AsyncMock(return_value=live), create, update, "a-b", "ns", manifest)
     assert update.await_args.kwargs["body"]["metadata"]["resourceVersion"] == "7"
+
+
+# ─── the applied-engine record ────────────────────────────────────────────────
+
+LABELS = {LABEL_MODEL: "m", LABEL_OWNER: OWNER}
+RECORD = {"container": "vllm", "image": "vllm:v1", "command": [], "args": ["--model", "/m"]}
+
+
+def _owned(record=None):
+    annotations = {er.ANNOTATION: er.record_json(record)} if record else {}
+    return {**DEP, "metadata": {**DEP["metadata"], "labels": LABELS, "annotations": annotations}}
+
+
+def _stored(image="vllm:v1"):
+    """A portal-owned Deployment as the API server returns it, with a sidecar the record never covers."""
+    engine = SimpleNamespace(name="vllm", image=image, command=None, args=["--model", "/m"])
+    sidecar = SimpleNamespace(name="routing-sidecar", image="sidecar:v1", command=None, args=None)
+    pod = SimpleNamespace(containers=[engine], init_containers=[sidecar])
+    return SimpleNamespace(
+        metadata=SimpleNamespace(uid="u", generation=2, labels=LABELS, resource_version="9", annotations=None),
+        spec=SimpleNamespace(template=SimpleNamespace(spec=pod)),
+    )
+
+
+async def test_replace_uses_the_resource_version_it_was_given():
+    apps, core, api_client = _apis(deployment_exists=True)
+    apps.read_namespaced_deployment = AsyncMock(return_value=_stored())
+    await _apply(apps, core, api_client, [_owned()], resource_versions={"m-deployment": "5"})
+    assert apps.replace_namespaced_deployment.await_args.kwargs["body"]["metadata"]["resourceVersion"] == "5"
+    await _apply(apps, core, api_client, [_owned()])
+    assert apps.replace_namespaced_deployment.await_args.kwargs["body"]["metadata"]["resourceVersion"] == "9"
+
+
+async def test_a_value_changed_on_admission_is_recorded_again():
+    apps, core, api_client = _apis(deployment_exists=True)
+    apps.read_namespaced_deployment = AsyncMock(return_value=_stored())
+    apps.replace_namespaced_deployment = AsyncMock(return_value=_stored("mirror.local/vllm:v1"))
+    rollout = await _apply(apps, core, api_client, [_owned(RECORD)])
+    stored = er.record_json({**RECORD, "image": "mirror.local/vllm:v1"})
+    apps.patch_namespaced_deployment.assert_awaited_once_with(
+        name="m-deployment",
+        namespace="ns",
+        body={"metadata": {"annotations": {er.ANNOTATION: stored}}},
+        _content_type="application/merge-patch+json",
+    )
+    assert rollout == {"m-deployment": {"uid": "u", "generation": 2}}
+
+
+async def test_an_unchanged_container_is_not_recorded_again():
+    apps, core, api_client = _apis(deployment_exists=True)
+    apps.read_namespaced_deployment = AsyncMock(return_value=_stored())
+    apps.replace_namespaced_deployment = AsyncMock(return_value=_stored())
+    await _apply(apps, core, api_client, [_owned(RECORD)])
+    apps.patch_namespaced_deployment.assert_not_awaited()
+
+
+async def test_a_record_that_cannot_be_written_does_not_fail_the_apply():
+    """The Deployment is already replaced: the stale record shows up later as a live change."""
+    apps, core, api_client = _apis(deployment_exists=True)
+    apps.read_namespaced_deployment = AsyncMock(return_value=_stored())
+    apps.replace_namespaced_deployment = AsyncMock(return_value=_stored("mirror.local/vllm:v1"))
+    apps.patch_namespaced_deployment = AsyncMock(side_effect=ApiException(status=409, reason="Conflict"))
+    assert await _apply(apps, core, api_client, [_owned(RECORD)]) == {"m-deployment": {"uid": "u", "generation": 2}}

@@ -15,6 +15,7 @@ from kubernetes_asyncio import client, config
 from kubernetes_asyncio.client.exceptions import ApiException
 
 from app.config import settings
+from app.services import engine_record
 from app.services.model_deployment_manifests import LABEL_MODEL, LABEL_OWNER, PORTAL_OWNERS
 from app.services.oidc_kubeconfig import prepare_oidc_kubeconfig
 
@@ -51,6 +52,20 @@ def _quantity_int(value) -> int:
         return int(float(text))
     except ValueError:
         return 0
+
+
+def _engine_records(deployment) -> dict[str, dict]:
+    """``engine_record`` of each regular container, by name. Init containers (the P/D routing
+    sidecar) are not engines."""
+    containers = deployment.spec.template.spec.containers or []
+    return {
+        c.name: engine_record.engine_record({"name": c.name, "image": c.image, "command": c.command, "args": c.args})
+        for c in containers
+    }
+
+
+def _applied_engine(deployment) -> str | None:
+    return (deployment.metadata.annotations or {}).get(engine_record.ANNOTATION)
 
 
 class K8sClient:
@@ -128,13 +143,19 @@ class K8sClient:
         finally:
             await api_client.close()
 
-    async def create_or_patch(self, namespace: str, manifests: list[dict]) -> dict[str, dict]:
+    async def create_or_patch(
+        self, namespace: str, manifests: list[dict], *, resource_versions: dict[str, str] | None = None
+    ) -> dict[str, dict]:
         """Apply a list of K8s manifests: create what is missing, update what exists.
 
         Deployments are *replaced*, so a field the portal no longer renders (an env
         var, a node-selector key, the preStop hook) really goes away; a merge patch
         would leave it in place. Services and Ingresses keep the merge patch: a
         Service's clusterIP is immutable and a replace would have to carry it.
+
+        ``resource_versions`` maps a Deployment name to the version the caller decided on.
+        The replace then fails with 409 when the Deployment changed after that read, instead
+        of overwriting an edit the caller never saw.
         """
         api_client = await self._api_client()
         try:
@@ -154,7 +175,9 @@ class K8sClient:
                         name,
                         ns,
                         manifest,
+                        resource_version=(resource_versions or {}).get(name),
                     )
+                    await self._record_stored_engine(apps, name, ns, manifest, applied)
                     rollout[name] = {"uid": applied.metadata.uid, "generation": applied.metadata.generation}
                 elif kind == "Service":
                     await self._upsert(core.read_namespaced_service, core.create_namespaced_service, core.patch_namespaced_service, name, ns, manifest)
@@ -167,8 +190,37 @@ class K8sClient:
             await api_client.close()
 
     @staticmethod
-    async def _upsert(read_fn, create_fn, update_fn, name: str, namespace: str, manifest: dict):
-        """``update_fn`` is the replace or patch call for an object that already exists."""
+    async def _record_stored_engine(apps, name: str, namespace: str, manifest: dict, applied) -> None:
+        """Make the applied-engine record say what the API server stored.
+
+        An admission webhook may rewrite the container (an image mirror, say). The record is
+        what later reads compare with, so a record of the value we sent would report that
+        rewrite as an edit made in the cluster.
+        """
+        sent = engine_record.parse_record((manifest["metadata"].get("annotations") or {}).get(engine_record.ANNOTATION))
+        if sent is None:
+            return
+        stored = _engine_records(applied).get(sent["container"])
+        if stored is None or stored == sent:
+            return
+        try:
+            await apps.patch_namespaced_deployment(
+                name=name,
+                namespace=namespace,
+                body={"metadata": {"annotations": {engine_record.ANNOTATION: engine_record.record_json(stored)}}},
+                _content_type="application/merge-patch+json",
+            )
+        except ApiException as e:
+            # The Deployment itself is applied. Failing here would undo the caller's row for a
+            # record the reconciler will show as a difference an admin can import.
+            logger.warning("could not record the stored engine of %s/%s: %s", namespace, name, e.reason)
+
+    @staticmethod
+    async def _upsert(
+        read_fn, create_fn, update_fn, name: str, namespace: str, manifest: dict, *, resource_version: str | None = None
+    ):
+        """``update_fn`` is the replace or patch call for an object that already exists.
+        ``resource_version`` replaces the one just read as the update's precondition."""
         try:
             live = await read_fn(name=name, namespace=namespace)
         except ApiException as e:
@@ -182,8 +234,30 @@ class K8sClient:
             labels = live.metadata.labels or {}
             if labels.get(LABEL_MODEL) != model or labels.get(LABEL_OWNER) not in PORTAL_OWNERS:
                 raise ApiException(status=409, reason=f"{manifest['kind']} {namespace}/{name} belongs to another workload")
-            manifest = {**manifest, "metadata": {**metadata, "resourceVersion": live.metadata.resource_version}}
+            resource_version = resource_version or live.metadata.resource_version
+        if resource_version:
+            manifest = {**manifest, "metadata": {**metadata, "resourceVersion": resource_version}}
         return await update_fn(name=name, namespace=namespace, body=manifest)
+
+    async def patch_deployment_annotations(
+        self, namespace: str, name: str, annotations: dict[str, str | None], *, resource_version: str | None = None
+    ) -> None:
+        """Merge-patch only the Deployment's own annotations (``None`` removes a key): no pod
+        restarts. With ``resource_version`` the patch fails with 409 when the Deployment
+        changed since that read."""
+        metadata: dict = {"annotations": annotations}
+        if resource_version:
+            metadata["resourceVersion"] = resource_version
+        api_client = await self._api_client()
+        try:
+            await client.AppsV1Api(api_client).patch_namespaced_deployment(
+                name=name,
+                namespace=namespace,
+                body={"metadata": metadata},
+                _content_type="application/merge-patch+json",
+            )
+        finally:
+            await api_client.close()
 
     async def delete(self, namespace: str, names: dict[str, str]) -> None:
         """Delete a deployment's resources. ``names`` maps ``<prefix>deployment`` /
@@ -237,7 +311,8 @@ class K8sClient:
     async def read_deployment_status(self, namespace: str, name: str) -> dict[str, Any]:
         """Return {'ready', 'desired', 'available', 'updated', 'total', 'generation',
         'observed_generation', 'conditions'} — the rollout fields let ``classify``
-        report Updating until every pod runs the current template.
+        report Updating until every pod runs the current template — plus the engine
+        containers and the applied-engine record, for the live-change check.
 
         Raises ApiException(404) when the deployment doesn't exist.
         """
@@ -255,6 +330,8 @@ class K8sClient:
                 "generation": dep.metadata.generation,
                 "observed_generation": dep.status.observed_generation,
                 "conditions": [{"type": c.type, "status": c.status, "reason": c.reason, "message": c.message} for c in (dep.status.conditions or [])],
+                "applied_engine": _applied_engine(dep),
+                "engine_records": _engine_records(dep),
             }
         finally:
             await api_client.close()
@@ -295,6 +372,11 @@ class K8sClient:
                 "namespace": dep.metadata.namespace,
                 "labels": dict(dep.metadata.labels or {}),
                 "replicas": int(dep.spec.replicas or 0),
+                # For the live-change check: every regular container, the record of what the
+                # portal applied, and the version an apply decided on this read must carry.
+                "resource_version": dep.metadata.resource_version,
+                "applied_engine": _applied_engine(dep),
+                "engine_records": _engine_records(dep),
                 "container": {
                     "name": c.name,
                     "image": c.image,
