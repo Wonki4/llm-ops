@@ -1,0 +1,115 @@
+"""What the portal last applied to a Deployment's engine container, and how it differs from the live one.
+
+The record is kept as sent. Spelling differences (`--k=v` or `--k v`, `_` or `-`, flag order) are
+removed only when two records are compared, so a later change to these rules never turns an old
+record into an alarm.
+"""
+
+import json
+import re
+
+ANNOTATION = "llm-ops/applied-engine"
+
+_NEGATIVE_NUMBER = re.compile(r"-(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
+_KEYS = {"container", "image", "command", "args"}
+
+
+def engine_record(container: dict) -> dict:
+    return {
+        "container": container.get("name"),
+        "image": container.get("image"),
+        "command": [str(t) for t in container.get("command") or []],
+        "args": [str(t) for t in container.get("args") or []],
+    }
+
+
+def record_json(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _strings(value) -> bool:
+    return isinstance(value, list) and all(isinstance(t, str) for t in value)
+
+
+def parse_record(text: str | None) -> dict | None:
+    try:
+        record = json.loads(text) if text else None
+    except ValueError:
+        return None
+    if not isinstance(record, dict) or set(record) != _KEYS:
+        return None
+    if not isinstance(record["container"], str) or not isinstance(record["image"], str):
+        return None
+    return record if _strings(record["command"]) and _strings(record["args"]) else None
+
+
+def flag_key(name: str) -> str:
+    return name.lower().replace("_", "-")
+
+
+def normalize(args: list[str]) -> tuple[dict[str, list[str | None]], list[str]]:
+    """Split args into `{flag key: [value per occurrence]}` and the tokens that belong to no flag."""
+    flags: dict[str, list[str | None]] = {}
+    others: list[str] = []
+    i = 0
+    while i < len(args):
+        token = args[i]
+        i += 1
+        if token == "--":
+            others.extend(args[i - 1 :])
+            break
+        if not token.startswith("--"):
+            others.append(token)
+            continue
+        name, eq, value = token[2:].partition("=")
+        if not eq:
+            value = None
+            if i < len(args) and (not args[i].startswith("-") or _NEGATIVE_NUMBER.fullmatch(args[i])):
+                value = args[i]
+                i += 1
+        flags.setdefault(flag_key(name), []).append(value)
+    return flags, others
+
+
+def diff_records(
+    base: dict,
+    live: dict,
+    *,
+    ignore_keys: frozenset[str] = frozenset(),
+    compare_command: bool = True,
+    compare_others: bool = True,
+) -> dict | None:
+    """Group what `live` changed against `base`. An empty `live` is a container that is gone."""
+    ignored = {flag_key(k) for k in ignore_keys}
+    base_flags, base_others = normalize(base.get("args") or [])
+    live_flags, live_others = normalize(live.get("args") or [])
+    found: dict = {}
+    if base.get("image") != live.get("image"):
+        found["image"] = {"portal": base.get("image"), "cluster": live.get("image")}
+    if compare_command and (base.get("command") or []) != (live.get("command") or []):
+        found["command"] = {"portal": base.get("command") or [], "cluster": live.get("command") or []}
+    added = {k: v for k, v in live_flags.items() if k not in base_flags and k not in ignored}
+    removed = {k: v for k, v in base_flags.items() if k not in live_flags and k not in ignored}
+    changed = {
+        k: {"portal": v, "cluster": live_flags[k]}
+        for k, v in base_flags.items()
+        if k in live_flags and live_flags[k] != v and k not in ignored
+    }
+    for name, group in (("added", added), ("removed", removed), ("changed", changed)):
+        if group:
+            found[name] = group
+    if compare_others and base_others != live_others:
+        found["others"] = {"portal": base_others, "cluster": live_others}
+    return found or None
+
+
+def without_record(manifests: list[dict]) -> list[dict]:
+    """Copies without the record, for diffs a person reads: the record repeats the container."""
+    out = []
+    for manifest in manifests:
+        annotations = (manifest.get("metadata") or {}).get("annotations") or {}
+        if manifest.get("kind") == "Deployment" and ANNOTATION in annotations:
+            kept = {k: v for k, v in annotations.items() if k != ANNOTATION}
+            manifest = {**manifest, "metadata": {**manifest["metadata"], "annotations": kept}}
+        out.append(manifest)
+    return out
