@@ -111,6 +111,9 @@ class CustomModelDeployment(CustomBase):
     # True: the K8s objects predate the short -dep/-svc/-ing suffixes and keep
     # their original names. Set by the reconciler when it finds them.
     legacy_names: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Engine image and argument changes made in the cluster outside the portal, as the
+    # reconciler last found them (services/live_changes.detect plus detected_at); null = none.
+    live_changes: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -106,6 +106,7 @@ async def recovery_recipe(deployment_id, patch, user, db, *, preview_id=None):
         return {
             **diff,
             "deployment_id": str(dep.id),
+            "live_changes": dep.live_changes,  # applying is refused while this is set
             "preview_id": digest,
             "recipe_changes": {k: {"current": fields[k], "proposed": v} for k, v in updates.items()},
         }

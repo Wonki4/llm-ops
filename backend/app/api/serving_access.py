@@ -190,6 +190,8 @@ _DEPLOYMENT_COLUMNS = (
     Deployment.id, Deployment.cluster_id, Deployment.namespace, Deployment.model_name, Deployment.litellm_model_name,
     Deployment.status, Deployment.replicas, Deployment.ready_replicas, Deployment.serving_mode, Deployment.pd_status,
     Deployment.engine, Deployment.last_synced_at,
+    # Only that the cluster was changed and when: the changed values are for admins.
+    Deployment.live_changes["detected_at"].astext.label("live_changed_at"),
 )
 
 
