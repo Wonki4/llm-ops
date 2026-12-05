@@ -18,6 +18,9 @@ class CustomModelDeployment(CustomBase):
     """
 
     __tablename__ = "custom_model_deployment"
+    # The database sets updated_at on every UPDATE. Read it back with the UPDATE: an async session
+    # cannot lazy-load it afterwards, and a row changed and then serialized would raise.
+    __mapper_args__ = {"eager_defaults": True}
 
     validation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("custom_recipe_validation.id", ondelete="RESTRICT"), index=True
