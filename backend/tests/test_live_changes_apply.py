@@ -202,3 +202,56 @@ def test_owner_follows_the_live_deployment():
     assert owner_of({"labels": {LABEL_OWNER: LEGACY_OWNER}}) == LEGACY_OWNER
     assert owner_of({"labels": {LABEL_OWNER: "someone-else"}}) == OWNER
     assert owner_of({"labels": {}}) == OWNER and owner_of(None) == OWNER
+
+
+# ─── discarding ───────────────────────────────────────────────────────────────
+
+
+async def _discard(client_for_user, user, k8s, dep, live_hash):
+    a, b, c, d = _patches(k8s)
+    with a, b, c, d, patch("app.api.model_deployments.reconcile_deployments._record_event", AsyncMock()) as event:
+        async with client_for_user(user) as client:
+            resp = await client.post(
+                f"/api/model-deployments/{dep.id}/live-changes/discard", json={"live_hash": live_hash}
+            )
+    return resp, event
+
+
+async def test_discard_replaces_with_the_portal_values(client_for_user, super_user, mock_db):
+    dep = _row(live_changes=STORED)
+    _serving(mock_db, dep)
+    state = live_state(dep, image="vllm:hotfix", replicas=3)
+    k8s = _k8s()
+    k8s.read_deployment = AsyncMock(return_value=state)
+    seen = lc.detect(dep, {"main": state})["live_hash"]
+    resp, event = await _discard(client_for_user, super_user, k8s, dep, seen)
+    assert resp.status_code == 200, resp.text
+    sent = _sent(k8s)
+    assert sent["spec"]["template"]["spec"]["containers"][0]["image"] == "vllm/vllm-openai:v0.9"
+    assert sent["spec"]["replicas"] == 3  # the engine goes back, the cluster's count stays
+    assert dep.live_changes is None and resp.json()["status"] == "Updating"
+    kind, severity, message = event.await_args.args[2], event.await_args.args[3], event.await_args.args[6]
+    assert (kind, severity) == ("LiveChangesDiscarded", "info")
+    assert message == f"Discarded by {super_user.user_id}: main: image"
+
+
+async def test_discard_with_a_hash_the_admin_did_not_see_is_refused(client_for_user, super_user, mock_db):
+    dep = _row(live_changes=STORED)
+    _serving(mock_db, dep)
+    for k8s in (_cluster(dep, image="vllm:hotfix"), _cluster(dep)):  # another change, and none left
+        resp, event = await _discard(client_for_user, super_user, k8s, dep, "another")
+        assert resp.status_code == 409 and resp.json()["detail"]["code"] == "live_changes_moved"
+        k8s.create_or_patch.assert_not_awaited()
+        event.assert_not_awaited()
+
+
+async def test_a_put_that_discards_is_recorded_too(client_for_user, super_user, mock_db):
+    dep = _row()
+    _serving(mock_db, dep)
+    k8s = _cluster(dep, image="vllm:hotfix")
+    a, b, c, d = _patches(k8s)
+    with a, b, c, d, patch("app.api.model_deployments.reconcile_deployments._record_event", AsyncMock()) as event:
+        async with client_for_user(super_user) as client:
+            resp = await client.put(f"/api/model-deployments/{dep.id}", json={"discard_live_changes": True})
+    assert resp.status_code == 200, resp.text
+    assert event.await_args.args[2] == "LiveChangesDiscarded"

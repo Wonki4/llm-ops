@@ -1309,6 +1309,11 @@ async def _apply_update(
     except Exception as e:
         raise _apply_error(e, dep)
     dep.live_changes = None  # the cluster now runs what the portal applied
+    if found:  # only reached when discarding: say whose decision replaced the cluster's values
+        await reconcile_deployments._record_event(
+            db, dep, "LiveChangesDiscarded", "info", None, None,
+            f"Discarded by {user.user_id}: {live_changes.summary(found)}",
+        )  # fmt: skip
 
     if aggregated_router.enabled(dep):
         await aggregated_router.sync(db, dep)
@@ -1692,6 +1697,26 @@ async def import_live_changes(
         await _restore_records(k8s, dep, written)
         raise
     return _serialize(dep)
+
+
+@router.post("/{deployment_id}/live-changes/discard")
+async def discard_live_changes(
+    deployment_id: str,
+    body: LiveChangesRequest,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+    litellm: LiteLLMClient = Depends(get_litellm_client),
+) -> dict:
+    """Replace the engine values that were changed in the cluster with the portal's.
+
+    An apply of the deployment as it is, allowed to overwrite: the pods roll back to the
+    portal's values. Only for the change the admin reviewed; the cluster's replica counts stay.
+    """
+    dep = await _deployment_or_404(db, deployment_id, for_update=True)
+    k8s = await k8s_for_cluster(db, dep.cluster_id)
+    return await _apply_update(
+        db, k8s, litellm, dep, {}, user, discard_live_changes=True, seen_live_hash=body.live_hash
+    )
 
 
 @router.delete("/{deployment_id}")
