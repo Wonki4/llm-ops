@@ -212,6 +212,17 @@ async def _record_event(
     return event
 
 
+def _pool_counts(pd_config: dict | None, counts: dict[str, int]) -> dict | None:
+    """``pd_config`` with each pool's replica count as the cluster has it. The stored value
+    itself when nothing differs, else a new dict: the ORM does not see a change made inside it."""
+    config = pd_config
+    for role, desired in counts.items():
+        pool = (config or {}).get(role) or {}
+        if desired != (1 if pool.get("replicas") is None else int(pool["replicas"])):  # unset renders as 1
+            config = {**(config or {}), role: {**pool, "replicas": desired}}
+    return config
+
+
 async def _sync_live_changes(db: AsyncSession, dep: CustomModelDeployment, live: dict[str, dict | None]) -> None:
     """Store what ``live_changes.detect`` finds in the reads of this pass, and say so once.
 
@@ -467,14 +478,15 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     if cluster_ip and cluster_ip != dep.service_cluster_ip:
         dep.service_cluster_ip = cluster_ip
         changed = True
-    for role in pd_serving.ROLES:
-        if observed[role] is None:
-            continue
-        pool = (dep.pd_config or {}).get(role) or {}
-        desired = per_role[role]["desired"]
-        if desired != (1 if pool.get("replicas") is None else int(pool["replicas"])):  # unset renders as 1
-            # A new dict: the ORM does not see a change made inside the stored one.
-            dep.pd_config = {**(dep.pd_config or {}), role: {**pool, "replicas": desired}}
+    counts = {role: per_role[role]["desired"] for role in pd_serving.ROLES if observed[role] is not None}
+    if _pool_counts(dep.pd_config, counts) != dep.pd_config:
+        # The counts share a column with the pools' settings, and this pass read the row before
+        # its cluster reads. Settings saved since (an edit, an import) must not be written back
+        # as they were: read the column again, locked, and put the counts into that.
+        await db.refresh(dep, attribute_names=["pd_config"], with_for_update=True)
+        config = _pool_counts(dep.pd_config, counts)
+        if config != dep.pd_config:
+            dep.pd_config = config
             changed = True
     ready = int(per_role["decode"]["ready"])
     if ready != dep.ready_replicas:

@@ -30,6 +30,7 @@ def _deployment():
             generation=3,
             resource_version="41",
             annotations={er.ANNOTATION: RECORD_TEXT},
+            labels={er.LABEL: "0123456789abcdef"},
         ),  # fmt: skip
         spec=client.V1DeploymentSpec(
             replicas=2,
@@ -58,27 +59,31 @@ async def test_reads_return_engine_records_and_the_record_annotation():
     status = await _call(apps, "read_deployment_status", "ns", "d")
     for read in (full, status):
         assert read["engine_records"] == RECORDS and read["applied_engine"] == RECORD_TEXT
+        assert read["applied_engine_hash"] == "0123456789abcdef"
     assert full["resource_version"] == "41" and status["desired"] == 2
 
 
 async def test_a_deployment_the_portal_never_recorded_reads_as_none():
     deployment = _deployment()
     deployment.metadata.annotations = None
+    deployment.metadata.labels = None
     apps = MagicMock()
     apps.read_namespaced_deployment = AsyncMock(return_value=deployment)
-    assert (await _call(apps, "read_deployment", "ns", "d"))["applied_engine"] is None
+    read = await _call(apps, "read_deployment", "ns", "d")
+    assert read["applied_engine"] is None and read["applied_engine_hash"] is None
 
 
-async def test_annotation_patch_carries_the_resource_version():
+async def test_metadata_patch_carries_the_resource_version():
     apps = MagicMock()
     apps.patch_namespaced_deployment = AsyncMock()
-    annotations = {er.ANNOTATION: "x", "old": None}
-    await _call(apps, "patch_deployment_annotations", "ns", "d", annotations, resource_version="7")
+    metadata = {"annotations": {er.ANNOTATION: "x", "old": None}, "labels": {er.LABEL: "y"}}
+    await _call(apps, "patch_deployment_metadata", "ns", "d", metadata, resource_version="7")
     apps.patch_namespaced_deployment.assert_awaited_once_with(
         name="d",
         namespace="ns",
-        body={"metadata": {"resourceVersion": "7", "annotations": annotations}},
+        body={"metadata": {**metadata, "resourceVersion": "7"}},
         _content_type="application/merge-patch+json",
     )
-    await _call(apps, "patch_deployment_annotations", "ns", "d", annotations)
-    assert apps.patch_namespaced_deployment.await_args.kwargs["body"] == {"metadata": {"annotations": annotations}}
+    await _call(apps, "patch_deployment_metadata", "ns", "d", metadata)
+    assert apps.patch_namespaced_deployment.await_args.kwargs["body"] == {"metadata": metadata}
+    assert "resourceVersion" not in metadata

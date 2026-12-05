@@ -10,8 +10,9 @@ from app.services import live_change_import as lci
 from app.services import live_changes as lc
 from app.services import pd_serving
 from app.services.recipe_reapply import proposed_row
+from app.services.serving_engines import ACCESS_LOG_FLAGS
 from tests.test_deployment_reapply import _patches, _row
-from tests.test_live_changes import live_state, pd_row, rendered_record, swap
+from tests.test_live_changes import live_state, pd_row, rendered_record, swap, undone
 from tests.test_storage_recipes_deployments import _k8s, _result
 
 
@@ -21,7 +22,7 @@ def _cluster(dep, states: dict):
     by_name = {names[pool]: state for pool, state in states.items()}
     k8s = _k8s()
     k8s.read_deployment = AsyncMock(side_effect=lambda ns, name: by_name[name])
-    k8s.patch_deployment_annotations = AsyncMock()
+    k8s.patch_deployment_metadata = AsyncMock()
     return k8s
 
 
@@ -55,11 +56,11 @@ async def test_import_moves_image_and_flags_into_the_row_without_a_rollout(clien
     assert dep.engine_args == {"max-model-len": 32768, "enforce-eager": True}
     assert "--max-model-len" not in dep.vllm_extra_args
     assert dep.live_changes is None and resp.json()["live_changes"] is None
-    # Only the Deployment's own annotation is rewritten: the pod template is untouched, no pod restarts.
-    k8s.patch_deployment_annotations.assert_awaited_once_with(
+    # Only the Deployment's own record and its hash are rewritten: the pod template is untouched, no pod restarts.
+    k8s.patch_deployment_metadata.assert_awaited_once_with(
         "ns",
         lc.pool_deployments(dep)["main"],
-        {er.ANNOTATION: er.record_json(state["engine_records"]["vllm"])},
+        er.metadata_for(state["engine_records"]["vllm"]),
         resource_version="41",
     )
     k8s.create_or_patch.assert_not_awaited()
@@ -69,7 +70,7 @@ async def test_import_moves_image_and_flags_into_the_row_without_a_rollout(clien
     assert message == f"Imported by {super_user.user_id}: main: image, --enforce-eager, --max-model-len"
     # What the portal now renders for the changed parts is what the cluster runs.
     after = lc.detect(dep, {"main": {**state, "applied_engine": er.record_json(state["engine_records"]["vllm"])}})
-    assert after is None and lci.unexpressed(dep, found, {"main": state}) == []
+    assert after is None and lci.unexpressed(dep, dep, found, {"main": state}) == []
 
 
 async def test_a_removed_base_flag_is_turned_off_for_that_pool_only(client_for_user, super_user, mock_db):
@@ -90,7 +91,7 @@ async def test_a_removed_base_flag_is_turned_off_for_that_pool_only(client_for_u
     assert not dep.pd_config["prefill"].get("engine_args") and dep.engine_args == {"max-num-seqs": 64}
     assert "--max-num-seqs" in rendered_record(dep, "prefill")["args"]
     assert "--max-num-seqs" not in rendered_record(dep, "decode")["args"]
-    k8s.patch_deployment_annotations.assert_awaited_once()
+    k8s.patch_deployment_metadata.assert_awaited_once()
 
 
 async def test_a_change_the_rendering_cannot_reproduce_is_refused(client_for_user, super_user, mock_db):
@@ -106,7 +107,7 @@ async def test_a_change_the_rendering_cannot_reproduce_is_refused(client_for_use
     detail = resp.json()["detail"]
     assert detail["code"] == "live_changes_unexpressible" and "main: --port" in detail["items"]
     assert dep.engine_args is None and dep.vllm_extra_args == ["--max-model-len", "8192"]
-    k8s.patch_deployment_annotations.assert_not_awaited()
+    k8s.patch_deployment_metadata.assert_not_awaited()
     mock_db.commit.assert_not_awaited()
 
 
@@ -119,7 +120,7 @@ async def test_a_changed_command_is_refused(client_for_user, super_user, mock_db
     k8s = _cluster(dep, {"main": state})
     resp, _ = await _import(client_for_user, super_user, mock_db, k8s, dep, found["live_hash"])
     assert resp.status_code == 400 and resp.json()["detail"]["items"] == ["main: command"]
-    k8s.patch_deployment_annotations.assert_not_awaited()
+    k8s.patch_deployment_metadata.assert_not_awaited()
 
 
 async def test_a_change_to_the_registration_is_refused(client_for_user, super_user, mock_db):
@@ -131,7 +132,20 @@ async def test_a_change_to_the_registration_is_refused(client_for_user, super_us
     assert resp.status_code == 400, resp.text
     assert resp.json()["detail"]["code"] == "live_changes_registration"
     assert dep.engine_args is None
-    k8s.patch_deployment_annotations.assert_not_awaited()
+    k8s.patch_deployment_metadata.assert_not_awaited()
+
+
+async def test_an_added_api_key_is_refused(client_for_user, super_user, mock_db):
+    """LiteLLM would go on calling without the key the serving now asks for."""
+    dep = _row()
+    state = live_state(dep, args=[*rendered_record(dep)["args"], "--api-key", "s3cret"])
+    found = lc.detect(dep, {"main": state})
+    k8s = _cluster(dep, {"main": state})
+    resp, _ = await _import(client_for_user, super_user, mock_db, k8s, dep, found["live_hash"])
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["code"] == "live_changes_registration"
+    assert dep.engine_args is None
+    k8s.patch_deployment_metadata.assert_not_awaited()
 
 
 async def test_a_hash_the_admin_did_not_see_is_refused(client_for_user, super_user, mock_db):
@@ -143,7 +157,7 @@ async def test_a_hash_the_admin_did_not_see_is_refused(client_for_user, super_us
     resp, _ = await _import(client_for_user, super_user, mock_db, unchanged, dep, "another")
     assert resp.status_code == 409 and resp.json()["detail"]["code"] == "live_changes_moved"
     for cluster in (k8s, unchanged):
-        cluster.patch_deployment_annotations.assert_not_awaited()
+        cluster.patch_deployment_metadata.assert_not_awaited()
     assert dep.image == "vllm/vllm-openai:v0.9"
 
 
@@ -156,13 +170,14 @@ async def test_a_failed_second_patch_restores_the_first(client_for_user, super_u
     }
     found = lc.detect(dep, states)
     k8s = _cluster(dep, states)
-    k8s.patch_deployment_annotations = AsyncMock(side_effect=[None, ApiException(status=500, reason="boom"), None])
+    k8s.patch_deployment_metadata = AsyncMock(side_effect=[None, ApiException(status=500, reason="boom"), None])
     resp, _ = await _import(client_for_user, super_user, mock_db, k8s, dep, found["live_hash"])
     assert resp.status_code == 502, resp.text
-    first, second, restore = k8s.patch_deployment_annotations.await_args_list
+    first, second, restore = k8s.patch_deployment_metadata.await_args_list
     assert first.args[1] == names["prefill"] and second.args[1] == names["decode"]
     # Prefill had no record before: the restore removes the one just written, with no precondition.
-    assert restore.args == ("ns", names["prefill"], {er.ANNOTATION: None}) and restore.kwargs == {}
+    nothing = {"annotations": {er.ANNOTATION: None}, "labels": {er.LABEL: None}}
+    assert restore.args == ("ns", names["prefill"], nothing) and restore.kwargs == {}
     k8s.create_or_patch.assert_not_awaited()
     mock_db.commit.assert_not_awaited()
 
@@ -176,8 +191,12 @@ async def test_a_failed_commit_restores_every_record(client_for_user, super_user
     mock_db.commit = AsyncMock(side_effect=RuntimeError("database is gone"))
     with pytest.raises(RuntimeError):
         await _import(client_for_user, super_user, mock_db, k8s, dep, found["live_hash"])
-    written, restore = k8s.patch_deployment_annotations.await_args_list
-    assert restore.args == ("ns", lc.pool_deployments(dep)["main"], {er.ANNOTATION: state["applied_engine"]})
+    written, restore = k8s.patch_deployment_metadata.await_args_list
+    previous = {
+        "annotations": {er.ANNOTATION: state["applied_engine"]},
+        "labels": {er.LABEL: state["applied_engine_hash"]},
+    }
+    assert state["applied_engine_hash"] and restore.args == ("ns", lc.pool_deployments(dep)["main"], previous)
 
 
 # ─── the row updates ──────────────────────────────────────────────────────────
@@ -194,7 +213,7 @@ def _updates(dep, **edits):
     state = live_state(dep, **edits)
     found = lc.detect(dep, {"main": state})
     updates = lci.import_updates(dep, found)
-    return updates, lci.unexpressed(proposed_row(dep, updates), found, {"main": state})
+    return updates, lci.unexpressed(dep, proposed_row(dep, updates), found, {"main": state})
 
 
 def test_only_what_changes_is_updated():
@@ -234,7 +253,7 @@ def test_a_pd_flag_from_the_shared_args_cannot_be_imported_for_one_pool():
     found = lc.detect(dep, states)
     updates = lci.import_updates(dep, found)
     assert updates["pd_config"]["decode"]["engine_args"]["max-model-len"] == 32768
-    assert lci.unexpressed(proposed_row(dep, updates), found, states) == ["decode: --max-model-len"]
+    assert lci.unexpressed(dep, proposed_row(dep, updates), found, states) == ["decode: --max-model-len"]
 
 
 def test_a_container_that_is_gone_cannot_be_imported():
@@ -245,3 +264,65 @@ def test_a_container_that_is_gone_cannot_be_imported():
     with pytest.raises(lci.Unexpressible) as refused:
         lci.import_updates(dep, found)
     assert refused.value.items == ["main: image"]
+
+
+# ─── flags with more than one value ───────────────────────────────────────────
+
+
+def test_a_flag_added_with_several_values_is_refused_instead_of_split():
+    """The first value would go to the structured args and the rest behind another flag."""
+    dep = _row()
+    record = rendered_record(dep)
+    _, missing = _updates(dep, args=[*record["args"], "--lora-modules", "a=/a", "b=/b"], record=record)
+    assert missing == ["main: --lora-modules", "main: other arguments"]
+
+
+def test_a_changed_first_value_does_not_leave_the_later_ones_behind():
+    dep = _row(vllm_extra_args=["--stop-token-ids", "1", "2", "3", "--max-model-len", "8192"])
+    record = rendered_record(dep)
+    args = record["args"]
+    at = args.index("--stop-token-ids")
+    _, missing = _updates(dep, args=[*args[: at + 1], "9", *args[at + 2 :]], record=record)
+    assert missing == ["main: --stop-token-ids"]
+
+
+def test_a_later_value_added_to_the_last_free_text_flag_is_imported():
+    dep = _row(vllm_extra_args=["--max-model-len", "8192", "--stop-token-ids", "1", "2"])
+    record = rendered_record(dep)
+    args = record["args"]
+    at = args.index("--stop-token-ids")
+    updates, missing = _updates(dep, args=[*args[: at + 3], "3", *args[at + 3 :]], record=record)
+    assert updates == {"vllm_extra_args": ["--max-model-len", "8192", "--stop-token-ids", "1", "2", "3"]}
+    assert missing == []
+
+
+def test_a_later_value_added_to_a_structured_flag_is_refused():
+    """The flag would stay in the structured args and its new value at the end of the free-text ones."""
+    dep = _row(engine_args={"stop-token-ids": 1}, vllm_extra_args=[])
+    record = rendered_record(dep)
+    args = record["args"]
+    at = args.index("--stop-token-ids")
+    _, missing = _updates(dep, args=[*args[: at + 2], "2", *args[at + 2 :]], record=record)
+    assert missing == ["main: other arguments"]
+
+
+def test_the_renderers_own_later_values_cannot_be_imported():
+    dep = _row(engine="sglang")
+    record = rendered_record(dep)
+    assert record["args"][-4] == ACCESS_LOG_FLAGS["sglang"]
+    _, missing = _updates(dep, args=record["args"][:-1], record=record)
+    assert missing == ["main: other arguments"]
+
+
+# ─── after kubectl rollout undo ───────────────────────────────────────────────
+
+
+def test_an_undone_change_is_imported_against_what_the_portal_applied_last():
+    """The record on the Deployment went back with the container, so it cannot say what moved."""
+    dep = _row(engine="sglang", vllm_extra_args=["--max-model-len", "8192", "-tp", "4"])
+    state = undone(dep, args=swap(rendered_record(dep)["args"], "4", "2"))
+    found = lc.detect(dep, {"main": state})
+    assert found["basis"] == "applied"
+    updates = lci.import_updates(dep, found)
+    assert updates == {"vllm_extra_args": ["--max-model-len", "8192", "-tp", "2"]}
+    assert lci.unexpressed(dep, proposed_row(dep, updates), found, {"main": state}) == []

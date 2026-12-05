@@ -1,13 +1,16 @@
 """Engine image and argument changes made to a Deployment in the cluster, outside the portal.
 
 A Deployment the portal applied carries a record of its engine container (``engine_record``).
-The live container is compared with that record. A Deployment from before the record existed
-is compared with the current rendering instead, and only in what that rendering cannot have
-changed by itself: the image and the flags the user set.
+The live container is compared with that record. A Deployment whose applied record is not
+known (one from before the record existed, or one put back to an older revision that the
+record's hash cannot place) is compared with the current rendering instead, and only in what
+that rendering cannot have changed by itself: the image and the flags the user set.
 """
 
 import hashlib
 import logging
+from collections.abc import Callable
+from functools import partial
 
 from fastapi import HTTPException
 
@@ -15,7 +18,7 @@ from app.config import settings
 from app.services import engine_record as er
 from app.services import pd_serving
 from app.services.model_deployment_manifests import build_all, k8s_resource_names
-from app.services.serving_engines import render_engine_args
+from app.services.serving_engines import render_engine_args, split_port
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,29 @@ def rendered_records(dep) -> dict[str, dict]:
         return {}
 
 
+def applied_record(state: dict, rendering: Callable[[], dict | None]) -> dict | None:
+    """What the portal last applied to this Deployment's engine container, None when not known.
+
+    It is the record on the Deployment. After ``kubectl rollout undo`` that record is an older
+    apply's, the same as the container, and only the hash label still names the last one: then
+    the applied record is the current rendering, when the hash names it. It does not when the
+    row or the renderer changed since that apply.
+    """
+    record = er.parse_record(state.get("applied_engine"))
+    mark = state.get("applied_engine_hash")
+    if mark is None or (record is not None and er.record_hash(record) == mark):
+        return record  # a record without a hash is from before the hash was written
+    current = rendering()
+    return current if current is not None and er.record_hash(current) == mark else None
+
+
+def _listening_port_only(record: dict) -> dict:
+    """``record`` with only its last ``--port``, the one the server listens on. Until 2026-10-29
+    the renderer put its own ``--port`` ahead of one the row set, and such a Deployment still runs."""
+    rest, port = split_port(list(record.get("args") or []))
+    return record if port is None else {**record, "args": [*rest, "--port", port]}
+
+
 def detect(dep, live: dict[str, dict | None]) -> dict | None:
     """``{basis, live_hash, pools: {pool: difference}}`` for the pools that differ, else None.
 
@@ -70,23 +96,28 @@ def detect(dep, live: dict[str, dict | None]) -> dict | None:
     pools: dict[str, dict] = {}
     basis = "applied"
     rendered: dict[str, dict] | None = None
+
+    def rendering(pool: str) -> dict | None:
+        nonlocal rendered
+        if rendered is None:
+            rendered = rendered_records(dep)
+        return rendered.get(pool)
+
     for pool in _POOL_ORDER:
         state = live.get(pool)
         if not state or not state.get("engine_records"):
             continue
-        record = er.parse_record(state.get("applied_engine"))
+        record = applied_record(state, partial(rendering, pool))
         if record is not None:
             found = er.diff_records(record, state["engine_records"].get(record["container"], {}))
         else:
-            if rendered is None:
-                rendered = rendered_records(dep)
-            record = rendered.get(pool)
+            record = rendering(pool)
             if record is None:
                 continue
             flags = set(er.normalize(record["args"])[0])
             found = er.diff_records(
                 record,
-                state["engine_records"].get(record["container"], {}),
+                _listening_port_only(state["engine_records"].get(record["container"], {})),
                 ignore_keys=frozenset(flags - _user_keys(dep, pool)),
                 compare_command=False,
                 compare_others=False,

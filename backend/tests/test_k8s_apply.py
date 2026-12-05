@@ -138,11 +138,10 @@ async def test_a_value_changed_on_admission_is_recorded_again():
     apps.read_namespaced_deployment = AsyncMock(return_value=_stored())
     apps.replace_namespaced_deployment = AsyncMock(return_value=_stored("mirror.local/vllm:v1"))
     rollout = await _apply(apps, core, api_client, [_owned(RECORD)])
-    stored = er.record_json({**RECORD, "image": "mirror.local/vllm:v1"})
     apps.patch_namespaced_deployment.assert_awaited_once_with(
         name="m-deployment",
         namespace="ns",
-        body={"metadata": {"annotations": {er.ANNOTATION: stored}}},
+        body={"metadata": er.metadata_for({**RECORD, "image": "mirror.local/vllm:v1"})},  # the record and its hash
         _content_type="application/merge-patch+json",
     )
     assert rollout == {"m-deployment": {"uid": "u", "generation": 2}}

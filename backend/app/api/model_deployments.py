@@ -1590,15 +1590,24 @@ async def _read_live(k8s: K8sClient, dep: CustomModelDeployment) -> dict[str, di
         raise _apply_error(e, dep)
 
 
-async def _restore_records(k8s: K8sClient, dep: CustomModelDeployment, written: list[tuple[str, str | None]]) -> None:
-    """Put back the applied-engine records an import that did not finish has rewritten.
+async def _restore_records(
+    k8s: K8sClient, dep: CustomModelDeployment, written: list[tuple[str, str | None, str | None]]
+) -> None:
+    """Put back the applied-engine records (and their hashes) an import that did not finish has rewritten.
 
     A record that already says "the cluster has this" next to a row that never took the
     values would hide the change, and the next apply would overwrite it unseen.
     """
-    for name, previous in written:
+    for name, previous, previous_hash in written:
         try:
-            await k8s.patch_deployment_annotations(dep.namespace, name, {engine_record.ANNOTATION: previous})
+            await k8s.patch_deployment_metadata(
+                dep.namespace,
+                name,
+                {
+                    "annotations": {engine_record.ANNOTATION: previous},
+                    "labels": {engine_record.LABEL: previous_hash},
+                },
+            )
         except Exception:
             logger.exception(
                 "Could not restore the applied-engine record of %s/%s; its live changes may read as imported",
@@ -1640,7 +1649,7 @@ async def import_live_changes(
             )
             if "pd_config" in updates:
                 updates["pd_config"] = row.pd_config
-        items = live_change_import.unexpressed(row, found, live)
+        items = live_change_import.unexpressed(dep, row, found, live)
     except live_change_import.Unexpressible as e:
         items = e.items
     except ValueError as e:
@@ -1675,17 +1684,17 @@ async def import_live_changes(
     await db.flush()
 
     pools = live_changes.pool_deployments(dep)
-    written: list[tuple[str, str | None]] = []
+    written: list[tuple[str, str | None, str | None]] = []
     try:
         for pool in found["pools"]:
             state = live[pool]
-            await k8s.patch_deployment_annotations(
+            await k8s.patch_deployment_metadata(
                 dep.namespace,
                 pools[pool],
-                {engine_record.ANNOTATION: engine_record.record_json(records[pool])},
+                engine_record.metadata_for(records[pool]),
                 resource_version=state["resource_version"],  # an edit made after the read fails the import
             )
-            written.append((pools[pool], state.get("applied_engine")))
+            written.append((pools[pool], state.get("applied_engine"), state.get("applied_engine_hash")))
     except Exception as e:
         await _restore_records(k8s, dep, written)
         if isinstance(e, K8sNotConfigured):

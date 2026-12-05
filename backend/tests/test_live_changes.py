@@ -21,7 +21,8 @@ def rendered_record(dep, pool="main") -> dict:
 
 
 def live_state(dep, *, pool="main", image=None, args=None, record=None, replicas=None) -> dict:
-    """A ``read_deployment`` result for the pool: the current rendering, edited as given."""
+    """A ``read_deployment`` result for the pool: the current rendering, edited as given.
+    ``record`` is what the portal applied last; its hash sits beside it as the portal writes it."""
     manifest = rendered(dep, pool)
     engine = rendered_record(dep, pool)
     if image is not None:
@@ -33,6 +34,7 @@ def live_state(dep, *, pool="main", image=None, args=None, record=None, replicas
         "replicas": manifest["spec"]["replicas"] if replicas is None else replicas,
         "labels": {},
         "applied_engine": er.record_json(record) if record else None,
+        "applied_engine_hash": er.record_hash(record) if record else None,
         "engine_records": {engine["container"]: engine},
     }
 
@@ -179,3 +181,75 @@ async def test_read_live_reads_each_pool():
     assert list(names) == ["prefill", "decode"]
     assert await lc.read_live(k8s, dep) == {pool: {"name": name, "ns": "ns"} for pool, name in names.items()}
     assert list(lc.pool_deployments(_row())) == [lc.MAIN]
+
+
+# ─── Deployments rendered before the port followed the row ────────────────────
+
+
+def _two_ports(dep, user_port):
+    """The args the renderer gave until 2026-10-29: its own --port, then the row's among the flags."""
+    args = rendered_record(dep)["args"]
+    at = args.index("--port")
+    return [*args[:at], "--port", "8000", *args[at + 2 :], "--port", user_port]
+
+
+def test_a_port_the_old_renderer_gave_twice_is_unchanged():
+    dep = _row(vllm_extra_args=["--max-model-len", "8192", "--port", "9000"])
+    assert lc.detect(dep, {"main": live_state(dep, args=_two_ports(dep, "9000"))}) is None
+
+
+def test_a_port_edited_on_such_a_deployment_is_still_reported():
+    dep = _row(vllm_extra_args=["--max-model-len", "8192", "--port", "9000"])
+    found = lc.detect(dep, {"main": live_state(dep, args=_two_ports(dep, "9100"))})
+    assert found["pools"] == {"main": {"changed": {"port": {"portal": ["9000"], "cluster": ["9100"]}}}}
+
+
+# ─── a record taken back with the pod template (kubectl rollout undo) ─────────
+
+
+def undone(dep, *, pool="main", image=None, args=None) -> dict:
+    """The pool after ``kubectl rollout undo``: container and record are an older apply's, and
+    the label still names the last one, the current rendering."""
+    state = live_state(dep, pool=pool, image=image, args=args)
+    [older] = state["engine_records"].values()
+    return {
+        **state,
+        "applied_engine": er.record_json(older),
+        "applied_engine_hash": er.record_hash(rendered_record(dep, pool)),
+    }
+
+
+def test_a_rollout_undo_is_reported_against_what_the_portal_applied_last():
+    dep = _row()
+    older = swap(rendered_record(dep)["args"], "8192", "4096")
+    found = lc.detect(dep, {"main": undone(dep, image="vllm:v0.8", args=older)})
+    assert found["basis"] == "applied"
+    assert found["pools"] == {
+        "main": {
+            "image": {"portal": "vllm/vllm-openai:v0.9", "cluster": "vllm:v0.8"},
+            "changed": {"max-model-len": {"portal": ["8192"], "cluster": ["4096"]}},
+        }
+    }
+
+
+def test_an_undone_record_the_hash_cannot_place_is_compared_with_the_rendering():
+    """A newer portal renders the row differently: only the image and the row's own flags count."""
+    dep = _row()
+    older = [a for a in swap(rendered_record(dep)["args"], "8192", "4096") if a != ACCESS_LOG]
+    state = {**undone(dep, args=older), "applied_engine_hash": "0" * 16}
+    found = lc.detect(dep, {"main": state})
+    assert found["basis"] == "rendered"
+    assert found["pools"] == {"main": {"changed": {"max-model-len": {"portal": ["8192"], "cluster": ["4096"]}}}}
+
+
+def test_a_record_without_a_hash_is_the_applied_one():
+    dep = _row()
+    older = {**rendered_record(dep), "image": "vllm:v0.8"}
+    state = {**live_state(dep, record=older), "applied_engine_hash": None}
+    found = lc.detect(dep, {"main": state})
+    assert found["basis"] == "applied" and found["pools"]["main"]["image"]["portal"] == "vllm:v0.8"
+
+
+def test_undoing_the_undo_matches_again():
+    dep = _row()
+    assert lc.detect(dep, {"main": live_state(dep, record=rendered_record(dep))}) is None

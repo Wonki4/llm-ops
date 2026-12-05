@@ -19,7 +19,7 @@ from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.services import pd_serving
 from app.services.benchmark_serving import served_and_model_arg, serving_cli
 from app.services.model_deployment_manifests import serving_api_key
-from app.services.serving_engines import container_launch
+from app.services.serving_engines import container_launch, render_engine_args
 
 
 def litellm_name(dep: CustomModelDeployment) -> str:
@@ -75,8 +75,8 @@ def registration_preview(dep: CustomModelDeployment, api_base: str | None = None
 
 
 def registration(dep: CustomModelDeployment, api_base: str | None = None) -> dict:
+    """The /model/new arguments with the key the serving asks for, whether the row sets
+    ``--api-key`` in its structured args, in its free-text args or through the environment."""
     auth_source = pd_serving.role_view(dep, "decode").pool if pd_serving.is_pd(dep) else dep
-    return {
-        **registration_preview(dep, api_base),
-        "api_key": serving_api_key(auth_source.vllm_extra_args, auth_source.env),
-    }
+    flags = [*render_engine_args(getattr(auth_source, "engine_args", None)), *(auth_source.vllm_extra_args or [])]
+    return {**registration_preview(dep, api_base), "api_key": serving_api_key(flags, auth_source.env)}

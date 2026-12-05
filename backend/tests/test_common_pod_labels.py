@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from app.services import common_labels
-from app.services.engine_record import ANNOTATION
+from app.services.engine_record import ANNOTATION, LABEL
 from app.services.llmd_links import portal_server
 from app.services.model_deployment_manifests import LABEL_MODEL, LABEL_OWNER, OWNER, build_all, pod_labels
 from tests.test_deployment_reapply import _patches, _recipe, _row
@@ -113,7 +113,8 @@ def test_aggregated_pods_and_deployment_carry_the_labels():
     expected = {"team": "ml-platform", "app": "llama", "env": "ns", "gpu": "h100"}
     pod = deployment["spec"]["template"]["metadata"]["labels"]
     assert pod == {**expected, **pod_labels(dep)}
-    assert deployment["metadata"]["labels"] == {**expected, LABEL_OWNER: OWNER, LABEL_MODEL: "llama"}
+    applied = deployment["metadata"]["labels"].pop(LABEL)  # the portal's own, beside the record
+    assert applied and deployment["metadata"]["labels"] == {**expected, LABEL_OWNER: OWNER, LABEL_MODEL: "llama"}
     # selectors are immutable: never there
     assert deployment["spec"]["selector"]["matchLabels"] == {LABEL_OWNER: OWNER, LABEL_MODEL: "llama"}
     assert "team" not in service["metadata"]["labels"] and "team" not in ingress["metadata"]["labels"]

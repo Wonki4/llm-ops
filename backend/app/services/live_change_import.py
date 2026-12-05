@@ -7,7 +7,15 @@ while anything is left, so an import never records a value the next apply would 
 Where a change goes: the image and single-valued flags into the structured fields, flags
 given more than once into the free-text args (a structured arg holds one value), each on
 the level the change was made: the row, or the pool for prefill/decode.
+
+A token that belongs to no flag means what it means by where it stands: ``b=/b`` in
+``--lora-modules a=/a b=/b`` is that flag's second value. The import keeps such tokens only
+where the row's free-text args hold them together with what they follow, and is refused when
+one would end up behind another flag.
 """
+
+from collections import Counter
+from functools import partial
 
 from app.services import engine_record as er
 from app.services import live_changes as lc
@@ -154,10 +162,21 @@ def live_records(row, found: dict, live: dict[str, dict | None]) -> dict[str, di
     return out
 
 
-def unexpressed(row, found: dict, live: dict[str, dict | None]) -> list[str]:
+def _groups(args: list[str], keys: list[str]) -> tuple[list, Counter]:
+    """The loose-token groups of ``args``: those behind one of ``keys``' flags in order, and a count of the rest."""
+    behind = {f"--{key}" for key in keys}
+    groups = er.loose_groups(args)
+    return [g for g in groups if g[0] in behind], Counter(g for g in groups if g[0] not in behind)
+
+
+def unexpressed(before, row, found: dict, live: dict[str, dict | None]) -> list[str]:
     """Changed parts ``row`` would not render as the cluster has them: ``"<pool>: image"``,
-    ``"<pool>: --<key>"``, ``"<pool>: command"``, ``"<pool>: other arguments"``."""
+    ``"<pool>: --<key>"``, ``"<pool>: command"``, ``"<pool>: other arguments"``.
+
+    ``before`` is the deployment as it is, ``row`` the same with the import's updates.
+    """
     rendered = lc.rendered_records(row)
+    current = lc.rendered_records(before)
     records = live_records(row, found, live)
     items = []
     for pool, diff in found["pools"].items():
@@ -172,8 +191,19 @@ def unexpressed(row, found: dict, live: dict[str, dict | None]) -> list[str]:
         if "command" in diff and mine["command"] != theirs["command"]:
             items.append(f"{pool}: command")
         mine_flags, theirs_flags = er.normalize(mine["args"])[0], er.normalize(theirs["args"])[0]
-        items += [f"{pool}: --{key}" for key in keys if mine_flags.get(key) != theirs_flags.get(key)]
-        wanted = _wanted_loose(row, pool, mine, _loose(theirs["args"]))
-        if "others" in diff and _loose(_extra_args(row, pool)) != wanted:
+        held = set(er.loose_groups(_extra_args(row, pool)))  # what the free-text args keep together
+        mine_own, mine_rest = _groups(mine["args"], keys)
+        theirs_own, theirs_rest = _groups(theirs["args"], keys)
+        for key in keys:
+            later = [g for g in theirs_own if g[0] == f"--{key}"]  # the flag's values after its first
+            same = [g for g in mine_own if g[0] == f"--{key}"] == later and all(g in held for g in later)
+            if mine_flags.get(key) != theirs_flags.get(key) or not same:
+                items.append(f"{pool}: --{key}")
+        # Everything else moves in the row's rendering exactly as it moved in the cluster.
+        was_rest = _groups((current.get(pool) or {}).get("args") or [], keys)[1]
+        applied = lc.applied_record(live.get(pool) or {}, partial(current.get, pool))
+        base_rest = _groups(applied["args"], keys)[1] if applied else theirs_rest
+        gained, lost = mine_rest - was_rest, was_rest - mine_rest
+        if (gained, lost) != (theirs_rest - base_rest, base_rest - theirs_rest) or not all(g in held for g in gained):
             items.append(f"{pool}: other arguments")
     return items

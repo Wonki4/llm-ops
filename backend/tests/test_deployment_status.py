@@ -49,7 +49,7 @@ def test_classify_progress_deadline_still_wins():
 
 async def test_read_deployment_status_reports_rollout_progress():
     live = types.SimpleNamespace(
-        metadata=types.SimpleNamespace(uid="deployment-uid", generation=5, annotations=None),
+        metadata=types.SimpleNamespace(uid="deployment-uid", generation=5, annotations=None, labels=None),
         spec=types.SimpleNamespace(
             replicas=2, template=types.SimpleNamespace(spec=types.SimpleNamespace(containers=[]))
         ),

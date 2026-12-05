@@ -3,12 +3,18 @@
 The record is kept as sent. Spelling differences (`--k=v` or `--k v`, `_` or `-`, flag order) are
 removed only when two records are compared, so a later change to these rules never turns an old
 record into an alarm.
+
+The record is an annotation, and its hash a label beside it. ``kubectl rollout undo`` puts the
+Deployment's annotations back with the pod template and leaves its labels, so after one the
+record is an older apply's while the hash still names the last one.
 """
 
+import hashlib
 import json
 import re
 
 ANNOTATION = "llm-ops/applied-engine"
+LABEL = "llm-ops/applied-engine-hash"
 
 _NEGATIVE_NUMBER = re.compile(r"-(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
 _KEYS = {"container", "image", "command", "args"}
@@ -25,6 +31,15 @@ def engine_record(container: dict) -> dict:
 
 def record_json(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def record_hash(record: dict) -> str:
+    return hashlib.sha256(record_json(record).encode()).hexdigest()[:16]
+
+
+def metadata_for(record: dict) -> dict:
+    """The Deployment metadata that says ``record`` is what the portal applied."""
+    return {"annotations": {ANNOTATION: record_json(record)}, "labels": {LABEL: record_hash(record)}}
 
 
 def _strings(value) -> bool:
@@ -85,6 +100,30 @@ def normalize(args: list[str]) -> tuple[dict[str, list[str | None]], list[str]]:
     return flags, others
 
 
+def _counts_alone(head: str) -> bool:
+    """A short flag or a bare ``--`` says something with nothing behind it. A ``--key`` or the start does not."""
+    return head == "--" or (head.startswith("-") and not head.startswith("--"))
+
+
+def loose_groups(args: list[str]) -> list[tuple[str, tuple[str, ...]]]:
+    """The tokens that belong to no flag, each group with what it follows: ``("--key", values)``
+    for the values of a ``--key`` occurrence after its first, ``("-x", what follows)`` for a
+    short flag, ``("", tokens)`` ahead of every flag and ``("--", the rest)`` after a bare
+    ``--``. Behind another flag a token means something else, so a group is compared whole."""
+    groups: list[tuple[str, list[str]]] = [("", [])]
+    for key, _, tokens in segments(args):
+        token = tokens[0]
+        if groups[-1][0] == "--":
+            groups[-1][1].append(token)
+        elif key is not None:
+            groups.append((f"--{key}", []))
+        elif token.startswith("-") and not _NEGATIVE_NUMBER.fullmatch(token):
+            groups.append((token, []))
+        else:
+            groups[-1][1].append(token)
+    return [(head, tuple(found)) for head, found in groups if found or _counts_alone(head)]
+
+
 def diff_records(
     base: dict,
     live: dict,
@@ -118,12 +157,15 @@ def diff_records(
 
 
 def without_record(manifests: list[dict]) -> list[dict]:
-    """Copies without the record, for diffs a person reads: the record repeats the container."""
+    """Copies without the record and its hash, for diffs a person reads: they repeat the container."""
     out = []
     for manifest in manifests:
-        annotations = (manifest.get("metadata") or {}).get("annotations") or {}
-        if manifest.get("kind") == "Deployment" and ANNOTATION in annotations:
-            kept = {k: v for k, v in annotations.items() if k != ANNOTATION}
-            manifest = {**manifest, "metadata": {**manifest["metadata"], "annotations": kept}}
+        metadata = manifest.get("metadata") or {}
+        if manifest.get("kind") == "Deployment":
+            for field, key in (("annotations", ANNOTATION), ("labels", LABEL)):
+                if key in (metadata.get(field) or {}):
+                    metadata = {**metadata, field: {k: v for k, v in metadata[field].items() if k != key}}
+            if metadata is not manifest.get("metadata"):
+                manifest = {**manifest, "metadata": metadata}
         out.append(manifest)
     return out

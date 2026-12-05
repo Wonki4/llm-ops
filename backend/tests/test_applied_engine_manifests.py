@@ -19,6 +19,19 @@ def test_aggregated_deployment_records_its_engine_on_metadata_only():
     assert er.ANNOTATION not in (d["spec"]["template"]["metadata"].get("annotations") or {})
 
 
+def test_every_deployment_carries_the_hash_of_its_record_and_no_pod_does():
+    """``kubectl rollout undo`` takes the annotations back and leaves the labels: the hash stays."""
+    pd = _row(serving_mode="pd", pd_config={"prefill": {"image": "vllm:prefill"}, "decode": {}})
+    pd.pd_config = pd_serving.validate_pd_config(pd.pd_config, engine="vllm", base_extra_args=pd.vllm_extra_args)
+    found = [*_deployments(_row()), *_deployments(pd)]
+    assert len(found) == 3
+    for d in found:
+        record = er.parse_record(d["metadata"]["annotations"][er.ANNOTATION])
+        assert d["metadata"]["labels"][er.LABEL] == er.record_hash(record)
+        assert er.LABEL not in d["spec"]["template"]["metadata"]["labels"]
+        assert er.LABEL not in d["spec"]["selector"]["matchLabels"]
+
+
 def test_sglang_records_its_container_name_and_command():
     [d] = _deployments(_row(engine="sglang"))
     record = er.parse_record(d["metadata"]["annotations"][er.ANNOTATION])

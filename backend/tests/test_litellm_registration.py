@@ -49,6 +49,18 @@ def test_litellm_name_defaults_to_model_name():
     assert litellm_name(_agg(litellm_model_name="meta/Llama-3")) == "meta/Llama-3"
 
 
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"vllm_extra_args": ["--api-key", "secret"]},
+        {"engine_args": {"api-key": "secret"}},
+        {"env": {"VLLM_API_KEY": "secret"}},
+    ],
+)
+def test_the_registered_key_is_the_one_the_serving_asks_for(kw):
+    assert registration(_agg(ingress_host="llama.local", **kw))["api_key"] == "secret"
+
+
 def test_registration_arguments():
     reg = registration(_agg(litellm_model_name="meta/Llama-3", ingress_host="llama.local", ingress_path="/v1x/"))
     assert reg == {

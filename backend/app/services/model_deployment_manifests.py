@@ -246,12 +246,19 @@ def _deployment(
     strategy: dict,
     annotations: dict | None = None,
     pod_annotations: dict | None = None,
+    engine: dict | None = None,
 ) -> dict:
     # No annotations key when there are none: an existing Deployment renders as before.
     # The two sets differ on purpose: a change to the Deployment's own annotations rolls no pod.
     metadata: dict = {"name": name, "namespace": namespace, "labels": labels}
     if annotations:
         metadata["annotations"] = dict(annotations)
+    if engine is not None:
+        # The record of the engine container this rendering applies (``engine_record``), and its
+        # hash. On the Deployment only: neither belongs to a pod, and neither restarts one.
+        applied = engine_record.metadata_for(engine_record.engine_record(engine))
+        metadata["annotations"] = {**(annotations or {}), **applied["annotations"]}
+        metadata["labels"] = {**labels, **applied["labels"]}
     template_meta: dict = {"labels": pod_labels_}
     if pod_annotations:
         template_meta["annotations"] = dict(pod_annotations)
@@ -266,11 +273,6 @@ def _deployment(
             "template": {"metadata": template_meta, "spec": pod_spec},
         },
     }
-
-
-def _applied(container: dict) -> dict:
-    """The record of the engine container this rendering applies (``engine_record``)."""
-    return {engine_record.ANNOTATION: engine_record.record_json(engine_record.engine_record(container))}
 
 
 def build_deployment(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
@@ -303,8 +305,9 @@ def build_deployment(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
         dep.replicas,
         build_pod_spec(dep, [container], volumes),
         strategy=serving_rollout.strategy(_runtime(dep)),
-        annotations={**annotations, **_applied(container)},
+        annotations=annotations,
         pod_annotations=annotations,
+        engine=container,
     )
 
 
@@ -374,8 +377,9 @@ def build_pd_deployments(
                 spec.replicas,
                 build_pod_spec(pool, [container], volumes, init_containers=init),
                 strategy=serving_rollout.strategy(_runtime(pool)),
-                annotations={**annotations, **_applied(container)},
+                annotations=annotations,
                 pod_annotations={**annotations, **spec.pod_annotations},  # the pool's own win
+                engine=container,
             )
         )
     return out

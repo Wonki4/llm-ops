@@ -84,6 +84,7 @@ def _db(stack=None):
     db = MagicMock()
     db.add = MagicMock()
     db.flush = AsyncMock()
+    db.refresh = AsyncMock()
     db.get = AsyncMock(return_value=stack)
     res = MagicMock()
     res.scalar_one_or_none.return_value = None

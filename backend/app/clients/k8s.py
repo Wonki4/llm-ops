@@ -64,8 +64,13 @@ def _engine_records(deployment) -> dict[str, dict]:
     }
 
 
-def _applied_engine(deployment) -> str | None:
-    return (deployment.metadata.annotations or {}).get(engine_record.ANNOTATION)
+def _applied_engine(deployment) -> dict:
+    """The record of what the portal applied and the hash label beside it, each None when absent."""
+    metadata = deployment.metadata
+    return {
+        "applied_engine": (metadata.annotations or {}).get(engine_record.ANNOTATION),
+        "applied_engine_hash": (metadata.labels or {}).get(engine_record.LABEL),
+    }
 
 
 class K8sClient:
@@ -207,7 +212,7 @@ class K8sClient:
             await apps.patch_namespaced_deployment(
                 name=name,
                 namespace=namespace,
-                body={"metadata": {"annotations": {engine_record.ANNOTATION: engine_record.record_json(stored)}}},
+                body={"metadata": engine_record.metadata_for(stored)},
                 _content_type="application/merge-patch+json",
             )
         except ApiException as e:
@@ -239,13 +244,13 @@ class K8sClient:
             manifest = {**manifest, "metadata": {**metadata, "resourceVersion": resource_version}}
         return await update_fn(name=name, namespace=namespace, body=manifest)
 
-    async def patch_deployment_annotations(
-        self, namespace: str, name: str, annotations: dict[str, str | None], *, resource_version: str | None = None
+    async def patch_deployment_metadata(
+        self, namespace: str, name: str, metadata: dict[str, dict], *, resource_version: str | None = None
     ) -> None:
-        """Merge-patch only the Deployment's own annotations (``None`` removes a key): no pod
-        restarts. With ``resource_version`` the patch fails with 409 when the Deployment
-        changed since that read."""
-        metadata: dict = {"annotations": annotations}
+        """Merge-patch only the Deployment's own ``annotations`` and ``labels`` (``None`` removes
+        a key): no pod restarts. With ``resource_version`` the patch fails with 409 when the
+        Deployment changed since that read."""
+        metadata = {field: metadata[field] for field in ("annotations", "labels") if field in metadata}
         if resource_version:
             metadata["resourceVersion"] = resource_version
         api_client = await self._api_client()
@@ -330,7 +335,7 @@ class K8sClient:
                 "generation": dep.metadata.generation,
                 "observed_generation": dep.status.observed_generation,
                 "conditions": [{"type": c.type, "status": c.status, "reason": c.reason, "message": c.message} for c in (dep.status.conditions or [])],
-                "applied_engine": _applied_engine(dep),
+                **_applied_engine(dep),
                 "engine_records": _engine_records(dep),
             }
         finally:
@@ -375,7 +380,7 @@ class K8sClient:
                 # For the live-change check: every regular container, the record of what the
                 # portal applied, and the version an apply decided on this read must carry.
                 "resource_version": dep.metadata.resource_version,
-                "applied_engine": _applied_engine(dep),
+                **_applied_engine(dep),
                 "engine_records": _engine_records(dep),
                 "container": {
                     "name": c.name,

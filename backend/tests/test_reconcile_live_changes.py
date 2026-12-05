@@ -67,6 +67,28 @@ async def test_a_pd_pool_count_follows_the_cluster():
     assert before["decode"] == {"replicas": 1}  # a new dict, so the ORM sees the change
 
 
+async def test_pool_settings_saved_during_the_pass_survive_the_count():
+    """The pass read the row before its cluster reads, and the counts share a column with the settings."""
+    dep, db = _pd_ready(), _db()
+    saved = {"prefill": {"replicas": 1}, "decode": {"replicas": 1, "engine_args": {"max-num-seqs": 128}}}
+
+    async def reread(row, attribute_names=None, with_for_update=None):
+        row.pd_config = saved
+
+    db.refresh = AsyncMock(side_effect=reread)
+    await rd._reconcile_pd(db, MagicMock(), _k8s(_obs(1, 1), _obs(2, 2)), dep)
+    assert dep.pd_config["decode"] == {"replicas": 2, "engine_args": {"max-num-seqs": 128}}
+    db.refresh.assert_awaited_once_with(dep, attribute_names=["pd_config"], with_for_update=True)
+    assert saved["decode"]["replicas"] == 1  # a new dict, so the ORM sees the change
+
+
+async def test_matching_pool_counts_read_nothing_again():
+    dep, db = _pd_ready(), _db()
+    db.refresh = AsyncMock()
+    await rd._reconcile_pd(db, MagicMock(), _k8s(_obs(1, 1), _obs(1, 1)), dep)
+    db.refresh.assert_not_awaited()
+
+
 async def test_a_missing_pool_keeps_the_count_the_portal_has():
     dep, db = _pd_ready(), _db()
     await rd._reconcile_pd(db, MagicMock(), _k8s(_obs(1, 1), None), dep)

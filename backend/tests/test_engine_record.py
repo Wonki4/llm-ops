@@ -1,3 +1,5 @@
+import pytest
+
 from app.services import engine_record as er
 
 
@@ -59,7 +61,38 @@ def test_record_round_trip():
     assert er.parse_record('{"image": "x"}') is None
 
 
-def test_without_record_strips_only_the_annotation():
-    m = {"kind": "Deployment", "metadata": {"annotations": {er.ANNOTATION: "{}", "keep": "1"}}}
-    assert er.without_record([m]) == [{"kind": "Deployment", "metadata": {"annotations": {"keep": "1"}}}]
-    assert er.ANNOTATION in m["metadata"]["annotations"]
+def test_without_record_strips_only_the_record_and_its_hash():
+    stamp = er.metadata_for({"container": "vllm", "image": "i", "command": [], "args": []})
+    metadata = {"annotations": {**stamp["annotations"], "keep": "1"}, "labels": {**stamp["labels"], "app": "x"}}
+    m = {"kind": "Deployment", "metadata": metadata}
+    assert er.without_record([m]) == [
+        {"kind": "Deployment", "metadata": {"annotations": {"keep": "1"}, "labels": {"app": "x"}}}
+    ]
+    assert er.ANNOTATION in m["metadata"]["annotations"] and er.LABEL in m["metadata"]["labels"]
+
+
+def test_the_hash_names_one_record_and_fits_a_label():
+    record = {"container": "vllm", "image": "i", "command": [], "args": ["--a", "1"]}
+    stamp = er.metadata_for(record)
+    assert stamp == {
+        "annotations": {er.ANNOTATION: er.record_json(record)},
+        "labels": {er.LABEL: er.record_hash(record)},
+    }
+    assert len(er.record_hash(record)) == 16 and er.record_hash(record).isalnum()
+    assert er.record_hash(er.parse_record(er.record_json(record))) == er.record_hash(record)
+    assert er.record_hash({**record, "image": "j"}) != er.record_hash(record)
+
+
+@pytest.mark.parametrize(
+    "args, groups",
+    [
+        (["--model", "/m", "--lora-modules", "a=/a", "b=/b", "--port", "8000"], [("--lora-modules", ("b=/b",))]),
+        (["--a", "1", "-tp", "4", "-v", "--b=2", "x"], [("-tp", ("4",)), ("-v", ()), ("--b", ("x",))]),
+        (["serve", "/m", "--port", "8000"], [("", ("serve", "/m"))]),
+        (["--a", "1", "--", "x", "--y"], [("--", ("x", "--y"))]),
+        (["--temp", "-1", "-tp", "-2"], [("-tp", ("-2",))]),
+        ([], []),
+    ],
+)
+def test_tokens_outside_flags_are_grouped_with_what_they_follow(args, groups):
+    assert er.loose_groups(args) == groups
