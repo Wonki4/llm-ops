@@ -14,6 +14,12 @@ Every interval:
    default_*_cost_per_token are left null — admins fill those in later
    through the existing catalog UI.
 6. Severity warning/error events fan out to Slack once.
+7. Replica counts follow the cluster: the row takes ``spec.replicas`` as read, so
+   a ``kubectl scale`` or an autoscaler is the count, not a rollout in progress.
+8. Engine image and argument changes made in the cluster are stored on the row
+   (``live_changes``) and alerted once per distinct change.
+
+The reconciler only reads the cluster. It never writes to it.
 
 Prefill/decode servings (``serving_mode == "pd"``) are observed per role:
 both K8s Deployments are read, ``pd_status`` stores the per-role view, the
@@ -40,7 +46,7 @@ from app.db.models.custom_model_catalog import CustomModelCatalog, ModelStatus
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_model_deployment_event import CustomModelDeploymentEvent
 from app.db.session import async_session_factory
-from app.services import aggregated_router, llmd_stacks, pd_serving
+from app.services import aggregated_router, live_changes, llmd_stacks, pd_serving
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
 from app.services.litellm_registration import litellm_name, registration
@@ -118,16 +124,24 @@ async def _register_with_litellm(
         return None
 
 
-async def _observe_pd(k8s, dep: CustomModelDeployment) -> tuple[str, str | None, dict]:
-    """Read both role Deployments → ``(status, message, pd_status)``.
+def _live_count(observed: dict, fallback: int) -> int:
+    """The replica count the cluster has; ``fallback`` for a read that does not carry it."""
+    desired = observed.get("desired")
+    return fallback if desired is None else int(desired)
+
+
+async def _observe_pd(k8s, dep: CustomModelDeployment) -> tuple[str, str | None, dict, dict]:
+    """Read both role Deployments → ``(status, message, pd_status, observed)``.
 
     ``pd_status`` = ``{"prefill": {ready, desired, status, message}, "decode": {...}}``;
-    a missing role reads as ``status "Missing"``. Raises ``ApiException`` for
-    anything but 404 so the caller logs and skips the row.
+    ``desired`` is the cluster's count, and a missing role reads as ``status "Missing"``
+    with the row's count. ``observed`` maps each role to its read, None when missing.
+    Raises ``ApiException`` for anything but 404 so the caller logs and skips the row.
     """
     names = k8s_resource_names(dep)
     per_role: dict = {}
     results: dict = {}
+    observed: dict = {}
     for role in pd_serving.ROLES:
         spec = pd_serving.role_view(dep, role)
         try:
@@ -135,7 +149,7 @@ async def _observe_pd(k8s, dep: CustomModelDeployment) -> tuple[str, str | None,
         except ApiException as e:
             if e.status != 404:
                 raise
-            results[role] = None
+            results[role] = observed[role] = None
             per_role[role] = {
                 "ready": 0,
                 "desired": spec.replicas,
@@ -143,13 +157,15 @@ async def _observe_pd(k8s, dep: CustomModelDeployment) -> tuple[str, str | None,
                 "message": "K8s Deployment not found",
             }
             continue
-        st, msg = classify(obs, spec.replicas)
+        desired = _live_count(obs, spec.replicas)
+        st, msg = classify(obs, desired)
         results[role] = (st, msg)
-        per_role[role] = {"ready": obs.get("ready", 0), "desired": spec.replicas, "status": st, "message": msg}
+        observed[role] = obs
+        per_role[role] = {"ready": obs.get("ready", 0), "desired": desired, "status": st, "message": msg}
     if all(r is None for r in results.values()):
-        return "Missing", "K8s Deployments not found", per_role
+        return "Missing", "K8s Deployments not found", per_role, observed
     status, message = pd_serving.derive_pd_status(results["prefill"], results["decode"])
-    return status, message, per_role
+    return status, message, per_role, observed
 
 
 async def _router_target(db: AsyncSession, dep: CustomModelDeployment) -> tuple[str | None, str | None]:
@@ -194,6 +210,31 @@ async def _record_event(
     db.add(event)
     await db.flush()
     return event
+
+
+async def _sync_live_changes(db: AsyncSession, dep: CustomModelDeployment, live: dict[str, dict | None]) -> None:
+    """Store what ``live_changes.detect`` finds in the reads of this pass, and say so once.
+
+    ``live`` maps each pool to its Deployment read. A new or different change is a warning
+    (Slack); the same change on a later pass is silent; a change that is gone is an info.
+    """
+    if any(not (live.get(pool) or {}).get("engine_records") for pool in live_changes.pool_deployments(dep)):
+        return  # a pool that was not read says nothing: neither cleared nor reported again
+    found = live_changes.detect(dep, live)
+    stored = getattr(dep, "live_changes", None)
+    if found is None:
+        if stored:
+            dep.live_changes = None
+            await _record_event(
+                db, dep, "LiveChangesCleared", "info", None, None, "The cluster matches the portal again"
+            )
+        return
+    if stored and stored.get("live_hash") == found["live_hash"]:
+        return
+    dep.live_changes = {**found, "detected_at": datetime.now(UTC).isoformat()}
+    message = "Changed in the cluster outside the portal: " + live_changes.summary(found)
+    event = await _record_event(db, dep, "LiveChanged", "warning", None, None, message)
+    await _maybe_alert(db, event, dep)
 
 
 async def _adopt_legacy_names(db: AsyncSession, k8s, dep: CustomModelDeployment) -> bool:
@@ -327,7 +368,8 @@ async def _reconcile_aggregated(
 
     transitions = 0
     registered = 0
-    new_status, message = classify(observed, dep.replicas)
+    desired = _live_count(observed, dep.replicas)
+    new_status, message = classify(observed, desired)
     router_base = None
     if aggregated_router.enabled(dep) and new_status == "Ready":
         router_base, reason = await _router_target(db, dep)
@@ -339,6 +381,9 @@ async def _reconcile_aggregated(
     changed = False
     if cluster_ip and cluster_ip != dep.service_cluster_ip:
         dep.service_cluster_ip = cluster_ip
+        changed = True
+    if desired != dep.replicas:
+        dep.replicas = desired
         changed = True
     if observed["ready"] != dep.ready_replicas:
         dep.ready_replicas = observed["ready"]
@@ -382,6 +427,7 @@ async def _reconcile_aggregated(
             )
             await _maybe_alert(db, ev2, dep)
 
+    await _sync_live_changes(db, dep, {live_changes.MAIN: observed})
     if changed:
         dep.last_synced_at = datetime.now(UTC)
     return transitions, registered
@@ -398,9 +444,9 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     """
     transitions = 0
     registered = 0
-    new_status, message, per_role = await _observe_pd(k8s, dep)
+    new_status, message, per_role, observed = await _observe_pd(k8s, dep)
     if new_status == "Missing" and await _adopt_legacy_names(db, k8s, dep):
-        new_status, message, per_role = await _observe_pd(k8s, dep)
+        new_status, message, per_role, observed = await _observe_pd(k8s, dep)
     names = k8s_resource_names(dep)
     prev = dict(dep.pd_status or {})
     router_state: dict = dict(prev.get("router") or {})
@@ -421,6 +467,15 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     if cluster_ip and cluster_ip != dep.service_cluster_ip:
         dep.service_cluster_ip = cluster_ip
         changed = True
+    for role in pd_serving.ROLES:
+        if observed[role] is None:
+            continue
+        pool = (dep.pd_config or {}).get(role) or {}
+        desired = per_role[role]["desired"]
+        if desired != (1 if pool.get("replicas") is None else int(pool["replicas"])):  # unset renders as 1
+            # A new dict: the ORM does not see a change made inside the stored one.
+            dep.pd_config = {**(dep.pd_config or {}), role: {**pool, "replicas": desired}}
+            changed = True
     ready = int(per_role["decode"]["ready"])
     if ready != dep.ready_replicas:
         dep.ready_replicas = ready
@@ -471,6 +526,7 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
             await _maybe_alert(db, ev2, dep)
         changed = True
 
+    await _sync_live_changes(db, dep, observed)
     if changed:
         dep.last_synced_at = datetime.now(UTC)
         await db.flush()
