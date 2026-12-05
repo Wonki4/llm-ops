@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
+from app.services import engine_record as er
 from app.services import recipe_reapply as rr
 from app.services.storage_store import UnresolvedStorageError
 from tests.test_storage_recipes_deployments import DEPLOY, _k8s, _phases, _refresh, _resolved, _result
@@ -160,6 +161,16 @@ async def test_recipe_diff_reports_changes_rollout_and_reregister(client_for_use
         "mode": "replace", "extra_gpus": 0, "gpu_resource_key": "nvidia.com/gpu", "blocked": None,
     }
     assert body["reregister"] is False
+
+
+async def test_recipe_diff_does_not_show_the_engine_record(client_for_user, super_user, mock_db):
+    dep = _row()
+    mock_db.execute = AsyncMock(return_value=_result(dep))
+    mock_db.get = AsyncMock(return_value=_recipe())
+    async with client_for_user(super_user) as client:
+        resp = await client.get(f"/api/model-deployments/{dep.id}/recipe-diff")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["manifests"] and er.ANNOTATION not in resp.text
 
 
 async def test_recipe_diff_surge_gpus_and_blocked(client_for_user, super_user, mock_db):

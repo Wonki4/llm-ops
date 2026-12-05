@@ -32,6 +32,7 @@ from app.db.session import get_db
 from app.jobs import reconcile_deployments
 from app.services import (
     aggregated_router,
+    engine_record,
     llmd_stacks,
     manifest_diff,
     pd_router,
@@ -1418,7 +1419,10 @@ async def deployment_recipe_diff(db: AsyncSession, dep: CustomModelDeployment, r
                 stack = aggregated_router.stack_for(row, validate_targets=False)
                 manifests.append(llmd_stacks.ingress_for(stack))
                 manifests.append({"kind": "values.yaml", "metadata": {"name": stack.name}, **stack.helm_values})
-        manifests = manifest_diff.manifest_diffs(current_manifests, after_manifests)
+        # The applied-engine record repeats the container, which the diff already shows.
+        manifests = manifest_diff.manifest_diffs(
+            engine_record.without_record(current_manifests), engine_record.without_record(after_manifests)
+        )
     except ValueError as e:
         blocked = blocked or str(e)
         manifests = []

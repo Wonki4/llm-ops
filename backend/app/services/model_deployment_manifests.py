@@ -9,7 +9,7 @@ Pure functions, no side effects.
 """
 
 from app.db.models.custom_model_deployment import CustomModelDeployment
-from app.services import common_labels, pd_serving, serving_rollout
+from app.services import common_labels, engine_record, pd_serving, serving_rollout
 from app.services.serving_engines import (
     SERVING_PORT,
     container_launch,
@@ -248,6 +248,7 @@ def _deployment(
     pod_annotations: dict | None = None,
 ) -> dict:
     # No annotations key when there are none: an existing Deployment renders as before.
+    # The two sets differ on purpose: a change to the Deployment's own annotations rolls no pod.
     metadata: dict = {"name": name, "namespace": namespace, "labels": labels}
     if annotations:
         metadata["annotations"] = dict(annotations)
@@ -265,6 +266,11 @@ def _deployment(
             "template": {"metadata": template_meta, "spec": pod_spec},
         },
     }
+
+
+def _applied(container: dict) -> dict:
+    """The record of the engine container this rendering applies (``engine_record``)."""
+    return {engine_record.ANNOTATION: engine_record.record_json(engine_record.engine_record(container))}
 
 
 def build_deployment(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
@@ -297,7 +303,7 @@ def build_deployment(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
         dep.replicas,
         build_pod_spec(dep, [container], volumes),
         strategy=serving_rollout.strategy(_runtime(dep)),
-        annotations=annotations,
+        annotations={**annotations, **_applied(container)},
         pod_annotations=annotations,
     )
 
@@ -368,7 +374,7 @@ def build_pd_deployments(
                 spec.replicas,
                 build_pod_spec(pool, [container], volumes, init_containers=init),
                 strategy=serving_rollout.strategy(_runtime(pool)),
-                annotations=annotations,
+                annotations={**annotations, **_applied(container)},
                 pod_annotations={**annotations, **spec.pod_annotations},  # the pool's own win
             )
         )
