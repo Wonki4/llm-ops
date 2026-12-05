@@ -444,7 +444,7 @@ def build_ingress(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
 
 def build_all(dep: CustomModelDeployment, *, sidecar_image: str | None = None, owner: str = OWNER) -> list[dict]:
     """All manifests for ``dep``. ``owner`` is the managed-by value its selector carries:
-    OWNER for a new deployment, whatever the live Deployment has on update (``live_owner``)."""
+    OWNER for a new deployment, whatever the live Deployment has on update (``owner_of``)."""
     if pd_serving.is_pd(dep):
         return [*build_pd_deployments(dep, sidecar_image=sidecar_image, owner=owner), *build_pd_services(dep, owner)]
     resources = [build_deployment(dep, owner), build_service(dep, owner)]
@@ -453,10 +453,8 @@ def build_all(dep: CustomModelDeployment, *, sidecar_image: str | None = None, o
     return resources
 
 
-async def live_owner(k8s, dep: CustomModelDeployment) -> str:
-    """The managed-by value the existing Deployment's selector was created with
-    (selectors are immutable), OWNER when there is none yet."""
-    names = k8s_resource_names(dep)
-    live = await k8s.read_deployment(dep.namespace, names.get("deployment") or names["prefill_deployment"])
-    value = ((live or {}).get("labels") or {}).get(LABEL_OWNER)
+def owner_of(state: dict | None) -> str:
+    """The managed-by value the live Deployment's selector was created with (selectors
+    are immutable), from its read; OWNER when there is no Deployment yet."""
+    value = ((state or {}).get("labels") or {}).get(LABEL_OWNER)
     return value if value in PORTAL_OWNERS else OWNER

@@ -33,6 +33,7 @@ from app.jobs import reconcile_deployments
 from app.services import (
     aggregated_router,
     engine_record,
+    live_changes,
     llmd_stacks,
     manifest_diff,
     pd_router,
@@ -72,7 +73,7 @@ from app.services.model_deployment_manifests import (
     build_ingress,
     build_service,
     k8s_resource_names,
-    live_owner,
+    owner_of,
 )
 from app.services.recipe_capacity import deployment_estimate
 from app.services.recipe_import import attach_storages, build_recipe_draft
@@ -254,6 +255,8 @@ class UpdateDeploymentRequest(BaseModel):
     ingress_class: str | None = None
     pd_config: dict | None = None  # validated against the row's engine/extra args in the handler
     runtime: dict | None = None
+    # Replace engine values that were changed in the cluster. Not a field of the row.
+    discard_live_changes: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -882,6 +885,17 @@ async def _attach_router(db: AsyncSession, dep: CustomModelDeployment, body: Cre
     dep.router_stack_created = True
 
 
+def _live_changes_moved() -> HTTPException:
+    """The cluster no longer has the change an admin reviewed: nothing is applied on a stale review."""
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "live_changes_moved",
+            "message": "The cluster changed again; reload the deployment and review its changes",
+        },
+    )
+
+
 def _apply_error(e: Exception, dep: CustomModelDeployment) -> HTTPException:
     """The HTTP error for a failed K8s apply: the namespace cases get their own message."""
     if isinstance(e, ApiException):
@@ -1178,7 +1192,34 @@ async def update_deployment(
     """
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
-    return await _apply_update(db, k8s, litellm, dep, body.model_dump(exclude_unset=True), user)
+    updates = body.model_dump(exclude_unset=True)
+    discard = bool(updates.pop("discard_live_changes", False))
+    return await _apply_update(
+        db, k8s, litellm, dep, updates, user,
+        discard_live_changes=discard, keep_live_replicas=not _sets_replicas(updates),
+    )  # fmt: skip
+
+
+def _sets_replicas(updates: dict) -> bool:
+    """True when the caller chose a replica count: theirs then wins over the cluster's."""
+    if updates.get("replicas") is not None:
+        return True
+    pools = updates.get("pd_config") or {}
+    return any(isinstance(pools.get(r), dict) and pools[r].get("replicas") is not None for r in pd_serving.ROLES)
+
+
+def _follow_live_replicas(dep: CustomModelDeployment, live: dict[str, dict | None]) -> None:
+    """Give the row the replica counts the cluster has (a ``kubectl scale``, an autoscaler):
+    a replace that sent the row's older count would silently undo them."""
+    for pool, state in live.items():
+        if not state or state.get("replicas") is None:
+            continue
+        if pool == live_changes.MAIN:
+            dep.replicas = state["replicas"]
+        else:
+            config = dict(dep.pd_config or {})
+            config[pool] = {**(config.get(pool) or {}), "replicas": state["replicas"]}
+            dep.pd_config = config
 
 
 async def _apply_update(
@@ -1188,14 +1229,42 @@ async def _apply_update(
     dep: CustomModelDeployment,
     updates: dict,
     user: CustomUser,
+    *,
+    discard_live_changes: bool = False,
+    seen_live_hash: str | None = None,
+    keep_live_replicas: bool = True,
+    reveal_live_changes: bool = True,
 ) -> dict:
+    """Set ``updates`` on the row, validate, reapply the manifests; shared by PUT and re-apply.
+
+    The live Deployments are read once, before the row changes, and that one read decides
+    what the replace must not get wrong:
+    - engine values changed in the cluster are never overwritten: the apply is refused
+      unless ``discard_live_changes``, and then only for the change the admin saw
+      (``seen_live_hash``). ``reveal_live_changes`` puts the values in the refusal;
+    - the cluster's replica counts are kept unless the caller set them (``keep_live_replicas``);
+    - the replace carries that read's resourceVersion, so an edit made after it fails the
+      replace instead of being lost.
+    """
     require_validation_editable(dep)
-    """Set ``updates`` on the row, validate, reapply the manifests; shared by PUT and re-apply."""
     registered_as = _registration_key(dep)
+    try:
+        live = await live_changes.read_live(k8s, dep)
+    except K8sNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise _apply_error(e, dep)
+    found = live_changes.detect(dep, live)
+    if found and not discard_live_changes:
+        raise live_changes.conflict(found, reveal=reveal_live_changes)
+    if discard_live_changes and seen_live_hash is not None and seen_live_hash != (found or {}).get("live_hash"):
+        raise _live_changes_moved()
     previous = list(dep.storages or [])
     previous_pd = dict(dep.pd_config or {}) if dep.pd_config else None
     for field, value in updates.items():
         setattr(dep, field, value)
+    if keep_live_replicas:
+        _follow_live_replicas(dep, live)  # before the rollout guard, which judges the count applied
     if pd_serving.is_pd(dep):
         try:
             dep.pd_config = pd_serving.validate_pd_config(
@@ -1226,15 +1295,24 @@ async def _apply_update(
     await db.flush()
     await db.refresh(dep)
 
+    pools = live_changes.pool_deployments(dep)
+    owner = owner_of(live.get(next(iter(pools))))  # keep the selector the live Deployment was created with
+    versions = {
+        name: live[pool]["resource_version"]
+        for pool, name in pools.items()
+        if (live.get(pool) or {}).get("resource_version")
+    }
     try:
-        owner = await live_owner(k8s, dep)  # keep the selector the live Deployment was created with
         rollout = await k8s.create_or_patch(
-            dep.namespace, build_all(dep, sidecar_image=settings.llmd_sidecar_image, owner=owner)
+            dep.namespace,
+            build_all(dep, sidecar_image=settings.llmd_sidecar_image, owner=owner),
+            resource_versions=versions,
         )
     except K8sNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         raise _apply_error(e, dep)
+    dep.live_changes = None  # the cluster now runs what the portal applied
 
     if aggregated_router.enabled(dep):
         await aggregated_router.sync(db, dep)
@@ -1462,9 +1540,14 @@ async def reapply_recipe(
 
 async def apply_deployment_recipe(
     db: AsyncSession, dep: CustomModelDeployment, recipe: CustomServingRecipe, litellm: LiteLLMClient, user: CustomUser,
-) -> dict:
+    *, reveal_live_changes: bool = True,
+) -> dict:  # fmt: skip
+    """Apply to the caller's row-locked deployment and link the recipe in the same transaction.
+
+    ``reveal_live_changes`` is False for team operators: a refusal for engine values changed
+    in the cluster then says so without the values.
+    """
     require_validation_editable(dep)
-    """Apply to the caller's row-locked deployment and link the recipe in the same transaction."""
     k8s = await k8s_for_cluster(db, dep.cluster_id)
     resolved, _ = await _proposed(db, dep, recipe)
     changed = [c["field"] for c in recipe_reapply.changes(dep, resolved)]
@@ -1477,7 +1560,7 @@ async def apply_deployment_recipe(
     values.update(copy)
     changed += [field for field, rules in copy.items() if rules != (getattr(dep, field) or None)]
     dep.recipe_id = recipe.id
-    out = await _apply_update(db, k8s, litellm, dep, values, user)
+    out = await _apply_update(db, k8s, litellm, dep, values, user, reveal_live_changes=reveal_live_changes)
     await reconcile_deployments._record_event(
         db,
         dep,

@@ -355,7 +355,7 @@ async def team_reapply(body: OperatorReapply, dep: Deployment = Depends(managed_
                        litellm: LiteLLMClient = Depends(get_litellm_client)):
     await check_owned_router_scope(db, dep)
     recipe = await deployments._recipe_for(db, dep, str(body.recipe_id))
-    await deployments.apply_deployment_recipe(db, dep, recipe, litellm, user)
+    await deployments.apply_deployment_recipe(db, dep, recipe, litellm, user, reveal_live_changes=False)
     return {"id": dep.id}
 
 
