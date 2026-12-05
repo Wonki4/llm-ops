@@ -47,27 +47,41 @@ def flag_key(name: str) -> str:
     return name.lower().replace("_", "-")
 
 
-def normalize(args: list[str]) -> tuple[dict[str, list[str | None]], list[str]]:
-    """Split args into `{flag key: [value per occurrence]}` and the tokens that belong to no flag."""
-    flags: dict[str, list[str | None]] = {}
-    others: list[str] = []
+def segments(args: list[str]) -> list[tuple[str | None, str | None, list[str]]]:
+    """``(flag key, value, tokens)`` per flag occurrence and ``(None, None, [token])`` per token
+    that belongs to no flag, in order. ``--`` ends the flags."""
+    out: list[tuple[str | None, str | None, list[str]]] = []
     i = 0
     while i < len(args):
         token = args[i]
         i += 1
         if token == "--":
-            others.extend(args[i - 1 :])
+            out.extend((None, None, [t]) for t in args[i - 1 :])
             break
         if not token.startswith("--"):
-            others.append(token)
+            out.append((None, None, [token]))
             continue
         name, eq, value = token[2:].partition("=")
+        tokens = [token]
         if not eq:
             value = None
             if i < len(args) and (not args[i].startswith("-") or _NEGATIVE_NUMBER.fullmatch(args[i])):
                 value = args[i]
+                tokens.append(value)
                 i += 1
-        flags.setdefault(flag_key(name), []).append(value)
+        out.append((flag_key(name), value, tokens))
+    return out
+
+
+def normalize(args: list[str]) -> tuple[dict[str, list[str | None]], list[str]]:
+    """Split args into `{flag key: [value per occurrence]}` and the tokens that belong to no flag."""
+    flags: dict[str, list[str | None]] = {}
+    others: list[str] = []
+    for key, value, tokens in segments(args):
+        if key is None:
+            others.extend(tokens)
+        else:
+            flags.setdefault(key, []).append(value)
     return flags, others
 
 

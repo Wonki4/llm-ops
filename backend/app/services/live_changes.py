@@ -48,7 +48,7 @@ def _user_keys(dep, pool: str) -> set[str]:
     return set(er.normalize(render_engine_args(engine_args) + extra)[0])
 
 
-def _rendered(dep) -> dict[str, dict]:
+def rendered_records(dep) -> dict[str, dict]:
     """Each pool's engine record as the portal renders it now; empty when the row cannot render."""
     try:
         manifests = {m["metadata"]["name"]: m for m in build_all(dep, sidecar_image=settings.llmd_sidecar_image)}
@@ -79,7 +79,7 @@ def detect(dep, live: dict[str, dict | None]) -> dict | None:
             found = er.diff_records(record, state["engine_records"].get(record["container"], {}))
         else:
             if rendered is None:
-                rendered = _rendered(dep)
+                rendered = rendered_records(dep)
             record = rendered.get(pool)
             if record is None:
                 continue

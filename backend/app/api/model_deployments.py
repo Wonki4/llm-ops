@@ -33,6 +33,7 @@ from app.jobs import reconcile_deployments
 from app.services import (
     aggregated_router,
     engine_record,
+    live_change_import,
     live_changes,
     llmd_stacks,
     manifest_diff,
@@ -1248,12 +1249,7 @@ async def _apply_update(
     """
     require_validation_editable(dep)
     registered_as = _registration_key(dep)
-    try:
-        live = await live_changes.read_live(k8s, dep)
-    except K8sNotConfigured as e:
-        raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        raise _apply_error(e, dep)
+    live = await _read_live(k8s, dep)
     found = live_changes.detect(dep, live)
     if found and not discard_live_changes:
         raise live_changes.conflict(found, reveal=reveal_live_changes)
@@ -1572,6 +1568,130 @@ async def apply_deployment_recipe(
     )
     await db.flush()
     return out
+
+
+class LiveChangesRequest(BaseModel):
+    """The change an admin reviewed (``live_changes.live_hash``): nothing is done for another one."""
+
+    live_hash: str = Field(min_length=1, max_length=64)
+
+
+async def _read_live(k8s: K8sClient, dep: CustomModelDeployment) -> dict[str, dict | None]:
+    try:
+        return await live_changes.read_live(k8s, dep)
+    except K8sNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise _apply_error(e, dep)
+
+
+async def _restore_records(k8s: K8sClient, dep: CustomModelDeployment, written: list[tuple[str, str | None]]) -> None:
+    """Put back the applied-engine records an import that did not finish has rewritten.
+
+    A record that already says "the cluster has this" next to a row that never took the
+    values would hide the change, and the next apply would overwrite it unseen.
+    """
+    for name, previous in written:
+        try:
+            await k8s.patch_deployment_annotations(dep.namespace, name, {engine_record.ANNOTATION: previous})
+        except Exception:
+            logger.exception(
+                "Could not restore the applied-engine record of %s/%s; its live changes may read as imported",
+                dep.namespace,
+                name,
+            )
+
+
+@router.post("/{deployment_id}/live-changes/import")
+async def import_live_changes(
+    deployment_id: str,
+    body: LiveChangesRequest,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Take the engine values that were changed in the cluster into this deployment.
+
+    The row gets the values and each changed Deployment's record is rewritten to what the
+    cluster runs. The pod template is not touched, so no pod restarts. The recipe is not
+    changed: a later recipe re-apply shows the imported values as differences from it.
+
+    Refused when the row could not render a changed value again, and when the change
+    would alter how LiteLLM reaches the model (that needs the registration to follow).
+    """
+    dep = await _deployment_or_404(db, deployment_id, for_update=True)
+    k8s = await k8s_for_cluster(db, dep.cluster_id)
+    live = await _read_live(k8s, dep)
+    found = live_changes.detect(dep, live)
+    if not found or found["live_hash"] != body.live_hash:
+        raise _live_changes_moved()
+    try:
+        updates = live_change_import.import_updates(dep, found)
+        row = recipe_reapply.proposed_row(dep, updates)
+        validate_engine_args(row.engine_args)
+        validate_port_flag(row.vllm_extra_args)
+        if pd_serving.is_pd(row):
+            row.pd_config = pd_serving.validate_pd_config(
+                row.pd_config, engine=row.engine, base_extra_args=row.vllm_extra_args
+            )
+            if "pd_config" in updates:
+                updates["pd_config"] = row.pd_config
+        items = live_change_import.unexpressed(row, found, live)
+    except live_change_import.Unexpressible as e:
+        items = e.items
+    except ValueError as e:
+        items = [str(e)]
+    if items:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "live_changes_unexpressible",
+                "message": "The deployment cannot express these changes; discard them or change the deployment instead",
+                "items": items,
+            },
+        )
+    if _registration_key(row) != _registration_key(dep):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "live_changes_registration",
+                "message": "These changes would change how LiteLLM reaches the model; "
+                "discard them or change the deployment instead",
+            },
+        )
+    records = live_change_import.live_records(row, found, live)
+    for field, value in updates.items():
+        setattr(dep, field, value)
+    dep.live_changes = None
+    dep.updated_by = user.user_id
+    await reconcile_deployments._record_event(
+        db, dep, "LiveChangesImported", "info", None, None,
+        f"Imported by {user.user_id}: {live_changes.summary(found)}",
+    )  # fmt: skip
+    await db.flush()
+
+    pools = live_changes.pool_deployments(dep)
+    written: list[tuple[str, str | None]] = []
+    try:
+        for pool in found["pools"]:
+            state = live[pool]
+            await k8s.patch_deployment_annotations(
+                dep.namespace,
+                pools[pool],
+                {engine_record.ANNOTATION: engine_record.record_json(records[pool])},
+                resource_version=state["resource_version"],  # an edit made after the read fails the import
+            )
+            written.append((pools[pool], state.get("applied_engine")))
+    except Exception as e:
+        await _restore_records(k8s, dep, written)
+        if isinstance(e, K8sNotConfigured):
+            raise HTTPException(status_code=503, detail=str(e))
+        raise _apply_error(e, dep)
+    try:
+        await db.commit()  # the records already say "imported": the row must be saved or they go back
+    except Exception:
+        await _restore_records(k8s, dep, written)
+        raise
+    return _serialize(dep)
 
 
 @router.delete("/{deployment_id}")
