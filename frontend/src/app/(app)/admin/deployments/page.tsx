@@ -17,6 +17,7 @@ import { ServingScopeFilter, useClusterName, useServingScope } from "@/component
 import { clusterKey, inScope, isScoped } from "@/lib/serving-scope";
 import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dialog";
 import { Badge } from "@/components/ui/badge";
+import { LiveChangedBadge } from "@/components/deployment-live-changes";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
 import { Button } from "@/components/ui/button";
@@ -255,7 +256,10 @@ function DeploymentsList() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell><StatusBadge status={d.status} /></TableCell>
+                      <TableCell>
+                        <StatusBadge status={d.status} />
+                        {d.live_changes && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-1 text-[10px]" />}
+                      </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {d.serving_mode === "pd" && d.pd_summary ? d.pd_summary : `${d.ready_replicas}/${d.replicas}`}
                       </TableCell>

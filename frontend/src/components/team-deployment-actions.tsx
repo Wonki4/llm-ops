@@ -25,6 +25,7 @@ interface Recipe {
 interface ManagedDeployment {
   id: string; model_name: string; recipe_id: string | null; serving_mode: string;
   replicas: number; prefill_replicas: number | null; decode_replicas: number | null;
+  live_changed_at: string | null;
 }
 
 const deployments = "/api/serving/deployments";
@@ -155,6 +156,8 @@ function ScaleForm({deployment, pool, disabled, submit}: {
 
 export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope; deployment: ManagedDeployment}) {
   const t = useTranslations("adminDeployments");
+  const ts = useTranslations("teamServing");
+  const liveChanged = !!deployment.live_changed_at;
   const tc = useTranslations("common");
   const router = useRouter();
   const refresh = useRefreshDeployments();
@@ -183,11 +186,13 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
       ) : <ScaleForm deployment={deployment} disabled={manage.isPending} submit={scale} />}
     </div>
     <div className="flex flex-wrap gap-2">
-      <Button variant="outline" onClick={() => setEdit(true)} disabled={manage.isPending}>{t("reapplyButton")}</Button>
+      <Button variant="outline" onClick={() => setEdit(true)} disabled={manage.isPending || liveChanged}
+        data-testid="team-reapply">{t("reapplyButton")}</Button>
       <Button variant="destructive" disabled={manage.isPending} onClick={() => {
         if (window.confirm(t("deleteConfirm", {name: deployment.model_name}))) manage.mutate("delete");
       }}>{tc("delete")}</Button>
     </div>
+    {liveChanged && <p className="text-sm text-muted-foreground" data-testid="team-live-changed">{ts("liveChangedBlocked")}</p>}
     {manage.isError && <p role="alert" className="text-sm text-destructive">{manage.error.message}</p>}
     {edit && <OperatorRecipeDialog scope={scope} deployment={deployment} close={() => setEdit(false)} />}
   </section>;

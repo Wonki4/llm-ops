@@ -809,6 +809,29 @@ export interface DeploymentCapacityEstimate {
   recipe_id: string | null;
 }
 
+/** What one pool's engine container runs in the cluster against what the portal applied. */
+export interface LiveChangeDiff {
+  image?: { portal: string | null; cluster: string | null };
+  command?: { portal: string[] | null; cluster: string[] | null };
+  /** Flag key (no dashes) to every value it was given; null is a bare flag. */
+  added?: Record<string, (string | null)[]>;
+  removed?: Record<string, (string | null)[]>;
+  changed?: Record<string, { portal: (string | null)[]; cluster: (string | null)[] }>;
+  /** Tokens that belong to no flag. */
+  others?: { portal: string[]; cluster: string[] };
+}
+
+/** Engine changes made in the cluster (kubectl), as the reconciler last saw them. */
+export interface LiveChanges {
+  detected_at: string;
+  /** `rendered`: the portal has no record of what it applied, so the current settings were compared. */
+  basis: "applied" | "rendered";
+  /** Sent back with an import or a discard, so neither acts on changes the admin has not seen. */
+  live_hash: string;
+  /** `main`, or `prefill` and `decode`. */
+  pools: Record<string, LiveChangeDiff>;
+}
+
 export interface ModelDeployment {
   kv_observations?: KVObservation[];
   validation_id?: string | null;
@@ -866,6 +889,8 @@ export interface ModelDeployment {
   /** Detail endpoint: those stacks with live ArgoCD status. */
   llmd_stacks?: LinkedLlmdStack[];
   status_message: string | null;
+  /** Set while the cluster's engine differs from what the portal applied. */
+  live_changes: LiveChanges | null;
   ready_replicas: number;
   service_cluster_ip: string | null;
   litellm_model_id: string | null;

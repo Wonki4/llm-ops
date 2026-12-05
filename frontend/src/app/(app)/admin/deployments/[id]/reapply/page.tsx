@@ -123,13 +123,24 @@ function ReapplyFromRecipe() {
             <Button asChild variant="outline" disabled={reapply.isPending}>
               <Link href={detailHref}>{tc("cancel")}</Link>
             </Button>
-            <Button onClick={submit} disabled={!data || !!blocked || reapply.isPending} data-testid="reapply-submit">
+            <Button onClick={submit} disabled={!data || !!blocked || !!dep.live_changes || reapply.isPending} data-testid="reapply-submit">
               {reapply.isPending && <Loader2 className="size-3.5 animate-spin" />}{t("reapplySubmit")}
             </Button>
           </div>
         </div>
       </div>
 
+      {dep.live_changes && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm" data-testid="reapply-live-changes">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
+          <span>
+            {t("liveChangesReapplyBlocked")}{" "}
+            <Link href={`${detailHref}#live-changes`} className="text-primary underline-offset-4 hover:underline">
+              {t("liveChangesTitle")}
+            </Link>
+          </span>
+        </div>
+      )}
       {rollout && (
         <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground" data-testid="reapply-rollout-note">
           {rollout.mode === "surge"
