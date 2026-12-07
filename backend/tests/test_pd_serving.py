@@ -126,6 +126,22 @@ def test_validate_runtime_access_log_paths():
             validate_runtime({"access_log_exclude_paths": [path]})
 
 
+def _pool_args(dep) -> list[list[str]]:
+    return [m["spec"]["template"]["spec"]["containers"][0]["args"] for m in build_pd_deployments(dep)]
+
+
+def test_pd_pools_report_cached_tokens_unless_turned_off():
+    switch = "--enable-prompt-tokens-details"
+    assert [args.count(switch) for args in _pool_args(_dep())] == [1, 1]
+    # The recipe turns it off for both pools; one pool may also turn it off on its own.
+    off = {"enable-prompt-tokens-details": False}
+    assert [args.count(switch) for args in _pool_args(_dep(engine_args=off))] == [0, 0]
+    one = _dep(pd_config={"decode": {"engine_args": off}})
+    assert [args.count(switch) for args in _pool_args(one)] == [1, 0]
+    # Typed in the recipe's free-text args, it is not repeated.
+    assert [args.count(switch) for args in _pool_args(_dep(vllm_extra_args=[switch]))] == [1, 1]
+
+
 def test_pd_access_log_filter_per_pool():
     dep = _dep(pd_config={"decode": {"runtime": {"access_log_exclude_paths": []}}})
     prefill, decode = build_pd_deployments(dep)

@@ -247,6 +247,22 @@ def access_log_filter_args(engine: str, runtime: dict | None, flags: list[str]) 
     return [f"{flag}={','.join(paths)}"]
 
 
+# The switch that puts the cached-token count in ``usage.prompt_tokens_details``.
+CACHE_DETAILS_ARG = {"vllm": "enable-prompt-tokens-details", "sglang": "enable-cache-report"}
+
+
+def with_cache_details(engine: str, args: dict | None, extra: list[str] | None) -> dict:
+    """``args`` with the engine's cached-token switch on, unless they say ``False``.
+
+    Applied at launch so saved recipes and API clients inherit it. A switch already in the
+    free-text args stays there and is not repeated, so such a deployment launches as before.
+    """
+    key = CACHE_DETAILS_ARG[engine]
+    args = dict(args or {})
+    args[key] = False if f"--{key}" in (extra or []) else args.get(key, True)
+    return args
+
+
 def engine_flags(dep) -> list[str]:
     """Structured args first, then the free-text extra args (so a power user can
     still override a structured value by repeating the flag)."""
@@ -259,7 +275,7 @@ def engine_flags(dep) -> list[str]:
         enabled = "--enable-metrics" in extra or args.get("enable-metrics", True)
         args = {**args, "enable-metrics": enabled}
         extra = [arg for arg in extra if arg != "--enable-metrics"]
-    flags = render_engine_args(args) + extra
+    flags = render_engine_args(with_cache_details(engine, args, extra)) + extra
     return flags + access_log_filter_args(engine, getattr(dep, "runtime", None), flags)
 
 

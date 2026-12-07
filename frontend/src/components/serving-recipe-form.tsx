@@ -13,7 +13,7 @@ import type { PdConfig, PdFramework, PdRoleOverride, PoolConfig, ServingEngine, 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DEFAULT_ACCESS_LOG_EXCLUDE_PATHS, DEFAULT_ENGINE_ARGS, DEFAULT_ENV, DEFAULT_EXTRA_ARGS, ENGINES, ENGINE_DEFAULT_IMAGE, ENGINE_LABEL_KEY, missingToolCallParser } from "@/lib/serving-engines";
+import { DEFAULT_ACCESS_LOG_EXCLUDE_PATHS, DEFAULT_ENGINE_ARGS, DEFAULT_ENV, DEFAULT_EXTRA_ARGS, ENGINES, ENGINE_DEFAULT_IMAGE, ENGINE_LABEL_KEY, extraArgsAfterEngineSwitch, missingToolCallParser } from "@/lib/serving-engines";
 import { Field } from "@/components/engine-args-fields";
 import { PoolConfigCards } from "@/components/pool-config-cards";
 import { PdRolePanel } from "@/components/pd-role-panel";
@@ -163,9 +163,7 @@ export function ServingRecipeForm({
       // Structured args are engine-specific (reset to the engine's defaults). Free-text extra args are the user's
       // and stay, except the old engine's default lines, which give way to the new engine's.
       const engineArgs = DEFAULT_ENGINE_ARGS[next];
-      const oldDefaults = new Set(DEFAULT_EXTRA_ARGS[f.engine]);
-      const kept = (f.vllm_extra_args ?? []).filter((a) => !oldDefaults.has(a));
-      const extra = [...kept, ...DEFAULT_EXTRA_ARGS[next].filter((a) => !kept.includes(a))];
+      const extra = extraArgsAfterEngineSwitch(f.engine, next, f.vllm_extra_args);
       return { ...f, engine: next, engine_args: engineArgs ? { ...engineArgs } : null, vllm_extra_args: extra.length ? extra : null, image };
     });
     setPoolNonce((n) => ({ ...n, base: n.base + 1 }));

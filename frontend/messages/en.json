@@ -2246,6 +2246,8 @@
       "disableRadixCache": "Disable radix cache",
       "enableTorchCompile": "Torch compile",
       "enableMetrics": "Prometheus metrics",
+      "enableCacheReport": "Cached token details",
+      "enablePromptTokensDetails": "Cached token details",
       "reasoningParser": "Reasoning parser",
       "toolCallParser": "Tool call parser",
       "enableAutoToolChoice": "Auto tool choice"

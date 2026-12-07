@@ -24,6 +24,9 @@ from app.services.serving_engines import (
 
 VLLM_LOG_FILTER = "--disable-access-log-for-endpoints=/health,/metrics,/v1/models"
 SGLANG_LOG_FILTER = ["--uvicorn-access-log-exclude-prefixes", *DEFAULT_ACCESS_LOG_EXCLUDE_PATHS]
+# On by default: the cached-token count in usage.prompt_tokens_details.
+VLLM_CACHE = "--enable-prompt-tokens-details"
+SGLANG_CACHE = "--enable-cache-report"
 
 
 def test_engine_columns_exist_on_both_tables():
@@ -97,13 +100,15 @@ def test_vllm_container_matches_legacy_args():
     c = _container(build_deployment(_dep(vllm_extra_args=["--max-model-len", "8192"])))
     assert c["name"] == "vllm"
     assert "command" not in c
-    assert c["args"] == ["--model", "/models/m", "--port", "8000", "--max-model-len", "8192", VLLM_LOG_FILTER]
+    assert c["args"] == [
+        "--model", "/models/m", "--port", "8000", VLLM_CACHE, "--max-model-len", "8192", VLLM_LOG_FILTER,
+    ]
 
 
 def test_vllm_container_engine_args_before_extra_args():
     c = _container(build_deployment(_dep(engine_args={"tensor-parallel-size": 2}, vllm_extra_args=["--x"])))
     assert c["args"] == [
-        "--model", "/models/m", "--port", "8000", "--tensor-parallel-size", "2", "--x", VLLM_LOG_FILTER,
+        "--model", "/models/m", "--port", "8000", VLLM_CACHE, "--tensor-parallel-size", "2", "--x", VLLM_LOG_FILTER,
     ]
 
 
@@ -115,7 +120,7 @@ def test_sglang_container_sets_command_and_model_path():
     assert c["command"] == ["python3", "-m", "sglang.launch_server"]
     assert c["args"] == [
         "--model-path", "/models/m", "--host", "0.0.0.0", "--port", "8000",
-        "--enable-metrics", "--tp-size", "2", "--log-level", "info", *SGLANG_LOG_FILTER,
+        SGLANG_CACHE, "--enable-metrics", "--tp-size", "2", "--log-level", "info", *SGLANG_LOG_FILTER,
     ]
     assert c["readinessProbe"]["httpGet"] == {"path": "/health", "port": 8000}
 
@@ -126,19 +131,19 @@ def test_container_launch_in_memory_row_without_engine_is_vllm():
     del dep.engine_args
     command, args = container_launch(dep)
     assert command is None
-    assert args == ["--model", "/models/m", "--port", "8000", VLLM_LOG_FILTER]
+    assert args == ["--model", "/models/m", "--port", "8000", VLLM_CACHE, VLLM_LOG_FILTER]
 
 
 def test_serve_argv_vllm_matches_legacy():
     assert serve_argv(_dep(vllm_extra_args=["--a"]), 8000) == [
-        "vllm", "serve", "/models/m", "--port", "8000", "--a", VLLM_LOG_FILTER,
+        "vllm", "serve", "/models/m", "--port", "8000", VLLM_CACHE, "--a", VLLM_LOG_FILTER,
     ]
 
 
 def test_serve_argv_sglang():
     assert serve_argv(_dep(engine="sglang", engine_args={"tp-size": 2}), 8000) == [
         "python3", "-m", "sglang.launch_server", "--model-path", "/models/m",
-        "--host", "0.0.0.0", "--port", "8000", "--enable-metrics", "--tp-size", "2", *SGLANG_LOG_FILTER,
+        "--host", "0.0.0.0", "--port", "8000", SGLANG_CACHE, "--enable-metrics", "--tp-size", "2", *SGLANG_LOG_FILTER,
     ]
 
 
@@ -152,6 +157,41 @@ def test_sglang_metrics_default_and_overrides(structured, extra, expected):
     dep = _dep(engine="sglang", engine_args=structured, vllm_extra_args=extra)
     assert container_launch(dep)[1].count("--enable-metrics") == expected
     assert serve_argv(dep).count("--enable-metrics") == expected
+
+
+CACHE_DETAILS = {"vllm": VLLM_CACHE[2:], "sglang": SGLANG_CACHE[2:]}
+
+
+@pytest.mark.parametrize("engine", ["vllm", "sglang"])
+@pytest.mark.parametrize(("structured", "typed", "expected"), [
+    (None, False, 1),  # a recipe saved before the default, and an API client that never set it
+    (True, False, 1),
+    (False, False, 0),  # turned off, for an engine image too old to know the switch
+    (None, True, 1),  # already in the free-text args: not repeated
+    (True, True, 1),
+    (False, True, 1),  # a switch typed by hand wins over the structured opt-out
+])
+def test_cached_token_details_default_and_overrides(engine, structured, typed, expected):
+    key = CACHE_DETAILS[engine]
+    dep = _dep(
+        engine=engine,
+        engine_args=None if structured is None else {key: structured},
+        vllm_extra_args=[f"--{key}"] if typed else None,
+    )
+    assert container_launch(dep)[1].count(f"--{key}") == expected
+    assert serve_argv(dep).count(f"--{key}") == expected
+
+
+def test_cached_token_switch_typed_in_the_free_text_args_keeps_its_place():
+    """Recipes from the form carried the vLLM switch as a free-text line: they launch as before."""
+    dep = _dep(
+        engine_args={"gpu-memory-utilization": 0.9},
+        vllm_extra_args=["--host=0.0.0.0", "--kv-cache-metrics", VLLM_CACHE],
+    )
+    assert container_launch(dep)[1] == [
+        "--model", "/models/m", "--port", "8000", "--gpu-memory-utilization", "0.9",
+        "--host=0.0.0.0", "--kv-cache-metrics", VLLM_CACHE, VLLM_LOG_FILTER,
+    ]
 
 
 @pytest.mark.parametrize("engine", ["vllm", "sglang"])
@@ -210,7 +250,7 @@ def test_port_flag_moves_container_probes_and_service(extra):
     dep = _dep(vllm_extra_args=["--max-num-seqs=8", *extra], probes={"liveness": {}})
     assert serving_port(dep) == 9000
     _, args = container_launch(dep)
-    assert args == ["--model", "/models/m", "--port", "9000", "--max-num-seqs=8", VLLM_LOG_FILTER]
+    assert args == ["--model", "/models/m", "--port", "9000", VLLM_CACHE, "--max-num-seqs=8", VLLM_LOG_FILTER]
     c = build_deployment(dep)["spec"]["template"]["spec"]["containers"][0]
     assert c["ports"] == [{"containerPort": 9000, "name": "http"}]
     assert c["readinessProbe"]["httpGet"]["port"] == 9000
@@ -223,7 +263,8 @@ def test_port_from_engine_args_and_sglang_keeps_host():
     assert serving_port(dep) == 30000
     _, args = container_launch(dep)
     assert args == [
-        "--model-path", "/models/m", "--host", "0.0.0.0", "--port", "30000", "--enable-metrics", *SGLANG_LOG_FILTER,
+        "--model-path", "/models/m", "--host", "0.0.0.0", "--port", "30000",
+        SGLANG_CACHE, "--enable-metrics", *SGLANG_LOG_FILTER,
     ]
 
 
@@ -236,7 +277,7 @@ def test_default_port_without_flag():
 def test_serve_argv_drops_user_port_for_the_bench_port():
     dep = _dep(vllm_extra_args=["--port=9000", "--max-num-seqs=8"])
     assert serve_argv(dep, port=8000) == [
-        "vllm", "serve", "/models/m", "--port", "8000", "--max-num-seqs=8", VLLM_LOG_FILTER,
+        "vllm", "serve", "/models/m", "--port", "8000", VLLM_CACHE, "--max-num-seqs=8", VLLM_LOG_FILTER,
     ]
 
 

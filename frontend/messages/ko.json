@@ -2246,6 +2246,8 @@
       "disableRadixCache": "Radix 캐시 비활성화",
       "enableTorchCompile": "Torch compile",
       "enableMetrics": "Prometheus 메트릭",
+      "enableCacheReport": "캐시 토큰 상세",
+      "enablePromptTokensDetails": "캐시 토큰 상세",
       "reasoningParser": "Reasoning 파서",
       "toolCallParser": "Tool call 파서",
       "enableAutoToolChoice": "자동 tool choice"

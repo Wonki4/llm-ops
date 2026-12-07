@@ -104,7 +104,7 @@ def test_portal_vllm_manifest_round_trips_without_warnings():
     d = out["draft"]
     assert out["warnings"] == []
     assert d["engine"] == "vllm" and d["image"] == dep.image and d["model_path"] == dep.model_path
-    assert d["engine_args"] == dep.engine_args
+    assert d["engine_args"] == {**dep.engine_args, "enable-prompt-tokens-details": True}
     assert d["vllm_extra_args"] is None
     assert d["runtime"] == {"access_log_exclude_paths": ["/health", "/metrics", "/v1/models"]}
     assert (d["gpu_count"], d["gpu_resource_key"]) == (2, "nvidia.com/gpu")
@@ -133,7 +133,9 @@ def test_portal_sglang_manifest_round_trips():
     d = out["draft"]
     assert out["warnings"] == []
     assert d["engine"] == "sglang" and d["model_path"] == dep.model_path
-    assert d["engine_args"] == {"tp-size": 2, "context-length": 4096, "enable-metrics": True}
+    assert d["engine_args"] == {
+        "tp-size": 2, "context-length": 4096, "enable-metrics": True, "enable-cache-report": True,
+    }
     assert d["runtime"] == {"access_log_exclude_paths": ["/health", "/metrics", "/v1/models"]}
     assert d["gpu_count"] == 0 and d["pvc_mounts"] == [] and d["env"] is None
 
@@ -144,7 +146,9 @@ def test_extra_args_from_portal_manifest_land_in_engine_args():
     # UI then moves unknown keys to the free-text box).
     dep = _dep(engine_args=None, vllm_extra_args=["--max-num-seqs=64", "--enable-prefix-caching"])
     d = build_recipe_draft(_manifest_to_spec(build_deployment(dep)))["draft"]
-    assert d["engine_args"] == {"max-num-seqs": 64, "enable-prefix-caching": True}
+    assert d["engine_args"] == {
+        "max-num-seqs": 64, "enable-prefix-caching": True, "enable-prompt-tokens-details": True,
+    }
     assert d["runtime"] == {"access_log_exclude_paths": ["/health", "/metrics", "/v1/models"]}
 
 
