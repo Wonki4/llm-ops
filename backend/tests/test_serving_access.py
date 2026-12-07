@@ -68,7 +68,7 @@ async def test_team_inventory_returns_granted_scopes_with_and_without_models(use
         dict(scope_cluster=None, scope_namespace="inference", name=None, role=role, id=uuid.uuid4(),
              cluster_id=None, namespace="inference", model_name="worker-a", litellm_model_name="shared",
              status="Ready", replicas=2, ready_replicas=2, serving_mode="aggregated", pd_status=None,
-             engine="vllm", last_synced_at=None),
+             engine="vllm", last_synced_at=None, live_changed_at="2026-12-05T00:00:00+00:00"),
         dict(scope_cluster=cluster_id, scope_namespace="inference", name="remote", role="viewer", id=None),
     ]
     mock_db.execute.return_value = result
@@ -76,6 +76,9 @@ async def test_team_inventory_returns_granted_scopes_with_and_without_models(use
     assert response.status_code == 200
     portal, remote = response.json()["scopes"]
     assert portal["role"] == role and portal["deployments"][0]["model_name"] == "worker-a"
+    # A team user learns that the cluster was changed and when, never the changed values.
+    assert portal["deployments"][0]["live_changed_at"] == "2026-12-05T00:00:00+00:00"
+    assert "live_changes" not in portal["deployments"][0]
     assert remote["cluster_id"] == str(cluster_id) and remote["deployments"] == []
     stmt = mock_db.execute.await_args.args[0].compile(dialect=postgresql.dialect())
     sql = str(stmt)

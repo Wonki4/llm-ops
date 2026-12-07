@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from app.services import common_labels
+from app.services.engine_record import ANNOTATION, LABEL
 from app.services.llmd_links import portal_server
 from app.services.model_deployment_manifests import LABEL_MODEL, LABEL_OWNER, OWNER, build_all, pod_labels
 from tests.test_deployment_reapply import _patches, _recipe, _row
@@ -112,7 +113,8 @@ def test_aggregated_pods_and_deployment_carry_the_labels():
     expected = {"team": "ml-platform", "app": "llama", "env": "ns", "gpu": "h100"}
     pod = deployment["spec"]["template"]["metadata"]["labels"]
     assert pod == {**expected, **pod_labels(dep)}
-    assert deployment["metadata"]["labels"] == {**expected, LABEL_OWNER: OWNER, LABEL_MODEL: "llama"}
+    applied = deployment["metadata"]["labels"].pop(LABEL)  # the portal's own, beside the record
+    assert applied and deployment["metadata"]["labels"] == {**expected, LABEL_OWNER: OWNER, LABEL_MODEL: "llama"}
     # selectors are immutable: never there
     assert deployment["spec"]["selector"]["matchLabels"] == {LABEL_OWNER: OWNER, LABEL_MODEL: "llama"}
     assert "team" not in service["metadata"]["labels"] and "team" not in ingress["metadata"]["labels"]
@@ -175,12 +177,17 @@ def test_router_links_see_the_common_labels():
     assert portal_server(dep)["labels"]["app"] == "llama"
 
 
+def _own(annotations: dict) -> dict:
+    """A Deployment's annotations without the applied-engine record every rendering carries."""
+    return {k: v for k, v in annotations.items() if k != ANNOTATION}
+
+
 def test_aggregated_pods_and_deployment_carry_the_annotations():
     dep = _row(gpu_type="h100", common_annotations={"owner": "ML Platform", "summary": "{{model_name}}@{{gpu_type}}"})
     deployment, service, ingress = build_all(dep)
     expected = {"owner": "ML Platform", "summary": "llama@h100"}
     assert deployment["spec"]["template"]["metadata"]["annotations"] == expected
-    assert deployment["metadata"]["annotations"] == expected
+    assert _own(deployment["metadata"]["annotations"]) == expected
     for other in (service, ingress):
         assert "owner" not in (other["metadata"].get("annotations") or {})
 
@@ -188,7 +195,7 @@ def test_aggregated_pods_and_deployment_carry_the_annotations():
 def test_without_annotation_rules_the_manifests_have_no_annotations():
     """A deployment without a copy renders as before, so an update does not restart its pods."""
     deployment = build_all(_row(common_annotations=None))[0]
-    assert "annotations" not in deployment["metadata"]
+    assert _own(deployment["metadata"]["annotations"]) == {}
     assert "annotations" not in deployment["spec"]["template"]["metadata"]
 
 
@@ -201,7 +208,7 @@ def test_pd_pools_get_the_annotations_and_pool_annotations_win():
     p, d = (m["spec"]["template"]["metadata"]["annotations"] for m in (prefill, decode))
     assert (p["owner"], p["gpu"]) == ("pool", "b200")  # the pool's own P/D annotation wins
     assert (d["owner"], d["gpu"]) == ("ml", "h200")
-    assert decode["metadata"]["annotations"] == {"owner": "ml", "gpu": "h200"}
+    assert _own(decode["metadata"]["annotations"]) == {"owner": "ml", "gpu": "h200"}
 
 
 # ─── settings API ─────────────────────────────────────────────────────────────

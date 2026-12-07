@@ -6,7 +6,7 @@ export class AuthError extends Error {
 }
 
 /** Flatten FastAPI `detail` (string, 422 validation array, or object) into a readable message. */
-function formatDetail(detail: unknown): string {
+export function formatDetail(detail: unknown): string {
   if (!detail) return "";
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) {
@@ -17,8 +17,11 @@ function formatDetail(detail: unknown): string {
       .join("; ");
   }
   if (typeof detail === "object") {
-    const m = (detail as { message?: unknown }).message;
-    return typeof m === "string" ? m : JSON.stringify(detail);
+    const { message: m, items } = detail as { message?: unknown; items?: unknown };
+    if (typeof m !== "string") return JSON.stringify(detail);
+    // A refusal that names what it refused: the names are the part the reader can act on.
+    const named = Array.isArray(items) ? items.filter((item): item is string => typeof item === "string") : [];
+    return named.length ? `${m}: ${named.join("; ")}` : m;
   }
   return String(detail);
 }

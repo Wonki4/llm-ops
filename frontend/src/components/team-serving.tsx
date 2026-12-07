@@ -11,6 +11,7 @@ import { useServingScope } from "@/components/serving-scope-filter";
 import { scopeQuery } from "@/lib/serving-scope";
 import { apiFetch } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import { LiveChangedBadge } from "@/components/deployment-live-changes";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OperatorDeployButton, OperatorDeploymentActions } from "@/components/team-deployment-actions";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
@@ -48,6 +49,8 @@ interface Deployment {
   id: string; model_name: string; litellm_model_name: string | null; status: string;
   replicas: number; ready_replicas: number; pool_status: string | null; namespace: string;
   engine: string; serving_mode: string;
+  /** Set while the cluster's engine differs from what the portal applied. The values are for admins. */
+  live_changed_at: string | null;
 }
 
 interface DeploymentDetail extends Deployment {
@@ -86,7 +89,9 @@ function DeploymentTable({ deployments }: { deployments: Deployment[] }) {
     <TableHeader><TableRow>{["name","alias","status","ready"].map(h => <TableHead key={h}>{t(h)}</TableHead>)}</TableRow></TableHeader>
     <TableBody>{deployments.map(d => <TableRow key={d.id}>
       <TableCell><Link className="font-medium underline" href={`/admin/deployments/${d.id}`}>{d.model_name}</Link></TableCell>
-      <TableCell>{d.litellm_model_name ?? d.model_name}</TableCell><TableCell>{d.status}</TableCell><TableCell>{readiness(d)}</TableCell>
+      <TableCell>{d.litellm_model_name ?? d.model_name}</TableCell>
+      <TableCell>{d.status}{d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-2 text-[10px]" />}</TableCell>
+      <TableCell>{readiness(d)}</TableCell>
     </TableRow>)}</TableBody>
   </Table>;
 }
@@ -150,7 +155,9 @@ export function TeamDeploymentDetail({ id }: { id: string }) {
   const scope = scopes.data.find(s => s.cluster_id === d.cluster_id && s.namespace === d.namespace);
   if (!scope) return <p>{t("noScopes")}</p>;
   return <div className="space-y-4"><Link className="text-sm underline" href="/admin/serving">{t("title")}</Link>
-    <h1 className="text-2xl font-bold">{d.model_name}</h1>
+    <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">{d.model_name}
+      {d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} />}
+    </h1>
     <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-8 gap-y-3 rounded-lg border bg-card p-5">
       {Object.entries({scope: (scope.cluster_name ?? t("portal")) + " / " + scope.namespace, alias: d.litellm_model_name ?? d.model_name,
         status: d.status, ready: readiness(d), engine: d.engine, mode: d.serving_mode, image: d.image,

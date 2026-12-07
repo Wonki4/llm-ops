@@ -9,7 +9,7 @@ Pure functions, no side effects.
 """
 
 from app.db.models.custom_model_deployment import CustomModelDeployment
-from app.services import common_labels, pd_serving, serving_rollout
+from app.services import common_labels, engine_record, pd_serving, serving_rollout
 from app.services.serving_engines import (
     SERVING_PORT,
     container_launch,
@@ -246,11 +246,19 @@ def _deployment(
     strategy: dict,
     annotations: dict | None = None,
     pod_annotations: dict | None = None,
+    engine: dict | None = None,
 ) -> dict:
     # No annotations key when there are none: an existing Deployment renders as before.
+    # The two sets differ on purpose: a change to the Deployment's own annotations rolls no pod.
     metadata: dict = {"name": name, "namespace": namespace, "labels": labels}
     if annotations:
         metadata["annotations"] = dict(annotations)
+    if engine is not None:
+        # The record of the engine container this rendering applies (``engine_record``), and its
+        # hash. On the Deployment only: neither belongs to a pod, and neither restarts one.
+        applied = engine_record.metadata_for(engine_record.engine_record(engine))
+        metadata["annotations"] = {**(annotations or {}), **applied["annotations"]}
+        metadata["labels"] = {**labels, **applied["labels"]}
     template_meta: dict = {"labels": pod_labels_}
     if pod_annotations:
         template_meta["annotations"] = dict(pod_annotations)
@@ -299,6 +307,7 @@ def build_deployment(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
         strategy=serving_rollout.strategy(_runtime(dep)),
         annotations=annotations,
         pod_annotations=annotations,
+        engine=container,
     )
 
 
@@ -370,6 +379,7 @@ def build_pd_deployments(
                 strategy=serving_rollout.strategy(_runtime(pool)),
                 annotations=annotations,
                 pod_annotations={**annotations, **spec.pod_annotations},  # the pool's own win
+                engine=container,
             )
         )
     return out
@@ -438,7 +448,7 @@ def build_ingress(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
 
 def build_all(dep: CustomModelDeployment, *, sidecar_image: str | None = None, owner: str = OWNER) -> list[dict]:
     """All manifests for ``dep``. ``owner`` is the managed-by value its selector carries:
-    OWNER for a new deployment, whatever the live Deployment has on update (``live_owner``)."""
+    OWNER for a new deployment, whatever the live Deployment has on update (``owner_of``)."""
     if pd_serving.is_pd(dep):
         return [*build_pd_deployments(dep, sidecar_image=sidecar_image, owner=owner), *build_pd_services(dep, owner)]
     resources = [build_deployment(dep, owner), build_service(dep, owner)]
@@ -447,10 +457,8 @@ def build_all(dep: CustomModelDeployment, *, sidecar_image: str | None = None, o
     return resources
 
 
-async def live_owner(k8s, dep: CustomModelDeployment) -> str:
-    """The managed-by value the existing Deployment's selector was created with
-    (selectors are immutable), OWNER when there is none yet."""
-    names = k8s_resource_names(dep)
-    live = await k8s.read_deployment(dep.namespace, names.get("deployment") or names["prefill_deployment"])
-    value = ((live or {}).get("labels") or {}).get(LABEL_OWNER)
+def owner_of(state: dict | None) -> str:
+    """The managed-by value the live Deployment's selector was created with (selectors
+    are immutable), from its read; OWNER when there is no Deployment yet."""
+    value = ((state or {}).get("labels") or {}).get(LABEL_OWNER)
     return value if value in PORTAL_OWNERS else OWNER

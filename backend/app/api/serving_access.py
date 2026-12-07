@@ -190,6 +190,8 @@ _DEPLOYMENT_COLUMNS = (
     Deployment.id, Deployment.cluster_id, Deployment.namespace, Deployment.model_name, Deployment.litellm_model_name,
     Deployment.status, Deployment.replicas, Deployment.ready_replicas, Deployment.serving_mode, Deployment.pd_status,
     Deployment.engine, Deployment.last_synced_at,
+    # Only that the cluster was changed and when: the changed values are for admins.
+    Deployment.live_changes["detected_at"].astext.label("live_changed_at"),
 )
 
 
@@ -353,7 +355,7 @@ async def team_reapply(body: OperatorReapply, dep: Deployment = Depends(managed_
                        litellm: LiteLLMClient = Depends(get_litellm_client)):
     await check_owned_router_scope(db, dep)
     recipe = await deployments._recipe_for(db, dep, str(body.recipe_id))
-    await deployments.apply_deployment_recipe(db, dep, recipe, litellm, user)
+    await deployments.apply_deployment_recipe(db, dep, recipe, litellm, user, reveal_live_changes=False)
     return {"id": dep.id}
 
 

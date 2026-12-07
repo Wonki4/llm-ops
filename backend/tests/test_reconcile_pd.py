@@ -84,6 +84,7 @@ def _db(stack=None):
     db = MagicMock()
     db.add = MagicMock()
     db.flush = AsyncMock()
+    db.refresh = AsyncMock()
     db.get = AsyncMock(return_value=stack)
     res = MagicMock()
     res.scalar_one_or_none.return_value = None
@@ -140,9 +141,9 @@ def _quiet_side_effects(monkeypatch):
     ],
 )
 async def test_observe_pd_status_table(prefill, decode, expected_status, expected_msg):
-    status, msg, per_role = await rd._observe_pd(_k8s(prefill, decode), _dep())
+    status, msg, per_role, observed = await rd._observe_pd(_k8s(prefill, decode), _dep())
     assert (status, msg) == (expected_status, expected_msg)
-    assert set(per_role) == {"prefill", "decode"}
+    assert set(per_role) == {"prefill", "decode"} and observed == {"prefill": prefill, "decode": decode}
     assert per_role["prefill"]["desired"] == 1 and per_role["decode"]["desired"] == 2
 
 

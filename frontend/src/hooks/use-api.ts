@@ -1584,6 +1584,24 @@ export function useReapplyDeployment(id: string) {
   });
 }
 
+function useLiveChangesAction(id: string, action: "import" | "discard") {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (live_hash: string) =>
+      apiFetch<ModelDeployment>(`/api/model-deployments/${id}/live-changes/${action}`, {
+        method: "POST",
+        body: JSON.stringify({ live_hash }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["model-deployments"] }),
+  });
+}
+
+/** Take the engine values changed in the cluster into this deployment's settings (no rollout). */
+export const useImportLiveChanges = (id: string) => useLiveChangesAction(id, "import");
+
+/** Replace the engine values changed in the cluster with the portal's (rolls the pods). */
+export const useDiscardLiveChanges = (id: string) => useLiveChangesAction(id, "discard");
+
 // ─── Benchmark Runs ─────────────────────────────────────────
 
 export function useBenchmarks(filters: {

@@ -300,7 +300,9 @@
     "saved": "네임스페이스 권한을 반영했습니다.",
     "revoke": "회수",
     "revoked": "회수됨",
-    "history": "최근 변경 이력 (최대 50건)"
+    "history": "최근 변경 이력 (최대 50건)",
+    "liveChangedBadge": "클러스터에서 직접 수정됨",
+    "liveChangedBlocked": "관리자가 가져오거나 되돌린 뒤에 다시 적용할 수 있습니다"
   },
   "common": {
     "loading": "로딩 중…",
@@ -1239,7 +1241,26 @@
     "reapplySubmit": "적용",
     "reapplySuccess": "레시피를 적용했습니다. 롤아웃이 백그라운드에서 진행되며, 모든 파드가 새 설정으로 바뀔 때까지 상태는 Updating으로 표시됩니다.",
     "reapplyFailed": "적용 실패",
-    "rollout": "롤아웃"
+    "rollout": "롤아웃",
+    "liveChangedBadge": "클러스터에서 직접 수정됨",
+    "liveChangesTitle": "클러스터에서 직접 수정한 값",
+    "liveChangesDetected": "{time}에 감지했습니다",
+    "liveChangesRenderedBasis": "포털 기록이 없어 지금 포털 설정과 비교했습니다",
+    "liveChangesPortal": "포털",
+    "liveChangesCluster": "클러스터",
+    "liveChangesKind_image": "이미지",
+    "liveChangesKind_command": "실행 명령",
+    "liveChangesKind_changed": "변경",
+    "liveChangesKind_added": "추가",
+    "liveChangesKind_removed": "삭제",
+    "liveChangesKind_others": "그 밖의 인자",
+    "liveChangesImport": "가져오기",
+    "liveChangesImportConfirm": "이 배포에만 반영되고 레시피는 바뀌지 않습니다. 파드는 재시작되지 않습니다.",
+    "liveChangesDiscard": "포털 값으로 되돌리기",
+    "liveChangesDiscardConfirm": "클러스터에서 바꾼 값을 지우고 포털 값으로 교체합니다. 파드가 재시작됩니다.",
+    "liveChangesImported": "가져왔습니다",
+    "liveChangesDiscarded": "포털 값으로 되돌렸습니다",
+    "liveChangesReapplyBlocked": "클러스터에서 직접 수정한 값이 있어 다시 적용할 수 없습니다. 배포 상세에서 가져오거나 되돌려 주세요."
   },
   "adminUsers": {
     "pageTitle": "사용자 관리",

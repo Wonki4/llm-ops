@@ -300,7 +300,9 @@
     "saved": "Namespace access updated.",
     "revoke": "Revoke",
     "revoked": "Revoked",
-    "history": "Recent changes (up to 50)"
+    "history": "Recent changes (up to 50)",
+    "liveChangedBadge": "Changed in the cluster",
+    "liveChangedBlocked": "You can reapply after an admin imports or discards the changes"
   },
   "common": {
     "loading": "Loading…",
@@ -1239,7 +1241,26 @@
     "reapplySubmit": "Apply",
     "reapplySuccess": "Recipe applied. The rollout runs in the background; the status stays Updating until every pod runs the new settings.",
     "reapplyFailed": "Apply failed",
-    "rollout": "Rollout"
+    "rollout": "Rollout",
+    "liveChangedBadge": "Changed in the cluster",
+    "liveChangesTitle": "Values changed in the cluster",
+    "liveChangesDetected": "Detected {time}",
+    "liveChangesRenderedBasis": "No portal record yet, so this compares with the current portal settings",
+    "liveChangesPortal": "Portal",
+    "liveChangesCluster": "Cluster",
+    "liveChangesKind_image": "Image",
+    "liveChangesKind_command": "Command",
+    "liveChangesKind_changed": "Changed",
+    "liveChangesKind_added": "Added",
+    "liveChangesKind_removed": "Removed",
+    "liveChangesKind_others": "Other arguments",
+    "liveChangesImport": "Import",
+    "liveChangesImportConfirm": "This changes only this deployment, not its recipe. Pods do not restart.",
+    "liveChangesDiscard": "Restore portal values",
+    "liveChangesDiscardConfirm": "This replaces the cluster's values with the portal's. Pods restart.",
+    "liveChangesImported": "Imported",
+    "liveChangesDiscarded": "Portal values restored",
+    "liveChangesReapplyBlocked": "This deployment was changed in the cluster. Import or discard those changes on its detail page first."
   },
   "adminUsers": {
     "pageTitle": "User Management",

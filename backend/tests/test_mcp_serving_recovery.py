@@ -15,6 +15,7 @@ from app.clients.litellm import LiteLLMClient
 from app.mcp import serving, tools
 from app.services import serving_diagnostics
 from tests.test_deployment_reapply import _recipe
+from tests.test_live_changes_storage import LC
 from tests.test_storage_recipes_deployments import _refresh, _result
 
 
@@ -50,7 +51,7 @@ async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(m
 
     specs, states = {}, {}
 
-    async def apply(namespace, manifests):
+    async def apply(namespace, manifests, resource_versions=None):
         rollout = {}
         for m in manifests:
             if m["kind"] != "Deployment":
@@ -143,7 +144,12 @@ async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(m
     core.list_namespaced_pod.assert_awaited_once_with("test", label_selector="pool=decode", _request_timeout=10)
 
     patch = {"pd_config": {"decode": {"engine_args": {"invalid-serving-flag": None}}}}
+    # The preview tells a super user about engine changes made in the cluster before they apply.
+    dep.live_changes = LC
+    assert (await tools.preview_deployment_recipe_patch(did, patch))["live_changes"] == LC
+    dep.live_changes = None
     diff = await tools.preview_deployment_recipe_patch(did, patch)
+    assert diff["live_changes"] is None
     early_b = await tools.preview_deployment_recipe_patch(sibling_id, patch)
     assert diff["recipe"]["id"] == str(recipe.id) and set(diff["recipe_changes"]) == {"pd_config"}
     assert diff["rollout"]["blocked"] is None

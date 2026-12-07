@@ -1,6 +1,7 @@
 "use client";
 
 import { DeploymentCapacityCard } from "@/components/deployment-capacity";
+import { LiveChangedBadge, LiveChangesCard } from "@/components/deployment-live-changes";
 import { KVObservations } from "@/components/kv-observations";
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -211,6 +212,7 @@ function AdminDeploymentDetail() {
             <h1 className="text-2xl font-bold">{dep.model_name}</h1>
             {dep.validation_id && <Link className="text-sm underline" href={`/admin/benchmarks/validations/${dep.validation_id}`}>{tv("parentJob")}</Link>}
             <StatusBadge status={dep.status} />
+            {dep.live_changes && <a href="#live-changes"><LiveChangedBadge label={t("liveChangedBadge")} /></a>}
             <Badge variant="secondary" className="font-mono text-[10px] uppercase">{dep.engine}</Badge>
             {dep.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]" data-testid="pd-badge">{t("pdBadge")}</Badge>}
             {dep.gpu_type && <Badge variant="outline" className="font-mono text-[10px]">{dep.gpu_type}</Badge>}
@@ -267,6 +269,7 @@ function AdminDeploymentDetail() {
         </CardContent>
       </Card>
 
+      <LiveChangesCard dep={dep} />
       {!["candidate", "retired"].includes(dep.validation_state ?? "") && <DeploymentCapacityCard deploymentId={dep.id} />}
       <KVObservations rows={dep.kv_observations} />
       {/* Prefill / decode pools + the router they register through */}
