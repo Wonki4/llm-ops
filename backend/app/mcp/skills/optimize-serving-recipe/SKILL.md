@@ -26,6 +26,10 @@ and available context. Ask only for missing decisions needed to stay within that
 Starting the job authorizes its bounded trials and final publication; do not request approval
 for every trial already covered by that authorization.
 
+When the user wants measurements only, set `conditions.publish` to `false` and leave out
+`ingress_host`. The job then ends after the comparisons: every trial deployment is removed and
+nothing is registered in LiteLLM.
+
 Call `preview_recipe_validation`, then `start_recipe_validation` with `conditions.search`.
 Set `search.target_model` to the recipe's `hf_repo_id` (or `model_path` for local-only weights).
 Leave `candidates: []` to draft the baseline after creating the job, or supply an unsaved
@@ -94,8 +98,9 @@ The worker automatically closes at its hard search limits even if this client di
 
 Keep watching until `succeeded`, `failed`, or `cancelled`. A winner is restored from measured
 assets and all required measurements run again before publication; final failure tries the next
-eligible candidate. On success, the winner is saved as a new reusable recipe and linked from the
-job. Experimental drafts never overwrite shared recipes. Existing LiteLLM team access policy
+eligible candidate. With `publish: false` there is no restoration and no publication: the best
+measured candidate is selected. On success, the winner is saved as a new reusable recipe and
+linked from the job. Experimental drafts never overwrite shared recipes. Existing LiteLLM team access policy
 controls calls; this workflow does not grant access to additional teams.
 
 Report the job link, winning configuration, measured tradeoffs, final verification and any

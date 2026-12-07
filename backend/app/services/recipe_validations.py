@@ -21,7 +21,7 @@ from app.services.benchmark_credentials import public_snapshot
 from app.services.clusters import default_namespace
 from app.services.model_deployment_manifests import build_all
 from app.services.serving_engines import engine_flags
-from app.services.validation_protocol import digest, effective_flag
+from app.services.validation_protocol import UNPUBLISHED_HOST, digest, effective_flag
 
 TERMINAL = {"succeeded", "cancelled", "failed"}
 
@@ -87,7 +87,7 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         model_name=f"validation-{uuid.uuid4().hex[:20]}",
         cluster_id=cluster_id,
         namespace=namespace,
-        ingress_host=conditions.ingress_host,
+        ingress_host=conditions.ingress_host or UNPUBLISHED_HOST,
         ingress_class=conditions.ingress_class,
         gpu_type=conditions.gpu_type,
         replicas=1 if recipe["serving_mode"] != "pd" else None,
@@ -193,7 +193,8 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         from app.config import settings
 
         fields["pd_config"]["sidecar_image"] = fields["pd_config"].get("sidecar_image") or settings.llmd_sidecar_image
-    manifests = build_all(dep)
+    # Nothing is exposed without publication, so the plan shows no Ingress either.
+    manifests = [m for m in build_all(dep) if conditions.publish or m["kind"] != "Ingress"]
     # This is a static plan; actual files/images are checked by CPU-only preflight Jobs.
     checks = [
         {"kind": "placement", "status": "ready", "message": f"{namespace}: {gpu_count} GPUs, sequential candidates"},
@@ -243,7 +244,7 @@ def new_candidate(job, snap, position, key, *, recipe_id=None, parent_id=None):
 
 
 async def save_search_winner(db, job, candidate, deployment):
-    """Save only the revalidated winner, without overwriting its source recipe."""
+    """Save only the selected winner, without overwriting its source recipe."""
     from app.api.serving_recipes import RecipeBody
 
     recipe_id = uuid.uuid5(job.id, "validated-recipe")

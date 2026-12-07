@@ -333,6 +333,104 @@ async def test_failure_cleanup_restore_and_publication_use_single_measurement_re
     assert len(published) == 1
 
 
+def measure_only(protocol):
+    return {**protocol, "publish": False, "ingress_host": None}
+
+
+def test_only_a_published_validation_needs_an_ingress_host(protocol):
+    assert protocol["publish"] is True  # the default: the winner stays deployed
+    assert ValidationConditions.model_validate(measure_only(protocol)).ingress_host is None
+    with pytest.raises(ValueError, match="Ingress host"):
+        ValidationConditions.model_validate({**protocol, "ingress_host": None})
+    saved_before_the_option = {k: v for k, v in protocol.items() if k != "publish"}
+    assert ValidationConditions.model_validate(saved_before_the_option).publish is True
+
+
+async def test_measure_only_selects_the_best_candidate_and_leaves_no_deployment(db, user, protocol, monkeypatch):
+    job, _, _ = await create_job(db, user, measure_only(protocol))
+    detail = await service.detail(db, job)
+    # Nothing is exposed, so the plan shown before the start has no Ingress either.
+    assert not any(m["kind"] == "Ingress" for c in detail["candidates"] for m in c["snapshot"]["manifests"])
+    assets = {"0": {"weights_sha256": "weights", "image": "registry/engine@sha256:" + "a" * 64}}
+    ready = {"aggregated": {"pods": [{"scheduled": True, "containers": [{"image_id": "image"}]}]}}
+
+    async def measure(db, j, attempt, dep, run):
+        candidate = await db.get(CustomValidationCandidate, attempt.candidate_id)
+        run.status = "succeeded"
+        run.result = run_result(j.conditions, throughput=100 + candidate.position * 50)
+        if run.label.endswith(": smoke"):
+            run.result["metrics"]["completed"] = 1
+
+    apply, cleanup, publish = AsyncMock(return_value={}), AsyncMock(return_value=True), AsyncMock()
+    monkeypatch.setattr(runtime, "preflight", AsyncMock(return_value=assets))
+    monkeypatch.setattr(runtime, "apply", apply)
+    monkeypatch.setattr(runtime, "collect_jobs", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "observe", AsyncMock(return_value=({"ready": True, "pools": {}}, ready)))
+    monkeypatch.setattr(runtime, "benchmark", measure)
+    monkeypatch.setattr(runtime, "cleanup", cleanup)
+    monkeypatch.setattr(runtime, "publish", publish)
+    for _ in range(100):
+        await tick(db, job)
+        await db.flush()
+        if job.status == "succeeded":
+            break
+    assert (job.status, job.phase) == ("succeeded", "validated") and job.finished_at
+    detail = await service.detail(db, job)
+    assert [c["status"] for c in detail["candidates"]] == ["passed", "selected"]
+    assert job.selected_candidate_id == UUID(detail["candidates"][1]["id"])
+    # One comparison each and no restoration: every deployment that started was cleaned up.
+    assert [[a["purpose"] for a in c["attempts"]] for c in detail["candidates"]] == [["compare"], ["compare"]]
+    assert apply.await_count == 2 and cleanup.await_count == 2 and publish.await_count == 0
+    await tick(db, job)
+    assert apply.await_count == 2 and len((await db.scalars(select(CustomValidationAttempt))).all()) == 2
+
+
+async def test_measure_only_search_saves_the_measured_winner_as_a_recipe(db, user, protocol, monkeypatch):
+    protocol = measure_only({**protocol, "search": {"target_model": "example/model", "max_candidates": 1}})
+    job, _, _ = await create_job(db, user, protocol, count=0)
+    await tick(db, job)
+    draft = RecipeBody(
+        name="candidate",
+        model_path="example/model",
+        image="engine:v1",
+        gpu_count=2,
+        engine_args={"max-model-len": 4096},
+    ).model_dump(mode="json")
+    await api.add_candidate(
+        str(job.id),
+        CandidateAdd(request_key="first", recipe=draft, expected_candidate_count=0, hypothesis="Baseline"),
+        user,
+        db,
+    )
+    pinned = "registry/engine@sha256:" + "b" * 64
+    assets = {"0": {"weights_sha256": "weights", "image": pinned}}
+    ready = {"aggregated": {"pods": [{"scheduled": True, "containers": [{"image_id": "image"}]}]}}
+
+    async def measure(db, j, attempt, dep, run):
+        run.status = "succeeded"
+        run.result = run_result(j.conditions)
+        if run.label.endswith(": smoke"):
+            run.result["metrics"]["completed"] = 1
+
+    publish = AsyncMock()
+    monkeypatch.setattr(runtime, "preflight", AsyncMock(return_value=assets))
+    monkeypatch.setattr(runtime, "apply", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "collect_jobs", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "observe", AsyncMock(return_value=({"ready": True, "pools": {}}, ready)))
+    monkeypatch.setattr(runtime, "benchmark", measure)
+    monkeypatch.setattr(runtime, "cleanup", AsyncMock(return_value=True))
+    monkeypatch.setattr(runtime, "publish", publish)
+    for _ in range(60):
+        await tick(db, job)
+        await db.flush()
+        if job.status == "succeeded":
+            break
+    assert (job.status, job.phase) == ("succeeded", "validated") and publish.await_count == 0
+    assert len((await db.scalars(select(CustomValidationAttempt))).all()) == 1
+    recipe = await db.get(CustomServingRecipe, UUID(job.search_state["saved_recipe_id"]))
+    assert recipe.image == pinned  # the image the measurement ran on, not the tag the draft named
+
+
 async def test_cancellation_waits_for_cleanup_and_blocks_child_mutations(db, user, protocol, monkeypatch):
     job, _, _ = await create_job(db, user, protocol, count=1)
     await tick(db, job)

@@ -57,6 +57,18 @@ def fail(attempt, code, message, current):
     stage(attempt, "collecting", current)
 
 
+def measured(attempts, candidate):
+    """The comparison in which this candidate passed its measurements."""
+    return next(
+        (
+            a
+            for a in attempts
+            if a.candidate_id == candidate.id and a.purpose == "compare" and a.state.get("outcome") == "passed"
+        ),
+        None,
+    )
+
+
 def measurement_plan(conditions):
     performance = conditions["performance"]
     plan = [
@@ -191,6 +203,18 @@ async def tick(db, job, *, current=None):
                 return
             candidate, purpose = eligible[0], "final"
             job.selected_candidate_id = candidate.id
+            if not job.conditions.get("publish", True):
+                # Measure only: each comparison already removed its deployment, so nothing is restored.
+                if searching:
+                    dep = await db.get(CustomModelDeployment, measured(attempts, candidate).deployment_id)
+                    await save_search_winner(db, job, candidate, dep)
+                candidate.status = "selected"
+                job.status, job.phase, job.finished_at = "succeeded", "validated", current
+                job.message = (
+                    f"Selected by {job.conditions['selection_metric']}; "
+                    "every measured deployment was removed and nothing was published."
+                )
+                return
         active = CustomValidationAttempt(
             id=uuid.uuid4(),
             validation_id=job.id,
@@ -209,14 +233,7 @@ async def tick(db, job, *, current=None):
     candidate = next(c for c in candidates if c.id == active.candidate_id)
     dep = await db.get(CustomModelDeployment, active.deployment_id) if active.deployment_id else None
     job.phase = active.status
-    previous = next(
-        (
-            a
-            for a in attempts
-            if a.candidate_id == candidate.id and a.purpose == "compare" and a.state.get("outcome") == "passed"
-        ),
-        None,
-    )
+    previous = measured(attempts, candidate)
     limits = job.conditions["time_limits"]
     timeout = {
         "preflight": limits["assets"],
