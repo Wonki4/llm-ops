@@ -11,7 +11,8 @@ const STYLE = "border-emerald-600/30 bg-emerald-600/10 text-emerald-700 dark:tex
 
 /**
  * Marks a recipe whose current settings a validation measured and passed.
- * Links to that validation, except with `plain` (inside a button, where a link cannot nest).
+ * Links to that validation, except with `plain`: inside a button, where a link cannot nest, and in the
+ * deploy dialogs, which team operators use without access to validations.
  */
 export function RecipeValidatedBadge({ mark, plain }: { mark?: RecipeValidationMark | null; plain?: boolean }) {
   const t = useTranslations("servingRecipes");

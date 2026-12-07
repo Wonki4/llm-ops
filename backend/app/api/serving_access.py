@@ -30,6 +30,7 @@ from app.db.session import get_db, get_litellm_db
 from app.services.kv_observations import deployment_observations
 from app.services.clusters import NamespaceScope, validate_namespace
 from app.services.pd_serving import pd_status_summary
+from app.services.recipe_validation_marks import validation_marks
 from app.services.serving_access import deployment_scope_filter, require_scope, serving_scopes, team_grants_query
 from app.services.serving_names import model_stem
 
@@ -274,11 +275,17 @@ def operator_ingress(model_name: str, cluster_id: uuid.UUID | None, namespace: s
 async def team_recipes(namespace: str, cluster_id: uuid.UUID | None = None,
                        scopes: list[dict] = Depends(operator_scopes), db: AsyncSession = Depends(get_db)):
     require_scope(scopes, cluster_id, namespace)
-    rows = await db.execute(select(Recipe.id, Recipe.name, Recipe.hf_repo_id, Recipe.engine, Recipe.serving_mode,
-                                   Recipe.pd_config["prefill"]["replicas"].as_integer().label("prefill_replicas"),
-                                   Recipe.pd_config["decode"]["replicas"].as_integer().label("decode_replicas"))
-                            .order_by(Recipe.name))
-    return {"recipes": [dict(row) for row in rows.mappings()]}
+    recipes = (await db.scalars(select(Recipe).order_by(Recipe.name))).all()
+    marks = await validation_marks(db, recipes)  # compares the whole recipe, so the rows are read in full
+
+    def replicas(recipe: Recipe, role: str) -> int | None:
+        return ((recipe.pd_config or {}).get(role) or {}).get("replicas")
+
+    return {"recipes": [{
+        "id": r.id, "name": r.name, "hf_repo_id": r.hf_repo_id, "engine": r.engine, "serving_mode": r.serving_mode,
+        "prefill_replicas": replicas(r, "prefill"), "decode_replicas": replicas(r, "decode"),
+        "validation": marks.get(r.id),
+    } for r in recipes]}
 
 
 class OperatorDeploy(GrantScope):

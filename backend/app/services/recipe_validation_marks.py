@@ -73,15 +73,17 @@ async def validation_marks(db, recipes) -> dict[uuid.UUID, dict]:
             evidence.setdefault(recipe_id, []).append((candidate, job_id, job_name, True))
     marks = {}
     for recipe in recipes:
-        current = _settings(_serialize(recipe))
+        current = _settings(_serialize(recipe)) if recipe.id in evidence else None
+        if current is None:
+            continue
         # The validation that selected it says more than one it merely passed.
         for candidate, job_id, job_name, by_search in sorted(
-            evidence.get(recipe.id, []), key=lambda found: found[0].status != "selected"
+            evidence[recipe.id], key=lambda found: found[0].status != "selected"
         ):
             measured = unpack(candidate)["recipe"]
             if by_search:
                 measured = await _as_saved(db, candidate, measured)
-            if current is not None and measured is not None and _settings(measured) == current:
+            if measured is not None and _settings(measured) == current:
                 outcome = "selected" if candidate.status == "selected" else "passed"
                 marks[recipe.id] = {"id": str(job_id), "name": job_name, "outcome": outcome}
                 break

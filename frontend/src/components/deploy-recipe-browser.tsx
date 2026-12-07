@@ -71,7 +71,7 @@ export function SelectedRecipe({ recipe, onChange, disabled }: {
       <p className="break-all text-xs text-muted-foreground">{recipe.hf_repo_id || t("unassignedModel")}</p>
       <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
         <span className="break-all">{recipe.name}</span>
-        <RecipeValidatedBadge mark={recipe.validation} />
+        <RecipeValidatedBadge mark={recipe.validation} plain />
       </p>
     </div>
     {onChange && <button type="button" disabled={disabled} onClick={onChange}

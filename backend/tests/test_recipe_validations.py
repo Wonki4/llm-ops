@@ -1348,3 +1348,25 @@ async def test_the_recipe_api_reports_the_validation_mark(db, user, protocol):
     assert listed == {str(recipes[0].id): mark, str(recipes[1].id): None}
     assert (await serving_recipes.get_recipe(str(recipes[0].id), user, db))["validation"] == mark
     assert (await serving_recipes.get_recipe(str(recipes[1].id), user, db))["validation"] is None
+
+
+async def test_the_team_recipe_list_reports_the_validation_mark(db, user, protocol):
+    from app.api import serving_access
+
+    job, _, recipes = await create_job(db, user, protocol)
+    first = await db.scalar(select(CustomValidationCandidate).where(CustomValidationCandidate.position == 0))
+    first.status = "selected"
+    recipes[1].pd_config = {"prefill": {"replicas": 2}, "decode": {}}
+    scopes = [{"cluster_id": None, "namespace": "team-dev", "role": "operator"}]
+    listed = {r["id"]: r for r in (await serving_access.team_recipes("team-dev", None, scopes, db))["recipes"]}
+    assert listed[recipes[0].id]["validation"] == {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    assert listed[recipes[1].id] == {
+        "id": recipes[1].id,
+        "name": recipes[1].name,
+        "hf_repo_id": recipes[1].hf_repo_id,
+        "engine": recipes[1].engine,
+        "serving_mode": recipes[1].serving_mode,
+        "prefill_replicas": 2,
+        "decode_replicas": None,
+        "validation": None,
+    }
