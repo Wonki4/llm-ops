@@ -2471,7 +2471,11 @@
     "pdRouterValuesResetConfirm": "Reset values.yaml to the portal default? Your edits will be lost.",
     "pdRouterToValues": "Edit as values.yaml",
     "deployNamespaceHint": "Blank = the cluster's default namespace ({ns}). The namespace must already exist on the cluster.",
-    "deployNamespaceInvalid": "Not a valid Kubernetes namespace: lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters."
+    "deployNamespaceInvalid": "Not a valid Kubernetes namespace: lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters.",
+    "validated": "Validated",
+    "validatedSelectedHint": "Same settings as the candidate validation “{name}” selected.",
+    "validatedPassedHint": "Same settings as a candidate that passed validation “{name}”.",
+    "validatedEditNote": "The validated mark stays only while the settings match what the validation measured. Saving a change to anything but the name and description removes it."
   },
   "serving": {
     "title": "Serving home",

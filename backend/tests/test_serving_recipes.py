@@ -9,6 +9,12 @@ import pytest
 from app.api.serving_recipes import _serialize
 
 
+@pytest.fixture(autouse=True)
+def without_validation_marks(monkeypatch):
+    """These tests script every query of a request. The validation mark has tests of its own."""
+    monkeypatch.setattr("app.api.serving_recipes.validation_marks", AsyncMock(return_value={}))
+
+
 def _result(scalar=None, all_rows=None):
     r = MagicMock()
     r.scalar_one_or_none.return_value = scalar

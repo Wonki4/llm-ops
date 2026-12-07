@@ -137,7 +137,8 @@ async def test_recipe_update_returns_storages_and_warnings(client_for_user, supe
     rid = uuid.uuid4()
     mock_db.execute = AsyncMock(side_effect=[_result(_row(rid)), _result(_row(rid))])
     body = {**RECIPE, "model_path": "/data/llama", "storages": MOUNT}
-    with patch("app.api.serving_recipes.check_known", AsyncMock()):
+    marks = patch("app.api.serving_recipes.validation_marks", AsyncMock(return_value={}))  # queries not scripted
+    with patch("app.api.serving_recipes.check_known", AsyncMock()), marks:
         async with client_for_user(super_user) as client:
             resp = await client.put(f"/api/admin/serving-recipes/{rid}", json=body)
     assert resp.status_code == 200, resp.text

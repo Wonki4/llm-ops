@@ -78,8 +78,8 @@ function withPdDefaults(pool: PdRoleOverride, role: PdRole, pd: PdConfig): PdRol
 }
 
 /** Page chrome shared by the create and edit routes. */
-export function RecipePageHeader({ title, description, backHref = RECIPES_HREF }: {
-  title: string; description?: string; backHref?: string;
+export function RecipePageHeader({ title, description, backHref = RECIPES_HREF, badge }: {
+  title: string; description?: string; backHref?: string; badge?: React.ReactNode;
 }) {
   const t = useTranslations("servingRecipes");
   return (
@@ -87,7 +87,10 @@ export function RecipePageHeader({ title, description, backHref = RECIPES_HREF }
       <Link href={backHref} className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
         <ArrowLeft className="size-3.5" />{t("backToList")}
       </Link>
-      <h1 className="text-2xl font-bold mt-2 flex items-center gap-2"><ScrollText className="size-5" />{title}</h1>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h1 className="text-2xl font-bold flex items-center gap-2"><ScrollText className="size-5" />{title}</h1>
+        {badge}
+      </div>
       {description && <p className="text-muted-foreground mt-1">{description}</p>}
     </div>
   );

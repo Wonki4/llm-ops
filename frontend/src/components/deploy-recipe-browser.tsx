@@ -7,10 +7,13 @@ import { useTranslations } from "next-intl";
 import { groupRecipes } from "@/lib/recipe-groups";
 import { RecipeModelNavigation } from "@/components/recipe-model-navigation";
 import { RecipeRepositoryIcon } from "@/components/recipe-repository-icon";
+import { RecipeValidatedBadge } from "@/components/recipe-validated-badge";
 import { Badge } from "@/components/ui/badge";
+import type { RecipeValidationMark } from "@/types";
 
 type DeployableRecipe = {
   id: string; name: string; hf_repo_id?: string | null; engine: string; serving_mode: string;
+  validation?: RecipeValidationMark | null;
 };
 
 export function DeployRecipeBrowser<T extends DeployableRecipe>({ recipes, initialRepo, onSelect, selectedIds }: {
@@ -47,6 +50,7 @@ export function DeployRecipeBrowser<T extends DeployableRecipe>({ recipes, initi
               <span className="mt-1 flex flex-wrap items-center gap-1.5">
                 <Badge variant="secondary" className="uppercase">{recipe.engine}</Badge>
                 <span className="text-xs text-muted-foreground">{recipe.serving_mode === "pd" ? "P/D" : t("modeAggregated")}</span>
+                <RecipeValidatedBadge mark={recipe.validation} plain />
               </span>
             </span>
             <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -65,7 +69,10 @@ export function SelectedRecipe({ recipe, onChange, disabled }: {
     <RecipeRepositoryIcon owner={recipe.hf_repo_id?.split("/")[0]} size={24} />
     <div className="min-w-0 flex-1">
       <p className="break-all text-xs text-muted-foreground">{recipe.hf_repo_id || t("unassignedModel")}</p>
-      <p className="break-all text-sm font-medium">{recipe.name}</p>
+      <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+        <span className="break-all">{recipe.name}</span>
+        <RecipeValidatedBadge mark={recipe.validation} />
+      </p>
     </div>
     {onChange && <button type="button" disabled={disabled} onClick={onChange}
       className="shrink-0 rounded px-2 py-1 text-xs underline underline-offset-2 hover:bg-muted disabled:opacity-50">

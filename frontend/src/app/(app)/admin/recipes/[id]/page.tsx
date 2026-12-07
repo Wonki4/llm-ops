@@ -10,6 +10,7 @@ import { DeploymentScopeFields } from "@/components/deployment-scope-fields";
 import { PageTabs, usePageTab } from "@/components/page-tabs";
 import { RecipeKvCapacity, useRecipeCapacityScenario } from "@/components/recipe-kv-capacity";
 import { RecipeThroughput } from "@/components/recipe-throughput";
+import { RecipeValidatedBadge } from "@/components/recipe-validated-badge";
 import { RecipePageHeader, ServingRecipeForm } from "@/components/serving-recipe-form";
 import { useClusterName } from "@/components/serving-scope-filter";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ function Loading() {
 
 function RecipeDetail() {
   const t = useTranslations("savedRecipeCapacity");
+  const tr = useTranslations("servingRecipes");
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
   const pathname = usePathname();
@@ -41,8 +43,11 @@ function RecipeDetail() {
     return { id: value, label: t(value === "capacity" ? "capacityAndThroughput" : value), href: `${pathname}?${next}` };
   });
   return <div className="space-y-5">
-    <RecipePageHeader title={recipe.name} description={recipe.description ?? undefined} />
+    <RecipePageHeader title={recipe.name} description={recipe.description ?? undefined}
+      badge={<RecipeValidatedBadge mark={recipe.validation} />} />
     <PageTabs label={recipe.name} tabs={tabs} active={tab} />
+    {tab === "edit" && recipe.validation && <p data-testid="recipe-validated-edit-note"
+      className="rounded-md border border-emerald-600/30 bg-emerald-600/5 px-3 py-2 text-sm">{tr("validatedEditNote")}</p>}
     {tab === "edit"
       ? <ServingRecipeForm key={id} recipe={recipe} cancelHref={tabs[0].href} />
       : <SavedCapacity key={id} recipe={recipe} />}
