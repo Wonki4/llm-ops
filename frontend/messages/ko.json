@@ -242,7 +242,12 @@
     "request": "요청",
     "context_tokens": "요청 길이(토큰)",
     "requests": "동시 요청 수",
-    "shared_prefix_tokens": "공통 prefix(토큰)"
+    "shared_prefix_tokens": "공통 prefix(토큰)",
+    "scenarioTitle": "요청 조건",
+    "scenarioDescription": "아래 카드의 KV 메모리 필요량과 완전한 요청 수를 이 조건으로 계산합니다. 예상 처리량에는 쓰이지 않습니다.",
+    "context_tokens_hint": "요청 하나의 입력과 출력을 합친 길이입니다.",
+    "requests_hint": "이 길이로 동시에 처리 중인 요청 건수입니다.",
+    "shared_prefix_tokens_hint": "모든 요청이 똑같이 시작하는 앞부분입니다. 시스템 프롬프트처럼 한 번만 저장됩니다."
   },
   "teamServing": {
     "deployFromRecipe": "레시피로 배포",
