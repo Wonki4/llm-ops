@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DeployFromRecipeDialog } from "@/components/deploy-from-recipe-dialog";
 import { RecipeRepositoryIcon } from "@/components/recipe-repository-icon";
+import { RecipeValidatedBadge } from "@/components/recipe-validated-badge";
 
 export default function AdminRecipesPage() {
   return <Suspense fallback={<div className="h-32 animate-pulse rounded-lg bg-muted" />}><RecipeLibrary /></Suspense>;
@@ -83,7 +84,10 @@ function RecipeLibrary() {
             </TableRow></TableHeader>
             <TableBody>{selectedModel.recipes.map(r => <TableRow key={r.id}>
               <TableCell><input type="checkbox" aria-label={`${tv("choose")}: ${r.name}`} checked={validationIds.has(r.id)} onChange={() => setValidationIds(old => { const next = new Set(old); if (next.has(r.id)) next.delete(r.id); else next.add(r.id); return next; })} /></TableCell>
-              <TableCell className="font-medium"><Link href={`/admin/recipes/${r.id}`} className="hover:underline">{r.name}</Link></TableCell>
+              <TableCell className="font-medium"><div className="flex flex-wrap items-center gap-2">
+                <Link href={`/admin/recipes/${r.id}`} className="hover:underline">{r.name}</Link>
+                <RecipeValidatedBadge mark={r.validation} />
+              </div></TableCell>
               <TableCell><div className="flex items-center gap-1">
                 <Badge variant="secondary" className="uppercase">{r.engine}</Badge>
                 {r.serving_mode === "pd" && <Badge variant="outline">P/D</Badge>}

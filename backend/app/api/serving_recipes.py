@@ -32,6 +32,7 @@ from app.services.model_deployment_manifests import build_all
 from app.services.pd_serving import ServingMode, check_kv_events, is_pd, validate_pd_config, validate_runtime
 from app.services.recipe_capacity import deployment_estimate
 from app.services.recipe_throughput_history import matching_recipe_benchmark
+from app.services.recipe_validation_marks import validation_marks
 from app.services.serving_engines import ServingEngine, validate_engine_args, validate_port_flag
 from app.services.serving_probes import validate_probes
 from app.services.storage_fields import recipe_warnings, reject_legacy_pvc
@@ -233,6 +234,12 @@ def _serialize(r: CustomServingRecipe) -> dict:
     }
 
 
+async def _serialize_marked(db: AsyncSession, recipes: list[CustomServingRecipe]) -> list[dict]:
+    """Serialized recipes, each with the validation its current settings passed (``None`` without one)."""
+    marks = await validation_marks(db, recipes)
+    return [{**_serialize(r), "validation": marks.get(r.id)} for r in recipes]
+
+
 async def _check_known_storages(db: AsyncSession, body: RecipeBody) -> None:
     """Every storage the recipe lists (base + P/D pools) must exist."""
     try:
@@ -259,7 +266,7 @@ async def list_recipes(
     rows = (
         (await db.execute(select(CustomServingRecipe).order_by(CustomServingRecipe.created_at.desc()))).scalars().all()
     )
-    return {"recipes": [_serialize(r) for r in rows]}
+    return {"recipes": await _serialize_marked(db, list(rows))}
 
 
 # Saving a recipe is what reads its model metadata; opening it shows what was stored.
@@ -536,7 +543,7 @@ async def get_recipe(
     recipe = await _by_id(db, recipe_id)
     if not recipe:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
-    return _serialize(recipe)
+    return (await _serialize_marked(db, [recipe]))[0]
 
 
 @router.put("/{recipe_id}")
@@ -570,7 +577,8 @@ async def save_recipe_update(
     await db.flush()
     await db.refresh(recipe)  # updated_at is server-generated on update; load it before serialising
     read_metadata_after_save(db, recipe)
-    return {**_serialize(recipe), "warnings": recipe_warnings(recipe.model_path, recipe.storages, recipe.pd_config)}
+    saved = (await _serialize_marked(db, [recipe]))[0]
+    return {**saved, "warnings": recipe_warnings(recipe.model_path, recipe.storages, recipe.pd_config)}
 
 
 @router.delete("/{recipe_id}")

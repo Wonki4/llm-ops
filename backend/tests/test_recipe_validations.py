@@ -1340,3 +1340,131 @@ def test_new_alternatives_need_comparable_tokens_and_gpu_but_not_quality(protoco
         service.check_comparability(snaps, conditions)
     conditions.tokenizer = "/models/common-tokenizer"
     service.check_comparability(snaps, conditions)
+
+
+async def recipe_marks(db, *recipes):
+    from app.services.recipe_validation_marks import validation_marks
+
+    return await validation_marks(db, list(recipes))
+
+
+async def test_a_recipe_is_marked_validated_only_while_it_is_the_measured_configuration(db, user, protocol):
+    job, _, recipes = await create_job(db, user, protocol)
+    first, second = (
+        await db.scalars(select(CustomValidationCandidate).order_by(CustomValidationCandidate.position))
+    ).all()
+    first.status, second.status = "selected", "passed"
+    mark = {"id": str(job.id), "name": "Validation"}
+    assert await recipe_marks(db, *recipes) == {
+        recipes[0].id: {**mark, "outcome": "selected"},
+        recipes[1].id: {**mark, "outcome": "passed"},
+    }
+    second.status = "failed"
+    assert list(await recipe_marks(db, *recipes)) == [recipes[0].id]
+    recipes[0].name, recipes[0].description = "renamed", "The same settings under another name"
+    assert list(await recipe_marks(db, *recipes)) == [recipes[0].id]
+    recipes[0].engine_args = {"tensor-parallel-size": 2, "max-model-len": 4096}
+    assert await recipe_marks(db, *recipes) == {}
+    recipes[0].engine_args = {"tensor-parallel-size": 2}  # back to what was measured
+    assert list(await recipe_marks(db, *recipes)) == [recipes[0].id]
+
+
+async def test_a_passing_correction_does_not_mark_the_recipe_it_was_derived_from(db, user, protocol):
+    job, _, recipes = await create_job(db, user, protocol, count=1)
+    original = await db.scalar(select(CustomValidationCandidate))
+    original.status, job.status = "failed", "awaiting_input"
+    body = CandidateAdd(
+        request_key="fix",
+        source_candidate_id=str(original.id),
+        patch={"name": "fixed", "engine_args": {"max-model-len": 4096}},
+    )
+    result = await api.add_candidate(str(job.id), body, user, db)
+    fixed = await db.get(CustomValidationCandidate, UUID(result["candidates"][-1]["id"]))
+    assert fixed.recipe_id == recipes[0].id  # the correction still points at the shared recipe
+    fixed.status = "passed"
+    assert await recipe_marks(db, *recipes) == {}
+
+
+async def test_the_recipe_a_search_saved_is_validated_until_its_settings_change(db, user, protocol, monkeypatch):
+    protocol["search"] = {"target_model": "example/model", "max_candidates": 1}
+    job, _, _ = await create_job(db, user, protocol, count=0)
+    await tick(db, job)
+    draft = RecipeBody(
+        name="candidate",
+        model_path="example/model",
+        image="engine:v1",
+        gpu_count=2,
+        engine_args={"max-model-len": 4096},
+    ).model_dump(mode="json")
+    await api.add_candidate(
+        str(job.id),
+        CandidateAdd(request_key="first", recipe=draft, expected_candidate_count=0, hypothesis="Baseline"),
+        user,
+        db,
+    )
+    pinned = "registry/engine@sha256:" + "b" * 64
+    assets = {"0": {"weights_sha256": "weights", "image": pinned}}
+    ready = {"aggregated": {"pods": [{"scheduled": True, "containers": [{"image_id": "image"}]}]}}
+
+    async def measure(db, j, attempt, dep, run):
+        run.status = "succeeded"
+        run.result = run_result(j.conditions)
+        if run.label.endswith(": smoke"):
+            run.result["metrics"]["completed"] = 1
+
+    monkeypatch.setattr(runtime, "preflight", AsyncMock(return_value=assets))
+    monkeypatch.setattr(runtime, "apply", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "collect_jobs", AsyncMock(return_value={}))
+    monkeypatch.setattr(runtime, "observe", AsyncMock(return_value=({"ready": True, "pools": {}}, ready)))
+    monkeypatch.setattr(runtime, "benchmark", measure)
+    monkeypatch.setattr(runtime, "cleanup", AsyncMock(return_value=True))
+    monkeypatch.setattr(runtime, "publish", AsyncMock(return_value={"model_id": "published"}))
+    for _ in range(80):
+        await tick(db, job)
+        await db.flush()
+        if job.status == "succeeded":
+            break
+    recipe = await db.get(CustomServingRecipe, UUID(job.search_state["saved_recipe_id"]))
+    assert recipe.image == pinned  # saved with the image the measurement ran on, not the tag the draft named
+    assert await recipe_marks(db, recipe) == {
+        recipe.id: {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    }
+    recipe.name = "tuned for production"  # the generated name carries the job id; renaming it is expected
+    assert list(await recipe_marks(db, recipe)) == [recipe.id]
+    recipe.image = "registry/engine:v2"
+    assert await recipe_marks(db, recipe) == {}
+
+
+async def test_the_recipe_api_reports_the_validation_mark(db, user, protocol):
+    from app.api import serving_recipes
+
+    job, _, recipes = await create_job(db, user, protocol)
+    first = await db.scalar(select(CustomValidationCandidate).where(CustomValidationCandidate.position == 0))
+    first.status = "selected"
+    mark = {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    listed = {r["id"]: r["validation"] for r in (await serving_recipes.list_recipes(user, db))["recipes"]}
+    assert listed == {str(recipes[0].id): mark, str(recipes[1].id): None}
+    assert (await serving_recipes.get_recipe(str(recipes[0].id), user, db))["validation"] == mark
+    assert (await serving_recipes.get_recipe(str(recipes[1].id), user, db))["validation"] is None
+
+
+async def test_the_team_recipe_list_reports_the_validation_mark(db, user, protocol):
+    from app.api import serving_access
+
+    job, _, recipes = await create_job(db, user, protocol)
+    first = await db.scalar(select(CustomValidationCandidate).where(CustomValidationCandidate.position == 0))
+    first.status = "selected"
+    recipes[1].pd_config = {"prefill": {"replicas": 2}, "decode": {}}
+    scopes = [{"cluster_id": None, "namespace": "team-dev", "role": "operator"}]
+    listed = {r["id"]: r for r in (await serving_access.team_recipes("team-dev", None, scopes, db))["recipes"]}
+    assert listed[recipes[0].id]["validation"] == {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    assert listed[recipes[1].id] == {
+        "id": recipes[1].id,
+        "name": recipes[1].name,
+        "hf_repo_id": recipes[1].hf_repo_id,
+        "engine": recipes[1].engine,
+        "serving_mode": recipes[1].serving_mode,
+        "prefill_replicas": 2,
+        "decode_replicas": None,
+        "validation": None,
+    }

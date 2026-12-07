@@ -24,6 +24,8 @@ from app.services.serving_engines import engine_flags
 from app.services.validation_protocol import UNPUBLISHED_HOST, digest, effective_flag
 
 TERMINAL = {"succeeded", "cancelled", "failed"}
+# The fields a search copies from the measured deployment into the recipe it saves: they carry the pins.
+SAVED_FROM_DEPLOYMENT = ("image", "engine_args", "vllm_extra_args", "pd_config", "env", "aggregated_router")
 
 
 def unpack(candidate):
@@ -251,7 +253,7 @@ async def save_search_winner(db, job, candidate, deployment):
     if not await db.get(CustomServingRecipe, recipe_id):
         recipe = deepcopy(unpack(candidate)["recipe"])
         # Runtime restored these image/revision pins from the measured asset snapshot.
-        for field in ("image", "engine_args", "vllm_extra_args", "pd_config", "env", "aggregated_router"):
+        for field in SAVED_FROM_DEPLOYMENT:
             recipe[field] = getattr(deployment, field)
         recipe["name"] = f"{candidate.name[:205]} · {job.id}"
         recipe = RecipeBody.model_validate(recipe).model_dump(mode="json")

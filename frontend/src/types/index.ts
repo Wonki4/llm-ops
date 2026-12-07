@@ -1219,10 +1219,19 @@ export interface RouterStackSummary {
   status_message?: string | null;
 }
 
+/** The validation whose measured settings a recipe still has: it won that validation or passed it. */
+export interface RecipeValidationMark {
+  id: string;
+  name: string;
+  outcome: "selected" | "passed";
+}
+
 export interface ServingRecipe {
   id: string;
   name: string;
   description: string | null;
+  /** Unset once the settings differ from what was measured. Renaming keeps it. */
+  validation?: RecipeValidationMark | null;
   hf_repo_id?: string | null;
   model_path: string;
   image: string;

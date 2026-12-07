@@ -25,6 +25,7 @@ def portal(monkeypatch, mock_db):
     estimate = AsyncMock(return_value=STORED)
     monkeypatch.setattr(serving_recipes, "_render_recipe_target", rendered)
     monkeypatch.setattr(serving_recipes, "deployment_estimate", estimate)
+    monkeypatch.setattr(serving_recipes, "validation_marks", AsyncMock(return_value={}))  # its queries are not scripted
     monkeypatch.setattr(serving_recipes, "METADATA_POLL_SECONDS", 0, raising=False)
     yield SimpleNamespace(db=mock_db, rendered=rendered, estimate=estimate)
     engine.sync_engine.dispose()

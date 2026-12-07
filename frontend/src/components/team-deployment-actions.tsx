@@ -15,12 +15,14 @@ import { useMe } from "@/hooks/use-api";
 import { scopeKey, teamScopeParams, type TeamScope } from "@/hooks/use-serving-access";
 import { apiFetch } from "@/lib/api";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import type { RecipeValidationMark } from "@/types";
 
 type Pool = "prefill" | "decode";
 interface Recipe {
   id: string; name: string; engine: string; serving_mode: string;
   hf_repo_id: string | null;
   prefill_replicas: number | null; decode_replicas: number | null;
+  validation?: RecipeValidationMark | null;
 }
 interface ManagedDeployment {
   id: string; model_name: string; recipe_id: string | null; serving_mode: string;
