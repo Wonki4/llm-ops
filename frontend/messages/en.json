@@ -2334,6 +2334,7 @@
     "probePeriod": "Period (s)",
     "probeTimeout": "Timeout (s)",
     "probeFailureThreshold": "Failure threshold",
+    "probeRange": "Must be between {min} and {max}.",
     "probeSuccessThreshold": "Success threshold",
     "gpuType": "GPU type",
     "gpuTypeHint": "The target cluster's GPU profile of this name picks the nodes.",
