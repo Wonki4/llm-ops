@@ -409,6 +409,11 @@ const KV_QUEUE_FIELDS: { key: "buffer_steps" | "hwm" | "max_queue_size"; min: nu
 const PROBE_NUMERIC: Exclude<keyof ProbeDefaults, "path">[] = [
   "initial_delay_seconds", "period_seconds", "timeout_seconds", "failure_threshold", "success_threshold",
 ];
+/** Mirrors backend serving_probes.ProbeSpec: the server refuses anything above these. */
+const PROBE_MAX: Record<Exclude<keyof ProbeDefaults, "path">, number> = {
+  initial_delay_seconds: 3600, period_seconds: 3600, timeout_seconds: 600,
+  failure_threshold: 2 ** 31 - 1, success_threshold: 100,
+};
 const PROBE_LABEL: Record<keyof ProbeDefaults, string> = {
   path: "probePath", initial_delay_seconds: "probeInitialDelay", period_seconds: "probePeriod",
   timeout_seconds: "probeTimeout", failure_threshold: "probeFailureThreshold", success_threshold: "probeSuccessThreshold",
@@ -444,17 +449,24 @@ function ProbeFields({
             value={spec?.port ?? ""} onChange={(e) => onChange("port", e.target.value)}
           />
         </div>
-        {PROBE_NUMERIC.map((k) => (
-          <div key={k} className="space-y-0.5">
-            <Label htmlFor={id(k)} className="text-[11px] font-normal text-muted-foreground">{t(PROBE_LABEL[k])}</Label>
-            <Input
-              id={id(k)} type="number" min={k === "initial_delay_seconds" ? 0 : 1} step={1}
-              max={k === "success_threshold" && kind !== "readiness" ? 1 : undefined}
-              placeholder={String(defaults[k])}
-              value={spec?.[k] ?? ""} onChange={(e) => onChange(k, e.target.value)}
-            />
-          </div>
-        ))}
+        {PROBE_NUMERIC.map((k) => {
+          const min = k === "initial_delay_seconds" ? 0 : 1;
+          // Kubernetes takes a single success only on liveness and startup probes.
+          const max = k === "success_threshold" && kind !== "readiness" ? 1 : PROBE_MAX[k];
+          const current = spec?.[k];
+          const outOfRange = current != null && (current < min || current > max);
+          return (
+            <div key={k} className="space-y-0.5">
+              <Label htmlFor={id(k)} className="text-[11px] font-normal text-muted-foreground">{t(PROBE_LABEL[k])}</Label>
+              <Input
+                id={id(k)} type="number" min={min} max={max} step={1}
+                aria-invalid={outOfRange || undefined} title={outOfRange ? t("probeRange", { min, max }) : undefined}
+                placeholder={String(defaults[k])}
+                value={current ?? ""} onChange={(e) => onChange(k, e.target.value)}
+              />
+            </div>
+          );
+        })}
       </div>
     </div>
   );
