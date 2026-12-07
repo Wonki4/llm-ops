@@ -225,7 +225,8 @@ async def preview_recipe_validation(body: ValidationCreate) -> dict:
 async def start_recipe_validation(body: ValidationCreate) -> dict:
     """Start fixed comparison or MCP recipe search (conditions.search, optional empty candidates).
 
-    Executes bounded GPU trials and publishes the revalidated winner. Reuse request_key on retries.
+    Executes bounded GPU trials and publishes the revalidated winner. With conditions.publish=false it
+    only measures: every deployment is removed and nothing is published. Reuse request_key on retries.
     For automatic recipe creation/tuning, first read get_recipe_search_guide.
     """
     return await _run(recipe_validations.create_validation, body=body)

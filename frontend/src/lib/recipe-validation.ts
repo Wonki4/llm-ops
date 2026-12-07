@@ -32,8 +32,10 @@ export interface RecipeSearch {
 }
 export interface ValidationConditions {
   version?: number;
+  /** false measures and ranks only: every deployment is removed and nothing is published. */
+  publish?: boolean;
   search?: RecipeSearch | null;
-  ingress_host: string; ingress_class: string; gpu_limit: number; gpu_type: string | null;
+  ingress_host: string | null; ingress_class: string; gpu_limit: number; gpu_type: string | null;
   time_limits: { assets: number; scheduling: number; startup: number; measurement: number; total: number };
   capacity_search?: { max_rate: number; refinements?: number; max_lag_ms?: number } | null;
   performance: { slo?: import("@/types").ServiceObjectives; workload_version?: number; workload_type?: string; cache_ratio?: number; num_sessions?: number; scenario?: Record<string, unknown>; random_input_len: number; random_output_len: number; num_prompts: number; max_concurrency: number; seed: number; ignore_eos: boolean; request_rate?: number };
@@ -61,6 +63,14 @@ export interface ValidationCreate {
 export interface ValidationPreview {
   namespace: string; cluster_id: string | null; max_gpu_usage: number; candidates: ValidationSnapshot[]; conditions: ValidationConditions;
 }
+
+/** What a new validation exposes: the host when it publishes its winner, nothing when it only measures. */
+export function publication(publish: boolean, host: string): Pick<ValidationConditions, "publish" | "ingress_host"> {
+  return { publish, ingress_host: publish ? host : null };
+}
+
+/** Jobs saved before the choice existed have no `publish` and published their winner. */
+export const publishesWinner = (conditions: Pick<ValidationConditions, "publish">) => conditions.publish !== false;
 
 /** RFC 7396 patch relative to the public snapshot; unchanged hidden credentials are preserved. */
 export function recipePatch(before: unknown, after: unknown): unknown {

@@ -13,6 +13,9 @@ from app.services.benchmark_workload import AccuracyWorkload, PerformanceWorkloa
 from app.services.clusters import validate_namespace
 from app.services.serving_names import ingress_hostname
 
+# The host on the deployment rows of a validation that publishes nothing. No Ingress is created for it.
+UNPUBLISHED_HOST = "validation.invalid"
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -59,7 +62,9 @@ class CapacitySearch(StrictModel):
 
 class ValidationConditions(StrictModel):
     version: Literal[1, 2] = 1
-    ingress_host: str = Field(min_length=1, max_length=253, pattern=r"^[a-zA-Z0-9.-]+$")
+    # False measures and ranks only: every deployment is removed and nothing is published.
+    publish: bool = True
+    ingress_host: str | None = Field(None, min_length=1, max_length=253, pattern=r"^[a-zA-Z0-9.-]+$")
     ingress_class: str = "nginx"
     gpu_type: str | None = None
     gpu_limit: int = Field(8, ge=1, le=1024)
@@ -96,6 +101,8 @@ class ValidationConditions(StrictModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.publish and not self.ingress_host:
+            raise ValueError("Publishing the winner requires an Ingress host")
         if self.capacity_search is not None:
             if self.version != 2 or not self.performance.slo:
                 raise ValueError("Capacity search requires workload v2 with latency objectives")
@@ -150,7 +157,7 @@ class CurrentValidationConditions(ValidationConditions):
     @classmethod
     def publishable_host(cls, value):
         # The Ingress is only created at publication, after every measurement has run.
-        return ingress_hostname(value)
+        return ingress_hostname(value) if value else value
 
 
 class ValidationCreate(StrictModel):

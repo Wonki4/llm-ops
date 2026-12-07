@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { useServingRecipes, useK8sClusterSettings, useBenchmarkPresets, useDefaultNamespace, useGpuProfiles, useBenchmarkPresetSettings } from "@/hooks/use-api";
 import { useCreateValidation, useValidationPreview } from "@/hooks/use-recipe-validations";
 import { scopeFromParams, PORTAL_CLUSTER, type ServingScope } from "@/lib/serving-scope";
-import { VALIDATIONS, type ValidationConditions, type ValidationCreate } from "@/lib/recipe-validation";
+import { VALIDATIONS, publication, type ValidationConditions, type ValidationCreate } from "@/lib/recipe-validation";
 import { createRequestKey } from "@/lib/request-key";
 import { DeployRecipeBrowser } from "@/components/deploy-recipe-browser";
 import { DeploymentScopeFields } from "@/components/deployment-scope-fields";
@@ -41,6 +41,7 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
   const defaultNs = useDefaultNamespace(cluster), gpu = useGpuProfiles(cluster || null);
   const [gpuType, setGpuType] = useState(""), [gpuLimit, setGpuLimit] = useState(8), [name, setName] = useState(""), [alias, setAlias] = useState("");
   const [host, setHost] = useState(""), [airgap, setAirgap] = useState(false), [storageBlocked, setStorageBlocked] = useState(false);
+  const [publish, setPublish] = useState(true);
   const [perf, setPerf] = useState(() => applyPreset(DEFAULT_PERF_PARAMS, presetSettings.presets[presetSettings.default_preset]));
   const capacity = useTranslations("capacityBenchmark");
   const [maxRate, setMaxRate] = useState(128);
@@ -54,7 +55,7 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
   const conditions: ValidationConditions = {
     version: 2,
     search: automatic ? { ...searchLimits, target_model: targetModel.trim(), alternative_models: alternatives.split(",").map(x => x.trim()).filter(Boolean) } : null,
-    ingress_host: host, ingress_class: "nginx", gpu_type: gpuType || null, gpu_limit: gpuLimit, time_limits: limits,
+    ...publication(publish, host), ingress_class: "nginx", gpu_type: gpuType || null, gpu_limit: gpuLimit, time_limits: limits,
     performance: workloadParams(perf) as ValidationConditions["performance"],
     capacity_search: { max_rate: maxRate },
     repeats, prefix_len: null, tokenizer: perf.tokenizer || null, airgap,
@@ -113,16 +114,18 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
         <div className="grid gap-4 sm:grid-cols-3"><Field label={t("selectionMetric")}><FormSelect aria-label={t("selectionMetric")} className="w-full" value={metric} onValueChange={selectedValue => setMetric(selectedValue)}>{["output_throughput", "throughput_per_gpu"].map(m => <FormSelectItem key={m} value={m}>{t(`metric_${m}`)}</FormSelectItem>)}</FormSelect></Field><Field label={t("ttftCeiling")}><Input type="number" min={0.01} value={ttft} onChange={e => setTtft(e.target.value)} /></Field><Field label={t("throughputFloor")}><Input type="number" min={0.01} value={throughput} onChange={e => setThroughput(e.target.value)} /></Field></div>
         <p className="text-xs text-muted-foreground">{t("alternativeHint")}</p>
         <div className="grid gap-4 sm:grid-cols-3">{(Object.keys(limits) as (keyof typeof limits)[]).map(k => <Field key={k} label={t(`limit_${k}`)}><Input type="number" min={60} value={limits[k]} onChange={e => setLimits({ ...limits, [k]: Number(e.target.value) })} required /></Field>)}</div>
-        <div className="grid gap-4 sm:grid-cols-2"><Field label={t("jobName")}><Input value={name} onChange={e => setName(e.target.value)} required maxLength={256} /></Field><Field label={t("alias")}><Input value={alias} onChange={e => setAlias(e.target.value)} required maxLength={256} /></Field><Field label={t("ingress")}><Input value={host} onChange={e => setHost(e.target.value)} required placeholder="model.internal.example.com" /></Field></div>
-        <p className="text-xs text-muted-foreground">{t("permissionHint")}</p>
+        <fieldset className="space-y-1.5"><legend className="text-sm font-medium">{t("afterValidation")}</legend>
+          <div className="grid gap-3 sm:grid-cols-2">{[true, false].map(mode => <button key={String(mode)} type="button" aria-pressed={publish === mode} data-testid={mode ? "validation-publish" : "validation-measure-only"} className={`rounded-lg border p-4 text-left ${publish === mode ? "border-primary bg-primary/5" : ""}`} onClick={() => setPublish(mode)}><span className="font-semibold">{t(mode ? "publishWinner" : "measureOnly")}</span><span className="mt-2 block text-sm text-muted-foreground">{t(mode ? "publishWinnerHint" : "measureOnlyHint")}</span></button>)}</div></fieldset>
+        <div className="grid gap-4 sm:grid-cols-2"><Field label={t("jobName")}><Input value={name} onChange={e => setName(e.target.value)} required maxLength={256} /></Field><Field label={t("alias")}><Input value={alias} onChange={e => setAlias(e.target.value)} required maxLength={256} /></Field>{publish && <Field label={t("ingress")}><Input value={host} onChange={e => setHost(e.target.value)} required placeholder="model.internal.example.com" /></Field>}</div>
+        {publish && <p className="text-xs text-muted-foreground">{t("permissionHint")}</p>}
       </CardContent></Card>
     </>}
     {step === 2 && preview.data && <Card><CardHeader><CardTitle>{t("confirm")}</CardTitle></CardHeader><CardContent className="space-y-4">
-      <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="text-muted-foreground">{t("job")}</dt><dd>{name} / {alias}</dd></div><div><dt className="text-muted-foreground">{t("target")}</dt><dd>{clusterName(cluster || null)} / {preview.data.namespace}</dd></div><div><dt className="text-muted-foreground">{t("maxGpu")}</dt><dd>{preview.data.max_gpu_usage} GPU</dd></div><div><dt className="text-muted-foreground">{t("selectionMetric")}</dt><dd>{t(`metric_${metric}`)} · {repeats} {t("repetitions")}</dd></div></dl>
+      <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="text-muted-foreground">{t("job")}</dt><dd>{name} / {alias}</dd></div><div><dt className="text-muted-foreground">{t("target")}</dt><dd>{clusterName(cluster || null)} / {preview.data.namespace}</dd></div><div><dt className="text-muted-foreground">{t("maxGpu")}</dt><dd>{preview.data.max_gpu_usage} GPU</dd></div><div><dt className="text-muted-foreground">{t("selectionMetric")}</dt><dd>{t(`metric_${metric}`)} · {repeats} {t("repetitions")}</dd></div><div><dt className="text-muted-foreground">{t("afterValidation")}</dt><dd>{t(publish ? "publishWinner" : "measureOnly")}</dd></div></dl>
       <p className="text-sm">{capacity("searchSummary", { count: requestCount(perf), repeats, rate: maxRate })}</p>
       {automatic && <p className="rounded-md border p-3 text-sm">{targetModel} · {t("searchConfirm", { count: searchLimits.max_candidates, seconds: searchLimits.max_search_seconds })}</p>}
       <ol className="list-inside list-decimal space-y-2">{preview.data.candidates.map((c, i) => <li key={i}>{c.recipe.name} · {c.recipe.hf_repo_id || c.recipe.model_path} · {c.gpu_count} GPU</li>)}</ol>
-      <p className="rounded-md bg-muted p-3 text-sm">{t("confirmHint")}</p>
+      <p className="rounded-md bg-muted p-3 text-sm">{t(publish ? "confirmHint" : "confirmHintMeasureOnly")}</p>
       {preview.data.candidates.map((c, i) => <details key={i} className="rounded-md border p-3"><summary className="cursor-pointer text-sm">{c.recipe.name} — {t("assetsAndConfig")}</summary><ul className="my-3 space-y-2 text-xs">{c.checks.map(check => <li key={check.kind}>{check.status}: {check.message}</li>)}</ul><pre className="max-h-80 overflow-auto text-xs">{JSON.stringify(c.manifests, null, 2)}</pre></details>)}
       <details><summary className="cursor-pointer text-sm">{t("requirements")}</summary><pre className="max-h-80 overflow-auto text-xs">{JSON.stringify(conditions, null, 2)}</pre></details>
     </CardContent></Card>}

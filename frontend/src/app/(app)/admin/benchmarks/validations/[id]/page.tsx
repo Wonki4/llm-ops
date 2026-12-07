@@ -6,7 +6,7 @@ import { useTranslations, useNow } from "next-intl";
 import { ArrowUpDown, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useRecipeValidation, useValidationAction } from "@/hooks/use-recipe-validations";
-import { VALIDATIONS, validationTerminal, type ValidationCandidate, type ValidationAttempt } from "@/lib/recipe-validation";
+import { VALIDATIONS, publishesWinner, validationTerminal, type ValidationCandidate, type ValidationAttempt } from "@/lib/recipe-validation";
 import { useClusterName } from "@/components/serving-scope-filter";
 import { scopeQuery, clusterKey } from "@/lib/serving-scope";
 import { CacheResults, PerformanceResults, ResultSummary } from "@/components/benchmark-cache";
@@ -71,6 +71,11 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
       <h2 className="font-semibold">{t("published")}: {winner?.name}</h2><p className="text-sm">{t("publishedHint")}</p>
       <div className="flex flex-wrap gap-4 text-sm underline"><Link href={`/admin/deployments/${final.deployment_id}`}>{t("deployment")}</Link><Link href="/admin/models">{t("catalog")}</Link></div>
       {!job.conditions.capacity_search && <p data-testid="no-capacity-evidence" className="text-sm">{t("noCapacityEvidence")}</p>}
+    </section>}
+    {job.status === "succeeded" && !publishesWinner(job.conditions) && winner && <section data-testid="validation-measured" className="space-y-3 rounded-lg border border-emerald-600/30 bg-emerald-600/5 p-5">
+      <h2 className="font-semibold">{t("measured")}: {winner.name}</h2><p className="text-sm">{t("measuredHint")}</p>
+      {job.search_state?.saved_recipe_id ? <Link className="inline-block text-sm underline" href={`/admin/recipes/${job.search_state.saved_recipe_id}`}>{t("searchSavedRecipe")}</Link>
+        : winner.recipe_id && <Link className="inline-block text-sm underline" href={`/admin/recipes/${winner.recipe_id}`}>{t("sharedRecipe")}</Link>}
     </section>}
     <p className="text-xs text-muted-foreground">{t("tableHint")}</p>
     <div className="rounded-lg border"><Table><TableHeader><TableRow>
