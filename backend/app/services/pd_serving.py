@@ -41,6 +41,7 @@ from app.services.serving_engines import (
     served_name,
     sets_kv_events,
     validate_engine_args,
+    with_cache_details,
 )
 from app.services.serving_names import fit_name, legacy_resource_name, model_stem, resource_name
 from app.services.serving_probes import validate_probes
@@ -681,7 +682,7 @@ def role_args(dep, spec: RoleSpec) -> list[str]:
     KV events (``runtime.kv_events``) come before the engine args.
     """
     model = spec.pool.model_path if spec.pool is not None else dep.model_path
-    flags = [*render_engine_args(spec.engine_args), *spec.extra_args]
+    flags = [*render_engine_args(with_cache_details("vllm", spec.engine_args, spec.extra_args)), *spec.extra_args]
     flags += access_log_filter_args("vllm", getattr(spec.pool, "runtime", None), flags)
     # The router reaches prefill pods on vLLM's port and decode pods through the sidecar.
     router_port = spec.port if spec.role == "prefill" else SIDECAR_PORT

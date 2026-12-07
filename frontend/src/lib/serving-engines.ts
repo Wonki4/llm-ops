@@ -34,10 +34,19 @@ export function accessLogFilterArgs(engine: ServingEngine, runtime: RuntimeOptio
   return engine === "vllm" ? [`${flag}=${paths.join(",")}`] : [flag, ...paths];
 }
 
+/** The switch that puts the cached-token count in `usage.prompt_tokens_details`. Mirrors the backend. */
+export const CACHE_DETAILS_ARG: Record<ServingEngine, string> = {
+  vllm: "enable-prompt-tokens-details",
+  sglang: "enable-cache-report",
+};
+
 /** Structured flags a new recipe starts with (also re-applied when switching engine). */
 export const DEFAULT_ENGINE_ARGS: Record<ServingEngine, EngineArgs | null> = {
-  vllm: { "gpu-memory-utilization": 0.9, "enable-auto-tool-choice": true, "enable-prefix-caching": true },
-  sglang: { "enable-metrics": true },
+  vllm: {
+    "gpu-memory-utilization": 0.9, "enable-auto-tool-choice": true, "enable-prefix-caching": true,
+    "enable-prompt-tokens-details": true,
+  },
+  sglang: { "enable-cache-report": true, "enable-metrics": true },
 };
 
 /**
@@ -45,7 +54,7 @@ export const DEFAULT_ENGINE_ARGS: Record<ServingEngine, EngineArgs | null> = {
  * One line is one argv element, so a valued flag is `--flag=value`. SGLang already gets `--host 0.0.0.0` from the portal.
  */
 export const DEFAULT_EXTRA_ARGS: Record<ServingEngine, string[]> = {
-  vllm: ["--host=0.0.0.0", "--kv-cache-metrics", "--enable-prompt-tokens-details"],
+  vllm: ["--host=0.0.0.0", "--kv-cache-metrics"],
   sglang: [],
 };
 
@@ -85,6 +94,7 @@ export const ENGINE_ARG_FIELDS: Record<ServingEngine, EngineArgField[]> = {
     { key: "tool-call-parser", type: "text" },
     { key: "enable-auto-tool-choice", type: "bool" },
     { key: "enable-prefix-caching", type: "bool" },
+    { key: "enable-prompt-tokens-details", type: "bool", defaultOn: true },
     { key: "enable-chunked-prefill", type: "bool" },
     { key: "trust-remote-code", type: "bool" },
   ],
@@ -97,6 +107,7 @@ export const ENGINE_ARG_FIELDS: Record<ServingEngine, EngineArgField[]> = {
     { key: "chunked-prefill-size", type: "int", min: 1, placeholder: "8192" },
     { key: "served-model-name", type: "text", placeholder: "my-model" },
     { key: "enable-metrics", type: "bool", defaultOn: true },
+    { key: "enable-cache-report", type: "bool", defaultOn: true },
     { key: "disable-radix-cache", type: "bool" },
     { key: "trust-remote-code", type: "bool" },
     { key: "enable-torch-compile", type: "bool" },
@@ -120,14 +131,42 @@ export function engineArgsToFlags(args: EngineArgs | null | undefined): string[]
   return out;
 }
 
-/** Launch flags used when a recipe is applied, including defaults for older SGLang recipes. */
+/**
+ * Structured args with the engine's cached-token switch on, unless they say false. Mirrors the backend:
+ * the default applies at launch, and a switch typed in the extra args stays there and is not repeated.
+ */
+export function withCacheDetails(
+  engine: ServingEngine, args: EngineArgs | null | undefined, extraArgs: string[] | null | undefined,
+): EngineArgs {
+  const key = CACHE_DETAILS_ARG[engine];
+  const typed = (extraArgs ?? []).includes(`--${key}`);
+  return { ...args, [key]: typed ? false : (args?.[key] ?? true) };
+}
+
+/** Launch flags used when a recipe is applied, including the defaults older recipes inherit. */
 export function configuredEngineFlags(
   engine: ServingEngine, args: EngineArgs | null | undefined, extraArgs: string[] | null | undefined,
 ): string[] {
-  const extra = extraArgs ?? [];
-  if (engine !== "sglang") return [...engineArgsToFlags(args), ...extra];
-  const metricsFlag = "--enable-metrics";
-  const structured = { "enable-metrics": true, ...args };
-  if (extra.includes(metricsFlag)) structured["enable-metrics"] = true;
-  return [...engineArgsToFlags(structured), ...extra.filter((flag) => flag !== metricsFlag)];
+  let extra = extraArgs ?? [];
+  let structured: EngineArgs = { ...args };
+  if (engine === "sglang") {
+    const metricsFlag = "--enable-metrics";
+    structured = { "enable-metrics": true, ...structured };
+    if (extra.includes(metricsFlag)) structured["enable-metrics"] = true;
+    extra = extra.filter((flag) => flag !== metricsFlag);
+  }
+  return [...engineArgsToFlags(withCacheDetails(engine, structured, extra)), ...extra];
+}
+
+/**
+ * Free-text extra args after switching engine. The user's lines stay; the old engine's default lines and
+ * default-on switches would stop the new engine from starting, so they give way to the new engine's defaults.
+ */
+export function extraArgsAfterEngineSwitch(
+  from: ServingEngine, to: ServingEngine, extraArgs: string[] | null | undefined,
+): string[] {
+  const switches = ENGINE_ARG_FIELDS[from].flatMap((f) => (f.type === "bool" && f.defaultOn ? [`--${f.key}`] : []));
+  const old = new Set([...DEFAULT_EXTRA_ARGS[from], ...switches]);
+  const kept = (extraArgs ?? []).filter((a) => !old.has(a));
+  return [...kept, ...DEFAULT_EXTRA_ARGS[to].filter((a) => !kept.includes(a))];
 }
