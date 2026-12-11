@@ -65,6 +65,7 @@ from app.services.litellm_registration import (
     registration,
     registration_fields,
     registration_preview,
+    registration_state,
     with_v1,
 )
 from app.services.llmd_links import portal_server, stacks_for_server
@@ -369,6 +370,8 @@ def _serialize(d: CustomModelDeployment, recipe_names: dict[uuid.UUID, str] | No
         "ready_replicas": d.ready_replicas,
         "service_cluster_ip": d.service_cluster_ip,
         "litellm_model_id": d.litellm_model_id,
+        "litellm_wanted": bool(getattr(d, "litellm_wanted", False)),
+        "registration_state": registration_state(d),
         "live_changes": getattr(d, "live_changes", None),
         "last_synced_at": d.last_synced_at.isoformat() if d.last_synced_at else None,
         "created_by": d.created_by,

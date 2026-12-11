@@ -10,16 +10,46 @@ Two names are involved and they differ on purpose:
   so it is read from the rendered launch line, not guessed from the path.
 """
 
+import logging
 from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, HttpUrl
 
+from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.services import pd_serving
 from app.services.benchmark_serving import served_and_model_arg, serving_cli
 from app.services.model_deployment_manifests import serving_api_key
 from app.services.serving_engines import container_launch, render_engine_args
+
+logger = logging.getLogger(__name__)
+
+
+def registration_state(dep) -> str:
+    """``registered`` with an entry id, ``requested`` when asked for and not made yet, else ``none``."""
+    if dep.litellm_model_id:
+        return "registered"
+    return "requested" if getattr(dep, "litellm_wanted", False) else "none"
+
+
+async def remove_entry(litellm: LiteLLMClient, model_id: str) -> bool:
+    """True when LiteLLM no longer has the entry: the delete succeeded, or it failed and the
+    model list does not have the id (LiteLLM answers 400 for an id it does not have)."""
+    try:
+        await litellm.delete_model(model_id)
+        return True
+    except Exception:
+        pass
+    try:
+        rows = await litellm.get_model_info()
+    except Exception:
+        logger.warning("LiteLLM entry %s could not be removed and the model list cannot be read", model_id)
+        return False
+    if any((row.get("model_info") or {}).get("id") == model_id for row in rows):
+        logger.warning("LiteLLM entry %s could not be removed", model_id)
+        return False
+    return True
 
 
 def litellm_name(dep: CustomModelDeployment) -> str:
