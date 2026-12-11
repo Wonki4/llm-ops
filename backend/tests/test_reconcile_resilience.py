@@ -71,17 +71,6 @@ async def test_aggregated_failed_registration_is_retried_without_repeating_the_e
     assert litellm.create_model.await_count == 3
 
 
-async def test_ready_deployment_unregistered_on_purpose_is_left_alone(monkeypatch):
-    """No pending failure (e.g. an update dropped the entry): only a Ready transition registers."""
-    dep, db = _agg(status="Ready", ready_replicas=2, service_cluster_ip="10.0.0.9"), _db()
-    monkeypatch.setattr(rd, "_registration_failed", AsyncMock(return_value=False))
-    litellm = MagicMock()
-    litellm.get_model_info = AsyncMock(return_value=[])
-    litellm.create_model = AsyncMock()
-    await rd._reconcile_aggregated(db, litellm, _agg_k8s(), dep)
-    litellm.create_model.assert_not_awaited()
-
-
 async def test_pd_failed_registration_is_retried_without_repeating_the_event(monkeypatch):
     dep, db = _dep(), _db(stack=_stack(host="r.example.com"))
     monkeypatch.setattr(rd, "_registration_failed", _pending_from_events(db))

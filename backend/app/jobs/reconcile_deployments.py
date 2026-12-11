@@ -7,9 +7,12 @@ Every interval:
    Failed) from ready_replicas + spec.replicas + pod conditions.
 4. Write the new status back to the row and, on transitions, append a row to
    custom_model_deployment_event.
-5. When a deployment first reaches Ready, register it with LiteLLM via
-   /model/new (using ingress_host as api_base since LiteLLM proxy may live
-   in a different cluster) and auto-create a CustomModelCatalog row keyed by
+5. Register a deployment with LiteLLM via /model/new (using ingress_host as
+   api_base since LiteLLM proxy may live in a different cluster) only while a
+   person's request stands (``litellm_wanted``), the deployment is Ready and it
+   has no LiteLLM id. That holds on any pass, not only the one where it turned
+   Ready, and the request is re-read under a row lock before the call. A
+   registration also auto-creates a CustomModelCatalog row keyed by
    the LiteLLM name (``litellm_model_name``, else model_name).
    default_*_cost_per_token are left null — admins fill those in later
    through the existing catalog UI.
@@ -286,18 +289,31 @@ async def _adopt_legacy_names(db: AsyncSession, k8s, dep: CustomModelDeployment)
     return False
 
 
+async def _still_wanted(db: AsyncSession, dep: CustomModelDeployment) -> bool:
+    """Re-read the request and the id under a row lock: True when it still stands and there is no id.
+
+    The pass read the row before its cluster reads; a person may have cancelled the
+    request, or the API may have registered the deployment, since. The lock holds
+    those writers off until this pass commits, so one entry is made at most.
+    """
+    await db.refresh(dep, attribute_names=["litellm_wanted", "litellm_model_id"], with_for_update=True)
+    return bool(dep.litellm_wanted) and not dep.litellm_model_id
+
+
 async def _registration_failed(db: AsyncSession, dep: CustomModelDeployment) -> bool:
     """True while the deployment's last registration outcome is a failure.
 
-    That is the only state retried on later passes: a Ready deployment without a
-    LiteLLM id may also have been unregistered on purpose (an update that changed
-    what LiteLLM must be told), and that one waits for its next Ready transition.
+    Read after an attempt failed, to give an outage one event and one alert, not one
+    per pass. A registration, a failure and an unregistration are the outcomes, so a
+    failure after an unregistration is a new outage.
     """
     last = await db.scalar(
         select(CustomModelDeploymentEvent.event_type)
         .where(
             CustomModelDeploymentEvent.deployment_id == dep.id,
-            CustomModelDeploymentEvent.event_type.in_(("LitellmRegistered", "LitellmRegisterFailed")),
+            CustomModelDeploymentEvent.event_type.in_(
+                ("LitellmRegistered", "LitellmRegisterFailed", "LitellmUnregistered")
+            ),
         )
         .order_by(CustomModelDeploymentEvent.created_at.desc())
         .limit(1)
@@ -415,15 +431,16 @@ async def _reconcile_aggregated(
         # Slack fan-out for warning/error
         await _maybe_alert(db, ev, dep)
 
-    # Register on the Ready transition (routed: as soon as the router is up), and
-    # keep retrying a registration that failed until it goes through.
+    # Register while someone's request stands, the deployment is Ready and it has no
+    # LiteLLM id: on any pass, so a failed attempt is retried and a request made later
+    # is served. The request is re-read under a row lock first.
     wants_registration = (
         new_status == "Ready"
+        and getattr(dep, "litellm_wanted", False)
         and not dep.litellm_model_id
         and getattr(dep, "validation_state", None) not in ("candidate", "retired")
     )
-    failed_before = wants_registration and not transitioned and await _registration_failed(db, dep)
-    if wants_registration and (transitioned or router_base or failed_before):
+    if wants_registration and await _still_wanted(db, dep):
         model_id = await _register_with_litellm(litellm, dep, api_base=router_base, idempotent=True)
         if model_id:
             dep.litellm_model_id = model_id
@@ -432,7 +449,7 @@ async def _reconcile_aggregated(
                 db, dep, "LitellmRegistered", "info", None, None, f"Registered as LiteLLM model id={model_id}"
             )
             registered += 1
-        elif not failed_before:  # one event and one alert per outage, not one per pass
+        elif not await _registration_failed(db, dep):  # one event and one alert per outage, not one per pass
             ev2 = await _record_event(
                 db, dep, "LitellmRegisterFailed", "error", None, None, "LiteLLM /model/new failed; retrying each pass"
             )
@@ -448,10 +465,12 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     """One pass for a prefill/decode serving → ``(transitions, registered)``.
 
     Status/ready_replicas mirror the role view (ready = decode's ready pods);
-    registration waits for the router stack: while the serving is Ready but
-    the router is not Healthy the row stays Ready with a "waiting for router"
-    message and the check repeats every pass; once the router is Healthy the
-    registration is attempted, and a failed attempt is retried on later passes.
+    registration needs a standing request (``litellm_wanted``) and waits for the
+    router stack: the router is read only for a Ready serving that someone asked
+    to register. While it is not Healthy the row stays Ready with a "waiting for
+    router" message and the check repeats every pass; once it is Healthy the
+    registration is attempted on every pass until the row has an id, and a
+    failed attempt is retried on later passes.
     """
     transitions = 0
     registered = 0
@@ -463,7 +482,9 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
     router_state: dict = dict(prev.get("router") or {})
 
     wants_registration = (
-        new_status == "Ready" and not dep.litellm_model_id
+        new_status == "Ready"
+        and getattr(dep, "litellm_wanted", False)
+        and not dep.litellm_model_id
         and getattr(dep, "validation_state", None) not in ("candidate", "retired")
     )
     api_base = None
@@ -510,13 +531,9 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
         changed = True
         await _maybe_alert(db, ev, dep)
 
-    # Register on the Ready transition, or on the first pass after the router
-    # became Healthy while we were already Ready and waiting.
-    was_waiting = (prev.get("router") or {}).get("ready") is False
-    failed_before = bool(
-        wants_registration and api_base and not transitioned and await _registration_failed(db, dep)
-    )
-    if wants_registration and api_base and (transitioned or was_waiting or failed_before):
+    # Register while someone's request stands, the serving is Ready and the router is
+    # up, on any pass; the request is re-read under a row lock first.
+    if wants_registration and api_base and await _still_wanted(db, dep):
         model_id = await _register_with_litellm(litellm, dep, api_base=api_base, idempotent=True)
         if model_id:
             dep.litellm_model_id = model_id
@@ -531,7 +548,7 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
                 f"Registered as LiteLLM model id={model_id} via router {api_base}",
             )
             registered += 1
-        elif not failed_before:  # one event and one alert per outage, not one per pass
+        elif not await _registration_failed(db, dep):  # one event and one alert per outage, not one per pass
             ev2 = await _record_event(
                 db, dep, "LitellmRegisterFailed", "error", None, None, "LiteLLM /model/new failed; retrying each pass"
             )

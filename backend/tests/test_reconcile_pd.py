@@ -49,6 +49,7 @@ def _dep(**kw):
         service_cluster_ip=None,
         last_synced_at=None,
         litellm_model_id=None,
+        litellm_wanted=True,
         updated_by="admin",
     )
     base.update(kw)
