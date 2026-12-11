@@ -158,13 +158,16 @@ async def test_failed_apply_keeps_the_litellm_entry(client_for_user, super_user,
 
 
 async def test_reregister_requires_ready(client_for_user, super_user, mock_db, mock_litellm):
-    row = _dep_row(status="Pending")
+    row = _agg(status="Pending", litellm_model_id="old-id", litellm_model_name="a")
     mock_db.execute = AsyncMock(return_value=_result(row))
     mock_litellm.create_model = AsyncMock()
     async with client_for_user(super_user) as client:
-        resp = await client.post(f"/api/model-deployments/{row.id}/litellm-registration")
+        resp = await client.post(
+            f"/api/model-deployments/{row.id}/litellm-registration", json={"litellm_model_name": "b"}
+        )
     assert resp.status_code == 409
     mock_litellm.create_model.assert_not_awaited()
+    assert row.litellm_model_name == "a"
 
 
 async def test_reregister_creates_new_then_drops_old(client_for_user, super_user, mock_db, mock_litellm):
@@ -200,7 +203,7 @@ async def test_reregister_failure_keeps_the_old_entry(client_for_user, super_use
     assert row.litellm_model_id == "old-id"
 
 
-async def test_reregister_pd_waits_for_router(client_for_user, super_user, mock_db, mock_litellm):
+async def test_request_for_a_pd_deployment_waits_for_the_router(client_for_user, super_user, mock_db, mock_litellm):
     row = _dep_row(status="Ready", serving_mode="pd", pd_config={"prefill": {"replicas": 1}, "decode": {"replicas": 1}},
                    router_stack_id=uuid.uuid4())
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -209,7 +212,10 @@ async def test_reregister_pd_waits_for_router(client_for_user, super_user, mock_
     with patch("app.jobs.reconcile_deployments._router_target", target):
         async with client_for_user(super_user) as client:
             resp = await client.post(f"/api/model-deployments/{row.id}/litellm-registration")
-    assert resp.status_code == 409 and "OutOfSync" in resp.text
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["registration_state"] == "requested" and "OutOfSync" in body["registration_reason"]
+    assert row.litellm_wanted is True
     mock_litellm.create_model.assert_not_awaited()
 
 

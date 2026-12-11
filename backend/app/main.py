@@ -18,6 +18,7 @@ from app.api import (
     auth,
     benchmarks,
     budgets,
+    deployment_registration,
     external,
     gpu_profiles,
     k8s_clusters,
@@ -85,6 +86,7 @@ app.include_router(access_groups.router)
 app.include_router(admin_usage.router)
 app.include_router(announcements.router)
 app.include_router(model_deployments.router)
+app.include_router(deployment_registration.router)
 app.include_router(recipe_validations.router)
 app.include_router(benchmarks.router)
 app.include_router(k8s_clusters.router)

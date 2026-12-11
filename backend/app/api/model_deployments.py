@@ -61,7 +61,6 @@ from app.services.gpu_profiles import apply_profile, match_profile, resolve_plac
 from app.services.kv_observations import deployment_observations
 from app.services.litellm_registration import (
     ApiBase,
-    litellm_name,
     registration,
     registration_fields,
     registration_preview,
@@ -1338,47 +1337,6 @@ async def retry_aggregated_router(
         raise HTTPException(409, "This deployment has no dedicated aggregated router")
     dep.updated_by = user.user_id
     await aggregated_router.sync(db, dep)
-    return _serialize(dep)
-
-
-@router.post("/{deployment_id}/litellm-registration")
-async def reregister_deployment(
-    deployment_id: str,
-    user: CustomUser = Depends(require_super_user),
-    db: AsyncSession = Depends(get_db),
-    litellm: LiteLLMClient = Depends(get_litellm_client),
-) -> dict:
-    """Register a Ready deployment in LiteLLM again, with what it should be told now.
-
-    Fixes entries registered under a wrong name. The new entry is created
-    first; the old one is removed only after that succeeded.
-    """
-    result = await db.execute(select(CustomModelDeployment).where(CustomModelDeployment.id == uuid.UUID(deployment_id)))
-    dep = result.scalar_one_or_none()
-    if not dep:
-        raise HTTPException(status_code=404, detail="Deployment not found")
-    require_validation_editable(dep)
-    if dep.status != "Ready":
-        raise HTTPException(
-            status_code=409, detail=f"Deployment is {dep.status}; only a Ready deployment can be registered"
-        )
-    api_base = None
-    if aggregated_router.routed(dep):
-        api_base, reason = await reconcile_deployments._router_target(db, dep)
-        if api_base is None:
-            raise HTTPException(status_code=409, detail=f"Router not ready: {reason}")
-
-    model_id = await reconcile_deployments._register_with_litellm(litellm, dep, api_base=api_base)
-    if not model_id:
-        raise HTTPException(status_code=502, detail="LiteLLM /model/new failed; check logs")
-    if dep.litellm_model_id:
-        await _unregister(litellm, dep)
-    dep.litellm_model_id = str(model_id)
-    await reconcile_deployments._ensure_catalog(db, litellm_name(dep), user.user_id)
-    await reconcile_deployments._record_event(
-        db, dep, "LitellmRegistered", "info", None, None, f"Re-registered as LiteLLM model id={model_id}"
-    )
-    await db.flush()
     return _serialize(dep)
 
 
