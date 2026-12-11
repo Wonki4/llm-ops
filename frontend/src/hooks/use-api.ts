@@ -5,6 +5,7 @@ import { appendLatencySample, latencyKey, retiredLatencySamples, type LatencyMet
 import type { PdRole } from "@/lib/pd-serving";
 import { scopeQuery, type ScopedItem, type ServingScope } from "@/lib/serving-scope";
 import { apiFetch } from "@/lib/api";
+import type { RegistrationState } from "@/lib/serving-registrations";
 import { runSequential } from "@/lib/bulk-review";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import type {
@@ -1431,8 +1432,19 @@ export interface ExternalServing {
   registration: ExternalServingRegistration | null;
 }
 
+/** A LiteLLM registration whose serving was not found (or could not be checked). */
+export interface ExternalRegistrationWithoutServing {
+  registration: ExternalServingRegistration;
+  cluster_id: string | null;
+  cluster_name: string;
+  namespace: string;
+  deployment_name: string;
+  state: "not_found" | "unknown";
+}
+
 export interface ExternalServingsResponse {
   servings: ExternalServing[];
+  registrations_without_serving: ExternalRegistrationWithoutServing[];
   errors: { cluster: string; namespace?: string; message: string }[];
   scopes: ScopedItem[];
 }
@@ -1555,6 +1567,62 @@ export function useReregisterDeployment(id: string) {
     onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
       qc.invalidateQueries({ queryKey: [key] })
     )),
+  });
+}
+
+/** What registering a deployment would do right now, for the call name asked about. */
+export interface DeploymentRegistrationStatus {
+  state: RegistrationState;
+  suggested_name: string;
+  model_name: string;
+  litellm_model: string | null;
+  api_base: string | null;
+  ready: boolean;
+  reason: string | null;
+  same_name_connections: number | null;
+}
+
+export function useDeploymentRegistration(id: string | null, name: string) {
+  const qs = name ? `?name=${encodeURIComponent(name)}` : "";
+  return useQuery({
+    queryKey: ["model-deployments", id, "litellm-registration", name],
+    queryFn: () => apiFetch<DeploymentRegistrationStatus>(`/api/model-deployments/${id}/litellm-registration${qs}`),
+    enabled: !!id,
+  });
+}
+
+const REGISTRATION_KEYS = ["model-deployments", "model-connections", "serving-overview"];
+
+function invalidateRegistrations(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    ...REGISTRATION_KEYS.map(key => qc.invalidateQueries({ queryKey: [key] })),
+    qc.invalidateQueries({ queryKey: queryKeys.models }),
+  ]);
+}
+
+/**
+ * Ask for the deployment to be registered in LiteLLM. `name` undefined keeps the call name;
+ * null or "" goes back to the deployment's own name.
+ */
+export function useRegisterDeployment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name?: string | null) =>
+      apiFetch<ModelDeployment & { registration_reason: string | null }>(
+        `/api/model-deployments/${id}/litellm-registration`,
+        name === undefined
+          ? { method: "POST" }
+          : { method: "POST", body: JSON.stringify({ litellm_model_name: name }) },
+      ),
+    onSuccess: () => invalidateRegistrations(qc),
+  });
+}
+
+export function useUnregisterDeployment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<ModelDeployment>(`/api/model-deployments/${id}/litellm-registration`, { method: "DELETE" }),
+    onSuccess: () => invalidateRegistrations(qc),
   });
 }
 
