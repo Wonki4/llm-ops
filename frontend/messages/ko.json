@@ -302,7 +302,15 @@
     "revoked": "회수됨",
     "history": "최근 변경 이력 (최대 50건)",
     "liveChangedBadge": "클러스터에서 직접 수정됨",
-    "liveChangedBlocked": "관리자가 가져오거나 되돌린 뒤에 다시 적용할 수 있습니다"
+    "liveChangedBlocked": "관리자가 가져오거나 되돌린 뒤에 다시 적용할 수 있습니다",
+    "registration": "LiteLLM 등록",
+    "registrationNone": "미등록",
+    "registrationRequested": "등록 대기",
+    "registrationRegistered": "등록됨",
+    "registerDeployment": "LiteLLM에 등록",
+    "cancelRegistration": "요청 취소",
+    "unregisterDeployment": "등록 해제",
+    "unregisterConfirm": "{name}의 LiteLLM 등록을 해제할까요?"
   },
   "common": {
     "loading": "로딩 중…",
@@ -1118,7 +1126,7 @@
       "pods": "파드 Ready / 목표",
       "gpus": "요청 GPU"
     },
-    "deployAutoRegisterNote": "Ready가 되면 배포 모델명으로 모델 관리에 자동 등록됩니다. 호출명과 API 주소는 모델 관리의 연결 탭에서 바꿉니다.",
+    "deployRegistrationNote": "배포만 만듭니다. LiteLLM 등록은 모델 관리에서 합니다.",
     "routingPreview": "클러스터 경로 미리보기",
     "modelManagementHint": "LiteLLM 등록, 호출명, API 주소는 모델 관리에서 다룹니다.",
     "modelManagementLink": "모델 관리에서 연결 보기",

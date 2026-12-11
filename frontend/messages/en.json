@@ -302,7 +302,15 @@
     "revoked": "Revoked",
     "history": "Recent changes (up to 50)",
     "liveChangedBadge": "Changed in the cluster",
-    "liveChangedBlocked": "You can reapply after an admin imports or discards the changes"
+    "liveChangedBlocked": "You can reapply after an admin imports or discards the changes",
+    "registration": "LiteLLM registration",
+    "registrationNone": "Not registered",
+    "registrationRequested": "Waiting to register",
+    "registrationRegistered": "Registered",
+    "registerDeployment": "Register in LiteLLM",
+    "cancelRegistration": "Cancel request",
+    "unregisterDeployment": "Unregister",
+    "unregisterConfirm": "Unregister {name} from LiteLLM?"
   },
   "common": {
     "loading": "Loading…",
@@ -1118,7 +1126,7 @@
       "pods": "Pods ready / desired",
       "gpus": "Requested GPUs"
     },
-    "deployAutoRegisterNote": "Once Ready it is registered in model management under the deployment's model name. Change the call name and API base in the model's connections tab.",
+    "deployRegistrationNote": "This only creates the deployment. Register it in LiteLLM from model management.",
     "routingPreview": "Cluster route preview",
     "modelManagementHint": "LiteLLM registration, the call name and the API base are handled in model management.",
     "modelManagementLink": "Open connections in model management",

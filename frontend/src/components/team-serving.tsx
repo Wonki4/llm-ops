@@ -15,6 +15,7 @@ import { LiveChangedBadge } from "@/components/deployment-live-changes";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OperatorDeployButton, OperatorDeploymentActions } from "@/components/team-deployment-actions";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import type { RegistrationState } from "@/lib/serving-registrations";
 
 export function ServingRoleView({ children, member }: { children: ReactNode; member: ReactNode }) {
   const me = useMe();
@@ -51,6 +52,7 @@ interface Deployment {
   engine: string; serving_mode: string;
   /** Set while the cluster's engine differs from what the portal applied. The values are for admins. */
   live_changed_at: string | null;
+  registration_state: RegistrationState;
 }
 
 interface DeploymentDetail extends Deployment {
@@ -65,6 +67,10 @@ interface DeploymentDetail extends Deployment {
   decode_replicas: number | null;
   events: { created_at: string; event_type: string; severity: string; from_status: string | null; to_status: string | null }[];
 }
+
+const registrationLabels = {
+  none: "registrationNone", requested: "registrationRequested", registered: "registrationRegistered",
+} as const;
 
 function readiness(d: Deployment) {
   return d.pool_status ?? (d.serving_mode === "pd" ? "—" : `${d.ready_replicas}/${d.replicas}`);
@@ -86,10 +92,11 @@ function DeploymentTable({ deployments }: { deployments: Deployment[] }) {
   const t = useTranslations("teamServing");
   if (!deployments.length) return <p className="text-sm text-muted-foreground">{t("empty")}</p>;
   return <Table>
-    <TableHeader><TableRow>{["name","alias","status","ready"].map(h => <TableHead key={h}>{t(h)}</TableHead>)}</TableRow></TableHeader>
+    <TableHeader><TableRow>{["name","alias","registration","status","ready"].map(h => <TableHead key={h}>{t(h)}</TableHead>)}</TableRow></TableHeader>
     <TableBody>{deployments.map(d => <TableRow key={d.id}>
       <TableCell><Link className="font-medium underline" href={`/admin/deployments/${d.id}`}>{d.model_name}</Link></TableCell>
       <TableCell>{d.litellm_model_name ?? d.model_name}</TableCell>
+      <TableCell>{t(registrationLabels[d.registration_state])}</TableCell>
       <TableCell>{d.status}{d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-2 text-[10px]" />}</TableCell>
       <TableCell>{readiness(d)}</TableCell>
     </TableRow>)}</TableBody>
@@ -160,6 +167,7 @@ export function TeamDeploymentDetail({ id }: { id: string }) {
     </h1>
     <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-8 gap-y-3 rounded-lg border bg-card p-5">
       {Object.entries({scope: (scope.cluster_name ?? t("portal")) + " / " + scope.namespace, alias: d.litellm_model_name ?? d.model_name,
+        registration: t(registrationLabels[d.registration_state]),
         status: d.status, ready: readiness(d), engine: d.engine, mode: d.serving_mode, image: d.image,
         gpu: [d.gpu_count, d.gpu_type].filter(v => v != null).join(" × ")}).map(([k,v]) =>
         <div key={k} className="contents"><dt className="text-muted-foreground">{t(k)}</dt><dd className="break-all">{v}</dd></div>)}

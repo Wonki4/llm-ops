@@ -292,7 +292,7 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
         </div>
         <div className="space-y-2">
           <RegistrationPreview preview={registration} clusterOnly />
-          <p className="text-xs text-muted-foreground" data-testid="deploy-auto-register-note">{tr("deployAutoRegisterNote")}</p>
+          <p className="text-xs text-muted-foreground" data-testid="deploy-registration-note">{tr("deployRegistrationNote")}</p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={createDep.isPending}>{tc("cancel")}</Button>
