@@ -551,3 +551,67 @@ async def test_unregister_requires_super_user(client_for_user, regular_user):
     async with client_for_user(regular_user) as client:
         resp = await client.delete(f"/api/model-deployments/external/register/{uuid.uuid4()}")
     assert resp.status_code == 403
+
+
+async def test_scan_clusters_names_the_scopes_it_could_not_scan():
+    failed = set()
+    targets = [
+        (None, "default", _fake_client(error=K8sNotConfigured("no kubeconfig")), "llm"),
+        ("c1", "prod", _fake_client(error=RuntimeError("boom")), "team-a"),
+        ("c2", "dev", _fake_client(deployments=[]), "team-b"),
+    ]
+    await scan_clusters(targets, failed=failed)
+    assert failed == {(None, "llm"), ("c1", "team-a")}
+
+
+def _reg(name, namespace="team-a"):
+    reg = MagicMock()
+    reg.id, reg.cluster_id, reg.namespace, reg.deployment_name = uuid.uuid4(), None, namespace, name
+    reg.model_name, reg.api_base, reg.litellm_model_id = "llama-3-8b", "https://ext.example.com", f"id-{name}"
+    return reg
+
+
+async def _without_serving(client_for_user, super_user, mock_db, regs, scan, query=""):
+    mock_db.execute = AsyncMock(side_effect=[_exec_result(regs), _exec_result([])])
+    with patch("app.services.external_servings.scan_clusters", scan):
+        async with client_for_user(super_user) as client:
+            resp = await client.get(f"/api/model-deployments/external{query}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["registrations_without_serving"]
+
+
+async def test_registration_whose_serving_is_gone_is_listed_as_not_found(client_for_user, super_user, mock_db):
+    gone, live = _reg("gone-vllm"), _reg("ext-vllm")
+    rows = await _without_serving(
+        client_for_user, super_user, mock_db, [gone, live], AsyncMock(return_value=([_serving()], []))
+    )
+    assert [(r["deployment_name"], r["state"], r["cluster_id"], r["cluster_name"], r["namespace"]) for r in rows] == [
+        ("gone-vllm", "not_found", None, "default", "team-a")
+    ]
+    assert rows[0]["registration"]["litellm_model_id"] == "id-gone-vllm"
+
+
+async def test_registration_in_a_scope_that_could_not_be_scanned_is_unknown(client_for_user, super_user, mock_db):
+    async def scan(targets, **kw):
+        kw["failed"].add((None, "team-a"))
+        return [], [{"cluster": "default", "namespace": "team-a", "message": "scan timed out after 5s"}]
+
+    rows = await _without_serving(client_for_user, super_user, mock_db, [_reg("gone-vllm")], scan)
+    assert [r["state"] for r in rows] == ["unknown"]
+
+
+async def test_registration_whose_cluster_credentials_do_not_load_is_unknown(client_for_user, super_user, mock_db):
+    with patch("app.services.external_servings.scan_targets", lambda scopes, errors=None: []):
+        rows = await _without_serving(
+            client_for_user, super_user, mock_db, [_reg("gone-vllm")], AsyncMock(return_value=([], []))
+        )
+    assert [r["state"] for r in rows] == ["unknown"]
+
+
+async def test_registration_outside_the_selected_scope_is_left_out(admin_client, mock_db):
+    rep = types.SimpleNamespace(id=uuid.uuid4(), name="primary", namespace="ml", is_default=True)
+    mock_db.execute.side_effect = [_exec_result([_reg("gone-vllm")]), _exec_result([]), _exec_result([rep])]
+    with patch("app.services.external_servings.scan_clusters", AsyncMock(return_value=([], []))):
+        resp = await admin_client.get("/api/model-deployments/external?cluster=default&ns=other")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["registrations_without_serving"] == []

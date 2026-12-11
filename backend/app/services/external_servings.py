@@ -76,14 +76,20 @@ def to_external_serving(dep: dict) -> dict | None:
 
 
 async def scan_clusters(
-    targets: list[tuple[str | None, str, Any, str]], timeout: float = 5.0, *, skip_unconfigured_portal: bool = True
+    targets: list[tuple[str | None, str, Any, str]],
+    timeout: float = 5.0,
+    *,
+    skip_unconfigured_portal: bool = True,
+    failed: set[tuple[str | None, str]] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Scan (cluster_id, cluster_name, k8s_client, namespace) targets in parallel.
 
     Each target is one namespaced LIST (see ``clusters.scan_scopes``). Returns
     (servings, errors). A missing default kubeconfig is silently skipped;
     timeouts and connection errors become per-target error entries so one
-    broken cluster never blanks the page.
+    broken cluster never blanks the page. When ``failed`` is given, every
+    (cluster_id, namespace) whose scan ended in an exception is added to it,
+    the silently skipped missing default kubeconfig included.
     """
 
     async def _scan(k8s: Any, namespace: str) -> list[dict]:
@@ -95,6 +101,8 @@ async def scan_clusters(
     servings: list[dict] = []
     errors: list[dict] = []
     for (cluster_id, cluster_name, _, namespace), result in zip(targets, results):
+        if failed is not None and isinstance(result, BaseException):
+            failed.add((cluster_id, namespace))
         if isinstance(result, K8sNotConfigured) and cluster_id is None and skip_unconfigured_portal:
             continue
         if isinstance(result, TimeoutError | asyncio.TimeoutError):
@@ -148,7 +156,12 @@ async def serving_namespace_scopes(
 async def discover_servings(
     db: AsyncSession, cluster: str | None, ns: str, *, extra_scopes: Iterable[tuple[UUID | None, str]] = (),
 ) -> dict:
-    """List live external deployments, their matching registrations and available namespace filters."""
+    """List live external deployments, their matching registrations and available namespace filters.
+
+    A registration whose Deployment is not in the scan is returned under ``registrations_without_serving``
+    with state ``not_found`` (its scope was read and the serving is not there) or ``unknown`` (its scope
+    could not be read, so the serving may still be running).
+    """
     regs = (await db.execute(select(CustomExternalServing))).scalars().all()
     extra = [(r.cluster_id, r.namespace) for r in regs] + list(extra_scopes)
     if cluster is not None:
@@ -160,15 +173,40 @@ async def discover_servings(
     scopes, selected = await serving_namespace_scopes(db, extra, cluster, ns)
     errors = []
     targets = scan_targets(selected, errors=errors)
-    servings, scan_errors = await scan_clusters(targets, skip_unconfigured_portal=cluster != "default")
+    failed: set[tuple[str | None, str]] = set()
+    servings, scan_errors = await scan_clusters(
+        targets, skip_unconfigured_portal=cluster != "default", failed=failed
+    )
 
     reg_map = {(str(r.cluster_id) if r.cluster_id else None, r.namespace, r.deployment_name): r for r in regs}
+    matched = set()
     for s in servings:
-        r = reg_map.get((s["cluster_id"], s["namespace"], s["deployment_name"]))
+        key = (s["cluster_id"], s["namespace"], s["deployment_name"])
+        r = reg_map.get(key)
         s["registration"] = serialize_registration(r) if r else None
+        if r:
+            matched.add(key)
+
+    scanned = {(cid, namespace) for cid, _, _, namespace in targets}
+    selected_scopes = {(s.cluster_id, s.namespace): s for s in selected}
+    without_serving = []
+    for key, r in reg_map.items():
+        scope = (key[0], key[1])
+        if key in matched or scope not in selected_scopes:
+            continue
+        state = "not_found" if scope in scanned and scope not in failed else "unknown"
+        without_serving.append({
+            "registration": serialize_registration(r),
+            "cluster_id": key[0],
+            "cluster_name": selected_scopes[scope].name,
+            "namespace": r.namespace,
+            "deployment_name": r.deployment_name,
+            "state": state,
+        })
 
     return {
         "servings": servings,
+        "registrations_without_serving": without_serving,
         "errors": errors + scan_errors,
         "scopes": [{"cluster_id": s.cluster_id, "namespace": s.namespace} for s in scopes
                    if not cluster or (s.cluster_id or "default") == cluster],
