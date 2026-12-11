@@ -493,6 +493,8 @@ async def _reconcile_pd(db: AsyncSession, litellm: LiteLLMClient, k8s, dep: Cust
         router_state = {"ready": api_base is not None, "reason": reason, "api_base": api_base}
         if api_base is None:
             message = f"Serving ready; waiting for the router: {reason}"
+    elif router_state.get("ready") is False:
+        router_state = {}  # a wait nobody is registering for is stale; the router is not read here
 
     cluster_ip = await k8s.read_service_cluster_ip(dep.namespace, names["decode_service"])
     changed = False

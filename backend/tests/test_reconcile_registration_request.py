@@ -99,3 +99,22 @@ async def test_an_unregistration_ends_a_recorded_failure():
     params = db.scalar.await_args.args[0].compile().params
     outcomes = next(value for value in params.values() if isinstance(value, list | tuple))
     assert set(outcomes) == {"LitellmRegistered", "LitellmRegisterFailed", "LitellmUnregistered"}
+
+
+async def test_pd_stale_router_wait_is_dropped_once_nobody_asks_for_registration():
+    waiting = {"ready": False, "reason": "OutOfSync", "api_base": None}
+    dep = _dep(litellm_wanted=False, status="Ready", pd_status={"router": waiting})
+    db, litellm = _db(stack=_stack(host="r.example.com")), _litellm()
+    await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(2, 2)), dep)
+    assert dep.pd_status["router"] == {}
+    db.get.assert_not_awaited()
+    litellm.create_model.assert_not_awaited()
+
+
+async def test_pd_known_router_address_of_a_registered_deployment_is_kept():
+    known = {"ready": True, "reason": None, "api_base": "http://r"}
+    dep = _dep(status="Ready", litellm_model_id="m-1", pd_status={"router": known})
+    db, litellm = _db(stack=_stack(host="r.example.com")), _litellm()
+    await rd._reconcile_pd(db, litellm, _k8s(_obs(1, 1), _obs(2, 2)), dep)
+    assert dep.pd_status["router"] == known
+    litellm.create_model.assert_not_awaited()
