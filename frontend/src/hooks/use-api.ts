@@ -1559,17 +1559,6 @@ export function useRetryAggregatedRouter(id: string) {
   });
 }
 
-/** Register a Ready deployment in LiteLLM again (new entry first, then the old one is dropped). */
-export function useReregisterDeployment(id: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiFetch<ModelDeployment>(`/api/model-deployments/${id}/litellm-registration`, { method: "POST" }),
-    onSuccess: () => Promise.all(["model-deployments", "model-connections"].map(key =>
-      qc.invalidateQueries({ queryKey: [key] })
-    )),
-  });
-}
-
 /** What registering a deployment would do right now, for the call name asked about. */
 export interface DeploymentRegistrationStatus {
   state: RegistrationState;

@@ -3,11 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import {
-  useExternalServings, useModelDeployments, useReregisterDeployment, useUnregisterExternalServing,
+  useExternalServings, useModelDeployments, useUnregisterDeployment, useUnregisterExternalServing,
   type ExternalServing,
 } from "@/hooks/use-api";
 import type { ModelDeployment } from "@/types";
@@ -15,19 +14,36 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ExternalServingRegisterDialog } from "@/components/external-serving-register-dialog";
+import { DeploymentRegisterDialog } from "@/components/deployment-register-dialog";
 import { LitellmRegistrationCard } from "@/components/litellm-registration-card";
+import {
+  callName, orphanRows, pendingNote, registrable, unregisteredDeployments, type RegistrationRow,
+} from "@/lib/serving-registrations";
 
-/** The name callers use for a portal deployment in LiteLLM. */
-const callName = (dep: ModelDeployment) => dep.litellm_model_name || dep.model_name;
-/** Validation candidates and retired attempts are never registered. */
-const registrable = (dep: ModelDeployment) => !["candidate", "retired"].includes(dep.validation_state ?? "");
 const place = (clusterName: string | null | undefined, namespace: string) => `${clusterName ?? "default"} / ${namespace}`;
+const STATE_LABEL = { missing: "stateMissing", not_found: "stateNotFound", unknown: "stateUnknown" } as const;
+const showError = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
+
+/** Unregisters a registration whose serving is gone, after a confirm (a stronger one when the cluster could not be checked). */
+function UnregisterRowButton({ row }: { row: RegistrationRow }) {
+  const t = useTranslations("portalModels");
+  const unregisterDeployment = useUnregisterDeployment(row.id);
+  const unregisterExternal = useUnregisterExternalServing();
+  return <Button
+    variant="outline" size="sm" disabled={unregisterDeployment.isPending || unregisterExternal.isPending}
+    onClick={() => {
+      if (!window.confirm(t(row.state === "unknown" ? "unregisterUnknownConfirm" : "unregisterConfirm", { name: row.callName }))) return;
+      if (row.kind === "deployment") unregisterDeployment.mutate(undefined, { onError: showError });
+      else unregisterExternal.mutate(row.id, { onError: showError });
+    }}
+  >{t("unregisterServing")}</Button>;
+}
 
 /**
  * Model detail, connections tab: how this model's cluster servings are registered
- * in LiteLLM. Portal deployments get the rename / re-register card (also while a
- * registration is still pending or failed); registered external servings can be
- * unregistered.
+ * in LiteLLM. Portal deployments get the rename / re-register / unregister card (also while a
+ * registration is still pending); registered external servings and registrations whose serving
+ * is gone can be unregistered.
  */
 export function ModelServingRegistrations({ modelName }: { modelName: string }) {
   const t = useTranslations("portalModels");
@@ -36,18 +52,25 @@ export function ModelServingRegistrations({ modelName }: { modelName: string }) 
   const unregister = useUnregisterExternalServing();
   const deps = (deployments.data ?? []).filter(d => registrable(d) && callName(d) === modelName);
   const servings = (externals.data?.servings ?? []).filter(s => s.registration?.model_name === modelName);
-  if (!deps.length && !servings.length) return null;
+  const orphans = orphanRows(
+    [], (externals.data?.registrations_without_serving ?? []).filter(o => o.registration.model_name === modelName),
+  );
+  if (!deps.length && !servings.length && !orphans.length) return null;
   return <section className="space-y-3" data-testid="model-serving-registrations">
     <h2 className="font-semibold">{t("servingRegistrations")}</h2>
     <p className="text-sm text-muted-foreground">{t("servingRegistrationsHint")}</p>
-    {deps.map(dep => <div key={dep.id} className="space-y-1">
-      <p className="flex flex-wrap items-center gap-2 text-sm">
-        <Link className="font-medium underline" href={`/admin/deployments/${dep.id}`}>{dep.model_name}</Link>
-        <Badge variant="outline">{dep.status}</Badge>
-        {!dep.litellm_model_id && <Badge variant="outline" className="text-amber-600">{t("notRegistered")}</Badge>}
-      </p>
-      <LitellmRegistrationCard dep={dep} />
-    </div>)}
+    {deps.map(dep => {
+      const note = pendingNote(dep);
+      return <div key={dep.id} className="space-y-1">
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <Link className="font-medium underline" href={`/admin/deployments/${dep.id}`}>{dep.model_name}</Link>
+          <Badge variant="outline">{dep.status}</Badge>
+          {dep.registration_state === "none" && <Badge variant="outline" className="text-amber-600">{t("notRegistered")}</Badge>}
+          {note && <span className="text-xs text-muted-foreground">{t(note)}</span>}
+        </p>
+        <LitellmRegistrationCard dep={dep} />
+      </div>;
+    })}
     {servings.map(s => <div key={s.registration!.id} className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
       <span className="font-medium">{s.deployment_name}</span>
       <Badge variant="outline">{t("externalServing")}</Badge>
@@ -56,17 +79,24 @@ export function ModelServingRegistrations({ modelName }: { modelName: string }) 
         className="ml-auto" variant="outline" size="sm" disabled={unregister.isPending}
         onClick={() => {
           if (!window.confirm(t("unregisterConfirm", { name: s.deployment_name }))) return;
-          unregister.mutate(s.registration!.id, { onError: e => toast.error(e instanceof Error ? e.message : String(e)) });
+          unregister.mutate(s.registration!.id, { onError: showError });
         }}
       >{t("unregisterServing")}</Button>
+    </div>)}
+    {orphans.map(row => <div key={`${row.kind}/${row.id}`} className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
+      <span className="font-medium">{row.servingName}</span>
+      <Badge variant="outline" className="text-amber-600">{t(STATE_LABEL[row.state])}</Badge>
+      <span className="font-mono text-xs text-muted-foreground">{place(row.cluster, row.namespace)}</span>
+      <span className="ml-auto"><UnregisterRowButton row={row} /></span>
     </div>)}
   </section>;
 }
 
-function PendingDeploymentRow({ dep }: { dep: ModelDeployment }) {
+/** A portal deployment not registered yet: Register, or the pending request with a way to cancel it. */
+function UnregisteredDeploymentRow({ dep, onRegister }: { dep: ModelDeployment; onRegister: (dep: ModelDeployment) => void }) {
   const t = useTranslations("portalModels");
-  const reregister = useReregisterDeployment(dep.id);
-  const ready = dep.status === "Ready";
+  const unregister = useUnregisterDeployment(dep.id);
+  const note = pendingNote(dep);
   return <TableRow>
     <TableCell>
       <Link className="font-medium underline" href={`/admin/deployments/${dep.id}`}>{dep.model_name}</Link>
@@ -76,31 +106,29 @@ function PendingDeploymentRow({ dep }: { dep: ModelDeployment }) {
     <TableCell>{dep.status}</TableCell>
     <TableCell className="font-mono text-xs">{place(dep.cluster_id, dep.namespace)}</TableCell>
     <TableCell>
-      {ready ? <Button
-        variant="outline" size="sm" disabled={reregister.isPending}
-        onClick={() => reregister.mutate(undefined, {
-          onSuccess: () => toast.success(t("registerRequested")),
-          onError: e => toast.error(e instanceof Error ? e.message : String(e)),
-        })}
-      >
-        {reregister.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-        {t("registerNow")}
-      </Button> : <span className="text-xs text-muted-foreground">{t("registersWhenReady")}</span>}
+      {note ? <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted-foreground">{t(note)}</span>
+        <Button
+          variant="outline" size="sm" disabled={unregister.isPending} data-testid="registration-cancel"
+          onClick={() => unregister.mutate(undefined, { onError: showError })}
+        >{t("cancelRequest")}</Button>
+      </div> : <Button variant="outline" size="sm" onClick={() => onRegister(dep)}>{t("registerNow")}</Button>}
     </TableCell>
   </TableRow>;
 }
 
 /**
- * Model list: cluster servings LiteLLM does not know yet. Portal deployments are
- * registered automatically once Ready, so one that stays here failed to register;
- * discovered external servings are registered by hand.
+ * Model list: cluster servings LiteLLM does not know yet. Nothing registers by itself:
+ * a person registers a portal deployment (choosing its call name) or an external serving here.
+ * A deployment whose registration was requested stays listed until it registers.
  */
 export function UnregisteredServings() {
   const t = useTranslations("portalModels");
   const deployments = useModelDeployments();
   const externals = useExternalServings();
   const [target, setTarget] = useState<ExternalServing | null>(null);
-  const deps = (deployments.data ?? []).filter(d => registrable(d) && !d.litellm_model_id);
+  const [deploymentTarget, setDeploymentTarget] = useState<ModelDeployment | null>(null);
+  const deps = unregisteredDeployments(deployments.data ?? []);
   const servings = (externals.data?.servings ?? []).filter(s => !s.registration);
   const error = deployments.error ?? externals.error;
   if (!error && !deps.length && !servings.length) return null;
@@ -113,7 +141,7 @@ export function UnregisteredServings() {
         {["servingName", "servingKind", "status", "location", "actions"].map(k => <TableHead key={k}>{t(k)}</TableHead>)}
       </TableRow></TableHeader>
       <TableBody>
-        {deps.map(dep => <PendingDeploymentRow key={dep.id} dep={dep} />)}
+        {deps.map(dep => <UnregisteredDeploymentRow key={dep.id} dep={dep} onRegister={setDeploymentTarget} />)}
         {servings.map(s => <TableRow key={`${s.cluster_id}/${s.namespace}/${s.deployment_name}`}>
           <TableCell className="font-medium">{s.deployment_name}</TableCell>
           <TableCell><Badge variant="outline">{t("externalServing")}</Badge></TableCell>
@@ -124,5 +152,34 @@ export function UnregisteredServings() {
       </TableBody>
     </Table>}
     <ExternalServingRegisterDialog serving={target} onClose={() => setTarget(null)} />
+    <DeploymentRegisterDialog dep={deploymentTarget} onClose={() => setDeploymentTarget(null)} />
+  </section>;
+}
+
+/** Model list: LiteLLM registrations whose serving is gone or could not be checked; requests still reach them. */
+export function RegistrationsWithoutServing() {
+  const t = useTranslations("portalModels");
+  const deployments = useModelDeployments();
+  const externals = useExternalServings();
+  const rows = orphanRows(deployments.data ?? [], externals.data?.registrations_without_serving ?? []);
+  if (!rows.length) return null;
+  return <section className="space-y-3 rounded-lg border p-4" data-testid="registrations-without-serving">
+    <h2 className="font-semibold">{t("registrationsWithoutServing")} ({rows.length})</h2>
+    <p className="text-sm text-muted-foreground">{t("registrationsWithoutServingHint")}</p>
+    <Table>
+      <TableHeader><TableRow>
+        {["callNameColumn", "servingName", "servingKind", "location", "registrationState", "actions"].map(k => <TableHead key={k}>{t(k)}</TableHead>)}
+      </TableRow></TableHeader>
+      <TableBody>
+        {rows.map(row => <TableRow key={`${row.kind}/${row.id}`}>
+          <TableCell className="font-mono text-xs">{row.callName}</TableCell>
+          <TableCell className="font-medium">{row.servingName}</TableCell>
+          <TableCell><Badge variant="outline">{t(row.kind === "deployment" ? "portalDeployment" : "externalServing")}</Badge></TableCell>
+          <TableCell className="font-mono text-xs">{place(row.cluster, row.namespace)}</TableCell>
+          <TableCell><Badge variant="outline" className="text-amber-600">{t(STATE_LABEL[row.state])}</Badge></TableCell>
+          <TableCell><UnregisterRowButton row={row} /></TableCell>
+        </TableRow>)}
+      </TableBody>
+    </Table>
   </section>;
 }
