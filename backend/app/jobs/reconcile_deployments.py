@@ -322,7 +322,8 @@ async def _registration_failed(db: AsyncSession, dep: CustomModelDeployment) -> 
 
 
 async def reconcile_once() -> dict:
-    """Single pass: poll K8s, sync status, emit events, register on Ready.
+    """Single pass: poll K8s, sync status, emit events, and register a Ready deployment in LiteLLM
+    only when its registration was requested.
 
     Each deployment runs in its own savepoint: an unexpected error undoes that
     deployment's changes only and the pass continues with the next one.

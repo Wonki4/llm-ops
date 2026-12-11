@@ -81,6 +81,7 @@ async def scan_clusters(
     *,
     skip_unconfigured_portal: bool = True,
     failed: set[tuple[str | None, str]] | None = None,
+    listed: set[tuple[str | None, str, str]] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Scan (cluster_id, cluster_name, k8s_client, namespace) targets in parallel.
 
@@ -89,14 +90,20 @@ async def scan_clusters(
     timeouts and connection errors become per-target error entries so one
     broken cluster never blanks the page. When ``failed`` is given, every
     (cluster_id, namespace) whose scan ended in an exception is added to it,
-    the silently skipped missing default kubeconfig included.
+    the silently skipped missing default kubeconfig included. When ``listed``
+    is given, every (cluster_id, namespace, name) the LISTs returned is added
+    to it, whether or not it is recognised as an external serving.
     """
 
-    async def _scan(k8s: Any, namespace: str) -> list[dict]:
+    async def _scan(cluster_id: str | None, k8s: Any, namespace: str) -> list[dict]:
         raw = await asyncio.wait_for(k8s.list_deployments(namespace), timeout=timeout)
+        if listed is not None:
+            listed.update((cluster_id, namespace, d["name"]) for d in raw)
         return [s for s in (to_external_serving(d) for d in raw) if s is not None]
 
-    results = await asyncio.gather(*(_scan(k8s, ns) for _, _, k8s, ns in targets), return_exceptions=True)
+    results = await asyncio.gather(
+        *(_scan(cid, k8s, ns) for cid, _, k8s, ns in targets), return_exceptions=True
+    )
 
     servings: list[dict] = []
     errors: list[dict] = []
@@ -158,9 +165,10 @@ async def discover_servings(
 ) -> dict:
     """List live external deployments, their matching registrations and available namespace filters.
 
-    A registration whose Deployment is not in the scan is returned under ``registrations_without_serving``
-    with state ``not_found`` (its scope was read and the serving is not there) or ``unknown`` (its scope
-    could not be read, so the serving may still be running).
+    A registration that matches no recognised serving is returned under ``registrations_without_serving``
+    with state ``not_found`` (its scope was read and no Deployment of that name is in it) or ``unknown``
+    (its scope could not be read, or a Deployment of that name is there but is no longer recognised as an
+    external serving, e.g. its image changed; either way the serving may still be running).
     """
     regs = (await db.execute(select(CustomExternalServing))).scalars().all()
     extra = [(r.cluster_id, r.namespace) for r in regs] + list(extra_scopes)
@@ -174,8 +182,9 @@ async def discover_servings(
     errors = []
     targets = scan_targets(selected, errors=errors)
     failed: set[tuple[str | None, str]] = set()
+    listed: set[tuple[str | None, str, str]] = set()
     servings, scan_errors = await scan_clusters(
-        targets, skip_unconfigured_portal=cluster != "default", failed=failed
+        targets, skip_unconfigured_portal=cluster != "default", failed=failed, listed=listed
     )
 
     reg_map = {(str(r.cluster_id) if r.cluster_id else None, r.namespace, r.deployment_name): r for r in regs}
@@ -194,7 +203,7 @@ async def discover_servings(
         scope = (key[0], key[1])
         if key in matched or scope not in selected_scopes:
             continue
-        state = "not_found" if scope in scanned and scope not in failed else "unknown"
+        state = "not_found" if scope in scanned and scope not in failed and key not in listed else "unknown"
         without_serving.append({
             "registration": serialize_registration(r),
             "cluster_id": key[0],

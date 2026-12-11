@@ -1536,7 +1536,10 @@ export function useDeleteModelDeployment() {
   });
 }
 
-/** Rename a deployment in LiteLLM (null = back to model_name); the reconciler re-registers it when Ready. */
+/**
+ * Rename a deployment in LiteLLM (null = back to model_name). The reconciler registers the new name
+ * when Ready, only for a deployment that was registered or whose registration request stands.
+ */
 export function useUpdateDeploymentLitellmName(id: string) {
   const qc = useQueryClient();
   return useMutation({

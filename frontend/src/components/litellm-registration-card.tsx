@@ -16,8 +16,9 @@ import { ServingApiBaseEditor } from "@/components/model-api-base-editor";
 /**
  * How the deployment is registered in LiteLLM: the name callers use (editable,
  * may be shared with other deployments) and what LiteLLM sends the server.
- * Renaming drops the old LiteLLM entry; the reconciler registers the new name
- * once the deployment is Ready again. Re-register fixes an entry in place.
+ * Renaming drops the old LiteLLM entry; the reconciler registers the new name once the
+ * deployment is Ready, but only when it was registered or a registration request stands.
+ * Re-register fixes an entry in place.
  */
 export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("adminDeployments");
@@ -33,7 +34,7 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   function save() {
     if (dep.litellm_model_id && !confirm(t("litellmRenameConfirm", { name: next ?? dep.model_name }))) return;
     rename.mutate(next, {
-      onSuccess: () => toast.success(t("litellmRenameSuccess")),
+      onSuccess: (saved) => toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess")),
       onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
     });
   }
@@ -41,7 +42,11 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   function register() {
     if (hasEntry && !confirm(t("litellmReregisterConfirm"))) return;
     registerDeployment.mutate(undefined, {
-      onSuccess: () => toast.success(t("litellmReregisterSuccess")),
+      // `hasEntry` is this render's value, so it says whether there was an entry before the press.
+      onSuccess: (result) => toast.success(t(
+        hasEntry ? "litellmReregisterSuccess"
+          : result.registration_state === "registered" ? "litellmRegisterSuccess" : "litellmRegisterWaiting",
+      )),
       onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
     });
   }

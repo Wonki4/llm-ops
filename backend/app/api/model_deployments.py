@@ -597,8 +597,9 @@ async def unregister_external_serving(
 ) -> dict:
     """Remove an external-serving registration (LiteLLM /model/delete + row).
 
-    LiteLLM failures are swallowed (model may already be gone) so unregister
-    stays idempotent; the mapping row is always removed.
+    The row is removed only once LiteLLM no longer has the entry (``remove_entry``); while the
+    entry is still listed, or the model list cannot be read, the answer is 502 and the row stays,
+    so a retry can finish. Unregister stays idempotent: an entry that is already gone counts as removed.
     """
     result = await db.execute(
         select(CustomExternalServing).where(CustomExternalServing.id == uuid.UUID(registration_id))
@@ -607,16 +608,12 @@ async def unregister_external_serving(
     if not reg:
         raise HTTPException(status_code=404, detail="Registration not found")
 
-    litellm_deleted = True
-    try:
-        await litellm.delete_model(reg.litellm_model_id)
-    except Exception:
-        logger.warning("LiteLLM /model/delete failed for %s; removing mapping anyway", reg.litellm_model_id)
-        litellm_deleted = False
+    if not await remove_entry(litellm, reg.litellm_model_id):
+        raise HTTPException(status_code=502, detail="Could not remove the registration's LiteLLM entry")
 
     await db.delete(reg)
     await db.flush()
-    return {"deleted": True, "litellm_deleted": litellm_deleted}
+    return {"deleted": True, "litellm_deleted": True}
 
 
 @router.get("/{deployment_id}/capacity")
@@ -1735,7 +1732,11 @@ async def remove_deployment(
     await db.delete(dep)
     if dep.litellm_model_id and not await remove_entry(litellm, dep.litellm_model_id):
         # Raising rolls the row deletion back, so the entry never outlives its deployment.
-        raise HTTPException(status_code=502, detail="Could not remove the deployment's LiteLLM registration")
+        raise HTTPException(
+            status_code=502,
+            detail="Could not remove the deployment's LiteLLM registration. Its cluster objects may already be "
+            "gone and LiteLLM may still route to it. Delete the deployment again to finish.",
+        )
     return {"deleted": True, "id": str(dep.id)}
 
 

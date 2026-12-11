@@ -39,15 +39,17 @@ async def remove_entry(litellm: LiteLLMClient, model_id: str) -> bool:
     try:
         await litellm.delete_model(model_id)
         return True
-    except Exception:
-        pass
+    except Exception as exc:
+        delete_error = exc
     try:
         rows = await litellm.get_model_info()
     except Exception:
-        logger.warning("LiteLLM entry %s could not be removed and the model list cannot be read", model_id)
+        logger.warning(
+            "LiteLLM entry %s could not be removed and the model list cannot be read", model_id, exc_info=delete_error
+        )
         return False
     if any((row.get("model_info") or {}).get("id") == model_id for row in rows):
-        logger.warning("LiteLLM entry %s could not be removed", model_id)
+        logger.warning("LiteLLM entry %s could not be removed", model_id, exc_info=delete_error)
         return False
     return True
 
