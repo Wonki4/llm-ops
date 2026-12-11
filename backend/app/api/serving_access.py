@@ -385,12 +385,21 @@ async def team_delete(dep: Deployment = Depends(managed_deployment), db: AsyncSe
 @router.post("/api/serving/deployments/{deployment_id}/registration")
 async def team_register(dep: Deployment = Depends(managed_deployment), user: CustomUser = Depends(get_current_user),
                         db: AsyncSession = Depends(get_db), litellm: LiteLLMClient = Depends(get_litellm_client)):
-    """Register under the deployment's own name, and only when no other LiteLLM entry has it."""
+    """Register under the deployment's own name, and only when the name is free twice over: no other
+    portal deployment has asked for it or holds it (a pending request is not in LiteLLM's list yet),
+    and no other LiteLLM entry has it."""
+    name = litellm_name(dep)
+    taken = await db.scalar(select(Deployment.id).where(
+        Deployment.id != dep.id,
+        func.coalesce(Deployment.litellm_model_name, Deployment.model_name) == name,
+        Deployment.litellm_wanted.is_(True) | Deployment.litellm_model_id.is_not(None),
+    ).limit(1))
+    if taken is not None:
+        raise HTTPException(status_code=409, detail="Model name is already in use")
     try:
         listed = await litellm.get_model_info()
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="Could not check model name availability in LiteLLM") from None
-    name = litellm_name(dep)
     own_id = dep.litellm_model_id
     if any(row.get("model_name") == name and (row.get("model_info") or {}).get("id") != own_id for row in listed):
         raise HTTPException(status_code=409, detail="Model name is already in use")

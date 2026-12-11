@@ -95,9 +95,10 @@ async def test_foreign_deployment_is_excluded_from_locked_lookup(user_client, mo
     mock_db.delete.assert_not_called()
 
 
-def _operator(mock_db, mock_litellm, dep, listed=()):
+def _operator(mock_db, mock_litellm, dep, listed=(), taken=None):
     app.dependency_overrides[serving_scopes] = lambda: [scope(None, "ns", "operator")]
-    mock_db.scalar.return_value = dep
+    # First lookup: the caller's own locked row. Second: another portal deployment on the call name.
+    mock_db.scalar.side_effect = [dep, taken, None]
     mock_litellm.get_model_info = AsyncMock(return_value=list(listed))
     mock_litellm.create_model = AsyncMock(return_value={"model_info": {"id": "t-1"}})
     mock_litellm.delete_model = AsyncMock(return_value={})
@@ -129,6 +130,18 @@ async def test_operator_cannot_join_a_name_another_entry_uses(user_client, mock_
     assert (await user_client.post(f"{BASE}/{dep.id}/registration")).status_code == 409
     mock_litellm.create_model.assert_not_awaited()
     assert not dep.litellm_wanted
+
+
+async def test_operator_cannot_join_a_name_another_deployment_asked_for(user_client, mock_db, mock_litellm):
+    dep = _row(status="Ready")
+    _operator(mock_db, mock_litellm, dep, taken=uuid.uuid4())
+    resp = await user_client.post(f"{BASE}/{dep.id}/registration")
+    assert resp.status_code == 409 and resp.json()["detail"] == "Model name is already in use"
+    mock_litellm.get_model_info.assert_not_awaited()
+    mock_litellm.create_model.assert_not_awaited()
+    assert not dep.litellm_wanted
+    sql = str(mock_db.scalar.await_args_list[1].args[0].compile())
+    assert "litellm_wanted" in sql and "litellm_model_id" in sql and "coalesce" in sql.lower()
 
 
 async def test_operator_unregisters_own_deployment(user_client, mock_db, mock_litellm):
