@@ -18,6 +18,7 @@ from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.services import aggregated_router, llmd_stacks, pd_serving, recipe_reapply
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
+from app.services.litellm_registration import registration_state
 from app.services.llmd_manifests import llmd_service_name
 from app.services.model_deployment_manifests import k8s_resource_names
 from app.services.serving_diagnostics import workload_diagnostics
@@ -205,7 +206,10 @@ async def smoke(deployment_id, rollout, user, db):
     if not live["ready"]:
         return {"ok": False, "reason": "Rollout is not ready", "rollout_status": live}
     dep = await deployments._deployment_or_404(db, deployment_id)
-    if not dep.litellm_model_id:
+    state = registration_state(dep)
+    if state == "none":
+        return {"ok": False, "reason": "Not registered in LiteLLM; register the deployment in model management"}
+    if state == "requested":
         return {"ok": False, "reason": "Waiting for LiteLLM registration; check deployment events"}
     result = await get_litellm_client().smoke_chat(dep.litellm_model_id)
     if result["ok"] and not (await rollout_status(deployment_id, rollout, user, db))["ready"]:

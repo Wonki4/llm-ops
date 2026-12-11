@@ -111,6 +111,19 @@ async def test_rename_drops_the_old_litellm_entry(client_for_user, super_user, m
     assert data["litellm_model_id"] is None and data["status"] == "Updating"
 
 
+async def test_an_edit_that_drops_the_entry_asks_for_it_again(client_for_user, super_user, mock_db, mock_litellm):
+    row = _agg(litellm_model_id="old-id", status="Ready")  # no flag: registered by an old worker
+    mock_db.execute = AsyncMock(return_value=_result(row))
+    mock_db.refresh = AsyncMock(side_effect=_refresh)
+    mock_litellm.delete_model = AsyncMock(return_value={})
+    a, b, c = _patches(_k8s())
+    with a, b, c:
+        async with client_for_user(super_user) as client:
+            resp = await client.put(f"/api/model-deployments/{row.id}", json={"litellm_model_name": "meta/Llama-3"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["registration_state"] == "requested" and row.litellm_wanted is True
+
+
 async def test_served_name_change_also_re_registers(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id")
     mock_db.execute = AsyncMock(return_value=_result(row))

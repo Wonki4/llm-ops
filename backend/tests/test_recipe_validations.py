@@ -646,6 +646,28 @@ async def test_publish_reuses_own_litellm_id_and_never_replaces_another_registra
     assert create.call_args.kwargs["api_key"] == "structured-key"
     assert smoke.call_args.args == (expected,)
     assert dep.validation_state == "published" and dep.litellm_model_id == expected
+    assert dep.litellm_wanted is True
+
+
+async def test_cleanup_retires_the_deployment_and_drops_its_request(db, user, protocol, monkeypatch):
+    job, _, attempt, dep = await prepared_attempt(db, user, protocol)
+    dep.litellm_model_id, dep.litellm_wanted, dep.router_stack_id = "m-1", True, None
+    attempt.state = {**attempt.state, "kv_observations": []}
+
+    class Api:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    k8s = SimpleNamespace(delete=AsyncMock(), delete_job=AsyncMock(), _api_client=AsyncMock(return_value=Api()))
+    pods = SimpleNamespace(list_namespaced_pod=AsyncMock(return_value=SimpleNamespace(items=[])))
+    monkeypatch.setattr(runtime, "k8s_for_cluster", AsyncMock(return_value=k8s))
+    monkeypatch.setattr(runtime.client, "CoreV1Api", lambda api: pods)
+    monkeypatch.setattr(runtime, "asset_jobs", lambda *args: [])
+    assert await runtime.cleanup(db, job, attempt, dep) is True
+    assert (dep.validation_state, dep.litellm_model_id, dep.litellm_wanted) == ("retired", None, False)
 
 
 async def test_final_asset_change_is_rejected_before_gpu_allocation(db, user, protocol, monkeypatch):

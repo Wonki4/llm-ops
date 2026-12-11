@@ -65,6 +65,7 @@ from app.services.litellm_registration import (
     registration_fields,
     registration_preview,
     registration_state,
+    remove_entry,
     with_v1,
 )
 from app.services.llmd_links import portal_server, stacks_for_server
@@ -1191,7 +1192,8 @@ async def update_deployment(
     Update covers both upgrade (image / args) and scale (replicas, gpu_count).
     When what LiteLLM is told changes (its name, the served name, the key or
     the URL), the old LiteLLM entry is removed after the apply succeeds and
-    the reconciler registers the new one on the next Ready transition.
+    the deployment stays requested and the reconciler registers the new one
+    once it is Ready.
     """
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
@@ -1322,6 +1324,7 @@ async def _apply_update(
 
     if dep.litellm_model_id and registered_as is not None and _registration_key(dep) != registered_as:
         await _unregister(litellm, dep)
+        dep.litellm_wanted = True  # the edit dropped the entry; register the new values once Ready
 
     return {**_serialize(dep), "rollout": rollout, "warnings": await _deploy_warnings(db, dep)}
 
@@ -1694,12 +1697,15 @@ async def delete_deployment(
     deployment_id: str,
     user: CustomUser = Depends(require_super_user),
     db: AsyncSession = Depends(get_db),
+    litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
-    return await remove_deployment(db, dep)
+    return await remove_deployment(db, litellm, dep)
 
 
-async def remove_deployment(db: AsyncSession, dep: CustomModelDeployment, *, strict_cleanup: bool = False) -> dict:
+async def remove_deployment(
+    db: AsyncSession, litellm: LiteLLMClient, dep: CustomModelDeployment, *, strict_cleanup: bool = False
+) -> dict:
     require_validation_editable(dep)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
     try:
@@ -1727,6 +1733,9 @@ async def remove_deployment(db: AsyncSession, dep: CustomModelDeployment, *, str
                 logger.warning("Router stack %s delete failed: %s", stack.name, e.detail)
 
     await db.delete(dep)
+    if dep.litellm_model_id and not await remove_entry(litellm, dep.litellm_model_id):
+        # Raising rolls the row deletion back, so the entry never outlives its deployment.
+        raise HTTPException(status_code=502, detail="Could not remove the deployment's LiteLLM registration")
     return {"deleted": True, "id": str(dep.id)}
 
 

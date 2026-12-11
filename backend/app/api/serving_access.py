@@ -370,13 +370,4 @@ async def team_reapply(body: OperatorReapply, dep: Deployment = Depends(managed_
 async def team_delete(dep: Deployment = Depends(managed_deployment), db: AsyncSession = Depends(get_db),
                       litellm: LiteLLMClient = Depends(get_litellm_client)):
     await check_owned_router_scope(db, dep)
-    result = await deployments.remove_deployment(db, dep, strict_cleanup=True)
-    if dep.litellm_model_id:
-        try:
-            await litellm.delete_model(dep.litellm_model_id)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:
-                raise HTTPException(502, "Could not remove the deployment's LiteLLM registration") from exc
-        except httpx.RequestError as exc:
-            raise HTTPException(502, "Could not reach LiteLLM to remove the deployment registration") from exc
-    return result
+    return await deployments.remove_deployment(db, litellm, dep, strict_cleanup=True)

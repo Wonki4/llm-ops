@@ -232,3 +232,18 @@ def test_aggregated_recipe_keeps_placement_and_rejects_pool_overrides():
     assert body.replicas == 2 and body.serving_mode == "aggregated" and body.engine_args == recipe["engine_args"]
     with pytest.raises(ValueError, match="PD recipe"):
         serving.deploy_body(recipe, target.model_copy(update={"decode_replicas": 2}))
+
+
+@pytest.mark.parametrize(("wanted", "reason"), [
+    (False, "Not registered in LiteLLM; register the deployment in model management"),
+    (True, "Waiting for LiteLLM registration; check deployment events"),
+])
+async def test_smoke_says_why_an_unregistered_deployment_cannot_be_called(monkeypatch, wanted, reason):
+    import types
+
+    from app.mcp import serving
+
+    dep = types.SimpleNamespace(litellm_model_id=None, litellm_wanted=wanted)
+    monkeypatch.setattr(serving, "rollout_status", AsyncMock(return_value={"ready": True}))
+    monkeypatch.setattr(serving.deployments, "_deployment_or_404", AsyncMock(return_value=dep))
+    assert await serving.smoke("id", {}, None, None) == {"ok": False, "reason": reason}

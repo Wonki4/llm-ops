@@ -102,3 +102,17 @@ async def test_delete_uses_only_scoped_registration(user_client, mock_db, mock_l
     assert (await user_client.delete(f"{BASE}/{dep.id}")).status_code == 200
     k8s.delete.assert_awaited_once()
     mock_litellm.delete_model.assert_awaited_once_with("own-id")
+
+
+async def test_delete_finishes_when_litellm_no_longer_has_the_entry(user_client, mock_db, mock_litellm, monkeypatch):
+    import httpx
+
+    app.dependency_overrides[serving_scopes] = lambda: [scope(None, "ns", "operator")]
+    dep = _row(litellm_model_id="stale")
+    mock_db.scalar.return_value = dep
+    monkeypatch.setattr(deployments, "k8s_for_cluster", AsyncMock(return_value=AsyncMock()))
+    request = httpx.Request("POST", "http://litellm/model/delete")
+    missing = httpx.HTTPStatusError("400", request=request, response=httpx.Response(400, request=request))
+    mock_litellm.delete_model = AsyncMock(side_effect=missing)  # what LiteLLM answers for an id it does not have
+    mock_litellm.get_model_info = AsyncMock(return_value=[])
+    assert (await user_client.delete(f"{BASE}/{dep.id}")).status_code == 200
