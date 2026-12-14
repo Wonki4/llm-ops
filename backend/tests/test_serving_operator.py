@@ -144,6 +144,20 @@ async def test_operator_cannot_join_a_name_another_deployment_asked_for(user_cli
     assert "litellm_wanted" in sql and "litellm_model_id" in sql and "coalesce" in sql.lower()
 
 
+async def test_operator_name_check_runs_under_a_lock_on_the_call_name(user_client, mock_db, mock_litellm):
+    """Two operators asking for one name at the same moment would each miss the other's uncommitted
+    request. The name is locked for the transaction before it is looked up."""
+    dep = _row(status="Pending")
+    _operator(mock_db, mock_litellm, dep)
+    assert (await user_client.post(f"{BASE}/{dep.id}/registration")).status_code == 200
+    queries = [(call[0], call[1][0]) for call in mock_db.mock_calls if call[0] in ("scalar", "execute")]
+    # Own row, then the lock, then the lookup of another deployment on the name.
+    assert [kind for kind, _ in queries[:3]] == ["scalar", "execute", "scalar"]
+    lock = queries[1][1].compile()
+    assert "pg_advisory_xact_lock" in str(lock)
+    assert list(lock.params.values()) == [dep.model_name]
+
+
 async def test_operator_unregisters_own_deployment(user_client, mock_db, mock_litellm):
     dep = _row(litellm_model_id="own-id", litellm_wanted=True)
     _operator(mock_db, mock_litellm, dep)

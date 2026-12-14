@@ -389,6 +389,9 @@ async def team_register(dep: Deployment = Depends(managed_deployment), user: Cus
     portal deployment has asked for it or holds it (a pending request is not in LiteLLM's list yet),
     and no other LiteLLM entry has it."""
     name = litellm_name(dep)
+    # Another operator's request for the same name is not visible until it commits, so two at the
+    # same moment would both pass. The lock makes the second wait for the first's transaction to end.
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(name))))
     taken = await db.scalar(select(Deployment.id).where(
         Deployment.id != dep.id,
         func.coalesce(Deployment.litellm_model_name, Deployment.model_name) == name,
