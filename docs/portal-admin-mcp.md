@@ -25,6 +25,9 @@ confidential이든). 포털은 설정으로 받은 클라이언트 id와 audienc
 - [ ] Valid redirect URI: `http://localhost:8765/callback` (Claude Code를 `--callback-port 8765`로 고정).
 - [ ] **offline token 금지**: Client scopes에서 `offline_access`를 optional scope에서 제거합니다.
       로그인은 Keycloak SSO 세션 동안만 유지되고, 세션이 끝나면 브라우저로 다시 로그인합니다.
+- [ ] realm의 **Revoke Refresh Token 끄기**(Realm settings → Tokens). 끌 수 없으면 Refresh Token Max Reuse를
+      1 이상으로 둡니다. 켜져 있고 재사용이 0이면, 같은 저장 토큰을 가진 Claude Code 프로세스 둘이 차례로
+      갱신하는 순간 Keycloak이 그 로그인 전체를 끊습니다. 값 1은 프로세스 둘까지 견딥니다.
 - [ ] Audience 매퍼 추가: Mapper type `Audience`, Included Custom Audience = `APP_MCP_TOKEN_AUDIENCE`
       값(기본 `portal-mcp`), Add to access token 켜기.
 - [ ] 토큰에 포털 로그인과 같은 정보가 실리게 하기: default client scopes에 `basic`(`sub`), `profile`,
@@ -137,6 +140,9 @@ diff에서 decode 변경을 확인한 뒤 같은 배포에 적용합니다. 같�
 - MCP는 받은 토큰을 다른 서비스로 전달하지 않습니다. 도구는 백엔드 안에서 그 사용자로 실행됩니다.
 - offline token을 쓰지 않으므로 SSO 세션이 끝나면(로컬 realm 기준 2시간 미사용 또는 최대 12시간)
   다시 로그인해야 합니다. Claude Code는 401을 받으면 재로그인을 안내합니다.
+- MCP 로그인은 브라우저의 SSO 세션에 합류합니다. 포털에 로그인해 둔 브라우저로 MCP에 로그인하면
+  비밀번호를 다시 묻지 않고 같은 세션을 씁니다. 그래서 최대 수명은 MCP에 로그인한 시각이 아니라 그
+  브라우저 세션이 시작된 시각부터 세고, 그 브라우저에서 포털을 로그아웃하면 MCP 로그인도 함께 끝납니다.
 
 ## 6. 문제 해결
 
@@ -148,7 +154,8 @@ diff에서 decode 변경을 확인한 뒤 같은 배포에 적용합니다. 같�
 | Keycloak `Invalid parameter: redirect_uri` | 클라이언트 redirect URI가 `http://localhost:8765/callback`인지, `--callback-port 8765`로 등록했는지 |
 | Claude Code가 `Protected resource ... does not match ...` 오류 | `APP_MCP_PUBLIC_URL`이 `claude mcp add`에 넣은 URL과 정확히 같은지(스킴·호스트·포트·`/mcp`) |
 | Keycloak `Client not found` (로컬) | Keycloak 컨테이너를 `--force-recreate`로 새로 만들었는지 |
-| 로그인 창이 다시 뜸 | SSO 세션 만료(정상 동작) |
+| 쓰는 도중 로그인이 끊기고 다시 로그인하라고 함 | Keycloak 서버 로그에서 `type="REFRESH_TOKEN_ERROR"`이고 `clientId`가 MCP 클라이언트인 줄의 `reason`을 봅니다(문구는 Keycloak 26.3 기준). `Token is not active`: SSO 세션이 만료됐습니다. 최대 수명은 브라우저 세션이 시작된 시각부터 셉니다(5장). `Session not active`: 그 브라우저에서 로그아웃했거나 세션이 종료됐습니다. `Maximum allowed refresh token reuse exceeded` 또는 `Session doesn't have required client`: Revoke Refresh Token 때문입니다(1장). |
+| `/mcp`가 401인데 백엔드 로그에 `MCP token rejected`가 없음 | 토큰 없이 온 요청입니다. 로그인이 끊긴 뒤이거나 아직 로그인하지 않은 Claude Code이고, 백엔드가 토큰을 거절한 것은 아닙니다. 거절한 경우에는 `MCP token rejected`와 이유가 로그에 남습니다. |
 
 ## 레시피 자동 생성·반복 최적화
 
