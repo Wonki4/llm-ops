@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Self-service MCP server: a caller's own in-team budget and spend"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.2.0",
+    "mcp>=2.0,<3",
     "uvicorn[standard]>=0.32.0",
     "sqlalchemy[asyncio]>=2.0.0",
     "asyncpg>=0.29.0",

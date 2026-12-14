@@ -13,6 +13,7 @@ answer only for that user.
 import logging
 
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -26,6 +27,8 @@ from app.tools import NotVisibleError, list_my_teams_logic, team_budget_usage_lo
 logger = logging.getLogger(__name__)
 
 mcp = MCPServer("budget-usage")
+
+_SEND_KEY = "send your portal key as 'Authorization: Bearer <key>'"
 
 
 def _bearer_from_context(ctx: Context) -> str:
@@ -42,13 +45,15 @@ def _bearer_from_context(ctx: Context) -> str:
 
 
 def _authenticate(ctx: Context) -> Identity:
+    """The caller's identity. A refusal is a ``ToolError``: the SDK shows only that kind of message to
+    the caller and logs it in one line; anything else reaches them as a bare "Error executing tool"."""
     token = _bearer_from_context(ctx)
     if not token:
-        raise ValueError("unauthenticated: send your portal key as 'Authorization: Bearer <key>'")
+        raise ToolError(f"unauthenticated: {_SEND_KEY}")
     try:
         return identity_from_key(token, settings.key_jwt_secret)
     except ValueError as e:
-        raise ValueError(f"unauthenticated: {e}") from e
+        raise ToolError(f"unauthenticated: {e}; {_SEND_KEY}") from e
 
 
 @mcp.tool()
@@ -75,7 +80,7 @@ async def get_team_budget_usage(team_id: str, ctx: Context) -> dict:
         try:
             return await team_budget_usage_logic(portal, litellm, ident.user_id, team_id)
         except NotVisibleError as e:
-            raise ValueError(str(e)) from e
+            raise ToolError(str(e)) from e
 
 
 async def _health(_request: Request) -> JSONResponse:

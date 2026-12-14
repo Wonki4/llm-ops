@@ -1,3 +1,4 @@
+import base64
 import json
 
 import pytest
@@ -47,6 +48,14 @@ def test_rejects_garbage_token():
     # A non-JWT token is rejected on decode (prefix no longer matters).
     with pytest.raises(ValueError):
         identity_from_key("not-a-key", SECRET)
+
+
+def test_names_a_token_that_is_signed_another_way():
+    # A Keycloak login (SSO) token is an RS256 JWT. It is not a portal key, and the caller should be told so.
+    header = {"alg": "RS256", "typ": "JWT", "kid": "k1"}
+    encoded = [base64.urlsafe_b64encode(json.dumps(part).encode()).rstrip(b"=").decode() for part in (header, {})]
+    with pytest.raises(ValueError, match="not a portal key.*RS256"):
+        identity_from_key(".".join([*encoded, "c2ln"]), SECRET)
 
 
 def test_rejects_empty_token():
