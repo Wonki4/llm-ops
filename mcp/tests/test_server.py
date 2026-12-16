@@ -4,6 +4,7 @@ import base64
 import json
 import logging
 
+import anyio
 import pytest
 from jose import jwt
 from starlette.testclient import TestClient
@@ -47,8 +48,7 @@ def client():
         yield test_client
 
 
-@pytest.fixture(scope="module")
-def session_headers(client):
+def _open_session(client) -> dict:
     opened = client.post(
         "/mcp",
         headers=HEADERS,
@@ -65,6 +65,56 @@ def session_headers(client):
         headers["Mcp-Session-Id"] = session_id
     client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     return headers
+
+
+@pytest.fixture(scope="module")
+def session_headers(client):
+    return _open_session(client)
+
+
+def _event_stream_status(client, headers: dict) -> int | None:
+    """The status the app starts its answer to ``GET /mcp`` with, or None when it returns without answering.
+
+    An event stream has no end and the test client waits for the end of a response, so this drives the
+    app directly on the client's event loop and stops listening as soon as the answer has started.
+    """
+
+    async def ask() -> int | None:
+        started: list[int] = []
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/mcp",
+            "raw_path": b"/mcp",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(name.lower().encode(), value.encode()) for name, value in headers.items()],
+            "server": ("testserver", 80),
+            "client": ("testclient", 50000),
+        }
+        body_sent = False
+        with anyio.CancelScope() as listening:
+
+            async def receive() -> dict:
+                # An empty request body once, then a client that stays connected.
+                nonlocal body_sent
+                if body_sent:
+                    await anyio.sleep_forever()
+                body_sent = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(message: dict) -> None:
+                if message["type"] == "http.response.start":
+                    started.append(message["status"])
+                    listening.cancel()
+
+            await server.app(scope, receive, send)
+        return started[0] if started else None
+
+    return client.portal.call(ask)
 
 
 def _call_tool(client, session_headers, name: str, arguments: dict, bearer: str | None = None) -> dict:
@@ -123,3 +173,10 @@ def test_a_refused_key_is_not_logged_as_a_crash(client, session_headers, caplog)
         _call_tool(client, session_headers, "list_my_teams", {}, bearer=_login_token())
     assert not [record for record in caplog.records if record.exc_info]
     assert any("not a portal key" in record.getMessage() for record in caplog.records)
+
+
+def test_a_client_that_asks_to_resume_its_event_stream_gets_a_stream(client):
+    # The server keeps no event history. Asking to resume used to get no answer at all, which the HTTP
+    # server reports as 500; the client is given a fresh stream instead.
+    session = _open_session(client)
+    assert _event_stream_status(client, {**session, "Last-Event-ID": "1"}) == 200
