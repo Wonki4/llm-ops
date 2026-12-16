@@ -11,10 +11,13 @@ answer only for that user.
 """
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy.exc import StatementError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -22,7 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.db import async_session_factory, litellm_session_factory
-from app.identity import Identity, identity_from_key
+from app.identity import Identity, identity_from_key, key_facts
 from app.tools import NotVisibleError, list_my_teams_logic, team_budget_usage_logic
 
 logger = logging.getLogger(__name__)
@@ -32,29 +35,69 @@ mcp = MCPServer("budget-usage")
 _SEND_KEY = "send your portal key as 'Authorization: Bearer <key>'"
 
 
-def _bearer_from_context(ctx: Context) -> str:
-    """Raw bearer token from the request headers (Context.headers, MCP SDK 2.0)."""
+def _authorization(ctx: Context) -> str:
+    """The ``Authorization`` header of the request (Context.headers, MCP SDK 2.0)."""
     headers = getattr(ctx, "headers", None)
     try:
-        auth = headers.get("authorization", "") if headers is not None else ""
+        return (headers.get("authorization", "") if headers is not None else "") or ""
     except Exception:  # noqa: BLE001 — never let a header-shape change 500 the tool
-        auth = ""
-    auth = auth or ""
-    if auth.lower().startswith("bearer "):
-        return auth[len("bearer "):].strip()
-    return ""
+        return ""
 
 
-def _authenticate(ctx: Context) -> Identity:
+def _log_refusal(tool: str, user: str, kind: str, detail: str) -> None:
+    logger.warning("budget-mcp call failed: tool=%s user=%s kind=%s %s", tool, user, kind, detail)
+
+
+def _authenticate(tool: str, ctx: Context) -> Identity:
     """The caller's identity. A refusal is a ``ToolError``: the SDK shows only that kind of message to
-    the caller and logs it in one line; anything else reaches them as a bare "Error executing tool"."""
-    token = _bearer_from_context(ctx)
+    the caller; anything else reaches them as a bare "Error executing tool". The log gets what the
+    caller sent in place of a good key, by its shape only."""
+    scheme, _, token = _authorization(ctx).strip().partition(" ")
+    is_bearer = scheme.lower() == "bearer"
+    token = token.strip() if is_bearer else ""
     if not token:
+        # Never the header itself: a key sent without "Bearer" sits where the scheme should be.
+        sent = "empty-bearer" if is_bearer else "not-bearer" if scheme else "absent"
+        _log_refusal(tool, "-", "unauthenticated", f"reason='no bearer token' authorization={sent}")
         raise ToolError(f"unauthenticated: {_SEND_KEY}")
     try:
         return identity_from_key(token, settings.key_jwt_secret)
     except ValueError as e:
+        _log_refusal(tool, "-", "unauthenticated", f"reason={str(e)!r} {key_facts(token)}")
         raise ToolError(f"unauthenticated: {e}; {_SEND_KEY}") from e
+
+
+def _hide_query_parameters(error: BaseException | None) -> None:
+    """Keep query parameters (the caller's ids, a tool's arguments) out of the traceback of ``error``,
+    which also prints the errors that led to it."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, StatementError):
+            error.hide_parameters = True
+        error = error.__cause__ or error.__context__
+
+
+@contextmanager
+def _caller(tool: str, ctx: Context) -> Iterator[Identity]:
+    """The caller of ``tool``, for the length of the call.
+
+    A call that fails leaves one line in the log saying which tool, who called and why. This server
+    writes it because the SDK logs a failed call only from 2.3 on and never says who called. The log
+    format is the bare message, so the line names the server too.
+    """
+    ident = _authenticate(tool, ctx)
+    try:
+        yield ident
+    except NotVisibleError as e:
+        _log_refusal(tool, ident.user_id, "refused", f"reason={str(e)!r}")
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        _hide_query_parameters(e)
+        logger.exception(
+            "budget-mcp call failed: tool=%s user=%s kind=unexpected error=%s", tool, ident.user_id, type(e).__name__
+        )
+        raise
 
 
 @mcp.tool()
@@ -64,9 +107,9 @@ async def list_my_teams(ctx: Context) -> dict:
     Returns {"teams": [{"team_id", "team_alias"}]}. Pass a team_id to
     get_team_budget_usage.
     """
-    ident = _authenticate(ctx)
-    async with async_session_factory() as portal, litellm_session_factory() as litellm:
-        return await list_my_teams_logic(portal, litellm, ident.user_id)
+    with _caller("list_my_teams", ctx) as ident:
+        async with async_session_factory() as portal, litellm_session_factory() as litellm:
+            return await list_my_teams_logic(portal, litellm, ident.user_id)
 
 
 @mcp.tool()
@@ -76,12 +119,9 @@ async def get_team_budget_usage(team_id: str, ctx: Context) -> dict:
     Returns max_budget, spend, remaining, budget_duration, reset_at (some may be
     null when unlimited / no reset). Errors if you are not a member of that team.
     """
-    ident = _authenticate(ctx)
-    async with async_session_factory() as portal, litellm_session_factory() as litellm:
-        try:
+    with _caller("get_team_budget_usage", ctx) as ident:
+        async with async_session_factory() as portal, litellm_session_factory() as litellm:
             return await team_budget_usage_logic(portal, litellm, ident.user_id, team_id)
-        except NotVisibleError as e:
-            raise ToolError(str(e)) from e
 
 
 async def _health(_request: Request) -> JSONResponse:

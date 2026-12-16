@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -201,6 +202,35 @@ async def test_tool_call_over_http_acts_as_the_token_caller(installed, monkeypat
     assert result.get("isError") is not True, result
     assert json.loads(result["content"][0]["text"]) == {"user_id": "admin001", "global_role": "super_user"}
     upsert.assert_awaited_once_with(mock_db, payload)
+
+
+async def test_failed_tool_call_over_http_is_logged_with_the_token_caller(
+    installed, monkeypatch, mock_db, regular_user, caplog
+):
+    """The log line names the caller of the request it belongs to (read from the stateless transport)."""
+    payload = TokenPayload(sub="s", preferred_username="user001", azp="portal-mcp")
+
+    async def accept(self, token: str) -> AccessToken:
+        return AccessToken(token=token, client_id="portal-mcp", scopes=[], claims=dataclasses.asdict(payload))
+
+    @asynccontextmanager
+    async def session():
+        yield mock_db
+
+    monkeypatch.setattr(McpTokenVerifier, "verify_token", accept)
+    monkeypatch.setattr(mcp_auth, "upsert_portal_user", AsyncMock(return_value=regular_user))
+    monkeypatch.setattr(mcp_tools, "async_session_factory", session)
+    call = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "whoami", "arguments": {}}}
+    headers = {**MCP_HEADERS, "Authorization": "Bearer good"}
+
+    with caplog.at_level(logging.INFO):
+        async with installed.server.session_manager.run(), installed.client as c:
+            await c.post("/mcp", json=INITIALIZE, headers=headers)
+            resp = await c.post("/mcp", json=call, headers=headers)
+
+    assert resp.json()["result"]["isError"] is True
+    lines = [record.getMessage() for record in caplog.records if record.name == "app.mcp.tools"]
+    assert lines == ["admin-mcp call failed: tool=whoami user=USER001 kind=refused reason='super user only'"]
 
 
 async def test_other_paths_untouched(installed):

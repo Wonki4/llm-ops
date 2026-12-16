@@ -48,3 +48,32 @@ def identity_from_key(token: str, secret: str) -> Identity:
         return Identity(user_id=str(inner["regUserId"]), key_team_id=str(inner["prjId"]))
     except (JWTError, KeyError, ValueError, TypeError) as e:
         raise ValueError(f"invalid portal key: {e}") from e
+
+
+def _shown(value: object) -> str:
+    """A value read from an unverified key, short and on one line."""
+    text = repr(value)
+    return text if len(text) <= 60 else f"{text[:57]}..."
+
+
+def key_facts(token: str) -> str:
+    """What a log may say about a key that was refused: its shape, never its content.
+
+    ``claimed_user`` is the user id in the payload, read without checking the signature. It does not
+    prove who called; it tells an operator whose key to look at when the signature does not match.
+    """
+    raw = token.strip()
+    facts = [
+        f"key_sk_prefix={'yes' if raw.startswith('sk-') else 'no'}",
+        f"key_len={len(raw)}",
+        f"key_segments={raw.count('.') + 1}",
+    ]
+    raw = raw.removeprefix("sk-")
+    try:
+        header = jwt.get_unverified_header(raw)
+        facts += [f"key_alg={_shown(header.get('alg'))}", f"key_typ={_shown(header.get('typ'))}"]
+        claimed = json.loads(jwt.get_unverified_claims(raw)["sub"])["regUserId"]
+        facts.append(f"claimed_user={_shown(claimed)}")
+    except (JWTError, KeyError, ValueError, TypeError):
+        pass  # not a JWT, or not a portal key's payload: there is nothing more to say
+    return " ".join(facts)

@@ -7,6 +7,7 @@ import logging
 import anyio
 import pytest
 from jose import jwt
+from sqlalchemy.exc import DBAPIError
 from starlette.testclient import TestClient
 
 import app.main as server
@@ -173,6 +174,197 @@ def test_a_refused_key_is_not_logged_as_a_crash(client, session_headers, caplog)
         _call_tool(client, session_headers, "list_my_teams", {}, bearer=_login_token())
     assert not [record for record in caplog.records if record.exc_info]
     assert any("not a portal key" in record.getMessage() for record in caplog.records)
+
+
+# ─── what the pod log says about a failed call ────────────────
+
+
+def _key_signed_with(secret: str) -> str:
+    sub = json.dumps(
+        {"keyId": 10001, "prjId": "team-1", "keyType": "PRJ", "regUserId": "E12345", "iat": 1},
+        separators=(",", ":"),
+    )
+    return jwt.encode({"sub": sub}, secret, algorithm="HS256")
+
+
+@pytest.fixture
+def failed_call(client, session_headers, caplog):
+    """Call a tool and return the one line the server logged about its failure."""
+
+    def call(name: str, arguments: dict, **headers: str) -> str:
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            response = client.post(
+                "/mcp",
+                headers={**session_headers, **headers},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                },
+            )
+        assert _reply(response)["result"]["isError"] is True
+        lines = [record.getMessage() for record in caplog.records if record.name == "app.main"]
+        assert len(lines) == 1, lines
+        return lines[0]
+
+    return call
+
+
+@pytest.fixture
+def tool_logic_raises(monkeypatch):
+    """Make the logic behind ``get_team_budget_usage`` raise, with no database behind the tool."""
+
+    class NoDatabase:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *_):
+            return False
+
+    def install(error: Exception) -> None:
+        async def fail(*_):
+            raise error
+
+        monkeypatch.setattr(server, "async_session_factory", NoDatabase)
+        monkeypatch.setattr(server, "litellm_session_factory", NoDatabase)
+        monkeypatch.setattr(server, "team_budget_usage_logic", fail)
+
+    return install
+
+
+def test_a_call_without_a_key_is_logged_with_its_tool(failed_call):
+    line = failed_call("list_my_teams", {})
+    assert line.startswith("budget-mcp call failed: ")
+    assert "tool=list_my_teams" in line
+    assert "user=-" in line
+    assert "kind=unauthenticated" in line
+    assert "authorization=absent" in line
+
+
+def test_a_key_sent_without_the_bearer_scheme_is_logged_as_such_and_not_shown(failed_call, caplog):
+    key = _portal_key()
+    line = failed_call("list_my_teams", {}, Authorization=key)
+    assert "kind=unauthenticated" in line
+    assert "authorization=not-bearer" in line
+    assert key not in caplog.text
+
+
+def test_an_empty_bearer_is_logged_as_such(failed_call):
+    line = failed_call("list_my_teams", {}, Authorization="Bearer")
+    assert "authorization=empty-bearer" in line
+
+
+def test_a_refused_login_token_is_logged_by_its_shape_and_not_shown(failed_call, caplog):
+    token = _login_token()
+    line = failed_call("get_team_budget_usage", {"team_id": "team-1"}, Authorization=f"Bearer {token}")
+    assert "tool=get_team_budget_usage" in line
+    assert "user=-" in line
+    assert "kind=unauthenticated" in line
+    assert "not a portal key" in line
+    assert "key_sk_prefix=no" in line
+    assert f"key_len={len(token)}" in line
+    assert "key_segments=3" in line
+    assert "key_alg='RS256'" in line
+    assert "key_typ='JWT'" in line
+    for part in token.split("."):
+        assert part not in caplog.text
+
+
+def test_a_key_signed_with_another_secret_is_logged_with_the_user_it_claims(failed_call, caplog):
+    key = _key_signed_with("some-other-secret")
+    line = failed_call("list_my_teams", {}, Authorization=f"Bearer sk-{key}")
+    assert "user=-" in line  # the claim is not verified, so it is not the caller
+    assert "Signature verification failed" in line
+    assert "key_sk_prefix=yes" in line
+    assert f"key_len={len(key) + 3}" in line
+    assert "key_alg='HS256'" in line
+    assert "claimed_user='E12345'" in line
+    for part in key.split("."):
+        assert part not in caplog.text
+    assert "some-other-secret" not in caplog.text
+    assert settings.key_jwt_secret not in caplog.text
+
+
+def test_a_key_that_is_not_a_jwt_is_logged_by_its_length_only(failed_call, caplog):
+    line = failed_call("list_my_teams", {}, Authorization="Bearer sk-opaque1234567890")
+    assert "key_sk_prefix=yes" in line
+    assert "key_len=19" in line
+    assert "key_segments=1" in line
+    assert "key_alg" not in line
+    assert "claimed_user" not in line
+    assert "opaque1234567890" not in caplog.text
+
+
+def test_text_in_a_key_header_is_kept_short_and_on_one_line(failed_call):
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    header = part({"alg": "none\nbudget-mcp call failed: tool=x", "typ": "t" * 5000})
+    line = failed_call("list_my_teams", {}, Authorization=f"Bearer {header}.{part({})}.c2ln")
+    assert "\n" not in line
+    assert "t" * 100 not in line
+
+
+def test_a_refused_team_is_logged_with_the_caller_and_without_the_argument(failed_call, tool_logic_raises, caplog):
+    tool_logic_raises(NotVisibleError("not a member of this team, or team not visible"))
+    line = failed_call(
+        "get_team_budget_usage", {"team_id": "team-asked-for-77"}, Authorization=f"Bearer {_portal_key()}"
+    )
+    assert line.startswith("budget-mcp call failed: ")
+    assert "tool=get_team_budget_usage" in line
+    assert "user=E12345" in line
+    assert "kind=refused" in line
+    assert "reason='not a member of this team, or team not visible'" in line
+    assert "team-asked-for-77" not in caplog.text
+    assert _portal_key() not in caplog.text
+
+
+def test_an_unexpected_error_is_logged_with_the_caller_and_its_traceback(failed_call, tool_logic_raises, caplog):
+    tool_logic_raises(RuntimeError("the database went away"))
+    line = failed_call("get_team_budget_usage", {"team_id": "team-1"}, Authorization=f"Bearer {_portal_key()}")
+    assert "tool=get_team_budget_usage" in line
+    assert "user=E12345" in line
+    assert "kind=unexpected" in line
+    assert "error=RuntimeError" in line
+    (record,) = [record for record in caplog.records if record.name == "app.main"]
+    assert record.exc_info and record.exc_info[0] is RuntimeError
+    assert "the database went away" in caplog.text  # the traceback says what happened
+
+
+def _database_error() -> DBAPIError:
+    return DBAPIError(
+        'SELECT 1 FROM "LiteLLM_TeamTable" WHERE team_id = $1',
+        ("team-asked-for-77",),
+        ConnectionError("connection refused"),
+    )
+
+
+def _error_while_handling_a_database_error() -> RuntimeError:
+    try:
+        try:
+            raise _database_error()
+        except DBAPIError:
+            raise RuntimeError("could not close the session")
+    except RuntimeError as error:
+        return error
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [(_database_error(), "DBAPIError"), (_error_while_handling_a_database_error(), "RuntimeError")],
+    ids=["raised by the query", "behind a later error"],
+)
+def test_query_parameters_of_a_database_error_stay_out_of_the_log(failed_call, tool_logic_raises, caplog, error, kind):
+    tool_logic_raises(error)
+    line = failed_call(
+        "get_team_budget_usage", {"team_id": "team-asked-for-77"}, Authorization=f"Bearer {_portal_key()}"
+    )
+    assert "kind=unexpected" in line
+    assert f"error={kind}" in line
+    assert "connection refused" in caplog.text
+    assert "team-asked-for-77" not in caplog.text
 
 
 def test_a_client_that_asks_to_resume_its_event_stream_gets_a_stream(client):
