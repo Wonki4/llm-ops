@@ -20,3 +20,12 @@ def test_admin_rows_carry_live_changes():
 def test_team_rows_expose_only_the_detection_time():
     keys = [c.key for c in serving_access._DEPLOYMENT_COLUMNS]
     assert "live_changed_at" in keys and "live_changes" not in keys
+
+
+def test_team_rows_expose_the_registration_state_and_not_the_id():
+    keys = [c.key for c in serving_access._DEPLOYMENT_COLUMNS]
+    assert "litellm_model_id" not in keys
+    row = {"pd_status": None, "litellm_registered": False, "litellm_wanted": True, "model_name": "a"}
+    out = serving_access.deployment_summary(row)
+    assert out["registration_state"] == "requested"
+    assert "litellm_registered" not in out and "litellm_wanted" not in out

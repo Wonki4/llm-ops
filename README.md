@@ -164,7 +164,7 @@ LiteLLM 프록시를 감싸는 LLM 운영 관리 포털입니다. Keycloak SSO �
 - 레시피 폼은 레시피 카드(서빙 방식·엔진·이름·설명) 아래 **Prefill / Decode / Router** 탭으로 나뉜다. 풀별로 이미지·모델 경로·레플리카·GPU 수/타입·CPU/메모리·스토리지·엔진 인자·추가 인자·환경변수·헬스 체크·런타임·배치를 모두 따로 지정하며(다른 풀에서 복사 가능), Router 탭은 EPP 이미지/레플리카, 인그레스 클래스, 스케줄러 튜닝, 라우팅 사이드카 이미지, NIXL 포트, kv-transfer-config 추가 필드를 받는다. GPU 프로필은 배포 시 풀별로 풀린다
 - `--port`, `--kv-transfer-config`(NixlConnector, kv_producer/kv_consumer), `VLLM_NIXL_SIDE_CHANNEL_HOST/PORT`는 포털이 관리하며 레시피에 넣으면 거부
 - decode 풀은 llm-d routing sidecar(native sidecar, 8000)가 vLLM(8200) 앞에 서고, 풀에는 Ingress를 만들지 않음 — 배포 시 llm-d 라우터 스택 `<model>-router`가 자동 생성되고(또는 기존 스택 연결) 라우터 인그레스 호스트가 진입점
-- 리컨실러는 두 풀을 각각 관찰해 `pd_status`(D r/d · P r/d)를 기록하고, 라우터 ArgoCD App이 Synced/Healthy가 된 뒤 라우터 호스트로 LiteLLM에 등록
+- 리컨실러는 두 풀을 각각 관찰해 `pd_status`(D r/d · P r/d)를 기록하고, 라우터 ArgoCD App이 Synced/Healthy가 된 뒤 라우터 호스트로 LiteLLM에 등록 (등록을 요청한 배포만)
 - 런타임 옵션(`/dev/shm` 크기, hostIPC, privileged, 추가 리소스)과 Startup 프로브는 aggregated 레시피에도 적용 가능
 - 벤치마크는 라우터를 대상으로만 가능(P/D 배포는 임시 서빙으로 복제 불가), 삭제 시 두 풀과 자동 생성된 라우터를 함께 제거
 - 설계/계획: `docs/superpowers/specs/2026-10-05-pd-disaggregation-design.md`, `docs/superpowers/plans/2026-10-05-pd-disaggregation.md`

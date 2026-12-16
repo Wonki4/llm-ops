@@ -61,10 +61,11 @@ from app.services.gpu_profiles import apply_profile, match_profile, resolve_plac
 from app.services.kv_observations import deployment_observations
 from app.services.litellm_registration import (
     ApiBase,
-    litellm_name,
     registration,
     registration_fields,
     registration_preview,
+    registration_state,
+    remove_entry,
     with_v1,
 )
 from app.services.llmd_links import portal_server, stacks_for_server
@@ -369,6 +370,8 @@ def _serialize(d: CustomModelDeployment, recipe_names: dict[uuid.UUID, str] | No
         "ready_replicas": d.ready_replicas,
         "service_cluster_ip": d.service_cluster_ip,
         "litellm_model_id": d.litellm_model_id,
+        "litellm_wanted": bool(getattr(d, "litellm_wanted", False)),
+        "registration_state": registration_state(d),
         "live_changes": getattr(d, "live_changes", None),
         "last_synced_at": d.last_synced_at.isoformat() if d.last_synced_at else None,
         "created_by": d.created_by,
@@ -594,8 +597,9 @@ async def unregister_external_serving(
 ) -> dict:
     """Remove an external-serving registration (LiteLLM /model/delete + row).
 
-    LiteLLM failures are swallowed (model may already be gone) so unregister
-    stays idempotent; the mapping row is always removed.
+    The row is removed only once LiteLLM no longer has the entry (``remove_entry``); while the
+    entry is still listed, or the model list cannot be read, the answer is 502 and the row stays,
+    so a retry can finish. Unregister stays idempotent: an entry that is already gone counts as removed.
     """
     result = await db.execute(
         select(CustomExternalServing).where(CustomExternalServing.id == uuid.UUID(registration_id))
@@ -604,16 +608,12 @@ async def unregister_external_serving(
     if not reg:
         raise HTTPException(status_code=404, detail="Registration not found")
 
-    litellm_deleted = True
-    try:
-        await litellm.delete_model(reg.litellm_model_id)
-    except Exception:
-        logger.warning("LiteLLM /model/delete failed for %s; removing mapping anyway", reg.litellm_model_id)
-        litellm_deleted = False
+    if not await remove_entry(litellm, reg.litellm_model_id):
+        raise HTTPException(status_code=502, detail="Could not remove the registration's LiteLLM entry")
 
     await db.delete(reg)
     await db.flush()
-    return {"deleted": True, "litellm_deleted": litellm_deleted}
+    return {"deleted": True, "litellm_deleted": True}
 
 
 @router.get("/{deployment_id}/capacity")
@@ -1189,7 +1189,8 @@ async def update_deployment(
     Update covers both upgrade (image / args) and scale (replicas, gpu_count).
     When what LiteLLM is told changes (its name, the served name, the key or
     the URL), the old LiteLLM entry is removed after the apply succeeds and
-    the reconciler registers the new one on the next Ready transition.
+    the deployment stays requested and the reconciler registers the new one
+    once it is Ready.
     """
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
@@ -1320,6 +1321,7 @@ async def _apply_update(
 
     if dep.litellm_model_id and registered_as is not None and _registration_key(dep) != registered_as:
         await _unregister(litellm, dep)
+        dep.litellm_wanted = True  # the edit dropped the entry; register the new values once Ready
 
     return {**_serialize(dep), "rollout": rollout, "warnings": await _deploy_warnings(db, dep)}
 
@@ -1335,47 +1337,6 @@ async def retry_aggregated_router(
         raise HTTPException(409, "This deployment has no dedicated aggregated router")
     dep.updated_by = user.user_id
     await aggregated_router.sync(db, dep)
-    return _serialize(dep)
-
-
-@router.post("/{deployment_id}/litellm-registration")
-async def reregister_deployment(
-    deployment_id: str,
-    user: CustomUser = Depends(require_super_user),
-    db: AsyncSession = Depends(get_db),
-    litellm: LiteLLMClient = Depends(get_litellm_client),
-) -> dict:
-    """Register a Ready deployment in LiteLLM again, with what it should be told now.
-
-    Fixes entries registered under a wrong name. The new entry is created
-    first; the old one is removed only after that succeeded.
-    """
-    result = await db.execute(select(CustomModelDeployment).where(CustomModelDeployment.id == uuid.UUID(deployment_id)))
-    dep = result.scalar_one_or_none()
-    if not dep:
-        raise HTTPException(status_code=404, detail="Deployment not found")
-    require_validation_editable(dep)
-    if dep.status != "Ready":
-        raise HTTPException(
-            status_code=409, detail=f"Deployment is {dep.status}; only a Ready deployment can be registered"
-        )
-    api_base = None
-    if aggregated_router.routed(dep):
-        api_base, reason = await reconcile_deployments._router_target(db, dep)
-        if api_base is None:
-            raise HTTPException(status_code=409, detail=f"Router not ready: {reason}")
-
-    model_id = await reconcile_deployments._register_with_litellm(litellm, dep, api_base=api_base)
-    if not model_id:
-        raise HTTPException(status_code=502, detail="LiteLLM /model/new failed; check logs")
-    if dep.litellm_model_id:
-        await _unregister(litellm, dep)
-    dep.litellm_model_id = str(model_id)
-    await reconcile_deployments._ensure_catalog(db, litellm_name(dep), user.user_id)
-    await reconcile_deployments._record_event(
-        db, dep, "LitellmRegistered", "info", None, None, f"Re-registered as LiteLLM model id={model_id}"
-    )
-    await db.flush()
     return _serialize(dep)
 
 
@@ -1733,12 +1694,15 @@ async def delete_deployment(
     deployment_id: str,
     user: CustomUser = Depends(require_super_user),
     db: AsyncSession = Depends(get_db),
+    litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
-    return await remove_deployment(db, dep)
+    return await remove_deployment(db, litellm, dep)
 
 
-async def remove_deployment(db: AsyncSession, dep: CustomModelDeployment, *, strict_cleanup: bool = False) -> dict:
+async def remove_deployment(
+    db: AsyncSession, litellm: LiteLLMClient, dep: CustomModelDeployment, *, strict_cleanup: bool = False
+) -> dict:
     require_validation_editable(dep)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
     try:
@@ -1766,6 +1730,13 @@ async def remove_deployment(db: AsyncSession, dep: CustomModelDeployment, *, str
                 logger.warning("Router stack %s delete failed: %s", stack.name, e.detail)
 
     await db.delete(dep)
+    if dep.litellm_model_id and not await remove_entry(litellm, dep.litellm_model_id):
+        # Raising rolls the row deletion back, so the entry never outlives its deployment.
+        raise HTTPException(
+            status_code=502,
+            detail="Could not remove the deployment's LiteLLM registration. Its cluster objects may already be "
+            "gone and LiteLLM may still route to it. Delete the deployment again to finish.",
+        )
     return {"deleted": True, "id": str(dep.id)}
 
 

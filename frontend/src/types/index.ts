@@ -1,3 +1,5 @@
+import type { RegistrationState } from "@/lib/serving-registrations";
+
 export type UserRole = "user" | "team_admin" | "super_user";
 export type ModelStatus = "testing" | "prerelease" | "lts" | "deprecating" | "deprecated";
 export type JoinRequestStatus = "pending" | "approved" | "rejected";
@@ -896,6 +898,9 @@ export interface ModelDeployment {
   litellm_model_id: string | null;
   /** Name in LiteLLM; null = model_name. Deployments may share one (LiteLLM load-balances them). */
   litellm_model_name: string | null;
+  /** A person asked for this deployment to be registered in LiteLLM. */
+  litellm_wanted: boolean;
+  registration_state: RegistrationState;
   /** Detail endpoint: what LiteLLM sends the server (`<provider>/<served name>`). */
   litellm_model?: string | null;
   last_synced_at: string | null;

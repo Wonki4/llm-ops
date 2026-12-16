@@ -522,16 +522,48 @@ async def test_unregister_external_serving(client_for_user, super_user, mock_db,
     mock_db.delete.assert_awaited_once_with(reg)
 
 
-async def test_unregister_swallows_litellm_failure(client_for_user, super_user, mock_db, mock_litellm):
+async def _unregister_after_failed_delete(client_for_user, super_user, mock_db, mock_litellm, model_list):
     reg = MagicMock()
     reg.litellm_model_id = "litellm-abc"
     mock_db.execute = AsyncMock(return_value=_exec_result([reg]))
-    mock_litellm.delete_model = AsyncMock(side_effect=RuntimeError("already gone"))
+    mock_litellm.delete_model = AsyncMock(side_effect=RuntimeError("HTTP 400"))
+    mock_litellm.get_model_info = model_list
     async with client_for_user(super_user) as client:
         resp = await client.delete(f"/api/model-deployments/external/register/{uuid.uuid4()}")
+    return reg, resp
+
+
+async def test_unregister_counts_an_entry_already_gone_as_removed(client_for_user, super_user, mock_db, mock_litellm):
+    reg, resp = await _unregister_after_failed_delete(
+        client_for_user, super_user, mock_db, mock_litellm,
+        AsyncMock(return_value=[{"model_info": {"id": "someone-else"}}]),
+    )
     assert resp.status_code == 200
-    assert resp.json() == {"deleted": True, "litellm_deleted": False}
+    assert resp.json() == {"deleted": True, "litellm_deleted": True}
     mock_db.delete.assert_awaited_once_with(reg)
+
+
+async def test_unregister_keeps_the_record_while_the_entry_is_listed(
+    client_for_user, super_user, mock_db, mock_litellm
+):
+    _, resp = await _unregister_after_failed_delete(
+        client_for_user, super_user, mock_db, mock_litellm,
+        AsyncMock(return_value=[{"model_info": {"id": "litellm-abc"}}]),
+    )
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "Could not remove the registration's LiteLLM entry"
+    mock_db.delete.assert_not_called()
+
+
+async def test_unregister_keeps_the_record_when_the_model_list_cannot_be_read(
+    client_for_user, super_user, mock_db, mock_litellm
+):
+    _, resp = await _unregister_after_failed_delete(
+        client_for_user, super_user, mock_db, mock_litellm, AsyncMock(side_effect=RuntimeError("litellm down")),
+    )
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "Could not remove the registration's LiteLLM entry"
+    mock_db.delete.assert_not_called()
 
 
 async def test_unregister_unknown_404(client_for_user, super_user, mock_db):
@@ -551,3 +583,105 @@ async def test_unregister_requires_super_user(client_for_user, regular_user):
     async with client_for_user(regular_user) as client:
         resp = await client.delete(f"/api/model-deployments/external/register/{uuid.uuid4()}")
     assert resp.status_code == 403
+
+
+async def test_scan_clusters_names_the_scopes_it_could_not_scan():
+    failed = set()
+    targets = [
+        (None, "default", _fake_client(error=K8sNotConfigured("no kubeconfig")), "llm"),
+        ("c1", "prod", _fake_client(error=RuntimeError("boom")), "team-a"),
+        ("c2", "dev", _fake_client(deployments=[]), "team-b"),
+    ]
+    await scan_clusters(targets, failed=failed)
+    assert failed == {(None, "llm"), ("c1", "team-a")}
+
+
+def _reg(name, namespace="team-a"):
+    reg = MagicMock()
+    reg.id, reg.cluster_id, reg.namespace, reg.deployment_name = uuid.uuid4(), None, namespace, name
+    reg.model_name, reg.api_base, reg.litellm_model_id = "llama-3-8b", "https://ext.example.com", f"id-{name}"
+    return reg
+
+
+async def _without_serving(client_for_user, super_user, mock_db, regs, scan, query=""):
+    mock_db.execute = AsyncMock(side_effect=[_exec_result(regs), _exec_result([])])
+    with patch("app.services.external_servings.scan_clusters", scan):
+        async with client_for_user(super_user) as client:
+            resp = await client.get(f"/api/model-deployments/external{query}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["registrations_without_serving"]
+
+
+async def test_registration_whose_serving_is_gone_is_listed_as_not_found(client_for_user, super_user, mock_db):
+    gone, live = _reg("gone-vllm"), _reg("ext-vllm")
+    rows = await _without_serving(
+        client_for_user, super_user, mock_db, [gone, live], AsyncMock(return_value=([_serving()], []))
+    )
+    assert [(r["deployment_name"], r["state"], r["cluster_id"], r["cluster_name"], r["namespace"]) for r in rows] == [
+        ("gone-vllm", "not_found", None, "default", "team-a")
+    ]
+    assert rows[0]["registration"]["litellm_model_id"] == "id-gone-vllm"
+
+
+async def test_registration_in_a_scope_that_could_not_be_scanned_is_unknown(client_for_user, super_user, mock_db):
+    async def scan(targets, **kw):
+        kw["failed"].add((None, "team-a"))
+        return [], [{"cluster": "default", "namespace": "team-a", "message": "scan timed out after 5s"}]
+
+    rows = await _without_serving(client_for_user, super_user, mock_db, [_reg("gone-vllm")], scan)
+    assert [r["state"] for r in rows] == ["unknown"]
+
+
+async def test_registration_whose_cluster_credentials_do_not_load_is_unknown(client_for_user, super_user, mock_db):
+    with patch("app.services.external_servings.scan_targets", lambda scopes, errors=None: []):
+        rows = await _without_serving(
+            client_for_user, super_user, mock_db, [_reg("gone-vllm")], AsyncMock(return_value=([], []))
+        )
+    assert [r["state"] for r in rows] == ["unknown"]
+
+
+async def _state_of_registration_listed_as(client_for_user, super_user, mock_db, raw, name=None):
+    """State of registration ``name`` (default: raw's) on a registered cluster whose namespace LIST returns ``raw``."""
+    cid = uuid.uuid4()
+    cluster = types.SimpleNamespace(id=cid, name="prod", namespace="serving", is_default=True)
+    reg = _reg(name or raw["name"], namespace=raw["namespace"])
+    reg.cluster_id = cid
+    mock_db.execute = AsyncMock(side_effect=[_exec_result([reg]), _exec_result([cluster])])
+    kube = MagicMock()
+    kube.list_deployments = AsyncMock(side_effect=lambda ns: [raw] if ns == raw["namespace"] else [])
+    with patch("app.services.clusters._client_for_row", return_value=kube):
+        async with client_for_user(super_user) as client:
+            resp = await client.get("/api/model-deployments/external")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["errors"] == [] and body["servings"] == []
+    rows = body["registrations_without_serving"]
+    assert [(r["deployment_name"], r["cluster_id"]) for r in rows] == [(reg.deployment_name, str(cid))]
+    return rows[0]["state"]
+
+
+async def test_registration_whose_deployment_is_not_listed_is_not_found(client_for_user, super_user, mock_db):
+    raw = _raw_dep(name="other-server", namespace="ml", image="registry.local/llm-server:2")
+    state = await _state_of_registration_listed_as(client_for_user, super_user, mock_db, raw, name="ext-vllm")
+    assert state == "not_found"
+
+
+async def test_registration_whose_deployment_runs_another_image_is_unknown(client_for_user, super_user, mock_db):
+    raw = _raw_dep(name="ext-vllm", namespace="ml", image="registry.local/llm-server:2")
+    assert await _state_of_registration_listed_as(client_for_user, super_user, mock_db, raw) == "unknown"
+
+
+async def test_registration_whose_deployment_carries_the_portal_label_is_unknown(
+    client_for_user, super_user, mock_db
+):
+    raw = _raw_dep(name="ext-vllm", namespace="ml", labels={"llm-ops/managed-by": "llm-ops-portal"})
+    assert await _state_of_registration_listed_as(client_for_user, super_user, mock_db, raw) == "unknown"
+
+
+async def test_registration_outside_the_selected_scope_is_left_out(admin_client, mock_db):
+    rep = types.SimpleNamespace(id=uuid.uuid4(), name="primary", namespace="ml", is_default=True)
+    mock_db.execute.side_effect = [_exec_result([_reg("gone-vllm")]), _exec_result([]), _exec_result([rep])]
+    with patch("app.services.external_servings.scan_clusters", AsyncMock(return_value=([], []))):
+        resp = await admin_client.get("/api/model-deployments/external?cluster=default&ns=other")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["registrations_without_serving"] == []

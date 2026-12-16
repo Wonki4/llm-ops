@@ -730,7 +730,7 @@ async def cleanup(db, job, attempt, dep):
             return False
     if dep:
         dep.validation_state, dep.status, dep.ready_replicas = "retired", "Stopped", 0
-        dep.litellm_model_id = None
+        dep.litellm_model_id, dep.litellm_wanted = None, False
     return True
 
 
@@ -812,7 +812,7 @@ async def publish(db, job, attempt, dep):
     from app.jobs.observe_kv_capacity import retain_attempt
 
     await retain_attempt(attempt, dep)
-    dep.litellm_model_id, dep.validation_state = model_id, "published"
+    dep.litellm_model_id, dep.litellm_wanted, dep.validation_state = model_id, True, "published"
     if dep.router_stack_id:
         stack.validation_private = False
     return smoke

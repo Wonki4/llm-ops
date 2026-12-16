@@ -2,6 +2,7 @@
 
 import hashlib
 import uuid
+from types import SimpleNamespace
 from typing import Literal
 
 import httpx
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import model_deployments as deployments
 from app.api import serving_recipes
+from app.api.deployment_registration import register_deployment, unregister_deployment
 from app.api.recipe_deployment import Count, DeployTarget, deploy_body
 from app.api.serving_overview import load_topology, load_topology_workloads
 from app.auth.deps import get_current_user, require_super_user
@@ -29,6 +31,7 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
 from app.services.kv_observations import deployment_observations
 from app.services.clusters import NamespaceScope, validate_namespace
+from app.services.litellm_registration import litellm_name, registration_state
 from app.services.pd_serving import pd_status_summary
 from app.services.recipe_validation_marks import validation_marks
 from app.services.serving_access import deployment_scope_filter, require_scope, serving_scopes, team_grants_query
@@ -191,6 +194,8 @@ _DEPLOYMENT_COLUMNS = (
     Deployment.id, Deployment.cluster_id, Deployment.namespace, Deployment.model_name, Deployment.litellm_model_name,
     Deployment.status, Deployment.replicas, Deployment.ready_replicas, Deployment.serving_mode, Deployment.pd_status,
     Deployment.engine, Deployment.last_synced_at,
+    # Folded into registration_state by deployment_summary: the entry id itself stays with admins.
+    Deployment.litellm_wanted, Deployment.litellm_model_id.is_not(None).label("litellm_registered"),
     # Only that the cluster was changed and when: the changed values are for admins.
     Deployment.live_changes["detected_at"].astext.label("live_changed_at"),
 )
@@ -199,6 +204,10 @@ _DEPLOYMENT_COLUMNS = (
 def deployment_summary(row) -> dict:
     data = dict(row)
     data["pool_status"] = pd_status_summary(data.pop("pd_status"))
+    registered = data.pop("litellm_registered", None)
+    wanted = data.pop("litellm_wanted", None)
+    data["registration_state"] = registration_state(
+        SimpleNamespace(litellm_model_id=registered or None, litellm_wanted=bool(wanted)))
     return data
 
 
@@ -370,13 +379,39 @@ async def team_reapply(body: OperatorReapply, dep: Deployment = Depends(managed_
 async def team_delete(dep: Deployment = Depends(managed_deployment), db: AsyncSession = Depends(get_db),
                       litellm: LiteLLMClient = Depends(get_litellm_client)):
     await check_owned_router_scope(db, dep)
-    result = await deployments.remove_deployment(db, dep, strict_cleanup=True)
-    if dep.litellm_model_id:
-        try:
-            await litellm.delete_model(dep.litellm_model_id)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:
-                raise HTTPException(502, "Could not remove the deployment's LiteLLM registration") from exc
-        except httpx.RequestError as exc:
-            raise HTTPException(502, "Could not reach LiteLLM to remove the deployment registration") from exc
-    return result
+    return await deployments.remove_deployment(db, litellm, dep, strict_cleanup=True)
+
+
+@router.post("/api/serving/deployments/{deployment_id}/registration")
+async def team_register(dep: Deployment = Depends(managed_deployment), user: CustomUser = Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db), litellm: LiteLLMClient = Depends(get_litellm_client)):
+    """Register under the deployment's own name, and only when the name is free twice over: no other
+    portal deployment has asked for it or holds it (a pending request is not in LiteLLM's list yet),
+    and no other LiteLLM entry has it."""
+    name = litellm_name(dep)
+    # Another operator's request for the same name is not visible until it commits, so two at the
+    # same moment would both pass. The lock makes the second wait for the first's transaction to end.
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(name))))
+    taken = await db.scalar(select(Deployment.id).where(
+        Deployment.id != dep.id,
+        func.coalesce(Deployment.litellm_model_name, Deployment.model_name) == name,
+        Deployment.litellm_wanted.is_(True) | Deployment.litellm_model_id.is_not(None),
+    ).limit(1))
+    if taken is not None:
+        raise HTTPException(status_code=409, detail="Model name is already in use")
+    try:
+        listed = await litellm.get_model_info()
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Could not check model name availability in LiteLLM") from None
+    own_id = dep.litellm_model_id
+    if any(row.get("model_name") == name and (row.get("model_info") or {}).get("id") != own_id for row in listed):
+        raise HTTPException(status_code=409, detail="Model name is already in use")
+    reason = await register_deployment(db, litellm, dep, user)
+    return {"id": dep.id, "registration_state": registration_state(dep), "registration_reason": reason}
+
+
+@router.delete("/api/serving/deployments/{deployment_id}/registration")
+async def team_unregister(dep: Deployment = Depends(managed_deployment), user: CustomUser = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db), litellm: LiteLLMClient = Depends(get_litellm_client)):
+    await unregister_deployment(db, litellm, dep, user)
+    return {"id": dep.id, "registration_state": registration_state(dep)}

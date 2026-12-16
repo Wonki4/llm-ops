@@ -16,6 +16,7 @@ import { scopeKey, teamScopeParams, type TeamScope } from "@/hooks/use-serving-a
 import { apiFetch } from "@/lib/api";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import type { RecipeValidationMark } from "@/types";
+import type { RegistrationState } from "@/lib/serving-registrations";
 
 type Pool = "prefill" | "decode";
 interface Recipe {
@@ -28,6 +29,7 @@ interface ManagedDeployment {
   id: string; model_name: string; recipe_id: string | null; serving_mode: string;
   replicas: number; prefill_replicas: number | null; decode_replicas: number | null;
   live_changed_at: string | null;
+  registration_state: RegistrationState;
 }
 
 const deployments = "/api/serving/deployments";
@@ -180,6 +182,11 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
     },
   });
   const scale = (path: string, count: number) => manage.mutate({path, count});
+  const registration = useMutation({
+    mutationFn: () => apiFetch(url + "/registration", {method: deployment.registration_state === "none" ? "POST" : "DELETE"}),
+    onSuccess: refresh,
+  });
+  const busy = manage.isPending || registration.isPending;
   return <section className="max-w-2xl space-y-4 rounded-lg border bg-card p-5">
     <h2 className="font-semibold">{t("desiredReplicas")}</h2>
     <div className="flex flex-wrap gap-4">
@@ -193,9 +200,15 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
       <Button variant="destructive" disabled={manage.isPending} onClick={() => {
         if (window.confirm(t("deleteConfirm", {name: deployment.model_name}))) manage.mutate("delete");
       }}>{tc("delete")}</Button>
+      <Button variant="outline" disabled={busy} data-testid="team-registration" onClick={() => {
+        if (deployment.registration_state === "registered"
+          && !window.confirm(ts("unregisterConfirm", {name: deployment.model_name}))) return;
+        registration.mutate();
+      }}>{ts({none: "registerDeployment", requested: "cancelRegistration", registered: "unregisterDeployment"}[deployment.registration_state])}</Button>
     </div>
     {liveChanged && <p className="text-sm text-muted-foreground" data-testid="team-live-changed">{ts("liveChangedBlocked")}</p>}
     {manage.isError && <p role="alert" className="text-sm text-destructive">{manage.error.message}</p>}
+    {registration.isError && <p role="alert" className="text-sm text-destructive">{registration.error.message}</p>}
     {edit && <OperatorRecipeDialog scope={scope} deployment={deployment} close={() => setEdit(false)} />}
   </section>;
 }
