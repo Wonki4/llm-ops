@@ -4,6 +4,9 @@ Each tool calls the REST route function that serves the same object, so the
 agent sees exactly what the portal UI sees (same queries, same serialization).
 """
 
+import functools
+import json
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
@@ -12,7 +15,8 @@ from kubernetes_asyncio.client.exceptions import ApiException
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import Field, ValidationError
+from sqlalchemy.exc import StatementError
 
 from app.api import gpu_profiles, k8s_clusters, model_deployments, recipe_validations, serving_recipes, storages
 from app.api import serving_overview as serving_overview_api
@@ -20,10 +24,79 @@ from app.clients.k8s import K8sNotConfigured
 from app.db.models.custom_user import CustomUser
 from app.db.session import async_session_factory
 from app.mcp import serving
-from app.mcp.auth import require_mcp_super_user
+from app.mcp.auth import caller_id, require_mcp_super_user, shown
 from app.services.validation_protocol import AttemptAnalysis, CandidateAdd, SearchFinish, ValidationCreate
 
+logger = logging.getLogger(__name__)
+
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+
+def _cluster_reason(error: ApiException) -> str:
+    """The cluster's reason with the message of its Status body, which the caller is not given."""
+    try:
+        return f"{error.reason}: {json.loads(error.body)['message']}"
+    except (TypeError, ValueError, KeyError):
+        return str(error.reason)
+
+
+def _what_failed(refusal: ToolError) -> tuple[str, str]:
+    """The kind of a refused call and what the log says about it, from the error behind the refusal."""
+    cause = refusal.__cause__
+    if isinstance(cause, HTTPException):
+        return f"http_{cause.status_code}", f"reason={shown(cause.detail, 300)}"
+    if isinstance(cause, ApiException):
+        return f"kubernetes_{cause.status}", f"reason={shown(_cluster_reason(cause), 300)}"
+    if isinstance(cause, K8sNotConfigured):
+        return "k8s_not_configured", f"reason={shown(str(cause), 300)}"
+    if isinstance(cause, ValidationError):
+        fields = sorted({".".join(str(part) for part in e["loc"]) for e in cause.errors(include_input=False)})
+        return "invalid_argument", f"error=ValidationError fields={shown(fields, 300)}"
+    if isinstance(cause, ValueError):
+        # Its type only: the message of a ValueError often quotes the value, which is the caller's argument.
+        return "invalid_argument", f"error={type(cause).__name__}"
+    detail = f"reason={shown(str(refusal), 300)}"
+    return "refused", f"{detail} error={type(cause).__name__}" if cause else detail
+
+
+def _hide_query_parameters(error: BaseException | None) -> None:
+    """Keep query parameters (a tool's arguments) out of the traceback of ``error``, which also prints
+    the errors that led to it."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, StatementError):
+            error.hide_parameters = True
+        error = error.__cause__ or error.__context__
+
+
+def _logged(tool: Callable[..., Awaitable[dict]]) -> Callable[..., Awaitable[dict]]:
+    """``tool``, leaving one line in the log when a call fails: which tool, who called and why.
+
+    This server writes it because the SDK logs a failed call only from 2.3 on and never says who
+    called. The log format is the bare message, so the line names the server too. A tool's
+    arguments are never part of it.
+    """
+
+    @functools.wraps(tool)
+    async def call(*args: Any, **kwargs: Any) -> dict:
+        try:
+            return await tool(*args, **kwargs)
+        except ToolError as e:
+            kind, detail = _what_failed(e)
+            logger.warning(
+                "admin-mcp call failed: tool=%s user=%s kind=%s %s", tool.__name__, caller_id(), kind, detail
+            )
+            raise
+        except Exception as e:
+            _hide_query_parameters(e)
+            logger.exception(
+                "admin-mcp call failed: tool=%s user=%s kind=unexpected error=%s",
+                tool.__name__, caller_id(), type(e).__name__,
+            )
+            raise
+
+    return call
 
 
 async def _run(route_fn: Callable[..., Awaitable[dict]], **kwargs: Any) -> dict:
@@ -285,15 +358,15 @@ async def finish_recipe_search(job_id: str, body: SearchFinish) -> dict:
 def register_tools(server: MCPServer) -> None:
     for fn in (preview_recipe_validation, list_recipe_validations, get_recipe_validation,
                get_recipe_search_guide, get_recipe_search_context, preview_recipe_validation_candidate):
-        server.tool(annotations=READ_ONLY)(fn)
+        server.tool(annotations=READ_ONLY)(_logged(fn))
     for fn in (start_recipe_validation, cancel_recipe_validation, add_recipe_validation_candidate,
                explain_recipe_validation_attempt, finish_recipe_search):
-        server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))(fn)
+        server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))(_logged(fn))
     for fn, description in _DESCRIPTIONS:
-        server.tool(description=description, annotations=READ_ONLY)(fn)
+        server.tool(description=description, annotations=READ_ONLY)(_logged(fn))
     for fn in (preview_recipe, preview_deployment_from_recipe, preview_deployment_recipe_patch,
                get_rollout_status, get_deployment_diagnostics):
-        server.tool(annotations=READ_ONLY)(fn)
+        server.tool(annotations=READ_ONLY)(_logged(fn))
     for fn in (create_recipe, update_recipe, deploy_from_recipe, apply_deployment_recipe_patch,
                retry_aggregated_router, smoke_test_deployment):
-        server.tool(annotations=ToolAnnotations(read_only_hint=False))(fn)
+        server.tool(annotations=ToolAnnotations(read_only_hint=False))(_logged(fn))

@@ -1,6 +1,7 @@
 """Portal MCP: Keycloak token verification and the super-user gate."""
 
 import dataclasses
+import logging
 import time
 from contextlib import contextmanager
 from unittest.mock import AsyncMock
@@ -179,3 +180,63 @@ async def test_signed_expired_mcp_token_is_rejected(signed):
     token = signed(aud=["litellm-portal", "portal-mcp"], azp="portal-mcp", exp=1)
 
     assert await mcp_auth.McpTokenVerifier().verify_token(token) is None
+
+
+# ─── what the pod log says about a rejected token ─────────────
+
+
+@pytest.fixture
+def rejection(caplog):
+    """Offer a token to the verifier and return the one line it logged about rejecting it."""
+
+    async def offer(token: str) -> str:
+        with caplog.at_level(logging.INFO):
+            assert await mcp_auth.McpTokenVerifier().verify_token(token) is None
+        lines = [record.getMessage() for record in caplog.records if record.name == "app.mcp.auth"]
+        assert len(lines) == 1, lines
+        return lines[0]
+
+    return offer
+
+
+async def test_rejected_token_is_logged_with_what_it_claims_and_not_shown(signed, rejection, caplog):
+    token = signed(aud=["litellm-portal", "portal-mcp"], azp="portal-mcp", exp=1)
+
+    line = await rejection(token)
+
+    assert line.startswith("admin-mcp token rejected: ")
+    assert "reason='Invalid token: Signature has expired.'" in line
+    assert "claimed_user='admin001'" in line
+    assert "sub='s'" in line
+    assert "azp='portal-mcp'" in line
+    assert "aud=['litellm-portal', 'portal-mcp']" in line
+    assert f"iss={settings.keycloak_issuer!r}" in line
+    assert "exp=1 alg='RS256'" in line
+    for part in token.split("."):
+        assert part not in caplog.text
+
+
+async def test_token_for_another_client_is_logged_with_that_client(signed, rejection):
+    line = await rejection(signed(aud=["litellm-portal", "portal-mcp"], azp="litellm-portal"))
+
+    assert line.startswith("admin-mcp token rejected: ")
+    assert "reason='issued to another client'" in line
+    assert "azp='litellm-portal'" in line
+    assert "claimed_user='admin001'" in line
+
+
+async def test_token_that_is_not_a_jwt_is_logged_by_its_reason_only(signed, rejection, caplog):
+    line = await rejection("opaque-token-value-123")
+
+    assert line.startswith("admin-mcp token rejected: reason='Invalid token: ")
+    assert "claimed_user" not in line
+    assert "opaque-token-value-123" not in caplog.text
+
+
+async def test_token_claim_is_kept_short_and_on_one_line(signed, rejection):
+    line = await rejection(
+        signed(aud="portal-mcp", azp="x" * 5000, exp=1, preferred_username="u\nadmin-mcp call failed: tool=y")
+    )
+
+    assert "\n" not in line
+    assert "x" * 100 not in line

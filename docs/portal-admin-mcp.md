@@ -148,14 +148,15 @@ diff에서 decode 변경을 확인한 뒤 같은 배포에 적용합니다. 같�
 
 | 증상 | 확인할 것 |
 |---|---|
-| 로그인 후에도 계속 401 | 클라이언트의 audience 매퍼 값이 `APP_MCP_TOKEN_AUDIENCE`와 같은지, `APP_MCP_CLIENT_ID`가 그 클라이언트 id인지, `APP_KEYCLOAK_BASE_URL`이 토큰의 `iss`와 같은 주소인지 |
+| 로그인 후에도 계속 401 | 클라이언트의 audience 매퍼 값이 `APP_MCP_TOKEN_AUDIENCE`와 같은지, `APP_MCP_CLIENT_ID`가 그 클라이언트 id인지, `APP_KEYCLOAK_BASE_URL`이 토큰의 `iss`와 같은 주소인지. 토큰에 실제로 실린 값은 백엔드 로그의 `admin-mcp token rejected:` 줄에 `aud`, `azp`, `iss`로 남습니다. |
+| 도구 호출이 실패함 | 백엔드 로그의 `admin-mcp call failed:` 줄을 봅니다. 한 줄에 `tool`(도구), `user`(포털 사용자 id), `kind`(오류 종류), `reason`(사유)이 남습니다. `kind`는 `http_<상태 코드>`, `kubernetes_<상태 코드>`, `k8s_not_configured`, `invalid_argument`, `refused`, `unexpected` 중 하나이고, `unexpected`이면 바로 아래에 traceback이 이어집니다. Kubernetes 오류의 `reason`에는 호출자에게 보이지 않는 클러스터의 메시지까지 들어갑니다. 토큰과 도구 인자 값은 로그에 남기지 않습니다. |
 | `super user only` | 그 사용자가 포털에서 super user인지(포털 로그인 시 판정과 같은 role/group 신호가 토큰에 실리는지) |
 | `계정 확인이 필요합니다. 관리자에게 문의하세요.` | 사용자 id가 다른 Keycloak 계정에 고정되어 있음(`APP_KEYCLOAK_SUB_PINNING`) |
 | Keycloak `Invalid parameter: redirect_uri` | 클라이언트 redirect URI가 `http://localhost:8765/callback`인지, `--callback-port 8765`로 등록했는지 |
 | Claude Code가 `Protected resource ... does not match ...` 오류 | `APP_MCP_PUBLIC_URL`이 `claude mcp add`에 넣은 URL과 정확히 같은지(스킴·호스트·포트·`/mcp`) |
 | Keycloak `Client not found` (로컬) | Keycloak 컨테이너를 `--force-recreate`로 새로 만들었는지 |
 | 쓰는 도중 로그인이 끊기고 다시 로그인하라고 함 | Keycloak 서버 로그에서 `type="REFRESH_TOKEN_ERROR"`이고 `clientId`가 MCP 클라이언트인 줄의 `reason`을 봅니다(문구는 Keycloak 26.3 기준). `Token is not active`: SSO 세션이 만료됐습니다. 최대 수명은 브라우저 세션이 시작된 시각부터 셉니다(5장). `Session not active`: 그 브라우저에서 로그아웃했거나 세션이 종료됐습니다. `Maximum allowed refresh token reuse exceeded` 또는 `Session doesn't have required client`: Revoke Refresh Token 때문입니다(1장). |
-| `/mcp`가 401인데 백엔드 로그에 `MCP token rejected`가 없음 | 토큰 없이 온 요청입니다. 로그인이 끊긴 뒤이거나 아직 로그인하지 않은 Claude Code이고, 백엔드가 토큰을 거절한 것은 아닙니다. 거절한 경우에는 `MCP token rejected`와 이유가 로그에 남습니다. |
+| `/mcp`가 401인데 백엔드 로그에 `admin-mcp token rejected`가 없음 | 토큰 없이 온 요청입니다. 로그인이 끊긴 뒤이거나 아직 로그인하지 않은 Claude Code이고, 백엔드가 토큰을 거절한 것은 아닙니다. 거절한 경우에는 `admin-mcp token rejected:` 줄에 이유(`reason`)와 토큰에 적힌 `claimed_user`, `sub`, `azp`, `aud`, `iss`, `exp`, `alg`가 남습니다. 이 값들은 서명을 확인하지 않고 읽은 것이므로 누가 호출했는지의 증거가 아니라 설정과 비교하는 용도입니다. |
 
 ## 레시피 자동 생성·반복 최적화
 
