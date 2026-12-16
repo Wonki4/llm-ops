@@ -68,6 +68,7 @@ import type {
   RecipeDraftResponse,
   ServingRecipe,
   CapacityScenario,
+  RecipeDefaultTarget,
   SavedRecipeCapacity,
   SavedRecipeThroughput,
   ThroughputScenario,
@@ -2040,6 +2041,16 @@ export function useServingRecipe(id: string) {
   return useQuery({
     queryKey: ["serving-recipe", id],
     queryFn: () => apiFetch<ServingRecipe>(`/api/admin/serving-recipes/${id}`),
+  });
+}
+
+/** Where the recipe is sized when the address names no target: a cluster that has its GPU profiles and storages. */
+export function useRecipeDefaultTarget(recipe: ServingRecipe, enabled: boolean) {
+  return useQuery({
+    queryKey: ["recipe-default-target", recipe.id, recipe.updated_at],
+    queryFn: () => apiFetch<RecipeDefaultTarget>(`/api/admin/serving-recipes/${recipe.id}/default-target`),
+    enabled,
+    retry: false,
   });
 }
 

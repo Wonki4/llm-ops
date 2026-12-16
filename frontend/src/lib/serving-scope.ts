@@ -25,6 +25,17 @@ export function scopeFromParams(params: Pick<URLSearchParams, "get">, settings?:
   return { ...base, ns: params.get("ns") ?? base.ns };
 }
 
+/** Where a recipe is sized. A null cluster is the portal's own; a null namespace is the cluster's own. */
+export type RecipeTarget = { cluster_id: string | null; namespace: string | null };
+
+/** The address decides once it names a cluster. Until then the recipe's own default target does. */
+export function recipeTarget(params: Pick<URLSearchParams, "get">, own: RecipeTarget): RecipeTarget & { chosen: boolean } {
+  const cluster = params.get("cluster");
+  const namespace = params.get("ns")?.trim() || null;
+  if (cluster) return { cluster_id: cluster === PORTAL_CLUSTER ? null : cluster, namespace, chosen: true };
+  return { cluster_id: own.cluster_id, namespace: namespace ?? own.namespace, chosen: false };
+}
+
 export function clusterKey(clusterId: string | null | undefined): string {
   return clusterId || PORTAL_CLUSTER;
 }

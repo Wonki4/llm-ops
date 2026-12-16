@@ -1366,6 +1366,8 @@ export type RecipeCapacity = {
 export type SavedRecipeCapacity = RecipeCapacity & {
   recipe_id: string; cluster_id: string | null; namespace: string; warnings: string[];
 };
+/** `missing_gpu_types` is empty when the cluster has every GPU profile the recipe names. */
+export type RecipeDefaultTarget = { cluster_id: string | null; namespace: string | null; missing_gpu_types: string[] };
 export interface ThroughputScenario {
   input_tokens: number;
   output_tokens: number;
