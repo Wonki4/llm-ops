@@ -34,6 +34,7 @@ import type {
   AdminUsageResponse,
   AdminUsageDailyResponse,
   UsageByKeyResponse,
+  PersonalUsageResponse,
   Announcement,
   CreateAnnouncementRequest,
   UpdateAnnouncementRequest,
@@ -213,6 +214,19 @@ export function useTeamMemberUsageByKey(
         `/api/teams/${teamId}/usage/${encodeURIComponent(userId)}/by-key?${params.toString()}`,
       ),
     enabled: !!teamId && !!userId && !!startDate && !!endDate,
+  });
+}
+
+/** The caller's personal-key usage, per key then per model group (inclusive `YYYY-MM-DD` dates). */
+export function usePersonalUsage(startDate: string, endDate: string) {
+  const params = new URLSearchParams();
+  params.set("start_date", startDate);
+  params.set("end_date", endDate);
+
+  return useQuery({
+    queryKey: ["me", "personal-usage", { startDate, endDate }] as const,
+    queryFn: () => apiFetch<PersonalUsageResponse>(`/api/me/personal-usage?${params.toString()}`),
+    enabled: !!startDate && !!endDate,
   });
 }
 

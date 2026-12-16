@@ -12,6 +12,14 @@ test("ordinary users keep the eight ungrouped entries", () => {
   assert.equal(items.length, 8);
   assert.ok(items.every(item => !item.group));
 });
+test("the personal entry shows only to a user with a personal grant, next to the team entries", () => {
+  assert.ok(!visibleNavigation("user", false).some(item => item.key === "myPersonal"));
+  assert.ok(!visibleNavigation("super_user", false).some(item => item.key === "myPersonal"));
+  const items = visibleNavigation("user", false, true);
+  assert.deepEqual(items.map(item => item.key).slice(4, 8), ["myTeams", "discoverTeams", "myPersonal", "myKeys"]);
+  assert.equal(items.length, 9);
+  assert.equal(activeNavigation("/personal", items), "myPersonal");
+});
 test("team management and serving scopes do not grant portal administration", () => {
   assert.deepEqual(visibleNavigation("team_admin", false).filter(i => i.group).map(i => i.key), ["adminRequests"]);
   assert.deepEqual(visibleNavigation("user", true).filter(i => i.group).map(i => i.key), ["servingHome"]);

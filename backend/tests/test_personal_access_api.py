@@ -140,6 +140,7 @@ async def test_me_exposes_the_grant_and_whether_personal_keys_can_be_minted(
         "tpm_limit": 20000,
         "rpm_limit": None,
         "budget_duration": "30d",
+        "budget_reset_at": None,
     }
 
     async def execute(stmt, params=None):
