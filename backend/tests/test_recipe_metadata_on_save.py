@@ -1,6 +1,7 @@
 """Saving a recipe reads its model metadata, so that it is stored before anyone opens the recipe."""
 
 import asyncio
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api import serving_recipes
+from app.services.recipe_target import DefaultTarget
 from tests.test_serving_recipes import _BODY, _recipe, _result
 
 READING = {"pools": [{"role": "aggregated", "pending": True}]}
@@ -23,11 +25,13 @@ def portal(monkeypatch, mock_db):
     mock_db.bind = engine
     rendered = AsyncMock(return_value=(SimpleNamespace(), None, [], []))
     estimate = AsyncMock(return_value=STORED)
+    target = AsyncMock(return_value=DefaultTarget(None, None))
     monkeypatch.setattr(serving_recipes, "_render_recipe_target", rendered)
     monkeypatch.setattr(serving_recipes, "deployment_estimate", estimate)
+    monkeypatch.setattr(serving_recipes, "default_target", target)
     monkeypatch.setattr(serving_recipes, "validation_marks", AsyncMock(return_value={}))  # its queries are not scripted
     monkeypatch.setattr(serving_recipes, "METADATA_POLL_SECONDS", 0, raising=False)
-    yield SimpleNamespace(db=mock_db, rendered=rendered, estimate=estimate)
+    yield SimpleNamespace(db=mock_db, rendered=rendered, estimate=estimate, target=target)
     engine.sync_engine.dispose()
 
 
@@ -45,6 +49,20 @@ async def test_saving_starts_the_read_on_the_default_target_and_follows_it_until
     assert (target.model_path, target.cluster_id, target.namespace) == ("/models/qwen", None, None)
     assert portal.estimate.await_count == 3
     assert all(call.kwargs["start_metadata"] for call in portal.estimate.await_args_list)
+
+
+async def test_saving_reads_the_metadata_on_the_target_the_recipe_screen_opens_with(portal):
+    cluster_id = uuid.uuid4()
+    portal.target.return_value = DefaultTarget(cluster_id, "research")
+    portal.estimate.side_effect = [READING, STORED]
+
+    await serving_recipes.read_metadata_after_save(portal.db, _recipe(gpu_type="A100"))
+
+    assert portal.target.await_args.args[1].gpu_type == "A100"
+    assert [(call.args[1].cluster_id, call.args[1].namespace) for call in portal.rendered.await_args_list] == [
+        (cluster_id, "research"), (cluster_id, "research"),
+    ]
+    portal.target.assert_awaited_once()
 
 
 async def test_a_read_that_does_not_finish_in_time_is_given_up(portal, monkeypatch):

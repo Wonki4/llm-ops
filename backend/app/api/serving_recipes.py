@@ -31,6 +31,7 @@ from app.services.manifest_diff import PlainDumper
 from app.services.model_deployment_manifests import build_all
 from app.services.pd_serving import ServingMode, check_kv_events, is_pd, validate_pd_config, validate_runtime
 from app.services.recipe_capacity import deployment_estimate
+from app.services.recipe_target import default_target
 from app.services.recipe_throughput_history import matching_recipe_benchmark
 from app.services.recipe_validation_marks import validation_marks
 from app.services.serving_engines import ServingEngine, validate_engine_args, validate_port_flag
@@ -278,8 +279,8 @@ _METADATA_READS: dict[uuid.UUID, asyncio.Task] = {}
 def read_metadata_after_save(db: AsyncSession, recipe) -> asyncio.Task | None:
     """Read the saved recipe's model metadata now, so that it is stored before anyone opens the recipe.
 
-    It is read for the default cluster and namespace, the target the recipe screens open
-    with. Another target is read when someone chooses it there.
+    It is read for the target the recipe's capacity screen opens with (``default_target``).
+    Another target is read when someone chooses it there.
     """
     bind = getattr(db, "bind", None)
     if not isinstance(bind, AsyncEngine):
@@ -299,7 +300,9 @@ def read_metadata_after_save(db: AsyncSession, recipe) -> asyncio.Task | None:
 async def _read_metadata(sessions, recipe: dict) -> None:
     deadline = time.monotonic() + METADATA_READ_SECONDS
     try:
-        target = PreviewRecipeBody(**recipe)
+        async with sessions() as db:
+            place = await default_target(db, PreviewRecipeBody(**recipe))
+        target = PreviewRecipeBody(**recipe, cluster_id=place.cluster_id, namespace=place.namespace)
         while True:
             async with sessions() as db:
                 dep, profile, manifests, _ = await _render_recipe_target(db, target)
@@ -453,6 +456,24 @@ async def _saved_recipe_target(db, recipe_id, body: RecipeTarget):
         raise HTTPException(404, "Recipe not found")
     target = PreviewRecipeBody(**_serialize(recipe), cluster_id=body.cluster_id, namespace=body.namespace)
     return await _render_recipe_target(db, target)
+
+
+@router.get("/{recipe_id}/default-target")
+async def recipe_default_target(
+    recipe_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Where the recipe's capacity screen opens when its address names no target."""
+    recipe = await _by_id(db, str(recipe_id))
+    if not recipe:
+        raise HTTPException(404, "Recipe not found")
+    target = await default_target(db, recipe)
+    return {
+        "cluster_id": str(target.cluster_id) if target.cluster_id else None,
+        "namespace": target.namespace,
+        "missing_gpu_types": list(target.missing_gpu_types),
+    }
 
 
 @router.post("/{recipe_id}/kv-capacity")

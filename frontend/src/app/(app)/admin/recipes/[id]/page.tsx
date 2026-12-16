@@ -14,8 +14,8 @@ import { RecipeValidatedBadge } from "@/components/recipe-validated-badge";
 import { RecipePageHeader, ServingRecipeForm } from "@/components/serving-recipe-form";
 import { useClusterName } from "@/components/serving-scope-filter";
 import { Button } from "@/components/ui/button";
-import { useK8sClusterSettings, useSavedRecipeCapacity, useServingRecipe } from "@/hooks/use-api";
-import { PORTAL_CLUSTER } from "@/lib/serving-scope";
+import { useK8sClusterSettings, useRecipeDefaultTarget, useSavedRecipeCapacity, useServingRecipe } from "@/hooks/use-api";
+import { PORTAL_CLUSTER, recipeTarget } from "@/lib/serving-scope";
 import type { ServingRecipe } from "@/types";
 
 export default function RecipePage() {
@@ -63,15 +63,22 @@ function SavedCapacity({ recipe }: { recipe: ServingRecipe }) {
   const pathname = usePathname();
   const settings = useK8sClusterSettings();
   const clusterName = useClusterName();
-  const selected = params.get("cluster") || settings.data?.clusters.find(item => item.is_default)?.id || PORTAL_CLUSTER;
-  const cluster = selected === PORTAL_CLUSTER ? "" : selected;
-  const namespace = params.get("ns")?.trim() || "";
+  // The recipe's own target: a cluster that has its GPU profiles and storages. Saving the recipe
+  // read the model there, so the stored result is what this screen opens with.
+  const own = useRecipeDefaultTarget(recipe, !params.get("cluster"));
+  const target = recipeTarget(params, own.data ?? {
+    // The answer of before, for when the recipe's own target cannot be asked for.
+    cluster_id: settings.data?.clusters.find(item => item.is_default)?.id ?? null, namespace: null,
+  });
+  const waiting = !target.chosen && own.isPending;
+  const cluster = target.cluster_id ?? "";
+  const namespace = target.namespace ?? "";
   const { scenario, changeScenario, syncRecipeLimit } = useRecipeCapacityScenario();
   const result = useSavedRecipeCapacity(recipe, {
-    cluster_id: cluster || null,
-    namespace: namespace || null,
+    cluster_id: target.cluster_id,
+    namespace: target.namespace,
     capacity_scenario: scenario,
-  }, settings.isSuccess);
+  }, settings.isSuccess && !waiting);
   syncRecipeLimit(result.data);
 
   function applyTarget(clusterId: string, nextNamespace: string) {
@@ -88,9 +95,10 @@ function SavedCapacity({ recipe }: { recipe: ServingRecipe }) {
     else url.delete("ns");
     router.push(`${pathname}?${url}`, { scroll: false });
   }
-  if (settings.isPending) return <Loading />;
+  if (settings.isPending || waiting) return <Loading />;
   if (settings.isError) return <p role="alert" className="text-destructive">{settings.error.message}</p>;
   const data = result.data;
+  const unregistered = target.chosen ? [] : own.data?.missing_gpu_types ?? [];
   return <div className="max-w-5xl space-y-4">
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
       <span className="break-all font-medium">{recipe.hf_repo_id || recipe.model_path}</span>
@@ -98,6 +106,9 @@ function SavedCapacity({ recipe }: { recipe: ServingRecipe }) {
     </div>
     <TargetForm key={JSON.stringify([cluster, namespace])} cluster={cluster} namespace={namespace}
       busy={result.isFetching} onApply={applyTarget} />
+    {unregistered.length > 0 && <p data-testid="recipe-no-cluster-with-profile"
+      className="rounded-md border border-amber-600/30 bg-amber-600/5 px-3 py-2 text-sm">
+      {t("noClusterWithProfile", { gpu: unregistered.join(", ") })}</p>}
     {result.isError ? <p role="alert" className="text-sm text-destructive">{result.error.message}</p>
       : result.isPending ? <Loading /> : <>
         {data && <p className="text-sm text-muted-foreground">{t("target", { cluster: clusterName(data.cluster_id), namespace: data.namespace })}</p>}
