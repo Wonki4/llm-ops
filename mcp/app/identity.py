@@ -19,7 +19,8 @@ class Identity(BaseModel):
 
 def identity_from_key(token: str, secret: str) -> Identity:
     """Decode a portal key into an Identity. Raises ValueError on any failure
-    (empty token, bad signature, malformed payload).
+    (empty token, a token of another kind, bad signature, malformed payload).
+    The message is shown to the caller, so it says what was wrong with the token.
 
     The portal issues keys with the ``sk-`` prefix **stripped** (keys.py returns
     ``sk_key.removeprefix("sk-")``), so the token a caller actually holds has no
@@ -29,6 +30,17 @@ def identity_from_key(token: str, secret: str) -> Identity:
     if not isinstance(token, str) or not token.strip():
         raise ValueError("empty token")
     raw = token.strip().removeprefix("sk-")
+    try:
+        algorithm = jwt.get_unverified_header(raw).get("alg")
+    except JWTError as e:
+        raise ValueError(f"invalid portal key: {e}") from e
+    if algorithm != "HS256":
+        # A well-formed JWT of another kind, most often a Keycloak login (SSO) token (RS256).
+        named = algorithm if isinstance(algorithm, str) and algorithm.isalnum() else "another algorithm"
+        raise ValueError(
+            f"not a portal key: it is signed with {named}, and portal keys are signed with HS256. "
+            "A login (SSO) token is not accepted here"
+        )
     try:
         # The key JWT has no exp/aud claims; disable audience verification.
         payload = jwt.decode(raw, secret, algorithms=["HS256"], options={"verify_aud": False})

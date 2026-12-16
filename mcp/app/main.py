@@ -13,10 +13,12 @@ answer only for that user.
 import logging
 
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.db import async_session_factory, litellm_session_factory
@@ -26,6 +28,8 @@ from app.tools import NotVisibleError, list_my_teams_logic, team_budget_usage_lo
 logger = logging.getLogger(__name__)
 
 mcp = MCPServer("budget-usage")
+
+_SEND_KEY = "send your portal key as 'Authorization: Bearer <key>'"
 
 
 def _bearer_from_context(ctx: Context) -> str:
@@ -42,13 +46,15 @@ def _bearer_from_context(ctx: Context) -> str:
 
 
 def _authenticate(ctx: Context) -> Identity:
+    """The caller's identity. A refusal is a ``ToolError``: the SDK shows only that kind of message to
+    the caller and logs it in one line; anything else reaches them as a bare "Error executing tool"."""
     token = _bearer_from_context(ctx)
     if not token:
-        raise ValueError("unauthenticated: send your portal key as 'Authorization: Bearer <key>'")
+        raise ToolError(f"unauthenticated: {_SEND_KEY}")
     try:
         return identity_from_key(token, settings.key_jwt_secret)
     except ValueError as e:
-        raise ValueError(f"unauthenticated: {e}") from e
+        raise ToolError(f"unauthenticated: {e}; {_SEND_KEY}") from e
 
 
 @mcp.tool()
@@ -75,11 +81,28 @@ async def get_team_budget_usage(team_id: str, ctx: Context) -> dict:
         try:
             return await team_budget_usage_logic(portal, litellm, ident.user_id, team_id)
         except NotVisibleError as e:
-            raise ValueError(str(e)) from e
+            raise ToolError(str(e)) from e
 
 
 async def _health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
+
+
+class _FreshStreamOnResume:
+    """Give a client that asks to resume its event stream a new stream.
+
+    This server keeps no event history, so it has nothing to replay. The SDK returns without answering
+    a ``GET`` that carries ``Last-Event-ID`` in that case, and the HTTP server turns that into a 500.
+    Without the header the same request opens a stream as usual.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "GET":
+            scope = {**scope, "headers": [header for header in scope["headers"] if header[0] != b"last-event-id"]}
+        await self.app(scope, receive, send)
 
 
 # Top-level ASGI app (served directly, so its built-in lifespan runs the
@@ -90,3 +113,4 @@ app = mcp.streamable_http_app(
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
 app.router.routes.append(Route("/health", _health, methods=["GET"]))
+app.add_middleware(_FreshStreamOnResume)
