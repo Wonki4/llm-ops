@@ -54,6 +54,7 @@ def test_validate_drops_unset_fields_and_keeps_liveness_opt_in():
         {"readiness": {"period_seconds": 0}},
         {"liveness": {"timeout_seconds": 601}},
         {"readiness": {"failure_threshold": -1}},
+        {"startup": {"failure_threshold": 2**31}},  # past what Kubernetes itself stores
         {"readiness": {"initial_delay_seconds": "soon"}},
         {"readiness": {"success_threshold": 0}},
         {"liveness": {"success_threshold": 2}},
@@ -66,6 +67,14 @@ def test_validate_drops_unset_fields_and_keeps_liveness_opt_in():
 def test_validate_rejects_bad_values(bad):
     with pytest.raises(ValueError):
         validate_probes(bad)
+
+
+def test_validate_accepts_any_failure_threshold_kubernetes_accepts():
+    """A startup probe with a short period needs thousands of attempts to cover a long model load."""
+    for threshold in (1440, 2**31 - 1):
+        assert validate_probes({"startup": {"failure_threshold": threshold}}) == {
+            "startup": {"failure_threshold": threshold}
+        }
 
 
 def test_validate_keeps_a_probe_port():
@@ -221,6 +230,17 @@ def _import_spec(ports, probe_port, args=("--model", "/w/m")):
             "ports": ports, "readiness_probe": {"httpGet": {"path": "/readyz", "port": probe_port}},
         },
     }
+
+
+def test_a_draft_imported_from_a_long_startup_probe_is_a_recipe_the_portal_accepts():
+    """The importer copies the cluster's numbers, so validation must not be stricter than the cluster."""
+    spec = _import_spec([{"name": "http", "containerPort": 8000}], 8000)
+    spec["container"]["startup_probe"] = {
+        "httpGet": {"path": "/health", "port": 8000}, "periodSeconds": 5, "failureThreshold": 1440,
+    }
+    probes = build_recipe_draft(spec)["draft"]["probes"]
+    assert probes["startup"] == {"path": "/health", "period_seconds": 5, "failure_threshold": 1440}
+    assert validate_probes(probes) == probes
 
 
 def test_import_keeps_a_probe_on_another_port_of_the_container():

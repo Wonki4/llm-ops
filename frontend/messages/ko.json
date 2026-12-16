@@ -2334,6 +2334,7 @@
     "probePeriod": "주기 (초)",
     "probeTimeout": "타임아웃 (초)",
     "probeFailureThreshold": "실패 허용 횟수",
+    "probeRange": "{min}에서 {max} 사이의 값이어야 합니다.",
     "probeSuccessThreshold": "성공 허용 횟수",
     "gpuType": "GPU 타입",
     "gpuTypeHint": "배포 클러스터의 같은 이름 GPU 프로필로 노드가 정해집니다.",

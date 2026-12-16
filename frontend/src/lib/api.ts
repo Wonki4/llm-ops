@@ -5,17 +5,25 @@ export class AuthError extends Error {
   }
 }
 
+const OWN_MESSAGE = "Value error, ";
+
+/** One entry of a 422 validation array as a line the reader can act on. */
+function formatFieldError(entry: unknown): string {
+  if (typeof entry === "string") return entry;
+  const { msg, loc } = (entry ?? {}) as { msg?: unknown; loc?: unknown };
+  const text = formatDetail(msg ?? entry);
+  // A validator's own message says what it is about. The built-in ones ("Input should be less
+  // than or equal to 1000") do not, so they get the field they came from.
+  if (text.startsWith(OWN_MESSAGE)) return text.slice(OWN_MESSAGE.length);
+  const path = Array.isArray(loc) ? loc.slice(loc[0] === "body" ? 1 : 0).join(".") : "";
+  return path ? `${path}: ${text}` : text;
+}
+
 /** Flatten FastAPI `detail` (string, 422 validation array, or object) into a readable message. */
 export function formatDetail(detail: unknown): string {
   if (!detail) return "";
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) {
-    return detail
-      .map((d) => (typeof d === "string" ? d : formatDetail((d as { msg?: unknown })?.msg ?? d)))
-      .map((m) => m.replace(/^Value error, /, ""))
-      .filter(Boolean)
-      .join("; ");
-  }
+  if (Array.isArray(detail)) return detail.map(formatFieldError).filter(Boolean).join("; ");
   if (typeof detail === "object") {
     const { message: m, items } = detail as { message?: unknown; items?: unknown };
     if (typeof m !== "string") return JSON.stringify(detail);

@@ -43,12 +43,18 @@ LIVENESS_DEFAULTS: dict = {
 }
 
 
+# Kubernetes stores the count as an int32 and sets no tighter limit of its own. A startup probe on a
+# short period needs thousands of attempts to cover a long model load, and the recipe importer
+# copies whatever a running Deployment carries, so a tighter limit here refuses a working setup.
+FAILURE_THRESHOLD_MAX = 2**31 - 1
+
+
 class ProbeSpec(BaseModel):
     path: str | None = None
     initial_delay_seconds: int | None = Field(None, ge=0, le=3600)
     period_seconds: int | None = Field(None, ge=1, le=3600)
     timeout_seconds: int | None = Field(None, ge=1, le=600)
-    failure_threshold: int | None = Field(None, ge=1, le=1000)
+    failure_threshold: int | None = Field(None, ge=1, le=FAILURE_THRESHOLD_MAX)
     success_threshold: int | None = Field(None, ge=1, le=100)
     port: int | None = Field(None, ge=1, le=65535)  # unset: the serving port
 
