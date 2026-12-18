@@ -30,6 +30,7 @@ import {
   Settings,
   ShieldCheck,
   UserCog,
+  UserRound,
   Users,
   Workflow,
 } from "lucide-react";
@@ -62,10 +63,11 @@ export function AppSidebar() {
   let collapsed: Partial<Record<NavigationGroup, boolean>> = {};
   try { collapsed = JSON.parse(stored) ?? {}; } catch { /* ignore invalid saved preferences */ }
   const [override, setOverride] = useState<{path: string; group: NavigationGroup; collapsed: boolean} | null>(null);
-  const visible = visibleNavigation(userRole, !scopes.isError && !!scopes.data?.length);
+  const personalAccess = !!me?.personal_access && me.personal_access !== "none";
+  const visible = visibleNavigation(userRole, !scopes.isError && !!scopes.data?.length, personalAccess);
   const active = activeNavigation(pathname, visible);
   const icons = {guide: BookOpen, announcements: Megaphone, modelsCalendar: Calendar, modelsDashboard: BarChart3,
-    myTeams: Users, discoverTeams: Globe, myKeys: Key, myRequests: Inbox, servingHome: Workflow,
+    myTeams: Users, discoverTeams: Globe, myPersonal: UserRound, myKeys: Key, myRequests: Inbox, servingHome: Workflow,
     adminRecipes: ScrollText, infrastructure: HardDrive, adminDeployments: Server, adminBenchmarks: FlaskConical,
     adminModels: Boxes, routingGraph: Network, adminDashboard: BarChart3,
     adminTeams: Users, adminRequests: ShieldCheck, adminBudgets: DollarSign, adminUsers: UserCog, adminAccessGroups: Layers,

@@ -19,6 +19,8 @@ export const navigation: NavigationItem[] = [
   { key: "modelsDashboard", href: "/models/dashboard", roles: everyone },
   { key: "myTeams", href: "/teams", roles: everyone },
   { key: "discoverTeams", href: "/teams/discover", roles: everyone },
+  // Users with a personal-key grant only: the personal counterpart of a team page.
+  { key: "myPersonal", href: "/personal", roles: [] },
   { key: "myKeys", href: "/keys", roles: everyone },
   { key: "myRequests", href: "/requests", roles: everyone },
   // Team members with a serving scope only; administrators start from the deployment list.
@@ -37,8 +39,9 @@ export const navigation: NavigationItem[] = [
   { key: "adminPolicies", href: "/admin/policies", roles: admin, group: "people" },
 ];
 
-export function visibleNavigation(role: UserRole, servingAccess: boolean) {
-  return navigation.filter(item => item.roles.includes(role) || (item.key === "servingHome" && servingAccess));
+export function visibleNavigation(role: UserRole, servingAccess: boolean, personalAccess = false) {
+  return navigation.filter(item => item.roles.includes(role) || (item.key === "servingHome" && servingAccess)
+    || (item.key === "myPersonal" && personalAccess));
 }
 
 /** Longest matching path wins, including children and legacy aliases. */

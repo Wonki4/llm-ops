@@ -45,14 +45,17 @@ export function AdminUserKeyUsage({
   return <KeyUsageTable keys={data?.keys} isLoading={isLoading} showTeam />;
 }
 
-function KeyUsageTable({
+/** Usage per key, each key opening to its model groups. `showPersonal` is off where every key is personal. */
+export function KeyUsageTable({
   keys,
   isLoading,
   showTeam,
+  showPersonal = true,
 }: {
   keys: UsageKeyRow[] | undefined;
   isLoading: boolean;
   showTeam: boolean;
+  showPersonal?: boolean;
 }) {
   const t = useTranslations("teamDetail");
   const localeTag = useLocaleTag();
@@ -116,7 +119,7 @@ function KeyUsageTable({
                       {showTeam && k.team_id && (
                         <Badge variant="secondary" className="text-[11px]">{k.team_alias || k.team_id}</Badge>
                       )}
-                      {k.state !== "unknown" && k.personal && (
+                      {showPersonal && k.state !== "unknown" && k.personal && (
                         <Badge variant="outline" className="text-[11px]">{t("keyBadgePersonal")}</Badge>
                       )}
                       {k.sso && <Badge variant="outline" className="text-[11px]">{t("keyBadgeSso")}</Badge>}

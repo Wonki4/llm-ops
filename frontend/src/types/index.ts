@@ -16,9 +16,13 @@ export interface User {
   role: UserRole;
   locale: Locale;
   teams: Team[];
+  /** Spend of every key that carries this user's id, team keys included: what LiteLLM compares
+   *  with `max_budget` (see lib/personal-usage). */
   spend?: number;
   max_budget?: number | null;
   budget_duration?: string | null;
+  /** When `spend` returns to zero; null without a `budget_duration`. */
+  budget_reset_at?: string | null;
   /** User-level TPM/RPM: LiteLLM counts these across every key of the user. */
   tpm_limit?: number | null;
   rpm_limit?: number | null;
@@ -411,6 +415,12 @@ export interface UsageKeyRow extends UsageTokenBreakdown {
 
 export interface UsageByKeyResponse {
   user_id: string | null;
+  keys: UsageKeyRow[];
+}
+
+/** The caller's personal (team-less) keys over a date range, deleted keys included. */
+export interface PersonalUsageResponse {
+  totals: UsageTokenBreakdown & { total_tokens: number; api_requests: number; spend: number };
   keys: UsageKeyRow[];
 }
 

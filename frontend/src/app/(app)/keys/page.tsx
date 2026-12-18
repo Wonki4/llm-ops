@@ -3,9 +3,8 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
-import { toast } from "sonner";
-import { useMyKeys, useMyTeams, useDeleteKey, useRevealKey, useMe } from "@/hooks/use-api";
-import { copyText } from "@/lib/clipboard";
+import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
+import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
 import { ModelLimitOverrides } from "@/components/model-limit-overrides";
 import {
   Card,
@@ -23,16 +22,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -42,17 +31,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Trash2,
   Plus,
   AlertCircle,
   RefreshCw,
-  Loader2,
   Key,
   Search,
-  Copy,
-  Check,
 } from "lucide-react";
-import type { ApiKey } from "@/types";
 import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 
@@ -66,57 +50,6 @@ function formatDate(dateStr: string, localeTag: string): string {
   });
 }
 
-function maskKey(token: string): string {
-  if (token.length <= 8) return token;
-  return token.slice(0, 8) + "...";
-}
-
-/* ── Delete dialog ── */
-
-function DeleteKeyDialog({
-  keyItem,
-  onDelete,
-  isDeleting,
-}: {
-  keyItem: ApiKey;
-  onDelete: (keyHash: string) => void;
-  isDeleting: boolean;
-}) {
-  const t = useTranslations("keys");
-  const tc = useTranslations("common");
-
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive">
-          <Trash2 className="size-3.5" />
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("deleteTitle")}</DialogTitle>
-          <DialogDescription>
-            &quot;{keyItem.key_alias || keyItem.token.slice(0, 8)}&quot; {t("deleteDescription")}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">{tc("cancel")}</Button>
-          </DialogClose>
-          <Button
-            variant="destructive"
-            disabled={isDeleting}
-            onClick={() => onDelete(keyItem.token)}
-          >
-            {isDeleting && <Loader2 className="size-4 animate-spin" />}
-            {tc("delete")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /* ── Page ── */
 
 export default function AllKeysPage() {
@@ -124,9 +57,7 @@ export default function AllKeysPage() {
   const { data: keys, isLoading, isError, error, refetch } = useMyKeys();
   const { data: teams } = useMyTeams();
   const deleteKeyMutation = useDeleteKey();
-  const revealKeyMutation = useRevealKey();
   const [deletingKeyId, setDeletingKeyId] = useState<string | null>(null);
-  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [teamFilter, setTeamFilter] = useState<string>("all");
   const t = useTranslations("keys");
@@ -321,30 +252,7 @@ export default function AllKeysPage() {
                   <TableCell>
                     <div className="flex items-center gap-1">
                       <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title={t("copyTitle")}
-                        disabled={revealKeyMutation.isPending}
-                        onClick={() => {
-                          revealKeyMutation.mutate(key.token, {
-                            onSuccess: async (res) => {
-                              // The copy runs after the reveal round trip; the browser can refuse it
-                              // by then (slow response, Safari), so only report what really happened.
-                              if (!(await copyText(res.key))) {
-                                toast.error(t("copyError"));
-                                return;
-                              }
-                              setCopiedKeyId(key.token);
-                              toast.success(t("copySuccess"));
-                              setTimeout(() => setCopiedKeyId(null), 2000);
-                            },
-                            onError: (err) => toast.error(err instanceof Error ? err.message : t("copyError")),
-                          });
-                        }}
-                      >
-                        {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
-                      </Button>
+                      <CopyKeyButton token={key.token} />
                     </div>
                   </TableCell>
                   <TableCell>
@@ -356,9 +264,11 @@ export default function AllKeysPage() {
                         {teamNameMap.get(key.team_id) || key.team_id.slice(0, 12) + "..."}
                       </Link>
                     ) : key.personal ? (
-                      <Badge variant="outline" className="gap-1 text-[11px]" data-testid="personal-key-badge">
-                        {t("personalBadge")}
-                      </Badge>
+                      <Link href="/personal?tab=keys" data-testid="personal-key-badge">
+                        <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
+                          {t("personalBadge")}
+                        </Badge>
+                      </Link>
                     ) : (
                       <span className="text-xs text-muted-foreground">-</span>
                     )}
