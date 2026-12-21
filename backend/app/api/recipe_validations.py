@@ -14,6 +14,7 @@ from app.db.models.custom_recipe_validation import (
 )
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
+from app.services import llmd_releases
 from app.services import recipe_validations as service
 from app.services.benchmark_credentials import public_snapshot
 from app.services.validation_protocol import (
@@ -72,7 +73,9 @@ async def _candidate_draft(job, body, user, db):
         raise HTTPException(400, "Only recipe fields can be changed; evaluation conditions are immutable")
     draft = service.merge_patch(original, body.patch)
     protocol = ValidationConditions.model_validate(job.conditions)
-    snap = await service.snapshot(db, recipe_id, protocol, job.cluster_id, job.namespace, user, recipe=draft)
+    snap = await service.snapshot(
+        db, recipe_id, protocol, job.cluster_id, job.namespace, user, recipe=draft, llmd_release_id=job.llmd_release_id
+    )
     return original, snap, source, uuid.UUID(str(recipe_id)) if recipe_id else None
 
 
@@ -104,10 +107,12 @@ async def preview_candidate(
     }
 
 
-async def _snapshots(body, user, db):
+async def _snapshots(body, user, db, llmd_release_id=None):
     cid, namespace = await service.scope(db, body.cluster_id, body.namespace)
     snapshots = [
-        await service.snapshot(db, c.recipe_id, body.conditions, cid, namespace, user, recipe=c.recipe)
+        await service.snapshot(
+            db, c.recipe_id, body.conditions, cid, namespace, user, recipe=c.recipe, llmd_release_id=llmd_release_id
+        )
         for c in body.candidates
     ]
     service.check_comparability(snapshots, body.conditions)
@@ -124,7 +129,8 @@ async def _snapshots(body, user, db):
 async def preview_validation(
     body: ValidationCreate, user: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)
 ):
-    cid, ns, snaps = await _snapshots(body, user, db)
+    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=True)
+    cid, ns, snaps = await _snapshots(body, user, db, release.id)
     return {
         "cluster_id": str(cid) if cid else None,
         "namespace": ns,
@@ -148,7 +154,8 @@ async def create_validation(
         if existing.request_hash != request_hash:
             raise HTTPException(409, "Idempotency key already used with different conditions")
         return await service.detail(db, existing)
-    cid, ns, snapshots = await _snapshots(body, user, db)
+    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=True)
+    cid, ns, snapshots = await _snapshots(body, user, db, release.id)
     job_id = uuid.uuid4()
     inserted = await db.scalar(
         insert(CustomRecipeValidation)
@@ -158,6 +165,7 @@ async def create_validation(
             model_name=body.model_name,
             cluster_id=cid,
             namespace=ns,
+            llmd_release_id=release.id,
             conditions=body.conditions.model_dump(mode="json"),
             request_key=body.request_key,
             request_hash=request_hash,

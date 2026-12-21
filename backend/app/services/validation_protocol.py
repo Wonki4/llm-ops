@@ -166,6 +166,7 @@ class ValidationCreate(StrictModel):
     model_name: str = Field(min_length=1, max_length=256)
     cluster_id: str | None = None
     namespace: str | None = None
+    llmd_release_id: str | None = None  # None = the default llm-d release
     candidates: list[CandidateInput] = Field(default_factory=list, max_length=100)
     conditions: CurrentValidationConditions
 

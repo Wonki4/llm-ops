@@ -64,7 +64,8 @@ async def scope(db, cluster_id, namespace):
     return cid, namespace or await default_namespace(db, cid)
 
 
-async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, recipe=None):
+async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, recipe=None, llmd_release_id=None):
+    """``llmd_release_id`` is the validation's release; None (an older validation) means the default."""
     from app.api import model_deployments, serving_recipes
     from app.api.recipe_deployment import DeployTarget, deploy_body
 
@@ -94,9 +95,12 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         gpu_type=conditions.gpu_type,
         replicas=1 if recipe["serving_mode"] != "pd" else None,
     )
+    request = deploy_body({**recipe, "id": str(source.id) if source else None}, target)
+    if llmd_release_id is not None:
+        request.llmd_release_id = str(llmd_release_id)  # the validation's release, not today's default
     dep = await model_deployments.prepare_deployment(
         db,
-        deploy_body({**recipe, "id": str(source.id) if source else None}, target),
+        request,
         user,
         persist=False,
         recipe_draft=True,  # the draft's router is measured, not the saved recipe's

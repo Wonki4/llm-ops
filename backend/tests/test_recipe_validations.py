@@ -150,7 +150,7 @@ def protocol():
     ).model_dump(mode="json")
 
 
-async def create_job(db, user, protocol, *, count=2):
+async def create_job(db, user, protocol, *, count=2, llmd_release_id=None):
     cluster = CustomK8sCluster(
         id=uuid4(), name="non-default", context="test", namespace="serving-b", kubeconfig_encrypted="unused"
     )
@@ -179,6 +179,7 @@ async def create_job(db, user, protocol, *, count=2):
         cluster_id=str(cluster.id),
         candidates=[{"recipe_id": str(r.id)} for r in recipes],
         conditions=protocol,
+        llmd_release_id=llmd_release_id,
     )
     result = await api.create_validation(body, user, db)
     return await service.get_job(db, result["id"]), body, recipes
@@ -1413,7 +1414,7 @@ async def test_a_recipe_is_marked_validated_only_while_it_is_the_measured_config
         await db.scalars(select(CustomValidationCandidate).order_by(CustomValidationCandidate.position))
     ).all()
     first.status, second.status = "selected", "passed"
-    mark = {"id": str(job.id), "name": "Validation"}
+    mark = {"id": str(job.id), "name": "Validation", "llmd_release_id": str(job.llmd_release_id)}
     assert await recipe_marks(db, *recipes) == {
         recipes[0].id: {**mark, "outcome": "selected"},
         recipes[1].id: {**mark, "outcome": "passed"},
@@ -1486,7 +1487,12 @@ async def test_the_recipe_a_search_saved_is_validated_until_its_settings_change(
     recipe = await db.get(CustomServingRecipe, UUID(job.search_state["saved_recipe_id"]))
     assert recipe.image == pinned  # saved with the image the measurement ran on, not the tag the draft named
     assert await recipe_marks(db, recipe) == {
-        recipe.id: {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+        recipe.id: {
+            "id": str(job.id),
+            "name": "Validation",
+            "outcome": "selected",
+            "llmd_release_id": str(job.llmd_release_id),
+        }
     }
     recipe.name = "tuned for production"  # the generated name carries the job id; renaming it is expected
     assert list(await recipe_marks(db, recipe)) == [recipe.id]
@@ -1500,7 +1506,12 @@ async def test_the_recipe_api_reports_the_validation_mark(db, user, protocol):
     job, _, recipes = await create_job(db, user, protocol)
     first = await db.scalar(select(CustomValidationCandidate).where(CustomValidationCandidate.position == 0))
     first.status = "selected"
-    mark = {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    mark = {
+        "id": str(job.id),
+        "name": "Validation",
+        "outcome": "selected",
+        "llmd_release_id": str(job.llmd_release_id),
+    }
     listed = {r["id"]: r["validation"] for r in (await serving_recipes.list_recipes(user, db))["recipes"]}
     assert listed == {str(recipes[0].id): mark, str(recipes[1].id): None}
     assert (await serving_recipes.get_recipe(str(recipes[0].id), user, db))["validation"] == mark
@@ -1516,7 +1527,12 @@ async def test_the_team_recipe_list_reports_the_validation_mark(db, user, protoc
     recipes[1].pd_config = {"prefill": {"replicas": 2}, "decode": {}}
     scopes = [{"cluster_id": None, "namespace": "team-dev", "role": "operator"}]
     listed = {r["id"]: r for r in (await serving_access.team_recipes("team-dev", None, scopes, db))["recipes"]}
-    assert listed[recipes[0].id]["validation"] == {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    assert listed[recipes[0].id]["validation"] == {
+        "id": str(job.id),
+        "name": "Validation",
+        "outcome": "selected",
+        "llmd_release_id": str(job.llmd_release_id),
+    }
     assert listed[recipes[1].id] == {
         "id": recipes[1].id,
         "name": recipes[1].name,
