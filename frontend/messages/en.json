@@ -1830,11 +1830,6 @@
   },
   "llmd": {
     "feature": {
-      "load_balance": "Load balancing",
-      "prefix_cache": "Prefix cache",
-      "prefix_affinity": "Prefix affinity",
-      "pd_disagg": "Prefill/decode disaggregation",
-      "precise_prefix_cache": "Precise prefix cache",
       "loadBalance": "Load balancing",
       "prefixCache": "Prefix cache",
       "prefixAffinity": "Prefix affinity",

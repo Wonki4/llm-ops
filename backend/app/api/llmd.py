@@ -337,6 +337,12 @@ async def update_stack(
 
     await llmd_stacks.require_independent(db, stack)
     release = await _release_for(db, body, stored=stack.llmd_release_id)
+    if release is not None and release.id != stack.llmd_release_id:
+        owner = await db.scalar(
+            select(CustomModelDeployment.id).where(CustomModelDeployment.router_stack_id == stack.id).limit(1)
+        )
+        if owner:
+            raise HTTPException(409, f"Router follows deployment {owner}'s release; change it there")
     if body.namespace is not None:
         stack.namespace = body.namespace
     if body.values_yaml is not None:

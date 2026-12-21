@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/llmd-router.ts", import.meta.url), "utf8");
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { isMovingTag, toggleFeature, incompatibleFeatures, defaultRouter } = await import(
+const { featureLabelKey, isMovingTag, toggleFeature, incompatibleFeatures, defaultRouter } = await import(
   `data:text/javascript;base64,${Buffer.from(js).toString("base64")}`
 );
 
@@ -180,4 +180,15 @@ test("an enabled key the set does not define can be turned off", () => {
   const r = toggleFeature(base, "precise_prefix_cache", SET_V09, "aggregated");
   assert.deepEqual(Object.keys(r.features), ["load_balance"]);
   assert.ok("precise_prefix_cache" in base.features);
+});
+
+test("featureLabelKey finds the label key of a feature in any set and is null for an unknown key", () => {
+  const sets = [
+    { features: [f("load_balance", BOTH, [])] },
+    { features: [{ ...f("precise_prefix_cache", ["aggregated"], []), label_key: "llmd.feature.precisePrefixCache" }] },
+  ];
+  assert.equal(featureLabelKey(sets, "load_balance"), "llmd.feature.load_balance");
+  assert.equal(featureLabelKey(sets, "precise_prefix_cache"), "llmd.feature.precisePrefixCache");
+  assert.equal(featureLabelKey(sets, "nope"), null);
+  assert.equal(featureLabelKey(undefined, "load_balance"), null);
 });

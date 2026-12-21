@@ -309,3 +309,32 @@ async def test_in_use_put_with_default_sidecar_args_is_ok(admin_client, mock_db)
 def test_blank_sidecar_override_without_pd_is_ignored():
     rel = _release()
     assert "sidecar" not in llmd_releases.image_tags(rel, {"sidecar": "  "}, pd=False)
+
+
+def test_usage_query_covers_deployments_stacks_and_validations():
+    sql = str(llmd_releases.usage_query())
+    for table in ("custom_model_deployment", "custom_llmd_stack", "custom_recipe_validation"):
+        assert table in sql
+
+
+async def test_usage_counts_add_rows_from_every_table(mock_db):
+    only_stack, only_validation, both = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    mock_db.execute = AsyncMock(
+        return_value=_rows([(only_stack, 1), (only_validation, 1), (both, 2), (both, 3)])
+    )
+    counts = await llmd_releases.usage_counts(mock_db)
+    assert counts == {only_stack: 1, only_validation: 1, both: 5}
+
+
+async def test_release_used_only_by_a_stack_or_validation_is_locked(admin_client, mock_db):
+    rel = _release()
+    mock_db.get = AsyncMock(return_value=rel)
+    # One row, as a stack-only or validation-only release yields from the union.
+    mock_db.execute = AsyncMock(
+        side_effect=lambda stmt, *a, **k: _rows([(rel.id, 1)]) if "count" in str(stmt).lower() else _scalar(None)
+    )
+    bad = await admin_client.put(f"/api/admin/llmd/releases/{rel.id}", json={**_as_body(rel), "chart_version": "v9"})
+    assert bad.status_code == 409
+    ok = await admin_client.put(f"/api/admin/llmd/releases/{rel.id}", json={**_as_body(rel), "description": "d"})
+    assert ok.status_code == 200
+    assert ok.json()["used_by"] == 1

@@ -520,6 +520,7 @@ async def test_update_keeps_stored_archived_release_but_refuses_switching_to_one
 ):
     stack = _stack(name="demo", llmd_release_id=archived_release.id)
     mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=None)
     with _argo_ok():
         same = await admin_client.put(
             f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(archived_release.id)}
@@ -534,6 +535,7 @@ async def test_update_keeps_stored_archived_release_but_refuses_switching_to_one
 async def test_update_onto_archived_release_is_400(admin_client, mock_db, archived_release, release_v11):
     stack = _stack(name="demo", llmd_release_id=release_v11.id)
     mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=None)
     with _argo_ok():
         r = await admin_client.put(f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(archived_release.id)})
     assert r.status_code == 400
@@ -542,6 +544,7 @@ async def test_update_onto_archived_release_is_400(admin_client, mock_db, archiv
 async def test_update_release_with_different_chart_field_is_400(admin_client, mock_db, release_v11):
     stack = _stack(name="demo")
     mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=None)
     with _argo_ok():
         r = await admin_client.put(
             f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(release_v11.id), "chart_repo": "oci://x"}
@@ -573,3 +576,16 @@ async def test_list_features_come_from_one_deployment_query(admin_client, mock_d
     assert by_name["a"]["features"] == ["load_balance", "prefix_cache"]
     assert by_name["b"]["features"] == [] and by_name["c"]["features"] == []
     assert sum("custom_model_deployment" in q for q in queries) == 1
+
+
+async def test_update_refuses_release_change_on_a_deployments_stack(admin_client, mock_db, release_v11, archived_release):
+    stack = _stack(name="demo", llmd_release_id=archived_release.id)
+    mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=uuid.uuid4())
+    with _argo_ok():
+        changed = await admin_client.put(f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(release_v11.id)})
+        unchanged = await admin_client.put(
+            f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(archived_release.id)}
+        )
+    assert changed.status_code == 409
+    assert unchanged.status_code == 200

@@ -8,10 +8,12 @@ the manifest renderers. It has no router.
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.custom_llmd_release import CustomLlmdRelease
+from app.db.models.custom_llmd_stack import CustomLlmdStack
+from app.db.models.custom_recipe_validation import CustomRecipeValidation
 from app.db.models.custom_model_deployment import CustomModelDeployment
 
 MOVING_TAGS = frozenset({"main", "latest"})
@@ -86,14 +88,24 @@ def moving_tags(tags: dict) -> list[str]:
     return [key for key, tag in tags.items() if tag in MOVING_TAGS]
 
 
+def usage_query():
+    """Rows (release id, count) from every table that references a release: deployments,
+    stacks and recipe validations. All three hold RESTRICT foreign keys."""
+    selects = [
+        select(model.llmd_release_id.label("release_id"), func.count().label("n"))
+        .where(model.llmd_release_id.is_not(None))
+        .group_by(model.llmd_release_id)
+        for model in (CustomModelDeployment, CustomLlmdStack, CustomRecipeValidation)
+    ]
+    return union_all(*selects)
+
+
 async def usage_counts(db: AsyncSession) -> dict[uuid.UUID, int]:
-    """Deployment rows per release."""
-    result = await db.execute(
-        select(CustomModelDeployment.llmd_release_id, func.count())
-        .where(CustomModelDeployment.llmd_release_id.is_not(None))
-        .group_by(CustomModelDeployment.llmd_release_id)
-    )
-    return {rid: count for rid, count in result.all()}
+    """Rows per release across deployments, stacks and validations."""
+    counts: dict[uuid.UUID, int] = {}
+    for rid, count in (await db.execute(usage_query())).all():
+        counts[rid] = counts.get(rid, 0) + count
+    return counts
 
 
 def sidecar(release: CustomLlmdRelease, tags: dict | None) -> tuple[str, list[str]]:

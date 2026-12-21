@@ -1830,11 +1830,6 @@
   },
   "llmd": {
     "feature": {
-      "load_balance": "부하 분산",
-      "prefix_cache": "프리픽스 캐시",
-      "prefix_affinity": "프리픽스 어피니티",
-      "pd_disagg": "P/D 분리",
-      "precise_prefix_cache": "정밀 프리픽스 캐시",
       "loadBalance": "부하 분산",
       "prefixCache": "프리픽스 캐시",
       "prefixAffinity": "프리픽스 어피니티",

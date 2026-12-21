@@ -11,6 +11,15 @@ export function isMovingTag(tag: string): boolean {
   return MOVING_TAGS.has(tag);
 }
 
+/** The message key (a full path such as `llmd.feature.loadBalance`) that labels a feature, or null when no feature set defines it. */
+export function featureLabelKey(sets: readonly LlmdFeatureSet[] | undefined, key: string): string | null {
+  for (const set of sets ?? []) {
+    const feature = set.features.find(f => f.key === key);
+    if (feature) return feature.label_key;
+  }
+  return null;
+}
+
 /** The feature set a chart version maps to: below 1.0 is router-v0.9, anything else router-v1. */
 export function featureSetForChart(chartVersion: string): string {
   const match = /^v?(\d+)\./.exec(String(chartVersion ?? "").trim());
