@@ -47,7 +47,7 @@ export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
   const locked = ["candidate", "retired"].includes(dep.validation_state ?? "");
   const release = releases.data?.find((r) => r.id === dep.llmd_release_id) ?? null;
   const routed = dep.llmd_release_id !== null;
-  const applyError = dep.router_apply_error || (routed && !pd ? dep.router_stack?.status_message : null);
+  const applyError = dep.router_apply_error || (routed ? dep.router_stack?.status_message : null);
   const rows = routed ? routerTagRows(dep.llmd_image_tags, release, pd) : [];
 
   return (
@@ -63,7 +63,7 @@ export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
               {t("convert")}
             </Button>
           )}
-          {(routed || !pd) && (
+          {routed && (
             <Button size="sm" variant="outline" disabled={locked} onClick={() => setAction("edit")} data-testid="router-edit-button">
               {t("editRelease")}
             </Button>
@@ -155,9 +155,7 @@ function EditReleaseDialog({ dep, onClose }: { dep: ModelDeployment; onClose: ()
   const warningText = useWarningText();
   const [releaseId, setReleaseId] = useState<string | null>(dep.llmd_release_id);
   const [tags, setTags] = useState<Record<string, string>>({});
-  // A single-pool deployment without llm-d moves to it on any edit save, so saving is allowed unchanged.
-  const legacy = dep.llmd_release_id === null;
-  const changes = releaseEditChanges(dep, releaseId, tags) ?? (legacy ? {} : null);
+  const changes = releaseEditChanges(dep, releaseId, tags);
 
   function submit() {
     if (!changes) return;
@@ -178,7 +176,6 @@ function EditReleaseDialog({ dep, onClose }: { dep: ModelDeployment; onClose: ()
           <DialogTitle>{t("editTitle")}</DialogTitle>
           <DialogDescription>{t("editDesc")}</DialogDescription>
         </DialogHeader>
-        {legacy && <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="router-edit-legacy-note">{t("editLegacyNote")}</p>}
         <LlmdReleasePicker
           value={releaseId} onChange={setReleaseId} tags={tags} onTagsChange={setTags}
           showSidecar={dep.serving_mode === "pd"} showTags autoSelectDefault={false}

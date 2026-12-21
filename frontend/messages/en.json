@@ -1863,7 +1863,6 @@
       "editRelease": "Change release",
       "editTitle": "Release and image tags",
       "editDesc": "Changing the release or a tag renders the router again and applies it to the stack. Only what you change is sent.",
-      "editLegacyNote": "Saving moves this deployment to llm-d with the default release, or with the release you pick here.",
       "saved": "Saved."
     },
     "releases": {
