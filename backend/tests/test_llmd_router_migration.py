@@ -7,6 +7,8 @@ and the model manifests ``build_all`` renders must not change.
 
 import copy
 import importlib.util
+import logging
+import os
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,6 +140,13 @@ def _book(env=None, inserted=None):
     return m.ReleaseBook(_seeds(env), env or {}, (inserted if inserted is not None else []).append)
 
 
+@pytest.fixture(autouse=True)
+def _no_llmd_settings(monkeypatch):
+    """Calls that read os.environ (convert_router without env=) see the built-in defaults."""
+    for key in [k for k in os.environ if k.startswith("APP_LLMD_")]:
+        monkeypatch.delenv(key)
+
+
 @pytest.fixture
 def pd_row():
     return _dep()
@@ -249,6 +258,22 @@ CUSTOM_AGG_CONFIG = (
     "schedulingProfiles:\n- name: default\n  plugins:\n  - pluginRef: queue-scorer\n"
 )
 
+# A custom EPP config with an unquoted {{model_name}}: the old code filled it in the values
+# text before parsing, so it was valid there.
+MODEL_NAME_CONFIG = (
+    "apiVersion: llm-d.ai/v1\nkind: EndpointPickerConfig\nplugins:\n- type: token-producer\n"
+    "  parameters:\n    modelName: {{model_name}}\n- type: queue-scorer\n"
+    "schedulingProfiles:\n- name: default\n  plugins:\n  - pluginRef: queue-scorer\n"
+)
+MODEL_NAME_VALUES = (
+    "router:\n  epp:\n    pluginsConfigFile: custom.yaml\n    pluginsCustomConfig:\n      custom.yaml: |\n"
+    + "".join(f"        {line}\n" for line in MODEL_NAME_CONFIG.splitlines())
+)
+PD_MODEL_NAME_VALUES = DEFAULT_PD_VALUES_YAML.replace(
+    "        - type: inflight-load-producer\n",
+    "        - type: inflight-load-producer\n          parameters:\n            modelName: {{model_name}}\n",
+)
+
 CASES = {
     "agg-none": ("aggregated", None, None),
     "agg-empty": ("aggregated", {}, None),
@@ -272,6 +297,8 @@ CASES = {
                                   "values_yaml": DEFAULT_PD_VALUES_YAML.replace("token-load-scorer", "queue-scorer")}),
     "pd-owned-and-extra": ("pd", None, {"values_yaml": DEFAULT_PD_VALUES_YAML + (
         "  proxy:\n    configMap: {name: mine}\n  extraKey: 1\nglobal:\n  podLabels: {team: a}\n")}),
+    "agg-advanced-model-name": ("aggregated", {"values_yaml": MODEL_NAME_VALUES}, None),
+    "pd-advanced-model-name": ("pd", None, {"values_yaml": PD_MODEL_NAME_VALUES}),
 }
 
 
@@ -288,6 +315,27 @@ def test_converted_routers_are_valid_normalized_and_render(mode, agg, pd):
     values = llmd_render.router_values(router=router, mode=mode, release=release, tags=tags, model_name="llama",
                                        engine="vllm", port=8000, served_model="llama")
     assert values["router"]["modelServers"]["matchLabels"] == {"llm-d.ai/model": "llama"}
+    epp = values["router"]["epp"]
+    config = epp["pluginsCustomConfig"][epp["pluginsConfigFile"]]
+    assert "{{model_name}}" not in config and yaml.safe_load(config)["kind"] == "EndpointPickerConfig"
+
+
+@pytest.mark.parametrize("case", ["agg-advanced-model-name", "pd-advanced-model-name"])
+def test_model_name_in_an_advanced_config_renders_the_served_name(case):
+    mode, agg, pd = CASES[case]
+    router, pins = m.convert_router(mode, agg, pd, env={})
+    # Stored as written; the app fills it when it renders for a deployment.
+    assert "modelName: {{model_name}}" in router["advanced"]["epp_config"]
+    feature_set = router["advanced"]["feature_set"]
+    release = SimpleNamespace(**{r["name"]: r for r in _seeds()}["env-v0.9.0" if mode == "pd" else "v1.0.0"])
+    tags = llmd_releases.image_tags(release, None, pd=mode == "pd")
+    assert llmd_features.normalize_router(router, mode=mode, engine="vllm", feature_set=feature_set) == router
+    values = llmd_render.router_values(router=router, mode=mode, release=release, tags=tags, model_name="llama",
+                                       engine="vllm", port=8000, served_model="Qwen/Qwen3-8B")
+    epp = values["router"]["epp"]
+    config = yaml.safe_load(epp["pluginsCustomConfig"][epp["pluginsConfigFile"]])
+    named = [p for p in config["plugins"] if "modelName" in (p.get("parameters") or {})]
+    assert [p["parameters"]["modelName"] for p in named] == ["Qwen/Qwen3-8B"]
 
 
 def test_aggregated_values_sizing_moves_to_epp_and_proxy():
@@ -405,6 +453,16 @@ def test_deployment_gets_explicit_legacy_args_when_its_release_differs():
 def test_deployment_keeps_chosen_args():
     custom = ["--port=8000", "--zap-log-level=3"]
     assert m.deployment_pd_config(_block(args=custom), SIDECAR_ARGS) == _block(args=custom)
+
+
+def test_blank_stored_args_meant_the_legacy_default():
+    """b0bfdae's sidecar_container ran ``spec.args or SIDECAR_ARGS``: ``args: []`` ran SIDECAR_ARGS.
+    Today an explicit empty list would run no args, so it never stays."""
+    assert m.recipe_pd_config(_block(args=[])) == {"decode": {"replicas": 1}}
+    assert m.deployment_pd_config(_block(args=[]), SIDECAR_ARGS) == {"decode": {"replicas": 1}}
+    assert m.deployment_pd_config(_block(args=[], env={"A": "1"}), SIDECAR_ARGS) == _block(env={"A": "1"})
+    assert m.deployment_pd_config(_block(args=[]), V1_ARGS) == _block(args=SIDECAR_ARGS)
+    assert m.deployment_pd_config(_block(args=None), V1_ARGS) == _block(args=SIDECAR_ARGS)
 
 
 # ─── release keys and migrated releases ───────────────────────────────────────
@@ -527,6 +585,13 @@ PD_CASES = {
     "v1-release-legacy-args": ({"sidecar_image": "ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.0.0",
                                 "router": {"chart_version": "v1.0.0", "epp_tag": "v1.0.0"},
                                 "decode": {"sidecar": {"args": list(SIDECAR_ARGS)}}}, "v1.0.0"),
+    "blank-args": ({"decode": {"sidecar": {"args": []}}}, "env-v0.9.0"),
+    "v1-release-blank-args": ({"sidecar_image": "ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.0.0",
+                               "router": {"chart_version": "v1.0.0", "epp_tag": "v1.0.0"},
+                               "decode": {"sidecar": {"args": []}}}, "v1.0.0"),
+    "untagged-sidecar-pin": ({"sidecar_image": "mirror/sidecar"}, "migrated-1"),
+    "untagged-sidecar-pin-with-registry-port": ({"decode": {"sidecar": {"image": "registry:5000/sidecar"}}},
+                                                "migrated-1"),
 }
 
 
@@ -536,8 +601,12 @@ def test_pd_deployment_manifests_do_not_change(legacy, release_name):
     old_cfg = {**base.pd_config, **legacy,
                "decode": {**base.pd_config["decode"], **legacy.get("decode", {})}}
     # b0bfdae: sidecar image = decode.sidecar.image, else pd_config.sidecar_image, else the portal setting;
-    # args = decode.sidecar.args, else SIDECAR_ARGS. Today's build_all does the same with no release.
-    before = build_all(_dep(pd_config=old_cfg), sidecar_image=old_cfg.get("sidecar_image") or ENV_SIDECAR)
+    # args = decode.sidecar.args if not empty, else SIDECAR_ARGS. Today's build_all does the same with no
+    # release, except that it runs an empty list as given, so blank args are spelled out for it here.
+    ran_cfg = copy.deepcopy(old_cfg)
+    if ran_cfg["decode"].get("sidecar", {}).get("args") == []:
+        ran_cfg["decode"]["sidecar"]["args"] = list(SIDECAR_ARGS)
+    before = build_all(_dep(pd_config=ran_cfg), sidecar_image=old_cfg.get("sidecar_image") or ENV_SIDECAR)
 
     row = {"id": uuid.uuid4(), "serving_mode": "pd", "aggregated_router": None, "pd_config": old_cfg,
            "router_stack_id": None}
@@ -549,7 +618,24 @@ def test_pd_deployment_manifests_do_not_change(legacy, release_name):
     after = build_all(_dep(pd_config=update["pd_config"], llmd_release_id=release.id), sidecar_image=image,
                       sidecar_args=args)
     assert before == after
-    assert update["llmd_image_tags"]["sidecar"] == image.rsplit(":", 1)[1]
+    tag = update["llmd_image_tags"]["sidecar"]
+    assert image == (f"{release.sidecar_repository}:{tag}" if tag else release.sidecar_repository)
+
+
+def test_untagged_image_pins_stay_untagged():
+    """An image without a tag is pulled as :latest, but writing ``:latest`` would change the
+    rendered string and so the Deployment. The release keeps a blank tag instead."""
+    assert m._split_image("mirror/sidecar") == ("mirror/sidecar", "")
+    assert m._split_image("registry:5000/sidecar") == ("registry:5000/sidecar", "")
+    assert m._split_image("registry:5000/sidecar:v1") == ("registry:5000/sidecar", "v1")
+    inserted = []
+    key = m.release_key({"envoy_image": "mirror/envoy"}, "mirror/sidecar", {}, pd=True)
+    release = m.ReleaseBook(_seeds(), {}, inserted.append).get(key)
+    assert (release["sidecar_repository"], release["sidecar_tag"]) == ("mirror/sidecar", "")
+    assert (release["envoy_repository"], release["envoy_tag"]) == ("mirror/envoy", "")
+    tags = m.image_tags(key, release, pd=True)
+    images = llmd_releases.images(_release_obj(release), tags)
+    assert (images["sidecar"], images["envoy"]) == ("mirror/sidecar", "mirror/envoy")
 
 
 def test_pd_deployment_with_a_stack_takes_the_stack_release():
@@ -568,7 +654,7 @@ def test_pd_deployment_with_a_stack_takes_the_stack_release():
 
 @pytest.mark.parametrize("aggregated_router", [None, {}, {"values_yaml": MIRROR_TEXT, "chart_version": "v1.0.0"}])
 def test_aggregated_deployment_keeps_its_ingress_choice(aggregated_router):
-    row ={"id": uuid.uuid4(), "serving_mode": "aggregated", "aggregated_router": aggregated_router,
+    row = {"id": uuid.uuid4(), "serving_mode": "aggregated", "aggregated_router": aggregated_router,
            "pd_config": None, "router_stack_id": None}
     update = m.deployment_update(row, None, _book(), {})
     release_id = update["release"]["id"] if update["release"] else None
@@ -607,6 +693,73 @@ def test_recipe_update_creates_a_release_only_for_pins():
     )
     assert pinned["pd_config"] == {"router": {"ingress_class": "x"}, "decode": {}}
     assert [r["name"] for r in inserted] == ["migrated-1"]
+
+
+# ─── rows that lose data are logged ───────────────────────────────────────────
+
+
+def _logged(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "alembic.runtime.migration"]
+
+
+def test_pd_replicas_above_one_are_logged(caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+    row = {"id": "r-1", "serving_mode": "pd", "aggregated_router": None,
+           "pd_config": {"router": {"epp_replicas": 3}}, "router_stack_id": None}
+    m.deployment_update(row, None, _book(), {})
+    (line,) = _logged(caplog)
+    assert line.startswith("custom_model_deployment r-1: ") and "EPP replicas 3" in line
+
+
+def test_pd_values_yaml_deletions_are_logged(caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+    text = DEFAULT_PD_VALUES_YAML.replace("  inferencePool:\n    create: false\n", "")
+    m.recipe_update({"id": "r-2", "serving_mode": "pd", "aggregated_router": None,
+                     "pd_config": {"router": {"values_yaml": text}}}, _book(), {})
+    (line,) = _logged(caplog)
+    assert line.startswith("custom_serving_recipe r-2: ") and "router.inferencePool.create" in line
+
+
+def test_a_chart_built_in_plugins_file_is_logged(caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+    text = _agg_values(router__epp__pluginsConfigFile="default-plugins.yaml")
+    router, _ = m.convert_router("aggregated", {"values_yaml": text}, None, env={})
+    assert router["features"].keys() == {"load_balance", "prefix_cache"} and router["advanced"] is None
+    m.recipe_update({"id": "r-3", "serving_mode": "aggregated", "aggregated_router": {"values_yaml": text},
+                     "pd_config": None}, _book(), {})
+    (line,) = _logged(caplog)
+    assert line.startswith("custom_serving_recipe r-3: ") and "default-plugins.yaml" in line
+
+
+def test_rows_that_lose_several_things_log_one_line(caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+    text = DEFAULT_PD_VALUES_YAML.replace("replicas: 1", "replicas: 2").replace(
+        "  inferencePool:\n    create: false\n", "")
+    m.recipe_update({"id": "r-4", "serving_mode": "pd", "aggregated_router": None,
+                     "pd_config": {"router": {"values_yaml": text}}}, _book(), {})
+    (line,) = _logged(caplog)
+    assert "EPP replicas 2" in line and "router.inferencePool.create" in line
+
+
+def test_portal_owned_keys_that_are_dropped_are_logged(caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+    mode, agg, pd = CASES["pd-owned-and-extra"]
+    m.recipe_update({"id": "r-5", "serving_mode": mode, "aggregated_router": agg,
+                     "pd_config": {"router": pd}}, _book(), {})
+    (line,) = _logged(caplog)
+    assert line.startswith("custom_serving_recipe r-5: ") and "router.proxy.configMap.name" in line
+
+
+LOSSY_CASES = {"pd-replicas", "pd-owned-and-extra"}
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c not in LOSSY_CASES])
+def test_rows_without_losses_log_nothing(case, caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+    mode, agg, pd = CASES[case]
+    m.recipe_update({"id": case, "serving_mode": mode, "aggregated_router": agg,
+                     "pd_config": {"router": pd} if pd is not None else ({} if mode == "pd" else None)}, _book(), {})
+    assert _logged(caplog) == []
 
 
 def test_models_no_longer_map_aggregated_router():

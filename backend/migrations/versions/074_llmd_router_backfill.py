@@ -26,6 +26,7 @@ llmd_render.OWNED_PATHS.
 
 import copy
 import json
+import logging
 import os
 import re
 import uuid
@@ -41,6 +42,9 @@ revision = "074_llmd_router_backfill"
 down_revision = "073_llmd_releases"
 branch_labels = None
 depends_on = None
+
+# One warning per row whose old settings do not all carry over (the backup table keeps them).
+log = logging.getLogger("alembic.runtime.migration")
 
 _TABLES = ("custom_serving_recipe", "custom_model_deployment")
 _BACKUP = "custom_llmd_router_backup"
@@ -212,12 +216,13 @@ def _positive_int(value) -> int | None:
 
 
 def _split_image(ref: str) -> tuple[str, str]:
-    """``repo/path:tag`` into (``repo/path``, ``tag``); no tag is ``latest``."""
+    """``repo/path:tag`` into (``repo/path``, ``tag``). No tag gives a blank tag, which the
+    app renders untagged: ``:latest`` would pull the same image but change the image string."""
     ref = ref.strip()
     colon = ref.rfind(":")
     if colon > ref.rfind("/"):
         return ref[:colon], ref[colon + 1 :]
-    return ref, "latest"
+    return ref, ""
 
 
 def _env_sidecar(env: Mapping[str, str]) -> str:
@@ -231,6 +236,12 @@ def _env_sidecar(env: Mapping[str, str]) -> str:
 def _mapping(parent, key) -> dict:
     value = parent.get(key) if isinstance(parent, dict) else None
     return value if isinstance(value, dict) else {}
+
+
+def _lose(losses: list[str] | None, what: str) -> None:
+    """Note something of a row's old settings that the new ones cannot hold."""
+    if losses is not None:
+        losses.append(what)
 
 
 # ─── router conversion ────────────────────────────────────────────────────────
@@ -321,7 +332,7 @@ def _prune(value):
     return out
 
 
-def _drop_owned(extra: dict) -> dict:
+def _drop_owned(extra: dict, losses: list[str] | None = None) -> dict:
     """Remove the portal-owned keys, and any non-mapping that would hide one."""
     for path in _OWNED_PATHS:
         parts = path.split(".")
@@ -329,11 +340,29 @@ def _drop_owned(extra: dict) -> dict:
         for depth, key in enumerate(parts):
             if not isinstance(node, dict) or key not in node:
                 break
-            if depth == len(parts) - 1 or not isinstance(node[key], dict):
+            if depth == len(parts) - 1:
+                _lose(losses, f"portal-owned {path} dropped")
+                del node[key]
+                break
+            if not isinstance(node[key], dict):
+                where = ".".join(parts[: depth + 1])
+                _lose(losses, f"{where} dropped: a non-mapping over portal-owned {path}")
                 del node[key]
                 break
             node = node[key]
     return _prune(extra)
+
+
+def _missing_paths(default: dict, values) -> list[str]:
+    """The leaf paths of ``default`` that ``values`` leaves out."""
+    out = []
+    for key, base in default.items():
+        present = isinstance(values, dict) and key in values
+        if isinstance(base, dict) and base and (not present or isinstance(values[key], dict)):
+            out += [f"{key}.{path}" for path in _missing_paths(base, values[key] if present else {})]
+        elif not present:
+            out.append(key)
+    return out
 
 
 def _epp_image_pins(image) -> dict:
@@ -345,7 +374,7 @@ def _epp_image_pins(image) -> dict:
     path, tag = _split_image(ref)
     registry, _, repository = path.partition("/")
     pins = {"epp_registry": registry, "epp_repository": repository} if repository else {"epp_repository": path}
-    return {**pins, "epp_tag": tag}
+    return {**pins, "epp_tag": tag} if tag else pins
 
 
 def _pd_numbers(config: dict) -> tuple[int | None, int | None]:
@@ -361,7 +390,7 @@ def _pd_numbers(config: dict) -> tuple[int | None, int | None]:
     return peak, tokens
 
 
-def _plugins(mode: str, config_file, custom) -> tuple[dict, str | None]:
+def _plugins(mode: str, config_file, custom, losses: list[str] | None = None) -> tuple[dict, str | None]:
     """(features, advanced EPP config or None) from the values' plugin settings.
 
     No plugin settings (or a file the chart ships, which no field can hold) give the mode's
@@ -370,12 +399,18 @@ def _plugins(mode: str, config_file, custom) -> tuple[dict, str | None]:
     """
     text = custom.get(config_file) if isinstance(config_file, str) and isinstance(custom, dict) else None
     if not isinstance(text, str):
+        if isinstance(config_file, str):
+            _lose(losses, f"pluginsConfigFile {config_file} (a file the chart ships) replaced by default features")
+        elif mode == "pd":
+            # The P/D values were used as written: without the setting the chart's own config ran.
+            _lose(losses, "no pluginsConfigFile (the chart's own config ran) replaced by default features")
         return _features(mode), None
     try:
         config = yaml.safe_load(text)
     except yaml.YAMLError:
         config = None
     if not isinstance(config, dict) or config.get("kind") != "EndpointPickerConfig":
+        _lose(losses, f"pluginsCustomConfig {config_file} is not an EndpointPickerConfig; default features used")
         return _features(mode), None
     if mode == "pd":
         peak, tokens = _pd_numbers(config)
@@ -386,7 +421,7 @@ def _plugins(mode: str, config_file, custom) -> tuple[dict, str | None]:
     return _features(mode), _restore(text)
 
 
-def _from_values(mode: str, values: dict) -> dict:
+def _from_values(mode: str, values: dict, losses: list[str] | None = None) -> dict:
     """Features, sizing, extra values, advanced config and image pins from a values.yaml."""
     values = copy.deepcopy(values)
     router = _mapping(values, "router")
@@ -404,13 +439,22 @@ def _from_values(mode: str, values: dict) -> dict:
         epp["resources"] = _restore(epp_values["resources"])
     if isinstance(proxy_values.get("resources"), dict):
         proxy["resources"] = _restore(proxy_values["resources"])
-    features, advanced = _plugins(mode, epp_values.get("pluginsConfigFile"), epp_values.get("pluginsCustomConfig"))
+    features, advanced = _plugins(
+        mode, epp_values.get("pluginsConfigFile"), epp_values.get("pluginsCustomConfig"), losses
+    )
 
     default = copy.deepcopy(_PD_DEFAULT_VALUES if mode == "pd" else _AGG_DEFAULT_VALUES)
     for path in _MOVED_PATHS:
         _pop_path(values, path)
         _pop_path(default, path)
-    extra = _drop_owned(_diff(values, default))
+    if mode == "pd":
+        # P/D values were used as written, so a default key they left out was not rendered.
+        # Single-pool values were merged over the defaults and could not leave one out. The
+        # model label was always added.
+        left_out = [p for p in _missing_paths(default, values) if p != "router.modelServers.matchLabels"]
+        if left_out:
+            _lose(losses, f"values.yaml left out {', '.join(left_out)}; the defaults come back")
+    extra = _drop_owned(_diff(values, default), losses)
     return {
         "features": features,
         "epp": epp,
@@ -422,14 +466,20 @@ def _from_values(mode: str, values: dict) -> dict:
 
 
 def convert_router(
-    mode: str, aggregated_router: dict | None, pd_router: dict | None, *, env: Mapping[str, str] = os.environ
+    mode: str,
+    aggregated_router: dict | None,
+    pd_router: dict | None,
+    *,
+    env: Mapping[str, str] = os.environ,
+    losses: list[str] | None = None,
 ) -> tuple[dict, dict]:
     """(new ``router``, pins). Pins: chart_repo, chart_name, chart_version, epp_registry,
     epp_repository, epp_tag and envoy_image, each only when the old settings named it.
 
     ``aggregated_router`` is read for single-pool rows, ``pd_router`` (``pd_config.router``)
     for P/D ones. An unpinned chart version is v1.0.0 for single-pool and the portal setting
-    for P/D; it picks the feature set an advanced EPP config is written for.
+    for P/D; it picks the feature set an advanced EPP config is written for. What the new
+    router cannot hold is appended to ``losses``, when given.
     """
     pd = mode == "pd"
     source = pd_router if pd else aggregated_router
@@ -440,7 +490,7 @@ def convert_router(
     router = {"features": _features(mode), "epp": {"replicas": 1}, "proxy": {}, "extra_values": None, "advanced": None}
     values = _parse(source["values_yaml"]) if _text(source.get("values_yaml")) else None
     if values is not None:
-        converted = _from_values(mode, values)
+        converted = _from_values(mode, values, losses)
         pins.update(converted.pop("pins"))
         advanced = converted.pop("advanced")
         router.update(converted)
@@ -458,6 +508,9 @@ def convert_router(
                      if _text(source.get(key))})
         # epp_replicas and a values.yaml replica count do not carry over: pd_disagg and
         # prefix_affinity, in every P/D router, need a single EPP (normalize_router refuses more).
+        asked = max(_positive_int(source.get("epp_replicas")) or 1, router["epp"]["replicas"])
+        if asked > 1:
+            _lose(losses, f"EPP replicas {asked} set to 1 (P/D routers run a single EPP)")
         router["epp"]["replicas"] = 1
     return router, pins
 
@@ -714,18 +767,23 @@ def image_tags(key: ReleaseKey, release: dict, *, pd: bool) -> dict:
 # ─── rows ─────────────────────────────────────────────────────────────────────
 
 
-def _row_router(row: dict, env: Mapping[str, str]) -> tuple[bool, dict | None, dict, dict]:
-    """(pd, pd_config, router, pins)."""
+def _row_router(row: dict, env: Mapping[str, str], table: str) -> tuple[bool, dict | None, dict, dict]:
+    """(pd, pd_config, router, pins). Logs one line when the row's old settings lose something."""
     pd = row["serving_mode"] == "pd"
     pd_config = _json(row["pd_config"])
     pd_router = _mapping(pd_config, "router") if pd else None
-    router, pins = convert_router(row["serving_mode"], _json(row["aggregated_router"]), pd_router, env=env)
+    losses: list[str] = []
+    router, pins = convert_router(
+        row["serving_mode"], _json(row["aggregated_router"]), pd_router, env=env, losses=losses
+    )
+    if losses:
+        log.warning("%s %s: %s (old values kept in %s)", table, row.get("id"), "; ".join(losses), _BACKUP)
     return pd, pd_config, router, pins
 
 
 def recipe_update(row: dict, book: ReleaseBook, env: Mapping[str, str]) -> dict:
     """The recipe's new ``router`` and ``pd_config``; its pins get a release if none has them."""
-    pd, pd_config, router, pins = _row_router(row, env)
+    pd, pd_config, router, pins = _row_router(row, env, "custom_serving_recipe")
     if pd or _json(row["aggregated_router"]) is not None:
         book.get(release_key(pins, sidecar_pin(pd_config) if pd else None, env, pd=pd))
     return {"router": router, "pd_config": recipe_pd_config(pd_config)}
@@ -734,7 +792,7 @@ def recipe_update(row: dict, book: ReleaseBook, env: Mapping[str, str]) -> dict:
 def deployment_update(row: dict, stack_row: dict | None, book: ReleaseBook, env: Mapping[str, str]) -> dict:
     """The deployment's new ``router``, release row (None without a router), image tags and
     ``pd_config``. A router stack says what runs; without one, the deployment's own pins."""
-    pd, pd_config, router, pins = _row_router(row, env)
+    pd, pd_config, router, pins = _row_router(row, env, "custom_model_deployment")
     if not pd and _json(row["aggregated_router"]) is None:
         return {"router": router, "release": None, "llmd_image_tags": None, "pd_config": strip_legacy(pd_config)}
     if stack_row is not None:
