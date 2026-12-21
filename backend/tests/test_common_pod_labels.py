@@ -352,7 +352,7 @@ async def test_recipe_diff_shows_a_label_change(client_for_user, super_user, moc
     assert ("owner: old", "owner: new") in swapped
 
 
-async def test_recipe_preview_shows_the_labels(client_for_user, super_user, mock_db):
+async def test_recipe_preview_shows_the_labels(client_for_user, super_user, mock_db, default_release_v11):
     mock_db.execute = AsyncMock(return_value=_result(None))
     recipe = {"name": "llama", "model_path": "/models/llama", "image": "vllm/vllm-openai:v0.9", "namespace": "prod"}
     recipe["engine_args"] = {"port": 8111}

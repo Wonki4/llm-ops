@@ -107,7 +107,7 @@ async def test_apply_errors(client_for_user, super_user, mock_db, error, code, t
     assert resp.status_code == code and text in resp.text
 
 
-async def test_preview_validates_and_defaults_the_namespace(client_for_user, super_user, mock_db):
+async def test_preview_validates_and_defaults_the_namespace(client_for_user, super_user, mock_db, default_release_v11):
     recipe = {"name": "llama", "model_path": "/models/llama", "image": "img"}
     async with client_for_user(super_user) as client:
         bad = await client.post("/api/admin/serving-recipes/preview", json={**recipe, "namespace": "Team_A"})
