@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 
 class _Never:
@@ -49,6 +49,51 @@ class InputField:
         return self.omit_when is NEVER or value != self.omit_when
 
 
+class RenderCtx:
+    """Collects the plugins and profile entries features contribute to an EPP config.
+
+    Plugins and profile entries carry a *stage*; the renderer emits them in stage
+    order (stable within a stage) so the layout is the same however features are
+    combined.
+    """
+
+    # Plugin stages, in output order.
+    DECIDER, HANDLER, PREFILL_FILTER, DECODE_FILTER, PRODUCER, PRODUCER_LOAD, FILTER, SCORER, PICKER = range(9)
+
+    def __init__(self, mode: str, served_model: str) -> None:
+        self.mode = mode
+        self.served_model = served_model
+        self.precise = False
+        self.plugins: list[tuple[int, dict]] = []
+        self.data_layer: dict | None = None
+        names = ("prefill", "decode") if mode == "pd" else ("default",)
+        self.profiles: dict[str, list[tuple[int, dict]]] = {name: [] for name in names}
+
+    @property
+    def main_profile(self) -> str:
+        """The profile that carries filters and scorers (``prefill`` in P/D)."""
+        return "prefill" if self.mode == "pd" else "default"
+
+    @property
+    def prefix_producer_params(self) -> dict:
+        """Parameters pointing a consumer at the precise producer, or none."""
+        return {"prefixMatchInfoProducerName": "precise-prefix-cache-producer"} if self.precise else {}
+
+    def add_plugin(self, stage: int, type_: str, parameters: dict | None = None) -> None:
+        if any(p["type"] == type_ for _, p in self.plugins):
+            return
+        plugin: dict = {"type": type_}
+        if parameters:
+            plugin["parameters"] = parameters
+        self.plugins.append((stage, plugin))
+
+    def add_entry(self, profile: str, stage: int, ref: str, weight: int | None = None) -> None:
+        entry: dict = {"pluginRef": ref}
+        if weight is not None:
+            entry["weight"] = weight
+        self.profiles[profile].append((stage, entry))
+
+
 @dataclass(frozen=True)
 class Feature:
     key: str
@@ -60,6 +105,7 @@ class Feature:
     single_epp: bool = False
     serving_change: bool = False
     mandatory_in: frozenset[str] = frozenset()
+    contribute: Callable[[dict, RenderCtx], None] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

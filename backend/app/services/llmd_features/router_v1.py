@@ -2,8 +2,38 @@
 
 from __future__ import annotations
 
-from .model import Feature, FeatureSet, InputField
+from .model import Feature, FeatureSet, InputField, RenderCtx
 from .router_v09 import COMMON_FEATURES, MODE_DEFAULTS
+
+def _contribute_precise_prefix_cache(values: dict, ctx: RenderCtx) -> None:
+    ctx.add_plugin(
+        RenderCtx.PRODUCER,
+        "token-producer",
+        {"modelName": ctx.served_model, "vllm": {"endpointDiscovery": {"attemptTimeout": "2s"}}},
+    )
+    ctx.add_plugin(RenderCtx.PRODUCER, "endpoint-notification-source")
+    ctx.add_plugin(
+        RenderCtx.PRODUCER,
+        "precise-prefix-cache-producer",
+        {
+            "tokenProcessorConfig": {"blockSizeTokens": values["block_size"]},
+            "kvEventsConfig": {
+                "engineType": "vllm",
+                "topicFilter": "kv@",
+                "discoverPods": True,
+                "podDiscoveryConfig": {"socketPort": 5556, "replaySocketPort": 5559},
+            },
+        },
+    )
+    ctx.data_layer = {
+        "sources": [
+            {
+                "pluginRef": "endpoint-notification-source",
+                "extractors": [{"pluginRef": "precise-prefix-cache-producer"}],
+            }
+        ]
+    }
+
 
 PRECISE_PREFIX_CACHE = Feature(
     key="precise_prefix_cache",
@@ -12,6 +42,7 @@ PRECISE_PREFIX_CACHE = Feature(
     fields=(InputField("block_size", "int", 64, minimum=1),),
     requires_any=("prefix_cache", "prefix_affinity"),
     serving_change=True,
+    contribute=_contribute_precise_prefix_cache,
 )
 
 ROUTER_V1 = FeatureSet(

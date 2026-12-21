@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from .model import Feature, FeatureSet, InputField
+from dataclasses import replace
+
+from .model import Feature, FeatureSet, InputField, RenderCtx
 
 _BOTH = frozenset({"aggregated", "pd"})
 
@@ -52,6 +54,85 @@ COMMON_FEATURES: dict[str, Feature] = {
         mandatory_in=frozenset({"pd"}),
     ),
 }
+
+def _rendered(feature: Feature, name: str, values: dict):
+    """The input's value, or None when it equals its ``omit_when`` (left out)."""
+    spec = next(f for f in feature.fields if f.name == name)
+    value = values.get(name, spec.default)
+    return value if spec.is_rendered(value) else None
+
+
+def _contribute_load_balance(values: dict, ctx: RenderCtx) -> None:
+    feature = COMMON_FEATURES["load_balance"]
+    ctx.add_plugin(RenderCtx.SCORER, "queue-scorer")
+    ctx.add_plugin(RenderCtx.SCORER, "kv-cache-utilization-scorer")
+    ctx.add_entry(ctx.main_profile, RenderCtx.SCORER, "queue-scorer", _rendered(feature, "queue_weight", values))
+    ctx.add_entry(
+        ctx.main_profile, RenderCtx.SCORER, "kv-cache-utilization-scorer", _rendered(feature, "kv_cache_weight", values)
+    )
+
+
+def _contribute_prefix_cache(values: dict, ctx: RenderCtx) -> None:
+    feature = COMMON_FEATURES["prefix_cache"]
+    params = ctx.prefix_producer_params
+    ctx.add_plugin(RenderCtx.SCORER, "prefix-cache-scorer", params)
+    ctx.add_entry(ctx.main_profile, RenderCtx.SCORER, "prefix-cache-scorer", _rendered(feature, "weight", values))
+    if values.get("no_hit_lru"):
+        ctx.add_plugin(RenderCtx.SCORER, "no-hit-lru-scorer", params)
+        ctx.add_entry(
+            ctx.main_profile, RenderCtx.SCORER, "no-hit-lru-scorer", _rendered(feature, "no_hit_lru_weight", values)
+        )
+
+
+def _contribute_prefix_affinity(values: dict, ctx: RenderCtx) -> None:
+    feature = COMMON_FEATURES["prefix_affinity"]
+    params = ctx.prefix_producer_params
+    if not ctx.precise:
+        ctx.add_plugin(
+            RenderCtx.PRODUCER_LOAD,
+            "approx-prefix-cache-producer",
+            {"maxPrefixTokensToMatch": values["max_prefix_tokens_to_match"]},
+        )
+    ctx.add_plugin(RenderCtx.PRODUCER_LOAD, "inflight-load-producer", params)
+    filter_params = {"peakPrefillThroughput": values["peak_prefill_throughput"]}
+    threshold = _rendered(feature, "affinity_threshold", values)
+    if threshold is not None:
+        filter_params["affinityThreshold"] = threshold
+    ctx.add_plugin(RenderCtx.FILTER, "prefix-cache-affinity-filter", {**filter_params, **params})
+    ctx.add_entry(ctx.main_profile, RenderCtx.FILTER, "prefix-cache-affinity-filter")
+
+
+def _contribute_pd_disagg(values: dict, ctx: RenderCtx) -> None:
+    feature = COMMON_FEATURES["pd_disagg"]
+    if values.get("decider", "always") == "prefix":
+        decider = "prefix-based-pd-decider"
+        tokens = _rendered(feature, "non_cached_tokens", values)
+        decider_params = {"nonCachedTokens": tokens} if tokens is not None else None
+    else:
+        decider = "always-disagg-pd-decider"
+        decider_params = None
+    ctx.add_plugin(RenderCtx.DECIDER, decider, decider_params)
+    ctx.add_plugin(RenderCtx.HANDLER, "disagg-profile-handler", {"deciders": {"prefill": decider}})
+    ctx.add_plugin(RenderCtx.PREFILL_FILTER, "prefill-filter")
+    ctx.add_plugin(RenderCtx.DECODE_FILTER, "decode-filter")
+    ctx.add_plugin(RenderCtx.SCORER, "token-load-scorer")
+    ctx.add_plugin(RenderCtx.SCORER, "active-request-scorer")
+    ctx.add_entry("prefill", RenderCtx.PREFILL_FILTER, "prefill-filter")
+    ctx.add_entry("prefill", RenderCtx.SCORER, "token-load-scorer")
+    ctx.add_entry("decode", RenderCtx.DECODE_FILTER, "decode-filter")
+    ctx.add_entry("decode", RenderCtx.SCORER, "active-request-scorer", _rendered(feature, "decode_weight", values))
+
+
+_CONTRIBUTIONS = {
+    "load_balance": _contribute_load_balance,
+    "prefix_cache": _contribute_prefix_cache,
+    "prefix_affinity": _contribute_prefix_affinity,
+    "pd_disagg": _contribute_pd_disagg,
+}
+COMMON_FEATURES = {
+    key: replace(feature, contribute=_CONTRIBUTIONS[key]) for key, feature in COMMON_FEATURES.items()
+}
+
 
 MODE_DEFAULTS: dict[str, dict[str, dict]] = {
     "aggregated": {"load_balance": {}, "prefix_cache": {}},

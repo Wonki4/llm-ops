@@ -16,6 +16,8 @@ import yaml
 
 from .model import Feature, FeatureSet, InputField, version_tuple
 from .router_v09 import ROUTER_V09
+from . import render
+from .render import render_epp_config
 from .router_v1 import ROUTER_V1
 
 __all__ = [
@@ -28,6 +30,8 @@ __all__ = [
     "feature_sets_payload",
     "get",
     "normalize_router",
+    "render",
+    "render_epp_config",
     "version_tuple",
 ]
 
