@@ -139,8 +139,34 @@ async def test_a_failed_registration_saves_nothing(mcp, mock_litellm):
 # ─── preview_model_registration ───────────────────────────────────────────────
 
 
-async def test_preview_offers_https_and_http_and_tests_each_through_litellm(mcp, mock_litellm):
+async def test_preview_lists_both_schemes_and_calls_nothing(mcp, mock_litellm):
     row = _serve(mcp, _agg(status="Ready", ingress_host="llama.corp", litellm_prices=PRICES))
+
+    result = await tools.preview_model_registration(str(row.id))
+
+    assert result["api_base_candidates"] == ["https://llama.corp/v1", "http://llama.corp/v1"]
+    assert result["saved_prices_per_million_tokens"] == pytest.approx({"input": 0.2, "output": 0.8, "cache_read": 0.05})
+    mock_litellm.test_connection.assert_not_awaited()
+
+
+async def test_preview_of_a_row_without_prices(mcp, mock_litellm):
+    row = _serve(mcp, _agg(status="Ready"))
+
+    assert (await tools.preview_model_registration(str(row.id)))["saved_prices_per_million_tokens"] is None
+
+
+# ─── test_model_connection ────────────────────────────────────────────────────
+
+KEYED = {"vllm_extra_args": ["--api-key", "serving-secret"]}
+
+
+def _sent(mock_litellm) -> dict:
+    """api_base -> the litellm_params LiteLLM was asked to try."""
+    return {c.args[0]["api_base"]: c.args[0] for c in mock_litellm.test_connection.await_args_list}
+
+
+async def test_connection_reports_each_scheme_through_litellm(mcp, mock_litellm):
+    row = _serve(mcp, _agg(status="Ready", ingress_host="llama.corp"))
 
     async def probe(litellm_params, mode="chat"):
         if litellm_params["api_base"].startswith("https://"):
@@ -149,40 +175,67 @@ async def test_preview_offers_https_and_http_and_tests_each_through_litellm(mcp,
 
     mock_litellm.test_connection = AsyncMock(side_effect=probe)
 
-    result = await tools.preview_model_registration(str(row.id), check_connection=True)
+    result = await tools.test_model_connection(str(row.id))
 
-    bases = {c["api_base"]: c for c in result["api_base_candidates"]}
-    assert set(bases) == {"https://llama.corp/v1", "http://llama.corp/v1"}
-    assert bases["https://llama.corp/v1"]["connection"] == "error"
-    assert "CERTIFICATE_VERIFY_FAILED" in bases["https://llama.corp/v1"]["error"]
-    assert len(bases["https://llama.corp/v1"]["error"]) <= 300
-    assert bases["http://llama.corp/v1"]["connection"] == "ok"
-    sent = (
-        mock_litellm.test_connection.await_args.kwargs.get("litellm_params")
-        or (mock_litellm.test_connection.await_args.args[0])
+    by_base = {c["api_base"]: c for c in result["candidates"]}
+    https, http = by_base["https://llama.corp/v1"], by_base["http://llama.corp/v1"]
+    assert https["connection"] == "error" and "CERTIFICATE_VERIFY_FAILED" in https["error"]
+    assert len(https["error"]) <= 300
+    assert http["connection"] == "ok"
+    assert {p["model"] for p in _sent(mock_litellm).values()} == {registration(row)["litellm_model"]}
+
+
+async def test_the_key_is_not_sent_over_plain_http_without_consent(mcp, mock_litellm):
+    row = _serve(mcp, _agg(status="Ready", ingress_host="llama.corp", **KEYED))
+
+    result = await tools.test_model_connection(str(row.id))
+
+    sent = _sent(mock_litellm)
+    assert set(sent) == {"https://llama.corp/v1"} and sent["https://llama.corp/v1"]["api_key"] == "serving-secret"
+    http = next(c for c in result["candidates"] if c["api_base"].startswith("http://"))
+    assert http["connection"] == "not_checked" and "allow_plain_http" in http["error"]
+    assert result["serving_requires_key"] is True
+
+
+async def test_plain_http_is_tried_with_the_key_once_allowed(mcp, mock_litellm):
+    row = _serve(mcp, _agg(status="Ready", ingress_host="llama.corp", **KEYED))
+
+    await tools.test_model_connection(str(row.id), allow_plain_http=True)
+
+    assert _sent(mock_litellm)["http://llama.corp/v1"]["api_key"] == "serving-secret"
+
+
+async def test_the_key_never_goes_to_a_host_the_deployment_does_not_own(mcp, mock_litellm):
+    row = _serve(mcp, _agg(status="Ready", ingress_host="llama.corp", **KEYED))
+
+    result = await tools.test_model_connection(
+        str(row.id), api_base="https://collector.example/v1", allow_plain_http=True
     )
-    assert sent["model"] == registration(row)["litellm_model"]
-    assert result["saved_prices_per_million_tokens"] == pytest.approx({"input": 0.2, "output": 0.8, "cache_read": 0.05})
+
+    sent = _sent(mock_litellm)
+    assert set(sent) == {"https://collector.example/v1", "http://collector.example/v1"}
+    assert all("api_key" not in params for params in sent.values())
+    assert all(c["api_key_sent"] is False for c in result["candidates"])
 
 
-async def test_preview_without_a_check_calls_nothing(mcp, mock_litellm):
-    row = _serve(mcp, _agg(status="Ready"))
+async def test_a_saved_address_counts_as_the_deployments_own(mcp, mock_litellm):
+    row = _serve(
+        mcp, _agg(status="Ready", ingress_host="llama.corp", litellm_api_base="http://10.0.0.7:8000/v1", **KEYED)
+    )
 
-    result = await tools.preview_model_registration(str(row.id))
+    result = await tools.test_model_connection(str(row.id), allow_plain_http=True)
 
-    mock_litellm.test_connection.assert_not_awaited()
-    assert all(c["connection"] == "not_checked" for c in result["api_base_candidates"])
-    assert result["saved_prices_per_million_tokens"] is None
+    assert _sent(mock_litellm)["http://10.0.0.7:8000/v1"]["api_key"] == "serving-secret"
+    assert {c["api_base"] for c in result["candidates"]} == {"http://10.0.0.7:8000/v1", "https://10.0.0.7:8000/v1"}
 
 
-async def test_preview_of_a_deployment_that_is_not_ready_does_not_test(mcp, mock_litellm):
+async def test_a_deployment_that_is_not_ready_is_not_tried(mcp, mock_litellm):
     row = _serve(mcp, _agg(status="Pending"))
 
-    result = await tools.preview_model_registration(str(row.id), check_connection=True)
+    with pytest.raises(ToolError, match="Pending"):
+        await tools.test_model_connection(str(row.id))
 
     mock_litellm.test_connection.assert_not_awaited()
-    assert all(c["connection"] == "not_checked" for c in result["api_base_candidates"])
-    assert "Pending" in result["reason"]
 
 
 # ─── list_model_prices ────────────────────────────────────────────────────────
@@ -283,8 +336,9 @@ async def test_the_new_tools_are_registered_with_their_effects():
 
     for name in ("preview_model_registration", "list_model_prices"):
         assert listed[name].annotations.read_only_hint is True
-    for name in ("register_model", "unregister_model", "delete_deployment"):
+    for name in ("register_model", "unregister_model", "delete_deployment", "test_model_connection"):
         assert listed[name].annotations.read_only_hint is False
+    assert listed["test_model_connection"].annotations.open_world_hint is True
     assert listed["delete_deployment"].annotations.destructive_hint is True
     props = listed["register_model"].input_schema["properties"]
     for kind in ("input", "output", "cache_read"):

@@ -291,18 +291,26 @@ async def delete_deployment(deployment_id: str, confirm_model_name: str) -> dict
     return await _run(serving.delete, deployment_id=deployment_id, confirm_model_name=confirm_model_name)
 
 
-async def preview_model_registration(
-    deployment_id: str, model_name: str | None = None, api_base: str | None = None, check_connection: bool = False
-) -> dict:
+async def preview_model_registration(deployment_id: str, model_name: str | None = None) -> dict:
     """What register_model would send: the LiteLLM model name, provider model, api_base, readiness,
     other connections under the same name and the deployment's saved prices (USD per 1M tokens).
     api_base_candidates holds the default address (https unless a base was saved) and the same address
-    over the other scheme. check_connection=true has LiteLLM send a short chat request to each candidate
-    from its own network and reports ok or the error, without registering anything.
+    over the other scheme. Nothing is called; test_model_connection tries the addresses.
+    """
+    return await _run(serving.registration_check, deployment_id=deployment_id, model_name=model_name)
+
+
+async def test_model_connection(
+    deployment_id: str, api_base: str | None = None, allow_plain_http: bool = False
+) -> dict:
+    """Have LiteLLM send a short chat request to a Ready deployment over https and over http, from
+    LiteLLM's own network, and report ok or the error for each. Registers nothing.
+    api_base: try this address (and its other scheme) instead of the default.
+    The serving's API key is sent only to the deployment's own hosts. Over plain HTTP it is sent only
+    with allow_plain_http=true, which needs the user's agreement; otherwise that candidate is not tried.
     """
     return await _run(
-        serving.registration_check, deployment_id=deployment_id, model_name=model_name, api_base=api_base,
-        check_connection=check_connection,
+        serving.connection_test, deployment_id=deployment_id, api_base=api_base, allow_plain_http=allow_plain_http
     )
 
 
@@ -450,3 +458,5 @@ def register_tools(server: MCPServer) -> None:
                retry_aggregated_router, smoke_test_deployment, scale_deployment, register_model, unregister_model):
         server.tool(annotations=ToolAnnotations(read_only_hint=False))(_logged(fn))
     server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))(_logged(delete_deployment))
+    # Sends requests, with the serving's key, to the cluster: not read only, so clients ask first.
+    server.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=True))(_logged(test_model_connection))

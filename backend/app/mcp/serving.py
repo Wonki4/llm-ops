@@ -6,6 +6,7 @@ import json
 import uuid
 from decimal import Decimal
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -206,25 +207,67 @@ async def _probe(litellm, params: dict) -> dict:
     return {"connection": "error", "error": error[:300]}
 
 
-async def registration_check(deployment_id, model_name, api_base, check_connection, user, db):
-    """What a registration would send now, and which of https and http LiteLLM can reach."""
+async def registration_check(deployment_id, model_name, user, db):
+    """What a registration would send now. Nothing is called."""
     dep = await deployments._deployment_or_404(db, deployment_id)
     deployments.require_validation_editable(dep)
-    litellm = get_litellm_client()
-    status = await deployment_registration.registration_status(db, litellm, dep, model_name)
-    ready, router_base, _ = await deployment_registration.registration_target(db, dep)
-    base = _http_base(api_base) if api_base else status["api_base"]
-    candidates = [base, _other_scheme(base)] if base else []
-    checks = [{"connection": "not_checked", "error": None} for _ in candidates]
-    if check_connection and ready and candidates:
-        sent = registration(dep, router_base)
-        params = {"model": sent["litellm_model"], **({"api_key": sent["api_key"]} if sent.get("api_key") else {})}
-        checks = await asyncio.gather(*(_probe(litellm, {**params, "api_base": c}) for c in candidates))
+    status = await deployment_registration.registration_status(db, get_litellm_client(), dep, model_name)
+    base = status["api_base"]
     return {
         **status,
         "deployment_id": str(dep.id),
-        "api_base_candidates": [{"api_base": c, **check} for c, check in zip(candidates, checks, strict=True)],
+        "api_base_candidates": [base, _other_scheme(base)] if base else [],
         "saved_prices_per_million_tokens": prices_per_million(registration_prices(dep)),
+    }
+
+
+def _host(api_base: str | None) -> str | None:
+    if not api_base:
+        return None
+    return (urlsplit(api_base).hostname or "").lower() or None
+
+
+async def connection_test(deployment_id, api_base, allow_plain_http, user, db):
+    """Have LiteLLM call the serving over https and over http, from LiteLLM's own network.
+
+    The serving's API key goes only to the deployment's own hosts (its ingress, its router, its saved
+    address): another host is tried without it. Over plain HTTP the key is sent only with
+    ``allow_plain_http``; without it that candidate is not tried.
+    """
+    dep = await deployments._deployment_or_404(db, deployment_id)
+    deployments.require_validation_editable(dep)
+    ready, router_base, reason = await deployment_registration.registration_target(db, dep)
+    if not ready:
+        raise HTTPException(409, reason)
+    sent = registration(dep, router_base)
+    base = _http_base(api_base) if api_base else sent["api_base"]
+    # "EMPTY" is what a serving without auth is registered with: no secret to keep.
+    secret = sent.get("api_key") if sent.get("api_key") not in (None, "", "EMPTY") else None
+    own_hosts = {h for h in (dep.ingress_host.lower(), _host(router_base), _host(dep.litellm_api_base)) if h}
+
+    async def attempt(candidate: str) -> dict:
+        with_key = secret is not None and _host(candidate) in own_hosts
+        if with_key and candidate.lower().startswith("http://") and not allow_plain_http:
+            return {
+                "api_base": candidate,
+                "connection": "not_checked",
+                "api_key_sent": False,
+                "error": "Not tried: it would send the serving's API key over plain HTTP. "
+                "Ask the user, then call again with allow_plain_http=true.",
+            }
+        params = {"model": sent["litellm_model"], "api_base": candidate}
+        if with_key:
+            params["api_key"] = secret
+        elif secret is None and sent.get("api_key"):
+            params["api_key"] = sent["api_key"]
+        return {"api_base": candidate, **await _probe(get_litellm_client(), params), "api_key_sent": with_key}
+
+    results = await asyncio.gather(*(attempt(c) for c in (base, _other_scheme(base))))
+    return {
+        "deployment_id": str(dep.id),
+        "litellm_model": sent["litellm_model"],
+        "serving_requires_key": secret is not None,
+        "candidates": list(results),
     }
 
 
