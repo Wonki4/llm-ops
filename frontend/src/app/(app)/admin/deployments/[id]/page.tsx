@@ -20,13 +20,13 @@ import {
   useModelDeploymentEvents,
   useScaleDeployment,
   useDeleteModelDeployment,
-  useRetryAggregatedRouter,
 } from "@/hooks/use-api";
 import type { ModelDeployment, ModelDeploymentEvent, ProbeDefaults, ProbeSpec } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DeploymentRouterCard } from "@/components/deployment-router-card";
 import { ManifestYamlView } from "@/components/manifest-yaml-view";
 import { LIVENESS_DEFAULTS, READINESS_DEFAULTS, STARTUP_DEFAULTS, rolloutSummary } from "@/components/pool-config-cards";
 
@@ -171,8 +171,6 @@ function AdminDeploymentDetail() {
   const { data: dep, isLoading } = useModelDeployment(id);
   const { data: events } = useModelDeploymentEvents(id);
   const deleteMut = useDeleteModelDeployment();
-  const retryRouter = useRetryAggregatedRouter(id);
-  const common = useTranslations("common");
 
   const fmt = (d: string | null) => (d ? parseServerDate(d).toLocaleString(localeTag) : "-");
 
@@ -347,20 +345,9 @@ function AdminDeploymentDetail() {
                   <span className="text-xs text-amber-600 dark:text-amber-400">{t("pdRouterNone")}</span>
                 )}
               </div>
-              {(() => {
-                const r = dep.pd_config?.router ?? {};
-                const image = r.epp_registry || r.epp_repository || r.epp_tag
-                  ? `${r.epp_registry ?? "…"}/${r.epp_repository ?? "…"}:${r.epp_tag ?? "…"}`
-                  : null;
-                const parts = [
-                  image ? `${t("pdEpp")} ${image}` : null,
-                  r.epp_replicas ? `${t("pdEpp")} ×${r.epp_replicas}` : null,
-                  r.ingress_class ? `${t("pdIngressClass")} ${r.ingress_class}` : null,
-                  `peakPrefillThroughput ${r.peak_prefill_throughput ?? 33821}`,
-                  `maxPrefixTokensToMatch ${r.prefix_tokens_to_match ?? 131072}`,
-                ].filter(Boolean);
-                return <div className="mt-2 font-mono text-[11px] text-muted-foreground">{parts.join(" · ")}</div>;
-              })()}
+              {dep.pd_config?.router?.ingress_class && (
+                <div className="mt-2 font-mono text-[11px] text-muted-foreground">{t("pdIngressClass")} {dep.pd_config.router.ingress_class}</div>
+              )}
               {dep.pd_status?.router && dep.pd_status.router.ready === false && dep.pd_status.router.reason && (
                 <p className="mt-2 text-xs text-muted-foreground">{t("pdRouterWaiting", { reason: dep.pd_status.router.reason })}</p>
               )}
@@ -368,6 +355,8 @@ function AdminDeploymentDetail() {
           </CardContent>
         </Card>
       )}
+
+      <DeploymentRouterCard dep={dep} />
 
       <DeploymentYaml key={dep.id} id={dep.id} />
 
@@ -442,13 +431,6 @@ function AdminDeploymentDetail() {
       <Card>
         <CardHeader><CardTitle className="text-base">{t("llmdSection")}</CardTitle></CardHeader>
         <CardContent>
-          {dep.aggregated_router != null && (dep.router_apply_error || dep.router_stack?.status_message) && (
-            <div role="status" className="mb-2 flex items-center gap-3 text-sm">
-              <span>{dep.router_apply_error || dep.router_stack?.status_message}</span>
-              <Button variant="outline" size="sm" disabled={retryRouter.isPending || ["candidate", "retired"].includes(dep.validation_state ?? "")}
-                onClick={() => retryRouter.mutate(undefined, { onError: (e) => toast.error(e.message) })}>{common("retry")}</Button>
-            </div>
-          )}
           {!dep.llmd_stacks || dep.llmd_stacks.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("llmdNone")}</p>
           ) : (

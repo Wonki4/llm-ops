@@ -468,11 +468,8 @@ function recipeRequestBody(
 ): RequestBody {
   const keepStorages = (list: StorageEntry[] | null | undefined) => (list ?? []).filter((s) => s.storage_id);
   // A save replaces the whole recipe, so `router` is always sent (the mode's default when none was stored).
-  // The backend refuses the retired `aggregated_router` key, even as null.
-  const { aggregated_router: legacyRouter, ...rest } = form;
-  void legacyRouter;
   const { router, issues } = routerState;
-  const body: ServingRecipeInput = { ...rest, storages: keepStorages(form.storages), pd_config: null, router };
+  const body: ServingRecipeInput = { ...form, storages: keepStorages(form.storages), pd_config: null, router };
   const routerError = (tab?: PdTab): RequestBody | null =>
     !router ? { ok: false, error: "router_loading", tab } : issues > 0 ? { ok: false, error: "router_input", tab } : null;
   if (form.serving_mode !== "pd") {

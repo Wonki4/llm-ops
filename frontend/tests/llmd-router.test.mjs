@@ -7,7 +7,7 @@ const source = await readFile(new URL("../src/lib/llmd-router.ts", import.meta.u
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const {
   featureLabelKey, isMovingTag, toggleFeature, incompatibleFeatures, defaultRouter,
-  switchRouterMode, setFeatureInput, routerInputIssues, inputGatedByChart, unknownFeatureKeys, setResource, resourceValue,
+  switchRouterMode, setFeatureInput, cleanTags, deployBlockers, releaseEditChanges, routerTagRows, routerInputIssues, inputGatedByChart, unknownFeatureKeys, setResource, resourceValue,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(js).toString("base64")}`
 );
@@ -291,4 +291,51 @@ test("setResource edits one resource value and prunes empty sections", () => {
   // Other keys (ephemeral-storage) survive.
   const kept = setResource({ resources: { requests: { "ephemeral-storage": "1Gi", cpu: "1" } } }, "requests", "cpu", "");
   assert.deepEqual(kept, { resources: { requests: { "ephemeral-storage": "1Gi" } } });
+});
+
+const REL = (extra = {}) => ({
+  id: "r1", name: "v1", feature_set: "router-v1", chart_version: "v1.0.0", epp_tag: "v0.9.0",
+  envoy_repository: null, envoy_tag: null, sidecar_tag: "v0.4.0", ...extra,
+});
+
+test("cleanTags drops blanks and trims", () => {
+  assert.equal(cleanTags({ epp: "  ", sidecar: "" }), null);
+  assert.deepEqual(cleanTags({ epp: " main ", envoy: "" }), { epp: "main" });
+});
+
+test("deployBlockers names what the release's set cannot carry", () => {
+  const sets = [SET_V1];
+  const agg = defaultRouter(SET_V1, "aggregated");
+  assert.deepEqual(deployBlockers(agg, REL(), sets, "aggregated"), []);
+  assert.deepEqual(deployBlockers(null, REL(), sets, "aggregated"), []);
+  assert.deepEqual(deployBlockers(agg, null, sets, "aggregated"), []);
+  assert.deepEqual(deployBlockers(agg, REL(), [], "aggregated"), []);
+  const odd = { ...agg, features: { ...agg.features, legacy_thing: {} } };
+  assert.deepEqual(deployBlockers(odd, REL(), sets, "aggregated"), ["legacy_thing"]);
+  const advanced = { ...agg, advanced: { feature_set: "router-v0.9", epp_config: "x" } };
+  assert.deepEqual(deployBlockers(advanced, REL(), sets, "aggregated"), ["advanced"]);
+  assert.deepEqual(deployBlockers(advanced, REL({ chart_version: "v0.9.1" }), [{ ...SET_V1, name: "router-v1" }], "aggregated"), []);
+});
+
+test("releaseEditChanges sends only what the admin changed", () => {
+  const routed = { llmd_release_id: "r1", llmd_image_tags: { epp: "v0.9.0", envoy: "v1" } };
+  assert.equal(releaseEditChanges(routed, "r1", {}), null);
+  assert.equal(releaseEditChanges(routed, "r1", { epp: "v0.9.0" }), null);
+  assert.deepEqual(releaseEditChanges(routed, "r1", { epp: "main", envoy: "v1" }), { llmd_image_tags: { epp: "main" } });
+  assert.deepEqual(releaseEditChanges(routed, "r2", { epp: " " }), { llmd_release_id: "r2" });
+  assert.deepEqual(releaseEditChanges(routed, "r2", { epp: "x" }), { llmd_release_id: "r2", llmd_image_tags: { epp: "x" } });
+  const legacy = { llmd_release_id: null, llmd_image_tags: null };
+  assert.equal(releaseEditChanges(legacy, null, { epp: "main" }), null);
+  assert.deepEqual(releaseEditChanges(legacy, "r1", {}), { llmd_release_id: "r1" });
+});
+
+test("routerTagRows shows effective tags and flags moving ones", () => {
+  assert.deepEqual(routerTagRows({ epp: "main" }, REL(), false), [{ key: "epp", tag: "main", moving: true }]);
+  assert.deepEqual(routerTagRows(null, REL({ envoy_repository: "e", envoy_tag: "v1.2" }), true), [
+    { key: "epp", tag: "v0.9.0", moving: false },
+    { key: "envoy", tag: "v1.2", moving: false },
+    { key: "sidecar", tag: "v0.4.0", moving: false },
+  ]);
+  assert.deepEqual(routerTagRows({ sidecar: "latest" }, REL(), true).at(-1), { key: "sidecar", tag: "latest", moving: true });
+  assert.deepEqual(routerTagRows(null, null, false), []);
 });

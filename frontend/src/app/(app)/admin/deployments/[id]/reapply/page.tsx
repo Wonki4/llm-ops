@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
+import { useWarningText } from "@/hooks/use-warning-text";
 import { useModelDeployment, useReapplyDeployment, useRecipeDiff, useServingRecipes } from "@/hooks/use-api";
 import type { ManifestDiff } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +51,7 @@ function ReapplyFromRecipe() {
   const recipeId = search.get("recipe") ?? dep?.recipe_id ?? null;
   const diff = useRecipeDiff(id, recipeId, !!dep && !!recipeId);
   const reapply = useReapplyDeployment(id);
+  const warningText = useWarningText();
   const [tab, setTab] = useState<string | null>(null);
   const [expandAll, setExpandAll] = useState(false);
 
@@ -87,7 +89,11 @@ function ReapplyFromRecipe() {
 
   function submit() {
     reapply.mutate(recipeId, {
-      onSuccess: () => { toast.success(t("reapplySuccess")); router.push(detailHref); },
+      onSuccess: (res) => {
+        toast.success(t("reapplySuccess"));
+        (res.warnings ?? []).forEach((w) => toast.warning(warningText(w)));
+        router.push(detailHref);
+      },
       onError: (e) => toast.error(e instanceof Error ? e.message : t("reapplyFailed")),
     });
   }
@@ -153,6 +159,11 @@ function ReapplyFromRecipe() {
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
           <span className="text-muted-foreground">{t("reapplyReregisterNote")}</span>
         </div>
+      )}
+      {!!data?.warnings?.length && (
+        <ul className="list-inside list-disc space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-muted-foreground" data-testid="reapply-warnings">
+          {data.warnings.map((w) => <li key={w}>{warningText(w)}</li>)}
+        </ul>
       )}
       {blocked && (
         <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive" data-testid="reapply-blocked">

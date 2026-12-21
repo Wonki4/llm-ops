@@ -10,6 +10,7 @@ import {
   useDeploymentCapacities,
   useExternalServings,
   useK8sClusterSettings,
+  useLlmdReleases,
   useModelDeployments,
 } from "@/hooks/use-api";
 import type { DeploymentCapacity, ModelDeployment } from "@/types";
@@ -108,6 +109,9 @@ function DeploymentsList() {
   const [scope, setScope] = useServingScope(settings.data);
   const clusterName = useClusterName();
   const { data: deployments, isLoading, error: deploymentsError } = useModelDeployments();
+  // The release name is not on the deployment row; the release list is a database read.
+  const { data: llmdReleases } = useLlmdReleases();
+  const releaseName = (id: string | null) => (id ? llmdReleases?.find((r) => r.id === id)?.name ?? null : null);
   const { data: external, isLoading: externalLoading, error: externalError } = useExternalServings(settings.data ? scope : null);
 
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -242,6 +246,9 @@ function DeploymentsList() {
                         {d.gpu_type && <Badge variant="outline" className="ml-1 font-mono text-[10px]">{d.gpu_type}</Badge>}
                         {(d.llmd_stack_count ?? 0) > 0 && (
                           <Badge variant="outline" className="ml-1 text-[10px]" title={t("llmdLinkedHint", { count: d.llmd_stack_count ?? 0 })}>llm-d ×{d.llmd_stack_count}</Badge>
+                        )}
+                        {releaseName(d.llmd_release_id) && (
+                          <Badge variant="outline" className="ml-1 text-[10px]" data-testid="llmd-release-badge" title={t("llmdReleaseHint")}>{releaseName(d.llmd_release_id)}</Badge>
                         )}
                         {d.recipe_id && (
                           <Badge asChild variant="outline" className="ml-1 gap-1 text-[10px]">

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
-import { useCreateDeployment, useDefaultNamespace, useGpuNodes, useGpuProfiles, useServingRecipes } from "@/hooks/use-api";
+import { useCreateDeployment, useDefaultNamespace, useGpuNodes, useGpuProfiles, useLlmdFeatureSets, useLlmdReleases, useServingRecipes } from "@/hooks/use-api";
 import type { CreateDeploymentBody, PdConfig, ServingRecipe } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,10 @@ import { DeployRecipeBrowser, SelectedRecipe } from "@/components/deploy-recipe-
 import { PORTAL_CLUSTER, type ServingScope } from "@/lib/serving-scope";
 import { mapToLines, resolvePlacementPreview, tolerationsToLines } from "@/lib/placement";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import { LlmdReleasePicker } from "@/components/llmd-release-picker";
+import { RouterFeatureBadges, useFeatureLabel } from "@/components/llmd-router-features";
+import { useWarningText } from "@/hooks/use-warning-text";
+import { cleanTags, deployBlockers } from "@/lib/llmd-router";
 
 export function AdminDeployFromRecipeButton({ scope }: { scope: ServingScope }) {
   const t = useTranslations("teamServing");
@@ -77,9 +81,15 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
   const t = useTranslations("servingRecipes");
   const tr = useTranslations("adminDeployments");
   const tc = useTranslations("common");
-  const ts = useTranslations("storages");
+  const warningText = useWarningText();
   const deployLabel = useTranslations("teamServing");
   const createDep = useCreateDeployment();
+  const tl = useTranslations("llmd.deploy");
+  const featureLabel = useFeatureLabel();
+  const releases = useLlmdReleases();
+  const featureSets = useLlmdFeatureSets();
+  const [releaseId, setReleaseId] = useState<string | null>(null);
+  const [imageTags, setImageTags] = useState<Record<string, string>>({});
   const [choosingRecipe, setChoosingRecipe] = useState(false);
 
   const isPd = recipe.serving_mode === "pd";
@@ -140,6 +150,8 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
         decode: { ...(recipe.pd_config?.decode ?? {}), replicas: decodeReplicas },
       }
     : null;
+  const release = releases.data?.find((r) => r.id === releaseId) ?? null;
+  const blockers = deployBlockers(recipe.router, release, featureSets.data, isPd ? "pd" : "aggregated");
   const body: CreateDeploymentBody = {
     model_name: modelName.trim(),
     // The call name and API base default on the server; model management changes them later.
@@ -171,8 +183,9 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
     ingress_class: isPd ? (recipe.pd_config?.router?.ingress_class ?? "nginx") : ingressClass.trim() || "nginx",
     serving_mode: recipe.serving_mode ?? "aggregated",
     pd_config: pdConfig,
-    aggregated_router: recipe.aggregated_router ?? null,
     runtime: recipe.runtime ?? null,
+    llmd_release_id: releaseId,
+    llmd_image_tags: cleanTags(imageTags),
   };
   const registration = useRegistrationPreview(
     isPd ? "/api/model-deployments/registration-preview" : "/api/model-deployments/registration-preview?include_ingress=true",
@@ -180,7 +193,7 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
   );
 
   function submit() {
-    if (!registration.data) return;
+    if (!registration.data || blockers.length > 0 || !releaseId) return;
     if (!modelName.trim() || !ingressHost.trim()) {
       toast.error(t("deployRequired"));
       return;
@@ -196,13 +209,7 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
     createDep.mutate(body, {
       onSuccess: (res) => {
         toast.success(t("deploySuccess"));
-        // Warnings look like `code` or `code:detail`; unknown codes fall back to the raw text.
-        (res.warnings ?? []).forEach((w) => {
-          const i = w.indexOf(":");
-          const code = i < 0 ? w : w.slice(0, i);
-          const claim = i < 0 ? "" : w.slice(i + 1);
-          toast.warning(ts.has(`warn_${code}`) ? ts(`warn_${code}`, { claim }) : w);
-        });
+        (res.warnings ?? []).forEach((w) => toast.warning(warningText(w)));
         onClose();
       },
       onError: (e) => toast.error(e instanceof Error ? e.message : t("deployError")),
@@ -222,7 +229,31 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
           <DialogDescription>{recipe.model_path}</DialogDescription>
         </DialogHeader>
         {onSelectRecipe && <SelectedRecipe recipe={recipe} onChange={() => setChoosingRecipe(true)} disabled={createDep.isPending} />}
-        {!isPd && <p className="text-sm text-muted-foreground">{recipe.aggregated_router != null ? t("aggregatedRouterRoute") : t("aggregatedDirectRoute")}</p>}
+        <div className="space-y-3 rounded-md border p-3" data-testid="deploy-release">
+          <LlmdReleasePicker
+            value={releaseId} onChange={setReleaseId} tags={imageTags} onTagsChange={setImageTags}
+            showSidecar={isPd} showTags
+            preferredReleaseId={recipe.validation?.llmd_release_id} preferredLabel={tl("validatedRelease")}
+          />
+          <div className="space-y-1">
+            <div className="text-xs text-muted-foreground">{tl("recipeFeatures")}</div>
+            <RouterFeatureBadges router={recipe.router} />
+          </div>
+          {blockers.length > 0 && (
+            <div role="alert" className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive" data-testid="deploy-blocked">
+              <p className="font-medium">{tl("blockedTitle")}</p>
+              <ul className="list-inside list-disc">
+                {blockers.map((key) => (
+                  <li key={key}>
+                    {key === "advanced"
+                      ? tl("blockedAdvanced", { set: recipe.router?.advanced?.feature_set ?? "" })
+                      : tl("blockedFeature", { feature: featureLabel(key) })}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
         {isPd && <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="deploy-pd-note">{t("deployPdNote")}</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t("deployModelName")} span2><Input value={modelName} onChange={(e) => setModelName(e.target.value)} /></Field>
@@ -296,7 +327,7 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={createDep.isPending}>{tc("cancel")}</Button>
-          <Button onClick={submit} disabled={createDep.isPending || gpuTypeMissing || storageBlocked || nsInvalid || !registration.data}>{t("deploySubmit")}</Button>
+          <Button onClick={submit} disabled={createDep.isPending || gpuTypeMissing || storageBlocked || nsInvalid || !registration.data || !releaseId || featureSets.isPending || blockers.length > 0}>{t("deploySubmit")}</Button>
         </DialogFooter>
       </DialogContent>
   );

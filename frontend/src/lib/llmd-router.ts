@@ -1,6 +1,8 @@
 // Pure helpers for the llm-d router feature picker. They mirror the backend rules in
 // backend/app/services/llmd_features (conflicts, requires_any, modes, mandatory_in).
-import type { LlmdFeature, LlmdFeatureSet, LlmdInputField, RecipeRouter, RouterFeatureValues } from "@/types";
+import type {
+  LlmdFeature, LlmdFeatureSet, LlmdImageTags, LlmdInputField, LlmdRelease, RecipeRouter, RouterFeatureValues,
+} from "@/types";
 
 export type RouterMode = "aggregated" | "pd";
 
@@ -232,4 +234,67 @@ export function setResource<T extends ResourceSection>(section: T | undefined, b
   else delete entries[name];
   const nextResources = { ...otherBuckets, ...(Object.keys(entries).length ? { [bucket]: entries } : {}) };
   return { ...others, ...(Object.keys(nextResources).length ? { resources: nextResources } : {}) } as T;
+}
+
+/** Tag overrides without blank entries; null when nothing is left. */
+export function cleanTags(tags: Record<string, string>): LlmdImageTags | null {
+  const out = Object.fromEntries(Object.entries(tags).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ""));
+  return Object.keys(out).length > 0 ? (out as LlmdImageTags) : null;
+}
+
+/**
+ * Why a recipe's router cannot run on a release: the feature keys (or `"advanced"`) that the
+ * release's feature set cannot carry. Empty while the release or its set is not loaded yet,
+ * and for a recipe without a router.
+ */
+export function deployBlockers(
+  router: RecipeRouter | null | undefined,
+  release: LlmdRelease | null | undefined,
+  sets: readonly LlmdFeatureSet[] | undefined,
+  mode: RouterMode,
+): string[] {
+  if (!router || !release) return [];
+  const set = sets?.find(s => s.name === release.feature_set);
+  return set ? incompatibleFeatures(router, set, mode, release.chart_version) : [];
+}
+
+/**
+ * What an edit sends for the release picker, only when the admin changed something. A deployment
+ * without a release sends nothing until one is picked (a release in the body opts in to the 400
+ * refusal mode). Switching release sends the new release with the overrides typed since; staying
+ * on it sends just the overrides that differ from the deployment's tags.
+ */
+export function releaseEditChanges(
+  dep: { llmd_release_id: string | null; llmd_image_tags: LlmdImageTags | null },
+  value: string | null,
+  tags: Record<string, string>,
+): { llmd_release_id?: string; llmd_image_tags?: LlmdImageTags } | null {
+  const cleaned = cleanTags(tags);
+  if (value !== null && value !== dep.llmd_release_id) {
+    return { llmd_release_id: value, ...(cleaned ? { llmd_image_tags: cleaned } : {}) };
+  }
+  if (dep.llmd_release_id === null || !cleaned) return null;
+  const changed = Object.fromEntries(
+    Object.entries(cleaned).filter(([k, v]) => dep.llmd_image_tags?.[k as keyof LlmdImageTags] !== v),
+  ) as LlmdImageTags;
+  return Object.keys(changed).length > 0 ? { llmd_image_tags: changed } : null;
+}
+
+export interface RouterTagRow { key: "epp" | "envoy" | "sidecar"; tag: string; moving: boolean }
+
+/** The tags a deployment runs (its stored ones, else the release's), for the router card. Sidecar only on P/D. */
+export function routerTagRows(
+  tags: LlmdImageTags | null | undefined,
+  release: LlmdRelease | null | undefined,
+  pd: boolean,
+): RouterTagRow[] {
+  const rows: RouterTagRow[] = [];
+  const add = (key: RouterTagRow["key"], fallback: string | null | undefined) => {
+    const tag = tags?.[key]?.trim() || fallback || "";
+    if (tag) rows.push({ key, tag, moving: isMovingTag(tag) });
+  };
+  add("epp", release?.epp_tag);
+  add("envoy", release?.envoy_repository ? release.envoy_tag : null);
+  if (pd) add("sidecar", release?.sidecar_tag);
+  return rows;
 }

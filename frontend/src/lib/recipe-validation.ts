@@ -59,6 +59,8 @@ export interface RecipeValidation {
 export interface ValidationCreate {
   request_key: string; name: string; model_name: string; cluster_id: string | null; namespace: string;
   candidates: { recipe_id?: string; recipe?: ServingRecipeInput }[]; conditions: ValidationConditions;
+  /** null/unset = the default llm-d release. */
+  llmd_release_id?: string | null;
 }
 export interface ValidationPreview {
   namespace: string; cluster_id: string | null; max_gpu_usage: number; candidates: ValidationSnapshot[]; conditions: ValidationConditions;

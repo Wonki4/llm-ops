@@ -880,7 +880,6 @@ export interface ModelDeployment {
   /** GPU type profile name; resolved per cluster at deploy time. */
   gpu_type: string | null;
   serving_mode: ServingMode;
-  aggregated_router?: AggregatedRouterConfig | null;
   pd_config: PdConfig | null;
   runtime: RuntimeOptions | null;
   /** P/D: per-role observed status from the reconciler. */
@@ -1083,11 +1082,6 @@ export type ServingEngine = "vllm" | "sglang";
 export type EngineArgs = Record<string, string | number | boolean>;
 
 // ─── Prefill/decode disaggregation ───────────────────────────
-/** Legacy marker on older rows; the router itself lives in `router` (RecipeRouter). */
-export interface AggregatedRouterConfig {
-  ingress_class?: string | null;
-}
-
 export type ServingMode = "aggregated" | "pd";
 
 /**
@@ -1352,6 +1346,8 @@ export interface RecipeValidationMark {
   id: string;
   name: string;
   outcome: "selected" | "passed";
+  /** The llm-d release the validation measured on; null for validations before releases existed. */
+  llmd_release_id?: string | null;
 }
 
 export interface ServingRecipe {
@@ -1382,7 +1378,6 @@ export interface ServingRecipe {
   /** GPU type profile name; resolved per cluster at deploy time. */
   gpu_type: string | null;
   serving_mode: ServingMode;
-  aggregated_router?: AggregatedRouterConfig | null;
   /** The llm-d router features and overrides; null = no router (single-pool) or the mode default. */
   router?: RecipeRouter | null;
   pd_config: PdConfig | null;
@@ -1640,7 +1635,6 @@ export interface CreateDeploymentBody {
   ingress_path: string;
   ingress_class: string;
   serving_mode?: ServingMode;
-  aggregated_router?: AggregatedRouterConfig | null;
   pd_config?: PdConfig | null;
   runtime?: RuntimeOptions | null;
   /** P/D: link this llm-d stack instead of auto-creating `<model>-router`. */

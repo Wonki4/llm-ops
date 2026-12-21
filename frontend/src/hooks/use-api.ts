@@ -1637,6 +1637,22 @@ export function useUnregisterDeployment(id: string) {
   });
 }
 
+/**
+ * Admin edit of a deployment's llm-d release and image tags. Send only what changed; on a deployment
+ * without a release, a release in the body makes a refused conversion a 400 (otherwise the save
+ * succeeds and the reason comes back in `warnings`).
+ */
+export function useUpdateDeploymentRelease(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ConvertRouterBody) =>
+      apiFetch<ModelDeployment>(`/api/model-deployments/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    onSuccess: () => Promise.all(["model-deployments", "model-connections", "llmd-stacks"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
+  });
+}
+
 /** What re-applying `recipeId` (null = the deployment's own recipe) would change, and what the rollout needs. */
 export function useRecipeDiff(id: string, recipeId: string | null, enabled: boolean) {
   const qs = recipeId ? `?recipe_id=${encodeURIComponent(recipeId)}` : "";
