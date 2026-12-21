@@ -58,7 +58,8 @@ async def test_precise_recipe_on_other_engine_is_400(admin_client, default_relea
 
 async def test_old_router_keys_are_rejected(admin_client, default_release_v11):
     body = {**PD_RECIPE, "pd_config": {**PD_RECIPE["pd_config"], "router": {"values_yaml": "router: {}"}}}
-    assert (await admin_client.post(URL, json=body)).status_code in (400, 422)
+    resp = await admin_client.post(URL, json=body)
+    assert resp.status_code == 422 and "values_yaml" in resp.text and "extra" in resp.text.lower(), resp.text
     assert (await admin_client.post(URL, json={**RECIPE, "aggregated_router": {}})).status_code == 422
     assert (await admin_client.post(URL, json={**RECIPE, "aggregated_router": None})).status_code == 422
 
@@ -92,3 +93,34 @@ def test_pd_router_keeps_only_ingress_class():
     with pytest.raises(ValueError):
         validate_pd_config({"router": {"epp_tag": "v1"}}, engine="vllm", base_extra_args=None)
     assert "sidecar_image" not in validate_pd_config({"sidecar_image": "x"}, engine="vllm", base_extra_args=None)
+
+
+async def test_save_update_with_fields_persists_router_requirements(mock_db, default_release_v11):
+    from app.api.serving_recipes import RecipeBody, save_recipe_update
+
+    precise = {"features": {"load_balance": {}, "prefix_cache": {}, "precise_prefix_cache": {}}}
+    old = {"features": {"load_balance": {}}}
+
+    from tests.test_serving_recipes import _recipe
+
+    def recipe():
+        return _recipe(hf_repo_id=None, router=old, runtime=None, engine_args=None, pd_config=None)
+
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = None
+    mock_db.execute = AsyncMock(return_value=result)
+    mock_db.refresh = AsyncMock()
+    user = types.SimpleNamespace(user_id="u")
+    body = RecipeBody(**RECIPE, router=precise)
+    r = recipe()
+    await save_recipe_update(r, body, user, mock_db, fields={"router"})
+    assert "precise_prefix_cache" in r.router["features"]
+    assert r.runtime["kv_events"]["endpoint"] == "tcp://*:5556" and r.engine_args["block-size"] == 64
+
+    r = recipe()
+    await save_recipe_update(r, RecipeBody(**RECIPE, serving_mode="aggregated"), user, mock_db, fields={"serving_mode"})
+    assert r.router["features"].keys() == {"load_balance", "prefix_cache"}
+
+    r = recipe()
+    await save_recipe_update(r, RecipeBody(**RECIPE, description="d"), user, mock_db, fields={"description"})
+    assert r.router is old and r.runtime is None and r.description == "d"

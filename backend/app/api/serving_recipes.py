@@ -424,9 +424,7 @@ async def preview_recipe(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Render the K8s manifests a deploy of this (unsaved) recipe would apply."""
-    routed = body.serving_mode == "pd" or body.router is not None
-    if routed:
-        await _normalize_recipe_router(db, body)
+    await _normalize_recipe_router(db, body)  # as save does: a missing router is the mode default
     dep, gpu_profile, manifests, unresolved = await _render_recipe_target(db, body)
     warnings = recipe_warnings(dep.model_path, dep.storages or [], dep.pd_config)
     warnings += [f"storage_unresolved:{n}" for n in unresolved]
@@ -440,25 +438,25 @@ async def preview_recipe(
         for m in manifests
     ]
     router_images = None
-    if routed:  # the router stack's values (ArgoCD renders the chart from them); no cluster read
-        release = await llmd_releases.default_release(db)
-        pd = is_pd(dep)
-        try:
-            rendered = llmd_render.render_preview(body.router, mode=body.serving_mode, engine=body.engine, release=release)
-        except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from None
-        tags = llmd_releases.image_tags(release, None, pd=pd)
-        images = llmd_releases.images(release, tags)
-        e = images["epp"]
-        router_images = {"epp": f"{e['registry']}/{e['repository']}:{e['tag']}", "envoy": images["envoy"]}
-        if pd:
-            router_images["sidecar"] = images["sidecar"]
-        out.append({
-            "kind": "values.yaml",
-            "name": pd_router.stack_name(dep),
-            "yaml": f"# chart: {release.chart_repo}/{release.chart_name} {release.chart_version}\n{rendered['values_yaml']}",
-        })
-        warnings += rendered["warnings"]
+    # the router stack's values (ArgoCD renders the chart from them); no cluster read
+    release = await llmd_releases.default_release(db)
+    pd = is_pd(dep)
+    try:
+        rendered = llmd_render.render_preview(body.router, mode=body.serving_mode, engine=body.engine, release=release)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from None
+    tags = llmd_releases.image_tags(release, None, pd=pd)
+    images = llmd_releases.images(release, tags)
+    epp = images["epp"]
+    router_images = {"epp": f"{epp['registry']}/{epp['repository']}:{epp['tag']}", "envoy": images["envoy"]}
+    if pd:
+        router_images["sidecar"] = images["sidecar"]
+    out.append({
+        "kind": "values.yaml",
+        "name": pd_router.stack_name(dep),
+        "yaml": f"# chart: {release.chart_repo}/{release.chart_name} {release.chart_version}\n{rendered['values_yaml']}",
+    })
+    warnings += rendered["warnings"]
     capacity = {}
     if request := body.capacity_scenario:
         capacity["kv_capacity"] = await deployment_estimate(

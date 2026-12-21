@@ -478,6 +478,7 @@ async def test_deploy_pd_rejects_the_old_router_keys(client_for_user, super_user
         async with client_for_user(super_user) as client:
             resp = await client.post("/api/model-deployments", json=body)
         assert resp.status_code == 422, router
+        assert next(iter(router)) in resp.text and "extra" in resp.text.lower(), resp.text
 
 
 @pytest.mark.parametrize(("role", "replicas"), [("prefill", 0), ("decode", 5)])

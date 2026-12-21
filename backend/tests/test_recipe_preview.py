@@ -64,6 +64,7 @@ async def test_preview_aggregated_renders_deployment_service_ingress(client_for_
     data = resp.json()
     assert [(m["kind"], m["name"]) for m in data["manifests"]] == [
         ("Deployment", "llama-dep"), ("Service", "llama-svc"), ("Ingress", "llama-ing"),
+        ("values.yaml", "llama-router"),
     ]
     assert data["warnings"] == []
     assert res.await_args.args[2:] == (None, "prod")
@@ -203,6 +204,19 @@ async def test_preview_pd_includes_router_values_and_images(client_for_user, sup
         "epp": "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0",
         "envoy": "docker.io/envoyproxy/envoy:distroless-v1.40.2",
         "sidecar": "ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.1.0",
+    }
+
+
+async def test_preview_aggregated_without_router_renders_the_mode_default(client_for_user, super_user, mock_db):
+    mock_db.execute = AsyncMock(return_value=_result(None))
+    with patch("app.api.serving_recipes.resolve_entries", AsyncMock(side_effect=_bound)):
+        async with client_for_user(super_user) as client:
+            resp = await client.post(URL, json=RECIPE)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["manifests"][-1]["kind"] == "values.yaml"
+    assert resp.json()["router_images"] == {
+        "epp": "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0",
+        "envoy": "docker.io/envoyproxy/envoy:distroless-v1.40.2",
     }
 
 

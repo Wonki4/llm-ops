@@ -63,7 +63,7 @@ async def test_chart_and_images_match_editor_preview_and_application(client_for_
 @pytest.mark.parametrize(
     "config,port", [(None, 8000), ({}, 8000), ({"values_yaml": "router: {epp: {replicas: 2}}"}, 8100)]
 )
-async def test_preview_matches_routing(client_for_user, super_user, config, port):
+async def test_preview_matches_routing(client_for_user, super_user, config, port, default_release_v11):
     dep = _row(aggregated_router=config, ingress_path="/tenant", engine_args={"port": port})
     resources = build_all(dep)
     async with client_for_user(super_user) as client:
