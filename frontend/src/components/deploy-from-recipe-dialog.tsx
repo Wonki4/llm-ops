@@ -188,7 +188,7 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
     llmd_image_tags: cleanTags(imageTags),
   };
   const registration = useRegistrationPreview(
-    isPd ? "/api/model-deployments/registration-preview" : "/api/model-deployments/registration-preview?include_ingress=true",
+    "/api/model-deployments/registration-preview",
     body.model_name && body.ingress_host && !nsInvalid ? body : null,
   );
 

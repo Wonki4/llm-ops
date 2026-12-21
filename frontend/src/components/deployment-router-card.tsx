@@ -179,6 +179,7 @@ function EditReleaseDialog({ dep, onClose }: { dep: ModelDeployment; onClose: ()
         <LlmdReleasePicker
           value={releaseId} onChange={setReleaseId} tags={tags} onTagsChange={setTags}
           showSidecar={dep.serving_mode === "pd"} showTags autoSelectDefault={false}
+          stored={{ releaseId: dep.llmd_release_id, tags: dep.llmd_image_tags }}
         />
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={update.isPending}>{common("cancel")}</Button>

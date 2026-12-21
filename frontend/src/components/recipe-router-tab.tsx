@@ -353,11 +353,11 @@ function ResourceFields<T extends { resources?: Record<string, unknown> } & Reco
 }) {
   const t = useTranslations("servingRecipes.routerTab");
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid gap-3">
       {RESOURCE_ROWS.map(([bucket, name]) => (
         <Field key={`${bucket}-${name}`} id={`${idPrefix}-${bucket}-${name}`} label={t(`resource.${bucket}.${name}`)}>
           <Input
-            id={`${idPrefix}-${bucket}-${name}`} className="w-40 font-mono text-xs"
+            id={`${idPrefix}-${bucket}-${name}`} className="w-full max-w-40 font-mono text-xs"
             placeholder={name === "cpu" ? "500m" : "1Gi"}
             value={resourceValue(section, bucket, name)}
             onChange={(e) => onChange(setResource(section, bucket, name, e.target.value))}

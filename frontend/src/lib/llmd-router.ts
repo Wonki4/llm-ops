@@ -121,11 +121,10 @@ export function incompatibleFeatures(
   router: RecipeRouter,
   set: LlmdFeatureSet,
   mode: RouterMode,
-  chartVersion: string,
 ): string[] {
   if (router.advanced) {
-    const target = featureSetForChart(chartVersion);
-    return router.advanced.feature_set !== target ? ["advanced"] : [];
+    // The release's own feature set, as the backend's check_release compares it.
+    return router.advanced.feature_set !== set.name ? ["advanced"] : [];
   }
   const enabled = Object.keys(router.features);
   const defined = new Set(set.features.map(f => f.key));
@@ -255,7 +254,7 @@ export function deployBlockers(
 ): string[] {
   if (!router || !release) return [];
   const set = sets?.find(s => s.name === release.feature_set);
-  return set ? incompatibleFeatures(router, set, mode, release.chart_version) : [];
+  return set ? incompatibleFeatures(router, set, mode) : [];
 }
 
 /**

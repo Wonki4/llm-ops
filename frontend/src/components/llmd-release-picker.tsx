@@ -6,7 +6,7 @@ import { useTranslations } from "next-intl";
 
 import { useLlmdReleases } from "@/hooks/use-api";
 import { isMovingTag } from "@/lib/llmd-router";
-import type { LlmdRelease } from "@/types";
+import type { LlmdImageTags, LlmdRelease } from "@/types";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,6 +25,8 @@ interface Props {
   preferredLabel?: string;
   /** Pick the preferred or default release once on load while nothing is chosen. Default true. */
   autoSelectDefault?: boolean;
+  /** The release and tags a deployment already runs: while that release stays selected, its stored tags show instead of the release's. */
+  stored?: { releaseId: string | null; tags: LlmdImageTags | null };
 }
 
 type TagKey = "epp" | "envoy" | "sidecar";
@@ -37,7 +39,7 @@ function releaseTag(release: LlmdRelease, key: TagKey): string | null {
 
 export function LlmdReleasePicker({
   value, onChange, tags, onTagsChange, showSidecar, showTags = false,
-  preferredReleaseId, preferredLabel, autoSelectDefault = true,
+  preferredReleaseId, preferredLabel, autoSelectDefault = true, stored,
 }: Props) {
   const t = useTranslations("llmd.releases");
   const { data: releases, isError, error } = useLlmdReleases();
@@ -57,7 +59,12 @@ export function LlmdReleasePicker({
   const selected = releases.find((r) => r.id === value) ?? null;
   const options = releases.filter((r) => !r.archived || r.id === value);
   const keys: TagKey[] = ["epp", ...(selected?.envoy_repository ? ["envoy" as const] : []), ...(showSidecar ? ["sidecar" as const] : [])];
-  const effective = (key: TagKey) => (selected ? tags[key]?.trim() || releaseTag(selected, key) || "" : "");
+  const baseTag = (key: TagKey) => {
+    if (!selected) return "";
+    const kept = stored && stored.releaseId === selected.id ? stored.tags?.[key]?.trim() : "";
+    return kept || releaseTag(selected, key) || "";
+  };
+  const effective = (key: TagKey) => (selected ? tags[key]?.trim() || baseTag(key) : "");
   const moving = keys.filter((k) => isMovingTag(effective(k)));
 
   const choose = (id: string) => {
@@ -105,7 +112,7 @@ export function LlmdReleasePicker({
                   <Input
                     id={`llmd-tag-${k}`}
                     value={tags[k] ?? ""}
-                    placeholder={releaseTag(selected, k) ?? ""}
+                    placeholder={baseTag(k)}
                     onChange={(e) => setTag(k, e.target.value)}
                   />
                 </div>

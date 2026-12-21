@@ -127,32 +127,31 @@ test("switching the prefix feature keeps the dependent satisfied", () => {
 
 test("incompatible features for an older set", () => {
   const r = { ...defaultRouter(SET_V1, "aggregated"), features: { load_balance: {}, prefix_cache: {}, precise_prefix_cache: {} } };
-  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated", "v0.9.0"), ["precise_prefix_cache"]);
+  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated"), ["precise_prefix_cache"]);
 });
 
 test("incompatible features include mode mismatches, in the set's own order", () => {
   const r = { ...defaultRouter(SET_V1, "aggregated"), features: { precise_prefix_cache: {}, pd_disagg: {}, load_balance: {} } };
-  assert.deepEqual(incompatibleFeatures(r, SET_V1, "aggregated", "v1.1.0"), ["pd_disagg"]);
-  assert.deepEqual(incompatibleFeatures(r, SET_V1, "pd", "v1.1.0"), ["precise_prefix_cache"]);
+  assert.deepEqual(incompatibleFeatures(r, SET_V1, "aggregated"), ["pd_disagg"]);
+  assert.deepEqual(incompatibleFeatures(r, SET_V1, "pd"), ["precise_prefix_cache"]);
   const both = { ...r, features: { precise_prefix_cache: {}, prefix_cache: {}, pd_disagg: {} } };
-  assert.deepEqual(incompatibleFeatures(both, SET_V09, "aggregated", "v0.9.0"), ["pd_disagg", "precise_prefix_cache"]);
+  assert.deepEqual(incompatibleFeatures(both, SET_V09, "aggregated"), ["pd_disagg", "precise_prefix_cache"]);
 });
 
 test("unknown keys come after the set's own, in router order", () => {
   const r = { ...defaultRouter(SET_V1, "aggregated"), features: { zzz: {}, aaa: {}, precise_prefix_cache: {} } };
-  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated", "v0.9.0"), ["zzz", "aaa", "precise_prefix_cache"]);
+  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated"), ["zzz", "aaa", "precise_prefix_cache"]);
 });
 
 test("compatible router has no incompatible features", () => {
-  assert.deepEqual(incompatibleFeatures(defaultRouter(SET_V1, "aggregated"), SET_V1, "aggregated", "v1.1.0"), []);
+  assert.deepEqual(incompatibleFeatures(defaultRouter(SET_V1, "aggregated"), SET_V1, "aggregated"), []);
 });
 
 test("advanced written for another set is incompatible", () => {
   const r = { ...defaultRouter(SET_V1, "aggregated"), advanced: { feature_set: "router-v0.9", epp_config: "x" } };
-  assert.deepEqual(incompatibleFeatures(r, SET_V1, "aggregated", "v1.1.0"), ["advanced"]);
-  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated", "v0.9.0"), []);
-  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated", "1.0.0"), ["advanced"]);
-  assert.deepEqual(incompatibleFeatures({ ...r, advanced: { feature_set: "router-v1", epp_config: "x" } }, SET_V1, "aggregated", "1.0.0"), []);
+  assert.deepEqual(incompatibleFeatures(r, SET_V1, "aggregated"), ["advanced"]);
+  assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated"), []);
+  assert.deepEqual(incompatibleFeatures({ ...r, advanced: { feature_set: "router-v1", epp_config: "x" } }, SET_V1, "aggregated"), []);
 });
 
 test("turning on a single_epp feature sets epp.replicas to 1", () => {
@@ -314,7 +313,10 @@ test("deployBlockers names what the release's set cannot carry", () => {
   assert.deepEqual(deployBlockers(odd, REL(), sets, "aggregated"), ["legacy_thing"]);
   const advanced = { ...agg, advanced: { feature_set: "router-v0.9", epp_config: "x" } };
   assert.deepEqual(deployBlockers(advanced, REL(), sets, "aggregated"), ["advanced"]);
-  assert.deepEqual(deployBlockers(advanced, REL({ chart_version: "v0.9.1" }), [{ ...SET_V1, name: "router-v1" }], "aggregated"), []);
+  // the release's feature set decides, whatever chart version it carries
+  assert.deepEqual(deployBlockers(advanced, REL({ chart_version: "v0.9.1" }), sets, "aggregated"), ["advanced"]);
+  const matching = { ...agg, advanced: { feature_set: "router-v1", epp_config: "x" } };
+  assert.deepEqual(deployBlockers(matching, REL({ chart_version: "v0.9.1" }), sets, "aggregated"), []);
 });
 
 test("releaseEditChanges sends only what the admin changed", () => {
