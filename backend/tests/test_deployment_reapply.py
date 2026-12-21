@@ -13,8 +13,6 @@ from app.services import recipe_reapply as rr
 from app.services.storage_store import UnresolvedStorageError
 from tests.test_storage_recipes_deployments import DEPLOY, _k8s, _phases, _refresh, _resolved, _result
 
-pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
-
 RECIPE_ID = uuid.UUID("55555555-5555-5555-5555-555555555555")
 SID = "11111111-1111-1111-1111-111111111111"
 
@@ -74,6 +72,7 @@ async def test_create_rejects_replace_with_one_replica(client_for_user, super_us
     k8s.create_or_patch.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_rejects_scaling_a_replace_rollout_to_one(client_for_user, super_user, mock_db):
     dep = _row(replicas=2, runtime={"rollout": "replace"})
     mock_db.execute = AsyncMock(return_value=_result(dep))
@@ -87,6 +86,7 @@ async def test_update_rejects_scaling_a_replace_rollout_to_one(client_for_user, 
     k8s.create_or_patch.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_still_reapplies_manifests(client_for_user, super_user, mock_db):
     dep = _row()
     mock_db.execute = AsyncMock(return_value=_result(dep))
@@ -148,6 +148,7 @@ def test_changes_lists_only_differences_and_normalises_empties():
 # ─── GET /recipe-diff ─────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_reports_changes_rollout_and_reregister(client_for_user, super_user, mock_db):
     dep = _row()
     recipe = _recipe()
@@ -167,6 +168,7 @@ async def test_recipe_diff_reports_changes_rollout_and_reregister(client_for_use
     assert body["reregister"] is False
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_does_not_show_the_engine_record(client_for_user, super_user, mock_db):
     dep = _row()
     mock_db.execute = AsyncMock(return_value=_result(dep))
@@ -177,6 +179,7 @@ async def test_recipe_diff_does_not_show_the_engine_record(client_for_user, supe
     assert resp.json()["manifests"] and er.ANNOTATION not in resp.text
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_surge_gpus_and_blocked(client_for_user, super_user, mock_db):
     dep = _row(replicas=1)
     recipe = _recipe()  # rollout replace → blocked at 1 replica
@@ -206,6 +209,7 @@ async def test_recipe_diff_is_blocked_when_the_recorded_release_does_not_resolve
     assert "llm-d release does not resolve: Unknown llm-d release" in resp.json()["rollout"]["blocked"]
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_flags_reregister_when_served_name_changes(client_for_user, super_user, mock_db):
     dep = _row()
     recipe = _recipe(vllm_extra_args=["--served-model-name", "llama-v2"])
@@ -216,6 +220,7 @@ async def test_recipe_diff_flags_reregister_when_served_name_changes(client_for_
     assert resp.json()["reregister"] is True
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_ignores_the_gpu_profiles_placement(client_for_user, super_user, mock_db):
     """The deployment carries the profile's node label; the recipe does not. Not a change."""
     profile = types.SimpleNamespace(
@@ -282,6 +287,7 @@ async def test_recipe_diff_404_without_recipe_and_409_on_other_mode(client_for_u
         assert resp.status_code == 409 and "serving mode" in resp.text
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_renders_each_manifest_side_by_side(client_for_user, super_user, mock_db):
     dep = _row()
     recipe = _recipe()
@@ -307,6 +313,7 @@ async def test_recipe_diff_renders_each_manifest_side_by_side(client_for_user, s
     assert "16384" in right and "16384" not in left
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_storage_that_does_not_resolve_blocks_without_manifests(client_for_user, super_user, mock_db):
     """The re-apply would fail on it (400), so the page shows why instead of a half-rendered diff."""
     dep = _row()
@@ -363,6 +370,7 @@ async def test_reapply_refuses_other_serving_mode(client_for_user, super_user, m
     k8s.create_or_patch.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_reapply_overlays_recipe_fields_and_records_event(client_for_user, super_user, mock_db):
     dep = _row(replicas=3, litellm_model_name="llama-prod")
     recipe = _recipe(runtime=None)
@@ -388,6 +396,7 @@ async def test_reapply_overlays_recipe_fields_and_records_event(client_for_user,
     assert ev.await_args.args[2] == "RecipeApplied" and "llama-fixed" in ev.await_args.args[6]
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_reapply_reapplies_gpu_profile(client_for_user, super_user, mock_db):
     profile = types.SimpleNamespace(
         name="h100", label_key=None, label_value="h100", gpu_resource_key="nvidia.com/gpu",
@@ -411,6 +420,7 @@ async def test_reapply_reapplies_gpu_profile(client_for_user, super_user, mock_d
     assert resp.json()["node_selector"] == {"zone": "a", "gpu.type": "h100"}
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_reapply_links_the_deployment_to_a_chosen_recipe(client_for_user, super_user, mock_db):
     dep = _row(recipe_id=None)
     recipe = _recipe(runtime=None)

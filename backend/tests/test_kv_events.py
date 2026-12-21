@@ -16,8 +16,6 @@ from app.services.serving_engines import serve_argv
 from tests.test_litellm_registration import _patches
 from tests.test_storage_recipes_deployments import _dep_row, _k8s, _refresh, _result
 
-pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
-
 KV = {"endpoint": "tcp://*:5556", "replay_endpoint": "tcp://*:5559"}
 POD_IP_ENV = {"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}}
 KV_PORTS = [
@@ -241,6 +239,7 @@ def test_create_request_rejects_the_conflict():
         )
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_rejects_the_conflict(client_for_user, super_user, mock_db):
     row = _dep_row(storages=[], runtime={"kv_events": dict(KV)})
     mock_db.execute = AsyncMock(return_value=_result(row))

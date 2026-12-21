@@ -73,6 +73,7 @@ from app.services.litellm_registration import (
 from app.services.llmd_links import portal_server, stacks_for_server
 from app.services.llmd_manifests import llmd_ingress_name, stack_selector
 from app.services.model_deployment_manifests import (
+    LABEL_LLMD_MODEL,
     build_all,
     k8s_resource_names,
     owner_of,
@@ -86,7 +87,7 @@ from app.services.serving_engines import (
     validate_engine_args,
     validate_port_flag,
 )
-from app.services.serving_names import ingress_hostname
+from app.services.serving_names import ingress_hostname, model_label
 from app.services.serving_probes import validate_probes
 from app.services.serving_rollout import check_rollout
 from app.services.storage_fields import pvc_access_warnings, recipe_warnings, reject_legacy_pvc
@@ -111,6 +112,12 @@ DEFAULT_VLLM_IMAGE = DEFAULT_IMAGES["vllm"]  # kept for existing references
 SERVING_CHANGE_GUIDANCE = (
     "This recipe's router needs serving changes; reapply the recipe to move this deployment to llm-d"
 )
+# Why the convert button refuses pods without the label the llm-d router selects by (it does not roll them).
+PODS_PREDATE_LLMD_LABELS = (
+    "This deployment's pods predate llm-d labels; save an edit or reapply the recipe to convert it"
+)
+# The warning of an edit or re-apply that was saved without the conversion it would have made.
+NOT_CONVERTED = "Saved without moving to llm-d: "
 
 
 def _litellm_name(v: str | None) -> str | None:
@@ -1233,6 +1240,7 @@ async def update_deployment(
     the deployment stays requested and the reconciler registers the new one
     once it is Ready.
     """
+    _check_tag_keys(body.llmd_image_tags)
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
     updates = body.model_dump(exclude_unset=True)
@@ -1355,11 +1363,14 @@ async def _apply_update(
     - the replace carries that read's resourceVersion, so an edit made after it fails the
       replace instead of being lost.
 
-    ``convert`` (internal, never a request field) says which save this is. Either one moves a
+    ``convert`` (internal, never a request field) says which save this is; None (a team
+    operator's re-apply, a live-change discard) converts nothing. Either one moves a
     single-pool deployment without a router onto llm-d after the manifests are applied
     (``_convert_core``), with the release and tags ``updates`` name. An ``"edit"`` leaves a
     router whose features change the serving alone and warns; a ``"reapply"`` converts it and
-    rolls the serving changes out with these manifests.
+    rolls the serving changes out with these manifests. A conversion that is refused stops the
+    save only when ``updates`` name a release or tags; otherwise the save goes on without it and
+    the refusal is in ``warnings``.
     """
     require_validation_editable(dep)
     registered_as = _registration_key(dep)
@@ -1378,18 +1389,15 @@ async def _apply_update(
     previous_pd = dict(dep.pd_config or {}) if dep.pd_config else None
     for field, value in updates.items():
         setattr(dep, field, value)
-    conversion = None
+    conversion, warnings = None, []
     if converting:
         # Every refusal of the conversion comes here, before anything is written to the cluster.
-        conversion = await _plan_conversion(
-            db, dep, convert_release, convert_tags, router=updates.get("router", _RECIPE_ROUTER)
-        )
-        if conversion.serving_change and convert == "reapply":
-            try:
-                llmd_features.apply_serving_requirements(dep, conversion.router)
-                dep.runtime = pd_serving.validate_runtime(dep.runtime)
-            except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+        conversion, serving, warnings = await _save_conversion(
+            db, dep, convert_release, convert_tags,
+            router=updates.get("router", _RECIPE_ROUTER), serving=convert == "reapply",
+        )  # fmt: skip
+        for field, value in serving.items():
+            setattr(dep, field, value)
     if keep_live_replicas:
         _follow_live_replicas(dep, live)  # before the rollout guard, which judges the count applied
     if pd_serving.is_pd(dep):
@@ -1457,10 +1465,9 @@ async def _apply_update(
             f"Discarded by {user.user_id}: {live_changes.summary(found)}",
         )  # fmt: skip
 
-    warnings: list[str] = []
     if conversion is not None:
         serving_changes: ServingChanges = "apply" if convert == "reapply" else "warn"
-        warnings = await _convert_core(db, dep, None, None, user, plan=conversion, serving_changes=serving_changes)
+        warnings += await _convert_core(db, dep, None, None, user, plan=conversion, serving_changes=serving_changes)
     elif aggregated_router.enabled(dep):
         # During a cutover the model's Ingress serves: the router's Ingress waits for the reconciler.
         ingress = not dep.router_cutover_pending
@@ -1519,6 +1526,17 @@ ServingChanges = Literal["refuse", "warn", "apply"]
 
 _RECIPE_ROUTER: Any = object()  # ``_plan_conversion``: the router of the deployment's recipe as it is now
 
+IMAGE_TAG_KEYS = ("epp", "envoy", "sidecar")
+
+
+def _check_tag_keys(tags: dict | None) -> None:
+    """400 for an image tag override of an image the llm-d releases do not have."""
+    unknown = sorted(set(tags or {}) - set(IMAGE_TAG_KEYS))
+    if unknown:
+        raise HTTPException(
+            400, f"Unknown llm-d image tag key(s): {', '.join(unknown)}; the keys are {', '.join(IMAGE_TAG_KEYS)}"
+        )
+
 
 @dataclasses.dataclass(frozen=True)
 class _Conversion:
@@ -1550,8 +1568,10 @@ async def _plan_conversion(db, dep, release_id, tags, *, router: Any = _RECIPE_R
     The router is ``router``, else the current one of the deployment's recipe, else (no recipe,
     or a deleted one) the single-pool default features. It is resolved the way a deploy is
     (``_resolve_router``): the release is ``release_id``, else the default, archived ones are
-    refused, and the router and the tags must fit it. The router stack is rendered once too, so
-    every 400 comes before a caller writes to the cluster.
+    refused, and the router and the tags must fit it. The router stack is rendered once too, and
+    checked the way ``aggregated_router.prepare`` will reserve it (a stack the deployment does not
+    own, a name another stack holds: 409), so every refusal comes before a caller writes to the
+    cluster.
     """
     if router is _RECIPE_ROUTER:
         recipe = await db.get(CustomServingRecipe, dep.recipe_id) if getattr(dep, "recipe_id", None) else None
@@ -1563,10 +1583,59 @@ async def _plan_conversion(db, dep, release_id, tags, *, router: Any = _RECIPE_R
     router, release, tags = await _resolve_router(db, draft)
     row = recipe_reapply.proposed_row(dep, {"router": router, "llmd_release_id": release.id, "llmd_image_tags": tags})
     try:
-        aggregated_router.stack_for(row, release)
+        stack = aggregated_router.stack_for(row, release)
     except ValueError as exc:
         raise HTTPException(400, f"The llm-d router does not render: {exc}") from exc
+    await aggregated_router.check_reservable(db, row, stack)
     return _Conversion(router, release, tags)
+
+
+async def _conversion_for(
+    db, row, release_id, tags, *, router: Any = _RECIPE_ROUTER, serving: bool = False
+) -> tuple[_Conversion, dict]:
+    """``(plan, serving_fields)``: ``_plan_conversion``, and with ``serving`` the fields
+    (``engine_args``, ``runtime``) a router whose features change the serving adds, worked out
+    and checked on a copy of ``row``. Every refusal is an HTTPException; ``row`` is not changed."""
+    plan = await _plan_conversion(db, row, release_id, tags, router=router)
+    if not (serving and plan.serving_change):
+        return plan, {}
+    draft = recipe_reapply.proposed_row(row, {})
+    try:
+        llmd_features.apply_serving_requirements(draft, plan.router)
+        draft.runtime = pd_serving.validate_runtime(draft.runtime)
+        pd_serving.check_kv_events(draft)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return plan, {"engine_args": draft.engine_args, "runtime": draft.runtime}
+
+
+async def _save_conversion(
+    db, row, release_id, tags, *, router: Any, serving: bool
+) -> tuple[_Conversion | None, dict, list[str]]:
+    """``(plan, serving_fields, warnings)`` for an edit save or a re-apply that converts ``row``.
+
+    A save that names a release or tags asked for this conversion, so its refusal is raised. Any
+    other save goes on without the conversion: the plan is None and the refusal is the warning.
+    """
+    try:
+        plan, fields = await _conversion_for(db, row, release_id, tags, router=router, serving=serving)
+    except HTTPException as exc:
+        if release_id is not None or tags:
+            raise
+        return None, {}, [f"{NOT_CONVERTED}{exc.detail}"]
+    return plan, fields, []
+
+
+async def _check_pod_labels(db: AsyncSession, dep: CustomModelDeployment) -> None:
+    """400 unless the live model Deployment's pod template carries the ``llm-d.ai/model`` label the
+    router selects by. The convert button never rolls the pods; an edit save or a re-apply does,
+    and relabels them on the way."""
+    k8s = await k8s_for_cluster(db, dep.cluster_id)
+    live = (await _read_live(k8s, dep)).get(live_changes.MAIN)
+    if live is None:
+        raise HTTPException(400, "The deployment's Kubernetes Deployment is not in the cluster")
+    if (live.get("template_labels") or {}).get(LABEL_LLMD_MODEL) != model_label(dep.model_name):
+        raise HTTPException(400, PODS_PREDATE_LLMD_LABELS)
 
 
 async def _convert_core(
@@ -1615,13 +1684,17 @@ async def convert_router(
     The router stack is created and applied; the model's Ingress is left as it is and the
     reconciler swaps it for the router's once the router is Synced and Healthy. A router stack
     that Argo CD refuses is reported in ``router_apply_error`` (``/router/retry`` applies it again).
+    The pods are not touched, so they must already carry the label the router selects by.
     """
+    _check_tag_keys(body.llmd_image_tags)
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
     if pd_serving.is_pd(dep):
         raise HTTPException(400, "A prefill/decode deployment has its llm-d router from the start")
     if dep.llmd_release_id is not None or dep.router_cutover_pending:
         raise HTTPException(409, "This deployment already has an llm-d router")
-    await _convert_core(db, dep, body.llmd_release_id, body.llmd_image_tags, user)
+    plan = await _plan_conversion(db, dep, body.llmd_release_id, body.llmd_image_tags)
+    await _check_pod_labels(db, dep)
+    await _convert_core(db, dep, None, None, user, plan=plan)
     return _serialize(dep)
 
 
@@ -1731,35 +1804,40 @@ async def recipe_diff(
     return await deployment_recipe_diff(db, dep, recipe)
 
 
-async def _reapply_conversion(db: AsyncSession, values: dict, proposed: Any) -> _Conversion:
-    """The conversion a re-apply gives a deployment without a router, folded into ``values`` and
-    ``proposed`` as ``_apply_update`` will: the recipe's router normalised for the default release,
-    its serving changes, and a pending cutover (the model's Ingress stays). ValueError when the
-    re-apply would be refused."""
-    try:
-        plan = await _plan_conversion(db, proposed, None, None, router=values.get("router"))
-    except HTTPException as e:
-        raise ValueError(str(e.detail)) from e
-    if plan.serving_change:
-        llmd_features.apply_serving_requirements(proposed, plan.router)
-        proposed.runtime = pd_serving.validate_runtime(proposed.runtime)
-        values["engine_args"], values["runtime"] = proposed.engine_args, proposed.runtime
+async def _reapply_conversion(db: AsyncSession, values: dict, proposed: Any) -> tuple[_Conversion | None, list[str]]:
+    """``(plan, warnings)``: the conversion an admin's re-apply gives a deployment without a router,
+    folded into ``values`` and ``proposed`` as ``_apply_update`` will: the recipe's router normalised
+    for the default release, its serving changes, and a pending cutover (the model's Ingress stays).
+    A refused conversion leaves both alone: the re-apply goes on without it and says why."""
+    plan, serving, warnings = await _save_conversion(
+        db, proposed, None, None, router=values.get("router"), serving=True
+    )
+    if plan is None:
+        return None, warnings
+    for field, value in serving.items():
+        setattr(proposed, field, value)
+        values[field] = value
     values["router"] = proposed.router = plan.router
     proposed.llmd_release_id, proposed.llmd_image_tags = plan.release.id, plan.tags
     proposed.router_cutover_pending = True
-    return plan
+    return plan, warnings
 
 
 async def deployment_recipe_diff(db: AsyncSession, dep: CustomModelDeployment, recipe: CustomServingRecipe) -> dict:
+    """What an admin's re-apply of ``recipe`` would change (the recipe-diff endpoint, the MCP preview).
+    ``warnings`` says why a deployment without a router would not move onto llm-d with it."""
     values, proposed = await _proposed(db, dep, recipe)
     try:
         check_rollout(proposed)
         blocked = None
     except ValueError as e:
         blocked = str(e)
+    warnings: list[str] = []
     try:
         # A deployment without a router moves onto llm-d with the re-apply: its new router shows.
-        conversion = await _reapply_conversion(db, values, proposed) if _convertible(dep) else None
+        conversion = None
+        if _convertible(dep):
+            conversion, warnings = await _reapply_conversion(db, values, proposed)
         after_manifests = await _proposed_manifests(db, dep, values, proposed)
         sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
         current_manifests = build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
@@ -1802,6 +1880,7 @@ async def deployment_recipe_diff(db: AsyncSession, dep: CustomModelDeployment, r
             "blocked": blocked,
         },
         "reregister": before is not None and after is not None and before != after,
+        "warnings": warnings,
     }
 
 
@@ -1820,17 +1899,19 @@ async def reapply_recipe(
     """
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
     recipe = await _recipe_for(db, dep, body.recipe_id)
-    return await apply_deployment_recipe(db, dep, recipe, litellm, user)
+    return await apply_deployment_recipe(db, dep, recipe, litellm, user, convert=True)
 
 
 async def apply_deployment_recipe(
     db: AsyncSession, dep: CustomModelDeployment, recipe: CustomServingRecipe, litellm: LiteLLMClient, user: CustomUser,
-    *, reveal_live_changes: bool = True,
+    *, reveal_live_changes: bool = True, convert: bool = False,
 ) -> dict:  # fmt: skip
     """Apply to the caller's row-locked deployment and link the recipe in the same transaction.
 
     ``reveal_live_changes`` is False for team operators: a refusal for engine values changed
-    in the cluster then says so without the values.
+    in the cluster then says so without the values. ``convert`` is True only for an admin (the
+    re-apply endpoint, the admin MCP): a deployment without a router then moves onto llm-d with
+    the re-apply. An admin decides when a running deployment changes how it is routed.
     """
     require_validation_editable(dep)
     k8s = await k8s_for_cluster(db, dep.cluster_id)
@@ -1846,8 +1927,9 @@ async def apply_deployment_recipe(
     changed += [field for field, rules in copy.items() if rules != (getattr(dep, field) or None)]
     dep.recipe_id = recipe.id
     out = await _apply_update(
-        db, k8s, litellm, dep, values, user, reveal_live_changes=reveal_live_changes, convert="reapply"
-    )
+        db, k8s, litellm, dep, values, user,
+        reveal_live_changes=reveal_live_changes, convert="reapply" if convert else None,
+    )  # fmt: skip
     await reconcile_deployments._record_event(
         db,
         dep,

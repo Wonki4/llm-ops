@@ -136,6 +136,32 @@ async def _render(db, dep) -> CustomLlmdStack:
         raise HTTPException(400, f"The llm-d router does not render: {exc}") from exc
 
 
+async def _owned_stack(db, dep) -> CustomLlmdStack:
+    """The router stack ``dep`` records; 409 unless ``dep`` created it and it carries its name."""
+    stack = await db.get(CustomLlmdStack, dep.router_stack_id)
+    if not stack or not dep.router_stack_created or stack.name != stack_name(dep):
+        raise HTTPException(409, "Deployment does not own the requested router")
+    return stack
+
+
+async def _check_name_free(db, desired: CustomLlmdStack) -> None:
+    """409 when another stack already has ``desired``'s Argo CD Application name."""
+    collision = await db.scalar(
+        select(CustomLlmdStack.id).where(CustomLlmdStack.argo_app_name == desired.argo_app_name)
+    )
+    if collision:
+        raise HTTPException(409, f"Router release {desired.argo_app_name} already exists")
+
+
+async def check_reservable(db, dep, desired: CustomLlmdStack) -> None:
+    """Refuse what ``prepare`` would refuse for ``dep``, writing nothing: a recorded stack ``dep``
+    does not own, or, for a new one (``desired``, its render), a name another stack holds."""
+    if dep.router_stack_id:
+        await _owned_stack(db, dep)
+    else:
+        await _check_name_free(db, desired)
+
+
 async def prepare(db, dep, *, rerender: bool = False) -> CustomLlmdStack:
     """Reserve before writing Kubernetes resources; retries keep the same stack identity.
 
@@ -144,9 +170,7 @@ async def prepare(db, dep, *, rerender: bool = False) -> CustomLlmdStack:
     ``rerender``: then values, chart, EPP columns and release are replaced by a new render.
     """
     if dep.router_stack_id:
-        stack = await db.get(CustomLlmdStack, dep.router_stack_id)
-        if not stack or not dep.router_stack_created or stack.name != stack_name(dep):
-            raise HTTPException(409, "Deployment does not own the requested router")
+        stack = await _owned_stack(db, dep)
         if rerender:
             desired = await _render(db, dep)
             stack.helm_values = desired.helm_values
@@ -164,11 +188,7 @@ async def prepare(db, dep, *, rerender: bool = False) -> CustomLlmdStack:
         stack.ingress_class = dep.ingress_class
     else:
         desired = await _render(db, dep)
-        collision = await db.scalar(
-            select(CustomLlmdStack.id).where(CustomLlmdStack.argo_app_name == desired.argo_app_name)
-        )
-        if collision:
-            raise HTTPException(409, f"Router release {desired.argo_app_name} already exists")
+        await _check_name_free(db, desired)
         stack = desired
         stack.id, stack.created_by = uuid.uuid4(), dep.updated_by
         db.add(stack)

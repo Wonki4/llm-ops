@@ -255,9 +255,10 @@ def default_release_v11(monkeypatch, db_rows):
 
 @pytest.fixture
 def no_llmd_conversion():
-    """Saving an edit or re-applying a recipe also moves a single-pool deployment without a router
-    onto llm-d (tests/test_router_convert.py). Tests about something else in those saves keep their
-    legacy rows out of it."""
+    """Saving an edit or an admin's re-apply of a recipe also moves a single-pool deployment without
+    a router onto llm-d (tests/test_router_convert.py). Put it on a single test, with
+    ``@pytest.mark.usefixtures``, whose save or diff is about something else and whose mocks have no
+    llm-d release; never on a whole module, so a new test of those saves sees the conversion."""
     with patch("app.api.model_deployments._convertible", return_value=False):
         yield
 

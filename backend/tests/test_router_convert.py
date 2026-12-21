@@ -6,23 +6,59 @@ traffic. The reconciler swaps the two Ingresses once the router is Synced and He
 """
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from app.api.model_deployments import SERVING_CHANGE_GUIDANCE
+from app.api import serving_access
+from app.api.model_deployments import NOT_CONVERTED, PODS_PREDATE_LLMD_LABELS, SERVING_CHANGE_GUIDANCE
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.jobs import reconcile_deployments
+from app.mcp import serving as mcp_serving
 from app.services import aggregated_router, llmd_features, llmd_releases, llmd_stacks
 from app.services.litellm_registration import ingress_api_base, registration
 from app.services.llmd_manifests import llmd_ingress_name
-from app.services.model_deployment_manifests import build_ingress
+from app.services.model_deployment_manifests import (
+    LABEL_LLMD_MODEL,
+    LABEL_OWNER,
+    LEGACY_OWNER,
+    build_ingress,
+    k8s_resource_names,
+)
+from app.services.serving_names import model_label
 from tests.test_deploy_llmd_release import _register, _release, _router_recipe
-from tests.test_deployment_reapply import _row
+from tests.test_deployment_reapply import _recipe, _row
 from tests.test_storage_recipes_deployments import _phases, _refresh, _resolved, _result
 
 PRECISE = {"features": {"prefix_cache": {}, "precise_prefix_cache": {"block_size": 64}}}
 NO_HIT_LRU = {"features": {"load_balance": {}, "prefix_cache": {"no_hit_lru": True}}}
+# A router only the v0.9 feature set runs: the default release (router-v1) cannot.
+V09_ONLY = {
+    "features": {"load_balance": {}, "prefix_cache": {}},
+    "advanced": {
+        "feature_set": "router-v0.9",
+        "epp_config": "apiVersion: llm-d.ai/v1alpha1\nkind: EndpointPickerConfig\nplugins: []\n",
+    },
+}
+SYNCED = {"sync_status": "Synced", "health_status": "Healthy"}
+
+
+def _labelled(model_name="llama", **kw):
+    """A read of the model Deployment whose pod template carries the label the router selects by."""
+    return {"labels": {}, "template_labels": {LABEL_LLMD_MODEL: model_label(model_name)}, **kw}
+
+
+def _observed(dep, **kw):
+    """The reconciler's read of the model Deployment: a complete rollout of pods the router selects."""
+    return {
+        "ready": 2, "desired": 2, "available": 2, "updated": 2, "total": 2, "generation": 3,
+        "observed_generation": 3, "conditions": [], **_labelled(dep.model_name), **kw,
+    }
+
+
+async def _cutover(db, dep, status="Ready", **observed):
+    """The cutover as a pass that classified the model pods ``status`` runs it."""
+    await reconcile_deployments._cutover_router(db, dep, status, _observed(dep, **observed))
 
 
 @pytest.fixture
@@ -46,7 +82,7 @@ def k8s_mock(mock_db, db_rows, argo_mock):
     k8s = MagicMock()
     k8s.create_or_patch = AsyncMock()
     k8s.delete = AsyncMock()
-    k8s.read_deployment = AsyncMock(return_value={"labels": {}})
+    k8s.read_deployment = AsyncMock(return_value=_labelled())  # pods relabelled by an apply since e1d791c
     cluster = AsyncMock(return_value=k8s)
     placement = AsyncMock(return_value=(argo_mock, "argocd", "https://kubernetes.default.svc"))
     with (
@@ -199,22 +235,22 @@ async def test_convert_refused_for_pd(admin_client, pd_dep):
 
 async def test_cutover_waits_for_healthy(db, pending_dep, k8s_mock, live_status):
     live_status.return_value = {"sync_status": "OutOfSync", "health_status": "Progressing"}
-    await reconcile_deployments._cutover_router(db, pending_dep)
+    await _cutover(db, pending_dep)
     k8s_mock.delete.assert_not_awaited()
     assert pending_dep.router_cutover_pending is True
 
 
 async def test_cutover_swaps_ingress(db, pending_dep, k8s_mock, live_status):
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
-    await reconcile_deployments._cutover_router(db, pending_dep)
+    live_status.return_value = SYNCED
+    await _cutover(db, pending_dep)
     k8s_mock.delete.assert_awaited_once()
     assert pending_dep.router_cutover_pending is False
 
 
 async def test_cutover_failure_restores_model_ingress(db, pending_dep, k8s_mock, live_status):
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
+    live_status.return_value = SYNCED
     k8s_mock.create_or_patch.side_effect = [RuntimeError("boom"), None]
-    await reconcile_deployments._cutover_router(db, pending_dep)
+    await _cutover(db, pending_dep)
     restored = k8s_mock.create_or_patch.await_args_list[-1].args[1]
     assert (
         restored[0]["kind"] == "Ingress"
@@ -436,15 +472,16 @@ async def test_recipe_diff_shows_the_serving_changes_of_a_converting_reapply(adm
     assert "--enable-scale-out" in str(deployment)
 
 
-async def test_recipe_diff_blocks_a_router_the_default_release_cannot_run(admin_client, db_rows, legacy_dep):
-    config = "apiVersion: llm-d.ai/v1alpha1\nkind: EndpointPickerConfig\nplugins: []\n"
-    recipe = _router_recipe(db_rows, {
-        "features": {"load_balance": {}, "prefix_cache": {}},
-        "advanced": {"feature_set": "router-v0.9", "epp_config": config},
-    })
+async def test_recipe_diff_warns_that_a_router_the_default_release_cannot_run_is_not_converted(
+    admin_client, db_rows, legacy_dep
+):
+    recipe = _router_recipe(db_rows, V09_ONLY)
     r = await admin_client.get(f"/api/model-deployments/{legacy_dep.id}/recipe-diff?recipe_id={recipe.id}")
     assert r.status_code == 200, r.text
-    assert "router-v0.9" in r.json()["rollout"]["blocked"]
+    body = r.json()
+    assert body["rollout"]["blocked"] is None  # the re-apply goes on, without the conversion
+    assert [w for w in body["warnings"] if w.startswith(NOT_CONVERTED) and "router-v0.9" in w]
+    assert not [m for m in body["manifests"] if m["kind"] == "values.yaml"]
 
 
 async def test_plain_edit_while_pending_keeps_the_router_ingress_out(admin_client, pending_dep, k8s_mock, argo_mock):
@@ -457,14 +494,15 @@ async def test_plain_edit_while_pending_keeps_the_router_ingress_out(admin_clien
 # ─── ruling 4: status and registration while pending ──────────────────────────
 
 
-def _reconcile_env(monkeypatch, mock_db):
+def _reconcile_env(monkeypatch, mock_db, dep):
+    """LiteLLM and the cluster's reads for a pass over ``dep``: its pods Ready, rolled out and labelled."""
     monkeypatch.setattr(reconcile_deployments, "_ensure_catalog", AsyncMock())
-    mock_db.refresh = AsyncMock()  # _still_wanted's locked re-read
+    mock_db.refresh = AsyncMock()  # _still_wanted's and the cutover's locked re-reads
     litellm = MagicMock()
     litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(return_value={"model_info": {"id": "m-1"}})
     k8s = MagicMock()
-    k8s.read_deployment_status = AsyncMock(return_value={"ready": 2, "desired": 2, "available": 2, "conditions": []})
+    k8s.read_deployment_status = AsyncMock(return_value=_observed(dep))
     k8s.read_service_cluster_ip = AsyncMock(return_value="10.0.0.9")
     return litellm, k8s
 
@@ -478,7 +516,7 @@ async def test_pending_deployment_follows_the_model_pods(
 ):
     dep = _routed(db_rows, mock_db, default_release_v11, pending=True, status="Pending", litellm_wanted=True)
     live_status.return_value = live
-    litellm, k8s = _reconcile_env(monkeypatch, mock_db)
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
     await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
     assert dep.status == "Ready" and dep.status_message is None
     assert dep.litellm_model_id == "m-1"
@@ -491,7 +529,7 @@ async def test_pending_deployment_with_a_router_error_is_not_read(
 ):
     dep = _routed(db_rows, mock_db, default_release_v11, pending=True, status="Ready", litellm_wanted=True)
     dep.router_apply_error = "ArgoCD apply failed"
-    litellm, k8s = _reconcile_env(monkeypatch, mock_db)
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
     await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
     live_status.assert_not_awaited()
     assert dep.status == "Ready" and dep.litellm_model_id == "m-1"
@@ -502,12 +540,43 @@ async def test_pass_cuts_over_then_the_router_gate_applies(
     monkeypatch, mock_db, db_rows, default_release_v11, live_status, k8s_mock
 ):
     dep = _routed(db_rows, mock_db, default_release_v11, pending=True, status="Ready", litellm_wanted=True)
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
-    litellm, k8s = _reconcile_env(monkeypatch, mock_db)
+    live_status.return_value = SYNCED
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
     model_url = registration(dep)["api_base"]
     await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
     assert dep.router_cutover_pending is False and dep.status == "Ready"
     assert litellm.create_model.await_args.kwargs["api_base"] == model_url  # the router's URL is the same
+    live_status.assert_awaited_once()  # the cutover's read; the router gate reads from the next pass
+
+
+async def test_the_swap_is_the_last_step_of_a_pass(monkeypatch, mock_db, db_rows, default_release_v11, live_status):
+    """A step that fails after the swap would roll back the pass's record of it: none runs after it."""
+    dep = _routed(db_rows, mock_db, default_release_v11, pending=True, status="Ready")
+    live_status.return_value = SYNCED
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
+    order = []
+    monkeypatch.setattr(
+        reconcile_deployments, "_sync_live_changes", AsyncMock(side_effect=lambda *a: order.append("sync"))
+    )
+    monkeypatch.setattr(
+        reconcile_deployments, "_cutover_router", AsyncMock(side_effect=lambda *a: order.append("cutover"))
+    )
+    await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
+    assert order == ["sync", "cutover"]
+    assert reconcile_deployments._cutover_router.await_args.args == (mock_db, dep, "Ready", _observed(dep))
+
+
+async def test_a_pass_during_the_relabelling_rollout_does_not_cut_over(
+    monkeypatch, mock_db, db_rows, default_release_v11, live_status, k8s_mock
+):
+    dep = _routed(db_rows, mock_db, default_release_v11, pending=True, status="Updating")
+    live_status.return_value = SYNCED
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
+    k8s.read_deployment_status.return_value = _observed(dep, updated=1, total=3)  # a surge rollout under way
+    await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
+    assert dep.status == "Updating" and dep.router_cutover_pending is True
+    live_status.assert_not_awaited()
+    k8s_mock.delete.assert_not_awaited()
 
 
 async def test_cut_over_deployment_waits_for_its_router(
@@ -515,14 +584,14 @@ async def test_cut_over_deployment_waits_for_its_router(
 ):
     dep = _routed(db_rows, mock_db, default_release_v11, pending=False, status="Ready", litellm_wanted=True)
     live_status.return_value = {"sync_status": "OutOfSync", "health_status": "Progressing"}
-    litellm, k8s = _reconcile_env(monkeypatch, mock_db)
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
     await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
     assert dep.status == "Updating"
     litellm.create_model.assert_not_awaited()
 
 
 async def test_cutover_reads_nothing_without_a_pending_cutover(db, routed_dep, k8s_mock, live_status):
-    await reconcile_deployments._cutover_router(db, routed_dep)
+    await _cutover(db, routed_dep)
     live_status.assert_not_awaited()
     k8s_mock.delete.assert_not_awaited()
     k8s_mock.create_or_patch.assert_not_awaited()
@@ -530,7 +599,7 @@ async def test_cutover_reads_nothing_without_a_pending_cutover(db, routed_dep, k
 
 async def test_router_less_deployment_is_not_read(monkeypatch, mock_db, default_release_v11, live_status):
     dep = _legacy(mock_db, status="Ready", litellm_wanted=True)
-    litellm, k8s = _reconcile_env(monkeypatch, mock_db)
+    litellm, k8s = _reconcile_env(monkeypatch, mock_db, dep)
     await reconcile_deployments._reconcile_aggregated(mock_db, litellm, k8s, dep)
     live_status.assert_not_awaited()
     assert dep.litellm_model_id == "m-1"
@@ -551,7 +620,7 @@ async def test_router_ingress_keeps_the_model_host_and_path(db_rows, mock_db, de
     assert router_rule["http"]["paths"][0]["path"] == model_rule["http"]["paths"][0]["path"]
     assert router_rule["http"]["paths"][0]["pathType"] == model_rule["http"]["paths"][0]["pathType"]
     dep.router_cutover_pending = False
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
+    live_status.return_value = SYNCED
     base, reason = await reconcile_deployments._router_target(mock_db, dep)
     assert reason is None and base == ingress_api_base(dep)
     assert registration(dep, base)["api_base"] == registration(dep)["api_base"]
@@ -563,9 +632,9 @@ async def test_router_ingress_keeps_the_model_host_and_path(db_rows, mock_db, de
 async def test_cutover_deletes_the_model_ingress_before_creating_the_routers(
     db, db_rows, pending_dep, k8s_mock, live_status
 ):
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
+    live_status.return_value = SYNCED
     model_ingress = build_ingress(pending_dep)["metadata"]["name"]
-    await reconcile_deployments._cutover_router(db, pending_dep)
+    await _cutover(db, pending_dep)
     calls = [c for c in k8s_mock.mock_calls if c[0] in ("delete", "create_or_patch")]
     assert [c[0] for c in calls] == ["delete", "create_or_patch"]
     assert calls[0].args[1] == {"ingress": model_ingress}
@@ -576,10 +645,10 @@ async def test_cutover_deletes_the_model_ingress_before_creating_the_routers(
 
 
 async def test_cutover_failure_is_recorded_and_alerted(db, pending_dep, k8s_mock, live_status):
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
+    live_status.return_value = SYNCED
     k8s_mock.create_or_patch.side_effect = [RuntimeError("admission denied"), None]
     with patch.object(reconcile_deployments, "_maybe_alert", AsyncMock()) as alert:
-        await reconcile_deployments._cutover_router(db, pending_dep)
+        await _cutover(db, pending_dep)
     events = _events(db)
     assert [e.event_type for e in events] == ["RouterCutoverFailed"] and events[0].severity == "error"
     assert "admission denied" in pending_dep.router_apply_error
@@ -587,24 +656,87 @@ async def test_cutover_failure_is_recorded_and_alerted(db, pending_dep, k8s_mock
 
 
 async def test_cutover_locks_the_row_and_rechecks_it_before_the_swap(db, pending_dep, k8s_mock, live_status):
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
+    live_status.return_value = SYNCED
 
     async def concurrent_retry_failed(row, *a, **kw):  # the locked re-read sees another writer's error
         row.router_apply_error = "ArgoCD apply failed"
 
     db.refresh = AsyncMock(side_effect=concurrent_retry_failed)
-    await reconcile_deployments._cutover_router(db, pending_dep)
-    assert db.refresh.await_args.kwargs == {
-        "attribute_names": ["router_cutover_pending", "router_apply_error"], "with_for_update": True,
-    }
+    await _cutover(db, pending_dep)
+    assert db.refresh.await_args == call(pending_dep, with_for_update=True)  # the whole row, under the lock
     k8s_mock.delete.assert_not_awaited()
     k8s_mock.create_or_patch.assert_not_awaited()
 
 
+async def test_cutover_swaps_with_the_row_and_stack_as_read_under_the_lock(
+    db, db_rows, pending_dep, k8s_mock, live_status
+):
+    live_status.return_value = SYNCED
+    current_ingress = build_ingress(pending_dep)["metadata"]["name"]
+    pending_dep.legacy_names = True
+    legacy_ingress = build_ingress(pending_dep)["metadata"]["name"]
+    pending_dep.legacy_names = False
+    assert legacy_ingress != current_ingress
+    order = []
+    db.flush = AsyncMock(side_effect=lambda *a: order.append("flush"))
+
+    async def adopted_legacy_names(row, *a, **kw):  # a change another writer committed before the lock
+        order.append("refresh")
+        row.legacy_names = True
+
+    db.refresh = AsyncMock(side_effect=adopted_legacy_names)
+    await _cutover(db, pending_dep)
+    assert order[:2] == ["flush", "refresh"]  # this pass's own changes are written before the re-read
+    assert call(CustomLlmdStack, pending_dep.router_stack_id, populate_existing=True) in db.get.await_args_list
+    k8s_mock.delete.assert_awaited_once_with(pending_dep.namespace, {"ingress": legacy_ingress})
+    assert pending_dep.router_cutover_pending is False
+
+
+@pytest.mark.parametrize("status, observed", [
+    ("Ready", {"template_labels": {}}),
+    ("Ready", {"template_labels": {LABEL_LLMD_MODEL: "another-model"}}),
+    ("Updating", {"updated": 1, "total": 2}),
+    ("Ready", {"updated": 2, "total": 3}),
+    ("Ready", {"updated": 1, "total": 1}),
+    ("Ready", {"observed_generation": 2}),
+    ("Pending", {"ready": 0, "available": 0}),
+], ids=[
+    "pods-predate-the-label", "another-models-label", "rollout-in-progress", "an-old-pod-still-runs",
+    "fewer-updated-than-desired", "spec-not-yet-observed", "pods-not-ready",
+])
+async def test_cutover_waits_until_the_router_reaches_every_model_pod(
+    db, pending_dep, k8s_mock, live_status, status, observed
+):
+    live_status.return_value = SYNCED
+    await _cutover(db, pending_dep, status, **observed)
+    live_status.assert_not_awaited()  # the router is not read while the pods are not ready for it
+    k8s_mock.delete.assert_not_awaited()
+    k8s_mock.create_or_patch.assert_not_awaited()
+    assert pending_dep.router_cutover_pending is True
+
+
+async def test_cutover_swaps_once_every_pod_is_ready_rolled_out_and_labelled(db, pending_dep, k8s_mock, live_status):
+    live_status.return_value = SYNCED
+    await _cutover(db, pending_dep)
+    k8s_mock.delete.assert_awaited_once()
+    assert pending_dep.router_cutover_pending is False
+
+
+async def test_a_failed_cutover_restores_the_model_ingress_with_its_live_owner(
+    db, pending_dep, k8s_mock, live_status
+):
+    live_status.return_value = SYNCED
+    k8s_mock.create_or_patch.side_effect = [RuntimeError("boom"), None]
+    await _cutover(db, pending_dep, labels={LABEL_OWNER: LEGACY_OWNER})  # created before the owner rename
+    restored = k8s_mock.create_or_patch.await_args_list[-1].args[1]
+    assert restored == [build_ingress(pending_dep, LEGACY_OWNER)]
+    assert restored[0]["metadata"]["labels"][LABEL_OWNER] == LEGACY_OWNER
+
+
 async def test_cutover_waits_while_a_router_error_stands(db, pending_dep, k8s_mock, live_status):
     pending_dep.router_apply_error = "Router Ingress cutover failed: boom"
-    live_status.return_value = {"sync_status": "Synced", "health_status": "Healthy"}
-    await reconcile_deployments._cutover_router(db, pending_dep)
+    live_status.return_value = SYNCED
+    await _cutover(db, pending_dep)
     live_status.assert_not_awaited()
     k8s_mock.delete.assert_not_awaited()
 
@@ -645,3 +777,200 @@ async def test_delete_after_the_cutover_leaves_no_model_ingress_to_remove(admin_
     deleted = [call.args[1] for call in k8s_mock.delete.await_args_list]
     assert {"ingress": llmd_ingress_name(stack)} in deleted
     assert all(set(names) != {"deployment", "service", "ingress"} for names in deleted)
+
+
+# ─── the button needs pods the router can select ──────────────────────────────
+
+
+async def test_convert_reads_the_live_pod_template_and_never_rolls_the_pods(admin_client, legacy_dep, k8s_mock):
+    r = await _convert(admin_client, legacy_dep)
+    assert r.status_code == 200, r.text
+    k8s_mock.read_deployment.assert_awaited_once_with(
+        legacy_dep.namespace, k8s_resource_names(legacy_dep)["deployment"]
+    )
+    k8s_mock.create_or_patch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("template_labels", [{}, {LABEL_LLMD_MODEL: "another-model"}], ids=["none", "another"])
+async def test_convert_refuses_pods_without_the_routers_label(
+    admin_client, legacy_dep, k8s_mock, argo_mock, template_labels
+):
+    k8s_mock.read_deployment.return_value = {"labels": {}, "template_labels": template_labels}
+    r = await _convert(admin_client, legacy_dep)
+    assert r.status_code == 400 and r.json()["detail"] == PODS_PREDATE_LLMD_LABELS
+    argo_mock.apply_application.assert_not_awaited()
+    k8s_mock.create_or_patch.assert_not_awaited()
+    assert legacy_dep.llmd_release_id is None and legacy_dep.router_cutover_pending is False
+
+
+async def test_convert_refuses_a_deployment_missing_from_the_cluster(admin_client, legacy_dep, k8s_mock, argo_mock):
+    k8s_mock.read_deployment.return_value = None
+    r = await _convert(admin_client, legacy_dep)
+    assert r.status_code == 400
+    argo_mock.apply_application.assert_not_awaited()
+
+
+async def test_edit_save_converts_and_relabels_pods_that_predate_the_label(admin_client, legacy_dep, k8s_mock):
+    k8s_mock.read_deployment.return_value = {"labels": {}, "template_labels": {}}
+    r = await admin_client.put(f"/api/model-deployments/{legacy_dep.id}", json={"replicas": 2})
+    assert r.status_code == 200, r.text
+    assert legacy_dep.router_cutover_pending is True
+    applied = k8s_mock.create_or_patch.await_args_list[0].args[1]
+    deployment = next(o for o in applied if o["kind"] == "Deployment")
+    assert deployment["spec"]["template"]["metadata"]["labels"][LABEL_LLMD_MODEL] == model_label("llama")
+
+
+# ─── an edit or re-apply that names no release is saved even when the conversion is refused ───
+
+
+async def test_edit_save_with_a_router_the_default_release_cannot_run_is_saved_without_converting(
+    admin_client, db_rows, mock_db, default_release_v11, k8s_mock, argo_mock
+):
+    dep = _legacy(mock_db, recipe_id=_router_recipe(db_rows, V09_ONLY).id)
+    r = await admin_client.put(f"/api/model-deployments/{dep.id}", json={"replicas": 3})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [w for w in body["warnings"] if w.startswith(NOT_CONVERTED) and "router-v0.9" in w]
+    assert body["router_cutover_pending"] is False and body["llmd_release_id"] is None
+    assert dep.replicas == 3
+    k8s_mock.create_or_patch.assert_awaited_once()  # the edit itself is applied
+    argo_mock.apply_application.assert_not_awaited()
+
+
+async def test_reapply_whose_conversion_is_refused_is_saved_without_converting(
+    admin_client, db_rows, legacy_dep, k8s_mock, argo_mock
+):
+    recipe = _router_recipe(db_rows, V09_ONLY)
+    r = await admin_client.post(f"/api/model-deployments/{legacy_dep.id}/reapply", json={"recipe_id": str(recipe.id)})
+    assert r.status_code == 200, r.text
+    assert [w for w in r.json()["warnings"] if w.startswith(NOT_CONVERTED) and "router-v0.9" in w]
+    assert legacy_dep.router_cutover_pending is False and legacy_dep.llmd_release_id is None
+    k8s_mock.create_or_patch.assert_awaited_once()
+    argo_mock.apply_application.assert_not_awaited()
+
+
+async def test_reapply_whose_serving_changes_do_not_fit_is_saved_without_them(
+    admin_client, db_rows, legacy_dep, k8s_mock, argo_mock
+):
+    recipe = _register(db_rows, _recipe(
+        id=uuid.uuid4(), router=PRECISE, runtime=None, vllm_extra_args=["--block-size", "16"],
+    ))  # fmt: skip
+    r = await admin_client.post(f"/api/model-deployments/{legacy_dep.id}/reapply", json={"recipe_id": str(recipe.id)})
+    assert r.status_code == 200, r.text
+    assert [w for w in r.json()["warnings"] if w.startswith(NOT_CONVERTED) and "--block-size" in w]
+    assert legacy_dep.router_cutover_pending is False and legacy_dep.llmd_release_id is None
+    assert "enable-scale-out" not in (legacy_dep.engine_args or {}) and not (legacy_dep.runtime or {}).get("kv_events")
+    k8s_mock.create_or_patch.assert_awaited_once()
+    argo_mock.apply_application.assert_not_awaited()
+
+
+async def test_edit_save_naming_an_archived_release_is_refused(admin_client, db_rows, legacy_dep, k8s_mock):
+    archived = _register(db_rows, _release(name="old", archived=True))
+    r = await admin_client.put(
+        f"/api/model-deployments/{legacy_dep.id}", json={"replicas": 2, "llmd_release_id": str(archived.id)}
+    )
+    assert r.status_code == 400 and "archived" in r.text
+    k8s_mock.create_or_patch.assert_not_awaited()
+    assert legacy_dep.llmd_release_id is None
+
+
+# ─── the router stack is reserved before the pods roll ────────────────────────
+
+
+def _name_taken(mock_db):
+    """Another stack already holds the router's Argo CD Application name."""
+    mock_db.scalar = AsyncMock(return_value=uuid.uuid4())
+
+
+async def test_edit_save_whose_router_name_is_taken_is_saved_without_converting(
+    admin_client, mock_db, legacy_dep, k8s_mock, argo_mock
+):
+    _name_taken(mock_db)
+    r = await admin_client.put(f"/api/model-deployments/{legacy_dep.id}", json={"replicas": 2})
+    assert r.status_code == 200, r.text
+    assert [w for w in r.json()["warnings"] if w.startswith(NOT_CONVERTED) and "already exists" in w]
+    assert legacy_dep.router_cutover_pending is False and legacy_dep.router_stack_id is None
+    k8s_mock.create_or_patch.assert_awaited_once()
+    argo_mock.apply_application.assert_not_awaited()
+    assert not [a for a in mock_db.add.call_args_list if isinstance(a.args[0], CustomLlmdStack)]
+
+
+async def test_edit_save_naming_a_release_whose_router_name_is_taken_is_refused_before_the_rollout(
+    admin_client, mock_db, legacy_dep, release_v10, k8s_mock
+):
+    _name_taken(mock_db)
+    r = await admin_client.put(
+        f"/api/model-deployments/{legacy_dep.id}", json={"replicas": 2, "llmd_release_id": str(release_v10.id)}
+    )
+    assert r.status_code == 409 and "already exists" in r.text
+    k8s_mock.create_or_patch.assert_not_awaited()
+
+
+async def test_convert_refuses_a_router_name_another_stack_holds(
+    admin_client, mock_db, legacy_dep, k8s_mock, argo_mock
+):
+    _name_taken(mock_db)
+    r = await _convert(admin_client, legacy_dep)
+    assert r.status_code == 409 and "already exists" in r.text
+    argo_mock.apply_application.assert_not_awaited()
+    assert legacy_dep.llmd_release_id is None and legacy_dep.router_cutover_pending is False
+
+
+async def test_a_recorded_stack_the_deployment_does_not_own_stops_the_conversion_only(
+    admin_client, db_rows, mock_db, default_release_v11, k8s_mock, argo_mock
+):
+    shared = CustomLlmdStack(id=uuid.uuid4(), name="shared-router")
+    db_rows[(CustomLlmdStack, shared.id)] = shared
+    recipe = _router_recipe(db_rows, NO_HIT_LRU)
+    dep = _legacy(mock_db, recipe_id=recipe.id, router_stack_id=shared.id, router_stack_created=False)
+    assert (await _convert(admin_client, dep)).status_code == 409
+    r = await admin_client.put(f"/api/model-deployments/{dep.id}", json={"replicas": 2})
+    assert r.status_code == 200, r.text
+    assert [w for w in r.json()["warnings"] if w.startswith(NOT_CONVERTED) and "does not own" in w]
+    assert dep.llmd_release_id is None and dep.router_stack_id == shared.id
+    k8s_mock.create_or_patch.assert_awaited_once()
+    argo_mock.apply_application.assert_not_awaited()
+
+
+# ─── who converts: an admin's save, re-apply or button; never a team operator ───
+
+
+async def test_team_operator_reapply_does_not_convert(super_user, db_rows, mock_db, legacy_dep, k8s_mock, argo_mock):
+    recipe = _router_recipe(db_rows, NO_HIT_LRU)
+    body = serving_access.OperatorReapply(recipe_id=recipe.id)
+    with patch("app.api.model_deployments._plan_conversion", AsyncMock()) as plan:
+        out = await serving_access.team_reapply(body, dep=legacy_dep, user=super_user, db=mock_db, litellm=MagicMock())
+    assert out == {"id": legacy_dep.id}
+    plan.assert_not_awaited()  # not even planned: no warning either
+    assert legacy_dep.llmd_release_id is None and legacy_dep.router_cutover_pending is False
+    assert legacy_dep.router == recipe.router  # the recipe's router is stored, as before
+    k8s_mock.create_or_patch.assert_awaited_once()
+    argo_mock.apply_application.assert_not_awaited()
+    assert [e.event_type for e in _events(mock_db)] == ["RecipeApplied"]
+
+
+async def test_admin_mcp_reapply_converts(super_user, mock_db, legacy_dep, monkeypatch):
+    diff = {"rollout": {"blocked": None}, "manifests": [{"kind": "values.yaml", "changed": 1}]}
+    monkeypatch.setattr(mcp_serving.deployments, "deployment_recipe_diff", AsyncMock(return_value=diff))
+    apply = AsyncMock(return_value={"id": str(legacy_dep.id)})
+    monkeypatch.setattr(mcp_serving.deployments, "apply_deployment_recipe", apply)
+    preview = await mcp_serving.recovery_recipe(str(legacy_dep.id), {}, super_user, mock_db)
+    await mcp_serving.recovery_recipe(str(legacy_dep.id), {}, super_user, mock_db, preview_id=preview["preview_id"])
+    assert apply.await_args.kwargs == {"convert": True}
+
+
+# ─── image tag keys ───────────────────────────────────────────────────────────
+
+
+async def test_convert_refuses_an_unknown_image_tag_key(admin_client, legacy_dep, argo_mock):
+    r = await _convert(admin_client, legacy_dep, {"llmd_image_tags": {"epp": "v1", "router": "v2"}})
+    assert r.status_code == 400 and "router" in r.json()["detail"]
+    argo_mock.apply_application.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fixture", ["legacy_dep", "routed_dep"])
+async def test_edit_save_refuses_an_unknown_image_tag_key(admin_client, k8s_mock, request, fixture):
+    dep = request.getfixturevalue(fixture)
+    r = await admin_client.put(f"/api/model-deployments/{dep.id}", json={"llmd_image_tags": {"proxy": "v1"}})
+    assert r.status_code == 400 and "proxy" in r.json()["detail"]
+    k8s_mock.create_or_patch.assert_not_awaited()

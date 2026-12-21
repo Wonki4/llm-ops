@@ -15,8 +15,6 @@ from tests.test_pd_serving import _dep as _pd_dep
 from tests.test_pd_serving import _extras
 from tests.test_storage_recipes_deployments import DEPLOY, _k8s, _refresh, _result
 
-pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
-
 RULES = {"team": "ml-platform", "app": "{{model_name}}", "env": "{{ namespace }}", "gpu": "{{gpu_type}}"}
 
 
@@ -307,6 +305,7 @@ async def test_create_applies_and_keeps_the_current_rules(client_for_user, super
     assert row.common_annotations == {"owner": "{{namespace}} team"}
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_keeps_the_rules_the_deployment_was_applied_with(client_for_user, super_user, mock_db):
     """A scale must not pick up a settings change (that would roll every pod)."""
     dep = _row(replicas=2, common_labels={"team": "old"}, common_annotations={"owner": "old"})
@@ -322,6 +321,7 @@ async def test_update_keeps_the_rules_the_deployment_was_applied_with(client_for
     assert _pod_annotations_sent(k8s) == {"owner": "old"} and dep.common_annotations == {"owner": "old"}
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_reapply_takes_the_current_rules(client_for_user, super_user, mock_db):
     dep = _row(common_labels=None)
     mock_db.execute = AsyncMock(return_value=_result(dep))
@@ -340,6 +340,7 @@ async def test_reapply_takes_the_current_rules(client_for_user, super_user, mock
     assert "common_labels" in message and "common_annotations" in message
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_recipe_diff_shows_a_label_change(client_for_user, super_user, mock_db):
     dep = _row(common_labels={"team": "old"}, common_annotations={"owner": "old"})
     mock_db.execute = AsyncMock(return_value=_result(dep))

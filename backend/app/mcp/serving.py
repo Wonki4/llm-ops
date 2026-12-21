@@ -124,7 +124,7 @@ async def recovery_recipe(deployment_id, patch, user, db, *, preview_id=None):
         for key, value in updates.items():
             setattr(recipe, key, value)
         recipe.updated_by = user.user_id
-    return await deployments.apply_deployment_recipe(db, dep, recipe, get_litellm_client(), user)
+    return await deployments.apply_deployment_recipe(db, dep, recipe, get_litellm_client(), user, convert=True)
 
 
 class Revision(BaseModel):

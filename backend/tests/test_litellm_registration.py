@@ -8,8 +8,6 @@ import pytest
 from app.services.litellm_registration import litellm_name, registration, served_model_name
 from tests.test_storage_recipes_deployments import DEPLOY, _dep_row, _k8s, _phases, _refresh, _resolved, _result
 
-pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
-
 
 def _agg(**kw):
     return _dep_row(**{"storages": [], **kw})
@@ -97,6 +95,7 @@ async def test_create_stores_litellm_name_blank_means_default(client_for_user, s
     assert blank.json()["litellm_model_name"] is None
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_rename_drops_the_old_litellm_entry(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id", status="Ready")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -113,6 +112,7 @@ async def test_rename_drops_the_old_litellm_entry(client_for_user, super_user, m
     assert data["litellm_model_id"] is None and data["status"] == "Updating"
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_an_edit_that_drops_the_entry_asks_for_it_again(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id", status="Ready")  # no flag: registered by an old worker
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -126,6 +126,7 @@ async def test_an_edit_that_drops_the_entry_asks_for_it_again(client_for_user, s
     assert resp.json()["registration_state"] == "requested" and row.litellm_wanted is True
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_served_name_change_also_re_registers(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -141,6 +142,7 @@ async def test_served_name_change_also_re_registers(client_for_user, super_user,
     mock_litellm.delete_model.assert_awaited_once_with("old-id")
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_that_keeps_the_registration_keeps_the_entry(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id", litellm_model_name="meta/Llama-3")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -157,6 +159,7 @@ async def test_update_that_keeps_the_registration_keeps_the_entry(client_for_use
     assert resp.json()["litellm_model_id"] == "old-id"
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_failed_apply_keeps_the_litellm_entry(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -242,6 +245,7 @@ def test_litellm_names_may_be_shared():
     assert not col.unique and col.nullable
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_unrenderable_previous_state_leaves_litellm_alone(client_for_user, super_user, mock_db, mock_litellm):
     """A row whose old state can't be rendered gives no baseline: keep the entry rather than guess."""
     row = _dep_row(litellm_model_id="old-id")  # storage snapshot without a type: does not render
