@@ -82,7 +82,6 @@ class CustomModelDeployment(CustomBase):
     serving_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="aggregated", server_default="aggregated"
     )
-    aggregated_router: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     pd_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     runtime: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # The portal's common pod label / annotation rules ({key: value template}) as of
