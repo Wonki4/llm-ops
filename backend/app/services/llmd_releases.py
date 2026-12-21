@@ -1,0 +1,132 @@
+"""llm-d release lookups, image tag resolution and serialization.
+
+A release is a registered bundle of chart source, feature set and images. This module
+holds the pure helpers and the DB reads shared by the admin API, the deployment API and
+the manifest renderers. It has no router.
+"""
+
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.custom_llmd_release import CustomLlmdRelease
+from app.db.models.custom_model_deployment import CustomModelDeployment
+
+MOVING_TAGS = frozenset({"main", "latest"})
+
+
+async def default_release(db: AsyncSession) -> CustomLlmdRelease:
+    result = await db.execute(select(CustomLlmdRelease).where(CustomLlmdRelease.is_default.is_(True)))
+    release = result.scalar_one_or_none()
+    if release is None:
+        raise HTTPException(503, "No default llm-d release")
+    return release
+
+
+async def resolve(
+    db: AsyncSession, release_id: str | uuid.UUID | None, *, for_new: bool
+) -> CustomLlmdRelease:
+    """The release for an id, or the default for None. Archived ones are refused for new work."""
+    if release_id is None:
+        return await default_release(db)
+    if isinstance(release_id, str):
+        try:
+            release_id = uuid.UUID(release_id)
+        except ValueError:
+            raise HTTPException(400, "Invalid llm-d release id") from None
+    release = await db.get(CustomLlmdRelease, release_id)
+    if release is None:
+        raise HTTPException(400, "Unknown llm-d release")
+    if for_new and release.archived:
+        raise HTTPException(400, f"llm-d release '{release.name}' is archived")
+    return release
+
+
+def image_tags(release: CustomLlmdRelease, overrides: dict | None, *, pd: bool) -> dict[str, str]:
+    """Effective tag per image. Blank overrides fall back to the release tag."""
+    overrides = overrides or {}
+    if overrides.get("sidecar") and not pd:
+        raise ValueError("sidecar tag only applies to prefill/decode serving")
+
+    def pick(key: str, fallback: str) -> str:
+        value = overrides.get(key)
+        return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+    tags = {"epp": pick("epp", release.epp_tag)}
+    if release.envoy_repository:
+        tags["envoy"] = pick("envoy", release.envoy_tag or "")
+    if pd:
+        tags["sidecar"] = pick("sidecar", release.sidecar_tag)
+    return tags
+
+
+def images(release: CustomLlmdRelease, tags: dict) -> dict:
+    return {
+        "epp": {
+            "registry": release.epp_registry,
+            "repository": release.epp_repository,
+            "tag": tags.get("epp") or release.epp_tag,
+        },
+        "envoy": f"{release.envoy_repository}:{tags['envoy']}" if release.envoy_repository else None,
+        "sidecar": f"{release.sidecar_repository}:{tags.get('sidecar') or release.sidecar_tag}",
+    }
+
+
+def moving_tags(tags: dict) -> list[str]:
+    """Keys of the tags that point at a moving target."""
+    return [key for key, tag in tags.items() if tag in MOVING_TAGS]
+
+
+async def usage_counts(db: AsyncSession) -> dict[uuid.UUID, int]:
+    """Deployment rows per release."""
+    result = await db.execute(
+        select(CustomModelDeployment.llmd_release_id, func.count())
+        .where(CustomModelDeployment.llmd_release_id.is_not(None))
+        .group_by(CustomModelDeployment.llmd_release_id)
+    )
+    return {rid: count for rid, count in result.all()}
+
+
+async def sidecar_for(db: AsyncSession, dep) -> tuple[str | None, list[str] | None]:
+    """Sidecar image and args for a prefill/decode deployment, else (None, None)."""
+    if dep.serving_mode != "pd" or dep.llmd_release_id is None:
+        return None, None
+    release = await db.get(CustomLlmdRelease, dep.llmd_release_id)
+    if release is None:
+        return None, None
+    tag = (dep.llmd_image_tags or {}).get("sidecar") or release.sidecar_tag
+    return f"{release.sidecar_repository}:{tag}", list(release.sidecar_args)
+
+
+def serialize(release: CustomLlmdRelease, used: int) -> dict:
+    own_tags = {"epp": release.epp_tag}
+    if release.envoy_tag:
+        own_tags["envoy"] = release.envoy_tag
+    own_tags["sidecar"] = release.sidecar_tag
+    return {
+        "id": str(release.id),
+        "name": release.name,
+        "chart_repo": release.chart_repo,
+        "chart_name": release.chart_name,
+        "chart_version": release.chart_version,
+        "feature_set": release.feature_set,
+        "epp_registry": release.epp_registry,
+        "epp_repository": release.epp_repository,
+        "epp_tag": release.epp_tag,
+        "envoy_repository": release.envoy_repository,
+        "envoy_tag": release.envoy_tag,
+        "sidecar_repository": release.sidecar_repository,
+        "sidecar_tag": release.sidecar_tag,
+        "sidecar_args": list(release.sidecar_args or []),
+        "is_default": release.is_default,
+        "archived": release.archived,
+        "description": release.description,
+        "created_by": release.created_by,
+        "updated_by": release.updated_by,
+        "created_at": release.created_at.isoformat() if release.created_at else None,
+        "updated_at": release.updated_at.isoformat() if release.updated_at else None,
+        "used_by": used,
+        "warnings": moving_tags(own_tags),
+    }

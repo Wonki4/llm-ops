@@ -24,6 +24,7 @@ from app.api import (
     k8s_clusters,
     keys,
     llmd,
+    llmd_releases,
     me,
     model_connections,
     model_demand,
@@ -91,6 +92,7 @@ app.include_router(recipe_validations.router)
 app.include_router(benchmarks.router)
 app.include_router(k8s_clusters.router)
 app.include_router(llmd.router)
+app.include_router(llmd_releases.router)
 app.include_router(serving_recipes.router)
 app.include_router(gpu_profiles.router)
 app.include_router(storages.router)
