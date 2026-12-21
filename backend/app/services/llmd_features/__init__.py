@@ -19,12 +19,14 @@ from .router_v09 import ROUTER_V09
 from . import render
 from .render import render_epp_config
 from .router_v1 import ROUTER_V1
+from .serving import apply_serving_requirements
 
 __all__ = [
     "FEATURE_SETS",
     "Feature",
     "FeatureSet",
     "InputField",
+    "apply_serving_requirements",
     "check_release",
     "default_router",
     "feature_sets_payload",
