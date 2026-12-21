@@ -33,7 +33,7 @@ async def create_recipe(body, user, db):
 async def preview_deployment(recipe_id, target: DeployTarget, user, db):
     recipe = await recipes.get_recipe(recipe_id, user, db)
     body = deploy_body(recipe, target)
-    return await deployments.preview_deployment_registration(body, include_ingress=True, user=user, db=db)
+    return await deployments.preview_deployment_registration(body, user=user, db=db)
 
 
 async def deploy(recipe_id, target: DeployTarget, user, db):

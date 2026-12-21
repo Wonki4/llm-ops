@@ -252,3 +252,29 @@ async def test_smoke_says_why_an_unregistered_deployment_cannot_be_called(monkey
     monkeypatch.setattr(serving, "rollout_status", AsyncMock(return_value={"ready": True}))
     monkeypatch.setattr(serving.deployments, "_deployment_or_404", AsyncMock(return_value=dep))
     assert await serving.smoke("id", {}, None, None) == {"ok": False, "reason": reason}
+
+
+async def test_preview_deployment_calls_the_registration_preview_with_its_real_signature(monkeypatch):
+    """The MCP tool must keep matching the endpoint it calls (a removed keyword raised TypeError)."""
+    import inspect
+    import uuid
+
+    from app.api.recipe_deployment import DeployTarget
+
+    real = inspect.signature(deployments.preview_deployment_registration)
+    seen = {}
+
+    async def stub(*args, **kwargs):
+        seen["bound"] = real.bind(*args, **kwargs)
+        return {"ingress": {"kind": "Ingress"}}
+
+    recipe = {**recipes.RecipeBody(name="r", model_path="/models/m", image="vllm:v1", gpu_count=1).model_dump(),
+              "id": str(uuid.uuid4())}
+    monkeypatch.setattr(recipes, "get_recipe", AsyncMock(return_value=recipe))
+    monkeypatch.setattr(deployments, "preview_deployment_registration", stub)
+    user, db = SimpleNamespace(user_id="admin"), MagicMock()
+    out = await serving.preview_deployment(
+        recipe["id"], DeployTarget(model_name="m", ingress_host="m.example.test"), user, db
+    )
+    assert out == {"ingress": {"kind": "Ingress"}}
+    assert seen["bound"].arguments["body"].model_name == "m"
