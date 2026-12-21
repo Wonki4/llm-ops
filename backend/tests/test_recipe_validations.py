@@ -1570,4 +1570,5 @@ async def test_saving_a_winner_refuses_a_snapshot_planned_before_llmd_releases(d
     job, candidate = await legacy_candidate(db, user, protocol)
     with pytest.raises(ValueError, match="planned before llm-d releases"):
         await service.save_search_winner(db, job, candidate, SimpleNamespace(image="x"))
-    assert not (await db.scalars(select(CustomServingRecipe).where(CustomServingRecipe.name.like("%" + str(job.id))))).all()
+    saved = await db.scalars(select(CustomServingRecipe).where(CustomServingRecipe.name.like("%" + str(job.id))))
+    assert not saved.all()
