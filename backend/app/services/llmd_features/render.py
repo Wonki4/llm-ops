@@ -23,7 +23,7 @@ def render_epp_config(router: dict, *, mode: str, feature_set: str, served_model
     fs = get(feature_set)
     features = router.get("features") or {}
     ctx = RenderCtx(mode, served_model or _MODEL_PLACEHOLDER)
-    ctx.precise = "precise_prefix_cache" in features
+    ctx.precise = "precise_prefix_cache" in fs.features and "precise_prefix_cache" in features
     for key, feature in fs.features.items():
         if key in features and feature.contribute is not None:
             feature.contribute(features[key], ctx)

@@ -106,3 +106,23 @@ def test_served_model_defaults_to_placeholder():
 
 def test_epp_config_file_names():
     assert llmd_features.render.EPP_CONFIG_FILE == {"pd": "pd-config.yaml", "aggregated": "epp-config.yaml"}
+
+
+def test_aggregated_prefix_affinity_filter_then_token_load_scorer():
+    router = {"features": {"prefix_affinity": {"peak_prefill_throughput": 15926}}}
+    router = llmd_features.normalize_router(router, mode="aggregated", engine="vllm", feature_set="router-v1")
+    cfg = yaml.safe_load(_render("aggregated", "router-v1", router))
+    refs = [e["pluginRef"] for e in cfg["schedulingProfiles"][0]["plugins"]]
+    assert refs == ["prefix-cache-affinity-filter", "token-load-scorer"]
+
+
+def test_pd_without_prefix_affinity_has_no_token_load_scorer():
+    router = llmd_features.normalize_router(
+        {"features": {"pd_disagg": {}, "load_balance": {}}}, mode="pd", engine="vllm", feature_set="router-v1"
+    )
+    cfg = yaml.safe_load(_render("pd", "router-v1", router))
+    assert "token-load-scorer" not in [p["type"] for p in cfg["plugins"]]
+    prefill = next(p for p in cfg["schedulingProfiles"] if p["name"] == "prefill")
+    assert [e["pluginRef"] for e in prefill["plugins"]] == [
+        "prefill-filter", "queue-scorer", "kv-cache-utilization-scorer", "max-score-picker",
+    ]

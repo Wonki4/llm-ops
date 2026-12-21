@@ -100,6 +100,8 @@ def _contribute_prefix_affinity(values: dict, ctx: RenderCtx) -> None:
         filter_params["affinityThreshold"] = threshold
     ctx.add_plugin(RenderCtx.FILTER, "prefix-cache-affinity-filter", {**filter_params, **params})
     ctx.add_entry(ctx.main_profile, RenderCtx.FILTER, "prefix-cache-affinity-filter")
+    ctx.add_plugin(RenderCtx.SCORER, "token-load-scorer")
+    ctx.add_entry(ctx.main_profile, RenderCtx.SCORER, "token-load-scorer")
 
 
 def _contribute_pd_disagg(values: dict, ctx: RenderCtx) -> None:
@@ -115,10 +117,8 @@ def _contribute_pd_disagg(values: dict, ctx: RenderCtx) -> None:
     ctx.add_plugin(RenderCtx.HANDLER, "disagg-profile-handler", {"deciders": {"prefill": decider}})
     ctx.add_plugin(RenderCtx.PREFILL_FILTER, "prefill-filter")
     ctx.add_plugin(RenderCtx.DECODE_FILTER, "decode-filter")
-    ctx.add_plugin(RenderCtx.SCORER, "token-load-scorer")
     ctx.add_plugin(RenderCtx.SCORER, "active-request-scorer")
     ctx.add_entry("prefill", RenderCtx.PREFILL_FILTER, "prefill-filter")
-    ctx.add_entry("prefill", RenderCtx.SCORER, "token-load-scorer")
     ctx.add_entry("decode", RenderCtx.DECODE_FILTER, "decode-filter")
     ctx.add_entry("decode", RenderCtx.SCORER, "active-request-scorer", _rendered(feature, "decode_weight", values))
 
