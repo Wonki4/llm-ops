@@ -36,6 +36,7 @@ RECIPE_FIELDS: tuple[str, ...] = (
     "probes",
     "runtime",
     "pd_config",
+    "router",
 )
 
 _ENTRY_KEYS = ("storage_id", "mount_path", "read_only")

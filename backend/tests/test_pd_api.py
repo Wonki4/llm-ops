@@ -12,6 +12,11 @@ from app.api.serving_overview import build_overview
 from app.services.llmd_manifests import PD_EPP_CONFIG_FILE
 
 
+@pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving a recipe reads the default llm-d release."""
+
+
 def _result(scalar=None, all_rows=None):
     r = MagicMock()
     r.scalar_one_or_none.return_value = scalar
@@ -106,7 +111,8 @@ async def test_recipe_pd_create_normalises_pd_config(client_for_user, super_user
     body = resp.json()
     assert body["serving_mode"] == "pd"
     assert body["pd_config"]["nixl_port"] == 5600 and body["pd_config"]["decode"]["replicas"] == 2
-    assert body["pd_config"]["router"]["peak_prefill_throughput"] == 33821
+    assert body["pd_config"]["router"] == {}
+    assert "pd_disagg" in body["router"]["features"] and "aggregated_router" not in body
     assert body["runtime"] == {"shm_size_gi": 16, "host_ipc": True}
 
 
@@ -144,7 +150,7 @@ _DEPLOY = {
     "gpu_count": 8,
     "ingress_host": "glm.example.com",
     "serving_mode": "pd",
-    "pd_config": {"prefill": {"replicas": 1}, "decode": {"replicas": 2}, "router": {"peak_prefill_throughput": 5000}},
+    "pd_config": {"prefill": {"replicas": 1}, "decode": {"replicas": 2}},
 }
 
 
@@ -185,7 +191,7 @@ async def test_deploy_pd_applies_two_pools_and_creates_router(client_for_user, s
     assert kw["name"] == "glm-router" and kw["target_model_name"] == "glm" and kw["ingress_host"] == "glm.example.com"
     epp = kw["values"]["router"]["epp"]
     assert epp["pluginsConfigFile"] == PD_EPP_CONFIG_FILE
-    assert "peakPrefillThroughput: 5000" in epp["pluginsCustomConfig"][PD_EPP_CONFIG_FILE]
+    assert "peakPrefillThroughput: 33821" in epp["pluginsCustomConfig"][PD_EPP_CONFIG_FILE]
 
 
 async def test_deploy_pd_links_given_router_stack(client_for_user, super_user, mock_db):
@@ -408,7 +414,7 @@ async def test_deploy_pd_router_block_becomes_stack_overrides(client_for_user, s
         "ingress_class": "nginx",
         "pd_config": {
             **_DEPLOY["pd_config"],
-            "router": {"epp_tag": "v0.9.1", "epp_replicas": 2, "ingress_class": "internal"},
+            "router": {"ingress_class": "internal"},
         },
     }
     with patches[0], patches[1], patch("app.api.model_deployments.llmd_stacks.create_stack", create_stack):
@@ -416,9 +422,7 @@ async def test_deploy_pd_router_block_becomes_stack_overrides(client_for_user, s
             resp = await client.post("/api/model-deployments", json=body)
     assert resp.status_code == 201, resp.text
     kw = create_stack.await_args.kwargs
-    assert kw["epp_tag"] == "v0.9.1" and kw["epp_registry"] is None and kw["ingress_class"] == "internal"
-    epp = kw["values"]["router"]["epp"]
-    assert epp["replicas"] == 2 and epp["image"]["tag"] == "v0.9.1"
+    assert kw["ingress_class"] == "internal"
 
 
 async def test_deploy_pd_resolves_a_gpu_profile_per_pool(client_for_user, super_user, mock_db):
@@ -468,64 +472,12 @@ async def test_deploy_pd_resolves_a_gpu_profile_per_pool(client_for_user, super_
     assert "amd.com/gpu" in manifests[1]["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]
 
 
-_VALUES_YAML = """# edited by hand, kept verbatim
-router:
-  epp:
-    replicas: 2
-    flags:
-      v: 3
-  modelServers:
-    type: vllm
-    matchLabels:
-      llm-d.ai/guide: "{{model_name}}"
-"""
-
-
-async def test_deploy_pd_creates_router_from_recipe_values_yaml_and_chart_pins(client_for_user, super_user, mock_db):
-    k8s, patches = _deploy_env(mock_db)
-    create_stack = AsyncMock(return_value=_stack())
-    router = {"values_yaml": _VALUES_YAML, "chart_version": "v0.10.1", "chart_name": "llm-d-router"}
-    body = {**_DEPLOY, "model_name": "GLM_5", "pd_config": {**_DEPLOY["pd_config"], "router": router}}
-    with patches[0], patches[1], patch("app.api.model_deployments.llmd_stacks.create_stack", create_stack):
+async def test_deploy_pd_rejects_the_old_router_keys(client_for_user, super_user, mock_db):
+    for router in ({"values_yaml": "router: {}"}, {"epp_tag": "v0.9.1"}, {"peak_prefill_throughput": 1}):
+        body = {**_DEPLOY, "pd_config": {**_DEPLOY["pd_config"], "router": router}}
         async with client_for_user(super_user) as client:
             resp = await client.post("/api/model-deployments", json=body)
-    assert resp.status_code == 201, resp.text
-    kw = create_stack.await_args.kwargs
-    assert kw["values"] == {
-        "router": {
-            "epp": {"replicas": 2, "flags": {"v": 3}},
-            "modelServers": {
-                "type": "vllm",
-                # the deployment's own model label joins whatever the recipe selects on
-                "matchLabels": {"llm-d.ai/guide": "glm-5", "llm-d.ai/model": "GLM_5"},
-            },
-        }
-    }
-    assert (kw["chart_repo"], kw["chart_name"], kw["chart_version"]) == (None, "llm-d-router", "v0.10.1")
-
-
-async def test_deploy_pd_router_values_get_match_labels_only_when_missing(client_for_user, super_user, mock_db):
-    k8s, patches = _deploy_env(mock_db)
-    create_stack = AsyncMock(return_value=_stack())
-    router = {"values_yaml": "router:\n  epp:\n    replicas: 1\n"}
-    body = {**_DEPLOY, "pd_config": {**_DEPLOY["pd_config"], "router": router}}
-    with patches[0], patches[1], patch("app.api.model_deployments.llmd_stacks.create_stack", create_stack):
-        async with client_for_user(super_user) as client:
-            resp = await client.post("/api/model-deployments", json=body)
-    assert resp.status_code == 201, resp.text
-    kw = create_stack.await_args.kwargs
-    assert kw["values"]["router"]["modelServers"]["matchLabels"] == {"llm-d.ai/model": "glm"}
-    assert kw["chart_version"] is None  # no pin: the stack keeps following the portal default
-
-
-@pytest.mark.parametrize(
-    "text", ["router: [unclosed", "- a\n- b\n", "just a string", "router:\n  modelServers:\n    matchLabels: [a]\n"]
-)
-async def test_deploy_pd_rejects_invalid_router_values_yaml(client_for_user, super_user, mock_db, text):
-    body = {**_DEPLOY, "pd_config": {**_DEPLOY["pd_config"], "router": {"values_yaml": text}}}
-    async with client_for_user(super_user) as client:
-        resp = await client.post("/api/model-deployments", json=body)
-    assert resp.status_code == 422 and "values.yaml" in resp.text
+        assert resp.status_code == 422, router
 
 
 @pytest.mark.parametrize(("role", "replicas"), [("prefill", 0), ("decode", 5)])

@@ -19,6 +19,11 @@ from tests.test_live_changes_storage import LC
 from tests.test_storage_recipes_deployments import _refresh, _result
 
 
+@pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving a recipe reads the default llm-d release."""
+
+
 async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(mock_db, super_user, monkeypatch):
     recipe = _recipe(
         runtime=None,
@@ -160,7 +165,7 @@ async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(m
     with pytest.raises(ToolError, match="409"):
         await tools.apply_deployment_recipe_patch(did, {"image": "different"}, diff["preview_id"])
     with pytest.raises(ToolError, match="Router stack"):
-        await tools.preview_deployment_recipe_patch(did, {"pd_config": {"router": {"epp_replicas": 2}}})
+        await tools.preview_deployment_recipe_patch(did, {"pd_config": {"router": {"ingress_class": "other"}}})
     assert k8s.create_or_patch.await_count == 2
 
     reapplied = await tools.apply_deployment_recipe_patch(did, patch, diff["preview_id"])

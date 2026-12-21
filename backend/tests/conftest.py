@@ -201,3 +201,25 @@ def user_client(client_for_user, regular_user) -> AsyncClient:
 def admin_client(client_for_user, super_user) -> AsyncClient:
     """Pre-configured client authenticated as super user."""
     return client_for_user(super_user)
+
+
+@pytest.fixture
+def default_release_v11(monkeypatch):
+    """A seeded llm-d v1.1.0 release standing in for the default release (no DB read)."""
+    from app.db.models.custom_llmd_release import CustomLlmdRelease
+    from app.services import llmd_releases
+
+    release = CustomLlmdRelease(
+        id=uuid.uuid4(), name="llm-d-v1.1.0", chart_repo="oci://ghcr.io/llm-d/charts",
+        chart_name="llm-d-router-standalone", chart_version="v1.1.0", feature_set="router-v1",
+        epp_registry="ghcr.io", epp_repository="llm-d/llm-d-router-endpoint-picker", epp_tag="v1.1.0",
+        envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.40.2",
+        sidecar_repository="ghcr.io/llm-d/llm-d-router-disagg-sidecar", sidecar_tag="v1.1.0",
+        sidecar_args=["--port=8000"], is_default=True, archived=False,
+    )
+
+    async def _default(db):
+        return release
+
+    monkeypatch.setattr(llmd_releases, "default_release", _default)
+    return release

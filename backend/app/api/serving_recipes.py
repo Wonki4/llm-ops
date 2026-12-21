@@ -20,12 +20,13 @@ from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
-from app.services import aggregated_router, llmd_releases, llmd_render, llmd_stacks, pd_router
-from app.services.aggregated_router import RouterOption
+from app.services import llmd_releases, llmd_render, pd_router
 from app.services.clusters import default_namespace, validate_namespace
 from app.services.common_labels import load_deployment_copy
 from app.services.gpu_profile_store import UnknownGpuTypeError, resolve_gpu_type
 from app.services.gpu_profiles import apply_profile, validate_profile_name
+from app.services.llmd_features import normalize_router
+from app.services.llmd_features.serving import apply_serving_requirements
 from app.services.kv_capacity import Scenario
 from app.services.manifest_diff import PlainDumper
 from app.services.model_deployment_manifests import build_all
@@ -73,7 +74,7 @@ class RecipeBody(BaseModel):
     probes: dict | None = None
     gpu_type: str | None = None  # GPU profile name, resolved per cluster at deploy time
     serving_mode: ServingMode = "aggregated"
-    aggregated_router: RouterOption = None
+    router: dict | None = None  # llm-d router features; filled with the mode default on save
     pd_config: dict | None = None  # per-role overrides etc. (pd only; see pd_serving)
     runtime: dict | None = None  # shm / hostIPC / privileged / extra resources
 
@@ -89,6 +90,13 @@ class RecipeBody(BaseModel):
     @classmethod
     def _no_legacy_pvc(cls, data):
         return reject_legacy_pvc(data)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_legacy_aggregated_router(cls, data):
+        if isinstance(data, dict) and "aggregated_router" in data:
+            raise ValueError("aggregated_router was replaced by router (features); send router instead")
+        return data
 
     @field_validator("storages")
     @classmethod
@@ -107,7 +115,6 @@ class RecipeBody(BaseModel):
 
     @model_validator(mode="after")
     def _check_pd(self):
-        aggregated_router.validate_config(self.aggregated_router, self.serving_mode)
         if self.serving_mode == "pd":
             self.pd_config = validate_pd_config(
                 self.pd_config, engine=self.engine, base_extra_args=self.vllm_extra_args
@@ -225,7 +232,7 @@ def _serialize(r: CustomServingRecipe) -> dict:
         "probes": getattr(r, "probes", None),
         "gpu_type": getattr(r, "gpu_type", None),
         "serving_mode": getattr(r, "serving_mode", None) or "aggregated",
-        "aggregated_router": getattr(r, "aggregated_router", None),
+        "router": getattr(r, "router", None),
         "pd_config": getattr(r, "pd_config", None),
         "runtime": getattr(r, "runtime", None),
         "created_by": r.created_by,
@@ -247,6 +254,21 @@ async def _check_known_storages(db: AsyncSession, body: RecipeBody) -> None:
         await check_known(db, all_entries(body))
     except UnknownStorageError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+async def _normalize_recipe_router(db: AsyncSession, body: RecipeBody) -> None:
+    """Fill the recipe's router from the default release's feature set and apply what its
+    features need from the engine (vLLM args, KV events). A bad router is a 400."""
+    release = await llmd_releases.default_release(db)
+    try:
+        body.router = normalize_router(
+            body.router, mode=body.serving_mode, engine=body.engine, feature_set=release.feature_set
+        )
+        apply_serving_requirements(body, body.router)
+        body.runtime = validate_runtime(body.runtime)
+        check_kv_events(body)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from None
 
 
 async def _by_name(db: AsyncSession, name: str) -> CustomServingRecipe | None:
@@ -327,6 +349,7 @@ async def create_recipe(
     if await _by_name(db, body.name):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A recipe with this name already exists")
     await _check_known_storages(db, body)
+    await _normalize_recipe_router(db, body)
     fields = body.model_dump(exclude={"source_deployment_id"})
     fields["hf_repo_id"] = body.hf_repo_id or repo_id_from_path(body.model_path)
     recipe = CustomServingRecipe(id=uuid.uuid4(), created_by=user.user_id, updated_by=user.user_id, **fields)
@@ -401,13 +424,10 @@ async def preview_recipe(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Render the K8s manifests a deploy of this (unsaved) recipe would apply."""
+    routed = body.serving_mode == "pd" or body.router is not None
+    if routed:
+        await _normalize_recipe_router(db, body)
     dep, gpu_profile, manifests, unresolved = await _render_recipe_target(db, body)
-    if aggregated_router.enabled(dep):
-        try:
-            stack = aggregated_router.stack_for(dep)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        manifests.append(llmd_stacks.ingress_for(stack))
     warnings = recipe_warnings(dep.model_path, dep.storages or [], dep.pd_config)
     warnings += [f"storage_unresolved:{n}" for n in unresolved]
     warnings += await pvc_warnings(db, dep)
@@ -420,25 +440,25 @@ async def preview_recipe(
         for m in manifests
     ]
     router_images = None
-    if aggregated_router.enabled(dep):
-        repo, chart, version = llmd_stacks.chart_source(stack)
-        values = pd_router.dump_values(stack.values_snapshot)
-        out.append({"kind": "values.yaml", "name": stack.name, "yaml": f"# chart: {repo}/{chart} {version}\n{values}"})
-        router = stack.values_snapshot["router"]
-        image = router["epp"]["image"]
-        proxy = router["proxy"]
-        router_images = {
-            "epp": "{registry}/{repository}:{tag}".format(**image),
-            "envoy": proxy.get("image") or proxy["presets"]["envoy"]["image"],
-        }
-    if is_pd(dep):  # the router stack's values (ArgoCD renders the chart from them)
-        repo, chart, version = pd_router.router_chart(dep)
-        values = pd_router.dump_values(pd_router.rendered_router_values(dep))
+    if routed:  # the router stack's values (ArgoCD renders the chart from them); no cluster read
+        release = await llmd_releases.default_release(db)
+        pd = is_pd(dep)
+        try:
+            rendered = llmd_render.render_preview(body.router, mode=body.serving_mode, engine=body.engine, release=release)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from None
+        tags = llmd_releases.image_tags(release, None, pd=pd)
+        images = llmd_releases.images(release, tags)
+        e = images["epp"]
+        router_images = {"epp": f"{e['registry']}/{e['repository']}:{e['tag']}", "envoy": images["envoy"]}
+        if pd:
+            router_images["sidecar"] = images["sidecar"]
         out.append({
             "kind": "values.yaml",
             "name": pd_router.stack_name(dep),
-            "yaml": f"# chart: {repo}/{chart} {version}\n{values}",
+            "yaml": f"# chart: {release.chart_repo}/{release.chart_name} {release.chart_version}\n{rendered['values_yaml']}",
         })
+        warnings += rendered["warnings"]
     capacity = {}
     if request := body.capacity_scenario:
         capacity["kv_capacity"] = await deployment_estimate(
@@ -589,6 +609,9 @@ async def save_recipe_update(
     if clash and clash.id != recipe.id:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A recipe with this name already exists")
     await _check_known_storages(db, body)
+    await _normalize_recipe_router(db, body)
+    if fields is not None and fields & {"router", "serving_mode"}:
+        fields = fields | {"router", "runtime", "engine_args"}  # the router's serving requirements
     updates = body.model_dump(include=fields)
     if fields is None and "hf_repo_id" not in body.model_fields_set:
         updates.pop("hf_repo_id")  # Preserve the saved ID for older REST clients.

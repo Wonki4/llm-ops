@@ -4,10 +4,17 @@ import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from tests._storage import SID
 
 NOW = datetime(2026, 10, 19, tzinfo=UTC)
 RECIPE = {"name": "llama", "model_path": "/models/llama", "image": "vllm/vllm-openai:v0.9"}
+
+
+@pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving a recipe reads the default llm-d release."""
 
 
 def _result(scalar=None):

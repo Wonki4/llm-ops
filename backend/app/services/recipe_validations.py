@@ -25,7 +25,7 @@ from app.services.validation_protocol import UNPUBLISHED_HOST, digest, effective
 
 TERMINAL = {"succeeded", "cancelled", "failed"}
 # The fields a search copies from the measured deployment into the recipe it saves: they carry the pins.
-SAVED_FROM_DEPLOYMENT = ("image", "engine_args", "vllm_extra_args", "pd_config", "env", "aggregated_router")
+SAVED_FROM_DEPLOYMENT = ("image", "engine_args", "vllm_extra_args", "pd_config", "env", "router")
 
 
 def unpack(candidate):

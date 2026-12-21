@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from app.api.model_deployments import CreateDeploymentRequest
 from app.jobs.reconcile_deployments import _router_target
-from app.services import aggregated_router, llmd_stacks, recipe_reapply
+from app.services import aggregated_router, llmd_features, llmd_stacks, recipe_reapply
 from app.services.llmd_manifests import llmd_service_name
 from app.services.model_deployment_manifests import build_all
 from tests.test_deployment_reapply import _recipe, _row
@@ -40,21 +40,24 @@ async def test_chart_and_images_match_editor_preview_and_application(client_for_
                 "chart_repo": "oci://mirror/charts", "chart_name": "standalone", "chart_version": "1.0.0-mirror",
                 "values_yaml": yaml.safe_dump({"router": {"proxy": proxy, "epp": {"image": {"tag": "mirror"}}}}),
             }
-            response = await client.post(f"{endpoint}/preview", json={
-                **DEPLOY, "name": "preview", "image": "test", "storages": [], "aggregated_router": cfg,
-            })
-            assert response.status_code == 200, response.text
-            preview = response.json()
-            assert preview["router_images"] == {
-                "envoy": "mirror/envoy:test", "epp": "ghcr.io/llm-d/llm-d-router-endpoint-picker:mirror",
-            }
+            expected_epp = "ghcr.io/llm-d/llm-d-router-endpoint-picker:mirror"
             stack = aggregated_router.stack_for(_row(aggregated_router=cfg))
             source = llmd_stacks.application_for(stack, "argocd", "cluster")["spec"]["source"]
             assert (source["repoURL"], source["chart"], source["targetRevision"]) == (
                 "mirror/charts", "standalone", "1.0.0-mirror",
             )
             assert source["helm"]["valuesObject"]["router"]["proxy"] == stack.helm_values["router"]["proxy"]
-            assert _serialize(stack, {})["epp_image"] == preview["router_images"]["epp"]
+            assert _serialize(stack, {})["epp_image"] == expected_epp
+        # the recipe editor's preview names the default release's images (the recipe stores features, not values)
+        response = await client.post(f"{endpoint}/preview", json={
+            **DEPLOY, "name": "preview", "image": "test", "storages": [],
+            "router": llmd_features.default_router("aggregated", "router-v1"),
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["router_images"] == {
+            "envoy": "docker.io/envoyproxy/envoy:distroless-v1.33.2",
+            "epp": "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0",
+        }
 
 
 @pytest.mark.parametrize(
@@ -80,14 +83,14 @@ async def test_preview_matches_routing(client_for_user, super_user, config, port
         assert data["api_base"] == "https://h/tenant/v1"
         assert data["routing"]["target_port"] == port
         assert data["routing"]["mode"] == ("llm-d" if config is not None else "direct")
-        recipe = await client.post("/api/admin/serving-recipes/preview", json={**body, "name": "r", "image": "test"})
+        recipe_body = {k: v for k, v in body.items() if k != "aggregated_router"}  # recipes store features now
+        recipe = await client.post("/api/admin/serving-recipes/preview", json={**recipe_body, "name": "r", "image": "test"})
         assert recipe.status_code == 200, recipe.text
         rendered = {m["kind"]: yaml.safe_load(m["yaml"]) for m in recipe.json()["manifests"]}
     if config is not None:
         stack = aggregated_router.stack_for(dep)
         resources.append(llmd_stacks.ingress_for(stack))
-        values = rendered["values.yaml"]["router"]
-        assert values == stack.helm_values["router"]
+        values = stack.helm_values["router"]
         assert values["modelServers"] == {
             "type": "vllm",
             "matchLabels": {"llm-d.ai/model": dep.model_name},
@@ -98,7 +101,8 @@ async def test_preview_matches_routing(client_for_user, super_user, config, port
             "name"
         ] == llmd_service_name(stack)
     assert [m for m in resources if m["kind"] == "Ingress"] == [data["ingress"]]
-    assert rendered["Ingress"]["metadata"]["name"] == data["ingress"]["metadata"]["name"]
+    if config is None:
+        assert rendered["Ingress"]["metadata"]["name"] == data["ingress"]["metadata"]["name"]
 
 
 @pytest.mark.parametrize(

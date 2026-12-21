@@ -93,7 +93,7 @@ def test_schema_columns():
 def test_validate_pd_config_defaults_and_errors():
     out = validate_pd_config(None, engine="vllm", base_extra_args=None)
     assert out["prefill"]["replicas"] == 1 and out["decode"]["replicas"] == 1
-    assert out["nixl_port"] == 5600 and out["router"]["peak_prefill_throughput"] == 33821
+    assert out["nixl_port"] == 5600 and out["router"] == {}
     with pytest.raises(ValueError, match="requires engine 'vllm'"):
         validate_pd_config({}, engine="sglang", base_extra_args=None)
     with pytest.raises(ValueError, match="--kv-transfer-config"):
@@ -397,16 +397,14 @@ def test_role_cpu_memory_override_the_base():
     assert d["requests"]["cpu"] == "4" and d["limits"]["memory"] == "32Gi"
 
 
-def test_router_block_strips_blanks_and_validates_epp_replicas():
-    out = validate_pd_config(
-        {"router": {"epp_registry": " ", "epp_tag": "v0.9.1", "epp_replicas": 2, "ingress_class": ""}},
-        engine="vllm",
-        base_extra_args=None,
-    )
-    assert out["router"]["epp_tag"] == "v0.9.1" and out["router"]["epp_replicas"] == 2
-    assert "epp_registry" not in out["router"] and "ingress_class" not in out["router"]
-    with pytest.raises(ValueError):
-        validate_pd_config({"router": {"epp_replicas": 0}}, engine="vllm", base_extra_args=None)
+def test_router_block_keeps_only_ingress_class():
+    out = validate_pd_config({"router": {"ingress_class": " internal "}}, engine="vllm", base_extra_args=None)
+    assert out["router"] == {"ingress_class": "internal"}
+    blank = validate_pd_config({"router": {"ingress_class": ""}}, engine="vllm", base_extra_args=None)
+    assert "ingress_class" not in blank["router"]
+    for old in ({"epp_replicas": 2}, {"epp_tag": "v0.9.1"}, {"values_yaml": "router: {}"}, {"peak_prefill_throughput": 1}):
+        with pytest.raises(ValueError):
+            validate_pd_config({"router": old}, engine="vllm", base_extra_args=None)
 
 
 def test_each_pool_renders_its_own_image_model_storage_probes_runtime_placement():

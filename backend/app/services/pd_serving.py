@@ -239,20 +239,13 @@ class PdExtras(BaseModel):
 
 
 class SidecarSpec(BaseModel):
-    """The decode pool's routing sidecar (native-sidecar initContainer). A blank image
-    uses the recipe's/portal's sidecar image; env values accept ``fieldRef:<path>``."""
+    """The decode pool's routing sidecar (native-sidecar initContainer). Its image comes
+    from the llm-d release; env values accept ``fieldRef:<path>``."""
 
-    image: str | None = None
     args: list[str] = list(SIDECAR_ARGS)
     env: dict[str, str] = {}
     requests: dict[str, str] = {}
     limits: dict[str, str] = {}
-
-    @field_validator("image")
-    @classmethod
-    def _blank_is_none(cls, v):
-        v = (v or "").strip()
-        return v or None
 
     @field_validator("args")
     @classmethod
@@ -369,42 +362,18 @@ class RoleOverride(BaseModel):
 
 
 class PdRouter(BaseModel):
-    """The llm-d router the deployment creates: EPP scheduler tuning plus the
-    stack-level knobs the operator would otherwise set on the llm-d form.
+    """What a P/D recipe still says about the router stack itself. The router's
+    features, EPP and images live in the recipe's ``router`` column."""
 
-    ``values_yaml`` (when set) is the router chart's values.yaml as written —
-    used verbatim, so a chart upgrade needs no portal change — and supersedes
-    the structured EPP/scheduler fields. ``chart_*`` pin the chart per recipe
-    (blank = the portal default). See ``pd_router``.
-    """
+    model_config = ConfigDict(extra="forbid")
 
-    peak_prefill_throughput: int = Field(DEFAULT_PEAK_PREFILL_THROUGHPUT, ge=1)
-    prefix_tokens_to_match: int = Field(DEFAULT_PREFIX_TOKENS_TO_MATCH, ge=1)
-    epp_registry: str | None = None
-    epp_repository: str | None = None
-    epp_tag: str | None = None
-    epp_replicas: int | None = Field(None, ge=1)
     ingress_class: str | None = None
-    values_yaml: str | None = None
-    chart_repo: str | None = None
-    chart_name: str | None = None
-    chart_version: str | None = None
 
-    @field_validator(
-        "epp_registry", "epp_repository", "epp_tag", "ingress_class", "chart_repo", "chart_name", "chart_version"
-    )
+    @field_validator("ingress_class")
     @classmethod
     def _blank_is_none(cls, v):
         v = (v or "").strip() if isinstance(v, str) else v
         return v or None
-
-    @field_validator("values_yaml")
-    @classmethod
-    def _values_yaml(cls, v):
-        if v is None or not v.strip():
-            return None
-        parse_router_values(v, "model")  # syntax + mapping check; placeholders filled with a dummy
-        return v
 
 
 class PdConfig(BaseModel):
@@ -413,14 +382,7 @@ class PdConfig(BaseModel):
     decode: RoleOverride = RoleOverride()
     nixl_port: int = Field(DEFAULT_NIXL_PORT, ge=1024, le=65535)
     kv_transfer_extra: dict[str, Any] = {}
-    sidecar_image: str | None = None
     router: PdRouter = PdRouter()
-
-    @field_validator("sidecar_image")
-    @classmethod
-    def _strip(cls, v):
-        v = (v or "").strip()
-        return v or None
 
     @model_validator(mode="after")
     def _pool_extras(self):

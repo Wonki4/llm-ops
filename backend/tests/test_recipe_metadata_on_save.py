@@ -18,6 +18,11 @@ STORED = {"pools": [{"role": "aggregated", "pending": False}]}
 RECIPES = "/api/admin/serving-recipes"
 
 
+@pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving a recipe reads the default llm-d release."""
+
+
 @pytest.fixture
 def portal(monkeypatch, mock_db):
     """A request on the portal database. The cluster side answers what the test tells it to."""

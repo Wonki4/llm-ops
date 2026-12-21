@@ -69,6 +69,8 @@ async def update_recipe(recipe_id, patch, user, db):
     if body.serving_mode != current["serving_mode"]:
         # RecipeBody initializes or clears the PD settings when switching modes.
         fields.add("pd_config")
+        if "router" not in patch:
+            body.router = None  # the old mode's router features do not carry over
     return await recipes.save_recipe_update(recipe, body, user, db, fields=fields)
 
 

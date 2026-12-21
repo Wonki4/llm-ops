@@ -19,6 +19,11 @@ URL = "/api/admin/serving-recipes/preview"
 
 
 @pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving or previewing a router reads the default llm-d release."""
+
+
+@pytest.fixture(autouse=True)
 def _no_pvc_lookup():
     """No live PVC lookup unless a test patches its own."""
     with patch("app.api.model_deployments.pvc_index", AsyncMock(return_value=None)) as m:
@@ -178,10 +183,9 @@ async def test_preview_is_super_user_only(client_for_user, regular_user, mock_db
         assert (await client.post(URL, json=RECIPE)).status_code == 403
 
 
-async def test_preview_pd_includes_router_values_with_chart(client_for_user, super_user, mock_db):
+async def test_preview_pd_includes_router_values_and_images(client_for_user, super_user, mock_db, default_release_v11):
     mock_db.execute = AsyncMock(return_value=_result(None))
-    router = {"values_yaml": "router:\n  epp:\n    replicas: 3\n", "chart_version": "v9.9.9"}
-    body = {**PD, "model_name": "llama-pd", "pd_config": {**PD["pd_config"], "router": router}}
+    body = {**PD, "model_name": "llama-pd", "router": {"features": {"pd_disagg": {}, "load_balance": {}}}}
     with (
         patch("app.api.serving_recipes.resolve_entries", AsyncMock(side_effect=_bound)),
         _resolve(_bound),
@@ -191,11 +195,15 @@ async def test_preview_pd_includes_router_values_with_chart(client_for_user, sup
     assert resp.status_code == 200, resp.text
     last = resp.json()["manifests"][-1]
     assert (last["kind"], last["name"]) == ("values.yaml", "llama-pd-router")
-    assert last["yaml"].startswith("# chart: ") and "v9.9.9" in last["yaml"].splitlines()[0]
+    assert last["yaml"].startswith("# chart: ") and "v1.1.0" in last["yaml"].splitlines()[0]
     values = yaml.safe_load(last["yaml"])
-    assert values["router"]["epp"]["replicas"] == 3
-    assert values["router"]["epp"]["image"]["repository"]  # portal EPP image fills in underneath
-    assert values["router"]["modelServers"]["matchLabels"] == {"llm-d.ai/model": "llama-pd"}
+    assert values["router"]["epp"]["image"]["tag"] == "v1.1.0"
+    assert values["router"]["modelServers"]["matchLabels"] == {"llm-d.ai/model": "model"}  # placeholder name
+    assert resp.json()["router_images"] == {
+        "epp": "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0",
+        "envoy": "docker.io/envoyproxy/envoy:distroless-v1.40.2",
+        "sidecar": "ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.1.0",
+    }
 
 
 async def test_router_render_returns_parseable_values(client_for_user, super_user, mock_db):
