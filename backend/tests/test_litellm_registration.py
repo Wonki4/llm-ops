@@ -82,7 +82,7 @@ def _patches(k8s):
     )
 
 
-async def test_create_stores_litellm_name_blank_means_default(client_for_user, super_user, mock_db):
+async def test_create_stores_litellm_name_blank_means_default(client_for_user, super_user, mock_db, llmd_router_env):
     mock_db.execute = AsyncMock(return_value=_result(None))
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     a, b, c = _patches(_k8s())
@@ -278,7 +278,9 @@ async def test_detail_shows_what_litellm_sends(client_for_user, super_user, mock
         ("/", "https://gateway.example/custom", "https://gateway.example/custom"),
     ],
 )
-async def test_preview_matches_persisted_registration(client_for_user, super_user, mock_db, path, override, expected):
+async def test_preview_matches_persisted_registration(
+    client_for_user, super_user, mock_db, llmd_router_env, path, override, expected
+):
     body = {
         **DEPLOY,
         "ingress_path": path,
@@ -297,11 +299,14 @@ async def test_preview_matches_persisted_registration(client_for_user, super_use
             mock_db.add.assert_not_called()
             created = await client.post("/api/model-deployments", json=body)
     assert created.status_code == 201, created.text
-    assert preview.json() == {"model_name": "public", "litellm_model": "hosted_vllm/upstream", "api_base": expected}
-    assert registration(mock_db.add.call_args.args[0]) == {**preview.json(), "api_key": "secret"}
+    previewed = {k: v for k, v in preview.json().items() if k not in ("ingress", "routing")}
+    assert previewed == {"model_name": "public", "litellm_model": "hosted_vllm/upstream", "api_base": expected}
+    assert preview.json()["routing"]["mode"] == "llm-d"  # every aggregated deployment has its own router
+    dep = mock_db.add.call_args_list[0].args[0]  # the deployment; its router stack is added after it
+    assert registration(dep) == {**previewed, "api_key": "secret"}
 
 
-async def test_pd_preview_uses_linked_router_and_decode(client_for_user, super_user, mock_db):
+async def test_pd_preview_uses_linked_router_and_decode(client_for_user, super_user, mock_db, llmd_router_env):
     from types import SimpleNamespace
 
     mock_db.execute = AsyncMock(return_value=_result(SimpleNamespace(ingress_host="linked.example")))

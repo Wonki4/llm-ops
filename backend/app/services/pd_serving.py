@@ -59,8 +59,9 @@ DECODE_VLLM_PORT = 8200  # the sidecar owns 8000 on decode pods
 SIDECAR_PORT = SERVING_PORT
 DEFAULT_NIXL_PORT = 5600
 KV_CONNECTOR = "NixlConnector"
+# The sidecar comes from the deployment's llm-d release; these render only for rows that record none.
 DEFAULT_SIDECAR_IMAGE = "ghcr.io/llm-d/llm-d-router-disagg-sidecar:main"
-SIDECAR_ARGS = ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"]
+SIDECAR_ARGS =["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"]
 
 LABEL_ROLE = "llm-d.ai/role"  # llm-d's prefill/decode marker (EPP filters on it)
 LABEL_PD_ROLE = "llm-ops/pd-role"  # selector label so the two Deployments never overlap
@@ -688,18 +689,20 @@ def role_env(spec: RoleSpec) -> list[dict]:
     return items
 
 
-def sidecar_container(image: str, spec: dict | None = None) -> dict:
+def sidecar_container(image: str, spec: dict | None = None, default_args: list[str] | None = None) -> dict:
     """llm-d routing sidecar as a native sidecar (init container that keeps running).
 
-    ``spec`` is the decode pool's sidecar settings (image/args/env/resources); without
-    it the portal defaults render, as for rows from before the settings existed.
+    ``spec`` is the decode pool's sidecar settings (image/args/env/resources). Its args win;
+    without them the release's ``default_args`` render, and without those the portal's
+    ``SIDECAR_ARGS``, as for rows from before releases existed.
     """
     spec = spec or {}
+    args = spec.get("args") or default_args or SIDECAR_ARGS
     container: dict = {
         "name": "routing-proxy",
         "image": (spec.get("image") or "").strip() or image,
         "imagePullPolicy": "Always",
-        "args": list(spec["args"]) if spec.get("args") else list(SIDECAR_ARGS),
+        "args": list(args),
         "ports": [{"containerPort": SIDECAR_PORT, "name": "sidecar", "protocol": "TCP"}],
         "resources": {},
         "restartPolicy": "Always",
@@ -715,10 +718,6 @@ def sidecar_container(image: str, spec: dict | None = None) -> dict:
 
 def decode_sidecar_spec(dep) -> dict | None:
     return (pd_config_of(dep).get("decode") or {}).get("sidecar")
-
-
-def sidecar_image_for(dep, default: str | None) -> str:
-    return pd_config_of(dep).get("sidecar_image") or default or DEFAULT_SIDECAR_IMAGE
 
 
 def is_pd(dep) -> bool:

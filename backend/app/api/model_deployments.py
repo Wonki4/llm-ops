@@ -21,9 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import require_super_user
 from app.clients.k8s import K8sClient, K8sNotConfigured, get_k8s_client  # noqa: F401
 from app.clients.litellm import LiteLLMClient, get_litellm_client
-from app.config import settings
 from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_external_serving import CustomExternalServing
+from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
@@ -35,6 +35,8 @@ from app.services import (
     engine_record,
     live_change_import,
     live_changes,
+    llmd_features,
+    llmd_releases,
     llmd_stacks,
     manifest_diff,
     pd_router,
@@ -42,7 +44,6 @@ from app.services import (
     recipe_reapply,
     serving_rollout,
 )
-from app.services.aggregated_router import RouterOption
 from app.services.clusters import (
     argocd_placement_for,
     default_namespace,
@@ -72,8 +73,6 @@ from app.services.llmd_links import portal_server, stacks_for_server
 from app.services.llmd_manifests import llmd_ingress_name, stack_selector
 from app.services.model_deployment_manifests import (
     build_all,
-    build_ingress,
-    build_service,
     k8s_resource_names,
     owner_of,
 )
@@ -143,9 +142,12 @@ class CreateDeploymentRequest(BaseModel):
     ingress_host: str  # P/D: the router's host (the pools get no Ingress of their own)
     ingress_path: str = "/"
     ingress_class: str = "nginx"
-    recipe_id: str | None = None  # recipe this deployment is launched from (informational)
+    recipe_id: str | None = None  # recipe this deployment is launched from; its router wins over ``router``
     serving_mode: pd_serving.ServingMode = "aggregated"
-    aggregated_router: RouterOption = None
+    # llm-d router features ({"features": ..., "epp": ...}); None = the mode's defaults. Ignored with a recipe.
+    router: dict | None = None
+    llmd_release_id: str | None = None  # None = the default llm-d release
+    llmd_image_tags: dict[str, str] | None = None  # per-image tag overrides; blank = the release's tag
     pd_config: dict | None = None
     runtime: dict | None = None
     router_stack_id: str | None = None  # P/D: link this llm-d stack instead of auto-creating one
@@ -212,18 +214,14 @@ class CreateDeploymentRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_pd(self):
-        aggregated_router.validate_config(self.aggregated_router, self.serving_mode)
-        if aggregated_router.enabled(self):
-            if self.router_stack_id:
-                raise ValueError("Aggregated deployments create their own dedicated router")
-            aggregated_router.stack_for(self)
         if self.serving_mode == "pd":
             self.pd_config = pd_serving.validate_pd_config(
                 self.pd_config, engine=self.engine, base_extra_args=self.vllm_extra_args
             )
         else:
+            if self.router_stack_id:
+                raise ValueError("Aggregated deployments create their own dedicated router")
             self.pd_config = None
-            self.router_stack_id = None
         return self
 
     @model_validator(mode="after")
@@ -354,7 +352,11 @@ def _serialize(d: CustomModelDeployment, recipe_names: dict[uuid.UUID, str] | No
         "probes": getattr(d, "probes", None),
         "gpu_type": getattr(d, "gpu_type", None),
         "serving_mode": getattr(d, "serving_mode", None) or "aggregated",
-        "aggregated_router": getattr(d, "aggregated_router", None),
+        # The release name is not read here: the screen finds it in the llm-d release list.
+        "router": getattr(d, "router", None),
+        "llmd_release_id": str(d.llmd_release_id) if getattr(d, "llmd_release_id", None) else None,
+        "llmd_image_tags": getattr(d, "llmd_image_tags", None),
+        "router_cutover_pending": bool(getattr(d, "router_cutover_pending", False)),
         "router_apply_error": getattr(d, "router_apply_error", None),
         "pd_config": getattr(d, "pd_config", None),
         "runtime": getattr(d, "runtime", None),
@@ -858,29 +860,32 @@ async def _attach_router(db: AsyncSession, dep: CustomModelDeployment, body: Cre
         dep.router_stack_id = existing.id
         dep.router_stack_created = False
         return
-    router = (dep.pd_config or {}).get("router") or {}
+    ingress_class = ((dep.pd_config or {}).get("router") or {}).get("ingress_class")
     try:
+        values, release = await pd_router.stack_values(db, dep)
+        epp = llmd_releases.images(release, dep.llmd_image_tags or {})["epp"]
         stack = await llmd_stacks.create_stack(
             db,
             name=name,
             target_model_name=dep.model_name,
             cluster_id=dep.cluster_id,
             namespace=dep.namespace,
-            values=pd_router.router_values(dep),
+            values=values,
             user_id=user_id,
-            # Only the recipe's own pins: a blank one keeps following the portal default.
-            chart_repo=router.get("chart_repo"),
-            chart_name=router.get("chart_name"),
-            chart_version=router.get("chart_version"),
-            epp_registry=router.get("epp_registry"),
-            epp_repository=router.get("epp_repository"),
-            epp_tag=router.get("epp_tag"),
+            chart_repo=release.chart_repo,
+            chart_name=release.chart_name,
+            chart_version=release.chart_version,
+            epp_registry=epp["registry"],
+            epp_repository=epp["repository"],
+            epp_tag=epp["tag"],
             ingress_host=dep.ingress_host,
-            ingress_class=router.get("ingress_class") or dep.ingress_class,
+            ingress_class=ingress_class or dep.ingress_class,
+            llmd_release_id=release.id,
         )
-    except HTTPException as e:
-        logger.warning("Router stack %s was not created for %s: %s", name, dep.model_name, e.detail)
-        dep.status_message = f"Router stack '{name}' was not created: {e.detail}"
+    except (HTTPException, ValueError) as e:
+        detail = e.detail if isinstance(e, HTTPException) else str(e)
+        logger.warning("Router stack %s was not created for %s: %s", name, dep.model_name, detail)
+        dep.status_message = f"Router stack '{name}' was not created: {detail}"
         return
     dep.router_stack_id = stack.id
     dep.router_stack_created = True
@@ -927,32 +932,47 @@ def _apply_error(e: Exception, dep: CustomModelDeployment) -> HTTPException:
     return HTTPException(status_code=502, detail="Failed to apply K8s resources; check logs")
 
 
-async def _inherit_recipe_router(db, body: CreateDeploymentRequest) -> CreateDeploymentRequest:
-    if body.serving_mode != "aggregated" or not body.recipe_id or "aggregated_router" in body.model_fields_set:
-        return body
+async def _resolve_router(db, body: CreateDeploymentRequest) -> tuple[dict, CustomLlmdRelease, dict]:
+    """``(router, release, tags)`` a new deployment records.
+
+    The router is the recipe's when the request names one (``body.router`` is then ignored),
+    else ``body.router``, else the mode's default features. The release is the requested one,
+    else the default (503 when there is none); archived releases are refused. 400 when the
+    router or the tags do not fit the release.
+    """
+    router = body.router
+    if body.recipe_id:
+        try:
+            recipe = await db.get(CustomServingRecipe, uuid.UUID(body.recipe_id))
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid recipe_id") from exc
+        if recipe is None:
+            raise HTTPException(404, "Serving recipe not found")
+        router = recipe.router
+    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=True)
+    mode, feature_set = body.serving_mode, release.feature_set
     try:
-        recipe = await db.get(CustomServingRecipe, uuid.UUID(body.recipe_id))
+        if router is None:
+            router = llmd_features.default_router(mode, feature_set)
+        tags = llmd_releases.image_tags(release, body.llmd_image_tags, pd=mode == "pd")
+        router = llmd_features.normalize_router(router, mode=mode, engine=body.engine, feature_set=feature_set)
+        llmd_features.check_release(router, mode=mode, feature_set=feature_set, chart_version=release.chart_version)
     except ValueError as exc:
-        raise HTTPException(422, "Invalid recipe_id") from exc
-    if recipe is None:
-        raise HTTPException(404, "Serving recipe not found")
-    if recipe.aggregated_router is None:
-        return body
-    try:
-        return CreateDeploymentRequest(**{**body.model_dump(), "aggregated_router": recipe.aggregated_router})
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(400, str(exc)) from exc
+    return router, release, tags
 
 
 @router.post("/registration-preview")
 async def preview_deployment_registration(
     body: CreateDeploymentRequest,
-    include_ingress: bool = False,
     user: CustomUser = Depends(require_super_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Resolve the registration from the draft launch arguments without deploying it."""
-    body = await _inherit_recipe_router(db, body)
+    router_config, release, tags = await _resolve_router(db, body)
+    body = body.model_copy(
+        update={"router": router_config, "llmd_release_id": str(release.id), "llmd_image_tags": tags}
+    )
     router_base = None
     if pd_serving.is_pd(body):
         stack = await _existing_router(db, pd_router.stack_name(body), body.router_stack_id)
@@ -960,17 +980,14 @@ async def preview_deployment_registration(
         router_base = f"https://{host}"
     preview = registration_preview(body, router_base)
     if aggregated_router.enabled(body):
-        stack = aggregated_router.stack_for(body)
+        try:
+            stack = aggregated_router.stack_for(body, release)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         preview["ingress"] = llmd_stacks.ingress_for(stack)
         servers = stack.helm_values["router"]["modelServers"]
         preview["routing"] = {
             "mode": "llm-d", "selector": servers["matchLabels"], "target_port": servers["targetPorts"][0]["number"],
-        }
-    elif include_ingress and not pd_serving.is_pd(body):
-        preview["ingress"] = build_ingress(body)
-        service = build_service(body)["spec"]
-        preview["routing"] = {
-            "mode": "direct", "selector": service["selector"], "target_port": service["ports"][0]["targetPort"],
         }
     if "ingress" in preview and not body.namespace:
         cluster_id = uuid.UUID(body.cluster_id) if body.cluster_id else None
@@ -995,9 +1012,12 @@ async def create_deployment(
         if await db.scalar(select(CustomLlmdStack.id).where(CustomLlmdStack.argo_app_name == release)):
             raise HTTPException(409, "The router name for this deployment is already in use")
 
-    # Apply to K8s (P/D: prefill + decode pools, no Ingress — the router is the entry)
+    # Apply to K8s (no model Ingress: the router is the entry; P/D: prefill + decode pools)
+    sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
     try:
-        rollout = await k8s.create_or_patch(dep.namespace, build_all(dep, sidecar_image=settings.llmd_sidecar_image))
+        rollout = await k8s.create_or_patch(
+            dep.namespace, build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
+        )
     except K8sNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
@@ -1013,7 +1033,7 @@ async def create_deployment(
 
 async def prepare_deployment(db, body, user, *, deployment_id=None, persist=True):
     """Resolve and persist the serving spec before applying resources (no Kubernetes writes)."""
-    body = await _inherit_recipe_router(db, body)
+    router_config, release, tags = await _resolve_router(db, body)
     # Uniqueness on model_name
     existing = await db.execute(
         select(CustomModelDeployment).where(CustomModelDeployment.model_name == body.model_name)
@@ -1058,7 +1078,9 @@ async def prepare_deployment(db, body, user, *, deployment_id=None, persist=True
         recipe_id=uuid.UUID(body.recipe_id) if body.recipe_id else None,
         serving_mode=body.serving_mode,
         pd_config=body.pd_config,
-        aggregated_router=body.aggregated_router,
+        router=router_config,
+        llmd_release_id=release.id,
+        llmd_image_tags=tags,
         runtime=body.runtime,
         **await load_deployment_copy(db),
         status="Pending",
@@ -1299,10 +1321,11 @@ async def _apply_update(
         for pool, name in pools.items()
         if (live.get(pool) or {}).get("resource_version")
     }
+    sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
     try:
         rollout = await k8s.create_or_patch(
             dep.namespace,
-            build_all(dep, sidecar_image=settings.llmd_sidecar_image, owner=owner),
+            build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args, owner=owner),
             resource_versions=versions,
         )
     except K8sNotConfigured as e:
@@ -1425,7 +1448,8 @@ async def _proposed_manifests(db: AsyncSession, dep: CustomModelDeployment, valu
         row.pd_config = await resolve_pool_storages(
             db, row.pd_config, dep.cluster_id, dep.namespace, previous=dict(dep.pd_config) if dep.pd_config else None
         )
-    return build_all(row, sidecar_image=settings.llmd_sidecar_image)
+    sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)  # a re-apply keeps the release
+    return build_all(row, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
 
 
 @router.get("/{deployment_id}/recipe-diff")
@@ -1454,10 +1478,12 @@ async def deployment_recipe_diff(db: AsyncSession, dep: CustomModelDeployment, r
         blocked = str(e)
     try:
         after_manifests = await _proposed_manifests(db, dep, values, proposed)
-        current_manifests = build_all(dep, sidecar_image=settings.llmd_sidecar_image)
+        sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
+        current_manifests = build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
         if aggregated_router.enabled(dep):
+            release = await llmd_releases.resolve(db, dep.llmd_release_id, for_new=False)
             for row, manifests in ((dep, current_manifests), (proposed, after_manifests)):
-                stack = aggregated_router.stack_for(row, validate_targets=False)
+                stack = aggregated_router.stack_for(row, release, validate_targets=False)
                 manifests.append(llmd_stacks.ingress_for(stack))
                 manifests.append({"kind": "values.yaml", "metadata": {"name": stack.name}, **stack.helm_values})
         # The applied-engine record repeats the container, which the diff already shows.

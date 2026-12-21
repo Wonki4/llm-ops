@@ -257,13 +257,15 @@ def test_pd_deployments_render_roles():
 
 
 def test_sidecar_image_precedence():
-    dep = _dep()
-    dep.pd_config = {**dep.pd_config, "sidecar_image": "internal/sidecar:1"}
-    dec = _by_name(build_pd_deployments(dep, sidecar_image="ghcr.io/x:y"))["glm-dep-dc"]
-    assert dec["spec"]["template"]["spec"]["initContainers"][0]["image"] == "internal/sidecar:1"
-    dep.pd_config = {k: v for k, v in dep.pd_config.items() if k != "sidecar_image"}
-    dec = _by_name(build_pd_deployments(dep))["glm-dep-dc"]
-    assert dec["spec"]["template"]["spec"]["initContainers"][0]["image"] == pd_serving.DEFAULT_SIDECAR_IMAGE
+    """The recipe's decode sidecar image, else the one the deployment's release gives, else the
+    portal's own (rows that record no release)."""
+    def image(dep, **kw):
+        return _by_name(build_pd_deployments(dep, **kw))["glm-dep-dc"]["spec"]["template"]["spec"][
+            "initContainers"][0]["image"]
+
+    assert image(_with_sidecar({"image": "internal/sidecar:1"}), sidecar_image="ghcr.io/x:y") == "internal/sidecar:1"
+    assert image(_dep(), sidecar_image="ghcr.io/x:y") == "ghcr.io/x:y"
+    assert image(_dep()) == pd_serving.DEFAULT_SIDECAR_IMAGE
 
 
 def test_pd_services_and_build_all_have_no_ingress():
@@ -663,53 +665,43 @@ def test_decode_sidecar_rejects_wrong_port_or_prefill(cfg):
         pd_serving.validate_pd_config(cfg, engine="vllm", base_extra_args=None)
 
 
-def test_router_values_without_values_yaml_equal_the_previous_render():
-    """Recipes from before keep the exact router values they used to get."""
-    from app.config import settings
-    from app.services import pd_router
-    from app.services.llmd_manifests import default_llmd_values
-
-    router = {"peak_prefill_throughput": 5000, "epp_replicas": 2}
-    dep = _dep(pd_config={**_dep().pd_config, "router": router})
-    assert pd_router.router_values(dep) == default_llmd_values(
-        "glm",
-        epp_registry=settings.llmd_epp_image_registry,
-        epp_repository=settings.llmd_epp_image_repository,
-        epp_tag=settings.llmd_epp_image_tag,
-        serving_mode="pd",
-        pd_router=router,
-    )
+def _routed_pd(release, **kw):
+    """A P/D row that records ``release`` and the default P/D features."""
+    return _dep(**{"router": None, "llmd_release_id": release.id, "llmd_image_tags": None, **kw})
 
 
-def _with_values_yaml(text: str, **kw):
-    return _dep(**kw, pd_config={**_dep().pd_config, "router": {"values_yaml": text}})
-
-
-def test_router_values_keep_each_deployment_to_its_own_pods():
-    """A recipe's values.yaml with a fixed matchLabels value would select the pods of every
-    deployment made from that recipe; the portal adds the deployment's llm-d.ai/model."""
+async def test_stack_values_render_the_deployments_release(mock_db, default_release_v11):
+    """The P/D router renders from the release the row records: its EPP image and feature set."""
     from app.services import pd_router
 
-    text = "router:\n  modelServers:\n    matchLabels:\n      llm-d.ai/guide: pd-disaggregation\n"
+    values, release = await pd_router.stack_values(mock_db, _routed_pd(default_release_v11))
+    assert release is default_release_v11
+    epp = values["router"]["epp"]
+    assert epp["image"]["tag"] == "v1.1.0"
+    config = epp["pluginsCustomConfig"][epp["pluginsConfigFile"]]
+    assert "apiVersion: llm-d.ai/v1" in config and "peakPrefillThroughput: 33821" in config
+    assert values["router"]["modelServers"]["targetPorts"] == [{"number": pd_serving.SIDECAR_PORT}]
+
+
+async def test_stack_values_keep_each_deployment_to_its_own_pods(mock_db, default_release_v11):
+    """Deployments with the same router features select only their own pods (llm-d.ai/model)."""
+    from app.services import pd_router
+
     selectors = [
-        pd_router.router_values(_with_values_yaml(text, model_name=name))["router"]["modelServers"]["matchLabels"]
+        (await pd_router.stack_values(mock_db, _routed_pd(default_release_v11, model_name=name)))[0][
+            "router"]["modelServers"]["matchLabels"]
         for name in ("glm-a", "glm-b")
     ]
-    assert selectors == [
-        {"llm-d.ai/guide": "pd-disaggregation", "llm-d.ai/model": "glm-a"},
-        {"llm-d.ai/guide": "pd-disaggregation", "llm-d.ai/model": "glm-b"},
-    ]
+    assert selectors == [{"llm-d.ai/model": "glm-a"}, {"llm-d.ai/model": "glm-b"}]
 
 
-def test_router_values_model_label_is_the_one_the_pods_carry():
-    """values.yaml cannot point llm-d.ai/model elsewhere; {{model_name}} is K8s-safe
-    (glm-5) while the pods carry the model name as entered (GLM_5)."""
+async def test_stack_values_model_label_is_the_one_the_pods_carry(mock_db, default_release_v11):
+    """The selector is the model name as the pods carry it (GLM_5), not a K8s-safe form of it."""
     from app.services import pd_router
 
-    text = 'router:\n  modelServers:\n    matchLabels:\n      llm-d.ai/model: "{{model_name}}"\n'
-    dep = _with_values_yaml(text, model_name="GLM_5")
+    dep = _routed_pd(default_release_v11, model_name="GLM_5")
     pod = build_pd_deployments(dep, sidecar_image="sc:v1")[0]["spec"]["template"]["metadata"]["labels"]
-    selector = pd_router.router_values(dep)["router"]["modelServers"]["matchLabels"]
+    selector = (await pd_router.stack_values(mock_db, dep))[0]["router"]["modelServers"]["matchLabels"]
     assert selector == {"llm-d.ai/model": "GLM_5"} == {"llm-d.ai/model": pod["llm-d.ai/model"]}
 
 
@@ -741,17 +733,15 @@ def test_pd_pool_runtime_extra_ports():
 
 
 @pytest.mark.parametrize("mode", ["aggregated", "pd"])
-def test_long_model_references_use_matching_service_names_and_labels(mode):
+async def test_long_model_references_use_matching_service_names_and_labels(mode, mock_db, default_release_v11):
     from app.services import pd_router
 
     model = "serving-" + "a" * 245
-    dep = _dep(model_name=model, serving_mode=mode)
+    dep = _dep(model_name=model, serving_mode=mode, router=None, llmd_release_id=None, llmd_image_tags=None)
     if mode == "pd":
         for role in pd_serving.ROLES:
             dep.pd_config[role]["pd_extras"] = {"labels": {"group": "prefix-{{model_name}}"}}
-        dep.pd_config["router"] = {
-            "values_yaml": 'router:\n  modelServers:\n    matchLabels:\n      group: "prefix-{{model_name}}"'
-        }
+        dep.llmd_release_id = default_release_v11.id
     manifests = build_all(dep)
     pods = [m["spec"]["template"]["metadata"]["labels"] for m in manifests if m["kind"] == "Deployment"]
     services = {m["metadata"]["name"]: m for m in manifests if m["kind"] == "Service"}
@@ -761,7 +751,7 @@ def test_long_model_references_use_matching_service_names_and_labels(mode):
         assert any(svc["spec"]["selector"].items() <= labels.items() for labels in pods)
     assert all(len(value) <= 63 for labels in pods for value in labels.values())
     if mode == "pd":
-        selector = pd_router.router_values(dep)["router"]["modelServers"]["matchLabels"]
+        selector = (await pd_router.stack_values(mock_db, dep))[0]["router"]["modelServers"]["matchLabels"]
         assert all(selector.items() <= labels.items() for labels in pods)
         assert len(pd_router.stack_name(dep)) <= 128
     else:

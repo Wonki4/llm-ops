@@ -13,8 +13,8 @@ RECIPE = {"name": "llama", "model_path": "/models/llama", "image": "vllm/vllm-op
 
 
 @pytest.fixture(autouse=True)
-def _default_release(default_release_v11):
-    """Saving a recipe reads the default llm-d release."""
+def _default_release(llmd_router_env):
+    """Saving a recipe reads the default llm-d release; a deploy records it and gets its own router."""
 
 
 def _result(scalar=None):

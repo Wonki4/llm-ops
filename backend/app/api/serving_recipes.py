@@ -14,20 +14,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.api.model_deployments import _apply_pool_profiles, pvc_warnings
 from app.auth.deps import require_super_user
-from app.config import settings
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
+from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
-from app.services import llmd_releases, llmd_render, pd_router
+from app.services import aggregated_router, llmd_releases, llmd_render, pd_router
 from app.services.clusters import default_namespace, validate_namespace
 from app.services.common_labels import load_deployment_copy
 from app.services.gpu_profile_store import UnknownGpuTypeError, resolve_gpu_type
 from app.services.gpu_profiles import apply_profile, validate_profile_name
+from app.services.kv_capacity import Scenario
 from app.services.llmd_features import normalize_router
 from app.services.llmd_features.serving import apply_serving_requirements
-from app.services.kv_capacity import Scenario
 from app.services.manifest_diff import PlainDumper
 from app.services.model_deployment_manifests import build_all
 from app.services.pd_serving import ServingMode, check_kv_events, is_pd, validate_pd_config, validate_runtime
@@ -370,8 +370,15 @@ async def create_recipe(
     return {**_serialize(recipe), "linked_deployment": linked, "warnings": warnings}
 
 
-async def _render_recipe_target(db: AsyncSession, body: PreviewRecipeBody):
-    """Resolve the deployment that both manifest preview and KV sizing use."""
+async def _render_recipe_target(
+    db: AsyncSession, body: PreviewRecipeBody, release: CustomLlmdRelease | None = None
+):
+    """Resolve the deployment that both manifest preview and KV sizing use.
+
+    With ``release`` the deployment records it, as a deploy records the default release: the
+    router is the entry (no model Ingress) and the decode sidecar is the release's. KV sizing
+    passes none; the engine pods it reads are the same either way.
+    """
     cluster_uuid = body.cluster_id
     if cluster_uuid is not None and await db.get(CustomK8sCluster, cluster_uuid) is None:
         raise HTTPException(404, "Cluster not found")
@@ -410,8 +417,13 @@ async def _render_recipe_target(db: AsyncSession, body: PreviewRecipeBody):
     if is_pd(dep):
         await _apply_pool_profiles(db, dep, default_gpu_type=body.gpu_type)
     apply_profile(dep, gpu_profile, gpu_label_key)
+    sidecar_image = sidecar_args = None
+    if release is not None:
+        dep.llmd_release_id = release.id
+        dep.llmd_image_tags = llmd_releases.image_tags(release, None, pd=is_pd(dep))
+        sidecar_image, sidecar_args = llmd_releases.sidecar(release, dep.llmd_image_tags)
     try:
-        manifests = build_all(dep, sidecar_image=settings.llmd_sidecar_image)
+        manifests = build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return dep, gpu_profile, manifests, unresolved
@@ -425,7 +437,9 @@ async def preview_recipe(
 ) -> dict:
     """Render the K8s manifests a deploy of this (unsaved) recipe would apply."""
     await _normalize_recipe_router(db, body)  # as save does: a missing router is the mode default
-    dep, gpu_profile, manifests, unresolved = await _render_recipe_target(db, body)
+    # A deploy of the recipe records the default llm-d release.
+    release = await llmd_releases.default_release(db)
+    dep, gpu_profile, manifests, unresolved = await _render_recipe_target(db, body, release)
     warnings = recipe_warnings(dep.model_path, dep.storages or [], dep.pd_config)
     warnings += [f"storage_unresolved:{n}" for n in unresolved]
     warnings += await pvc_warnings(db, dep)
@@ -439,7 +453,6 @@ async def preview_recipe(
     ]
     router_images = None
     # the router stack's values (ArgoCD renders the chart from them); no cluster read
-    release = await llmd_releases.default_release(db)
     pd = is_pd(dep)
     try:
         rendered = llmd_render.render_preview(body.router, mode=body.serving_mode, engine=body.engine, release=release)
@@ -453,7 +466,7 @@ async def preview_recipe(
         router_images["sidecar"] = images["sidecar"]
     out.append({
         "kind": "values.yaml",
-        "name": pd_router.stack_name(dep),
+        "name": pd_router.stack_name(dep) if pd else aggregated_router.stack_name(dep),
         "yaml": f"# chart: {release.chart_repo}/{release.chart_name} {release.chart_version}\n{rendered['values_yaml']}",
     })
     warnings += rendered["warnings"]

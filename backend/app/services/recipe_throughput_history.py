@@ -288,7 +288,7 @@ async def matching_recipe_benchmark(db, recipe_id, target, pools, workload, mani
             or dep.runtime != target.runtime
             or any(
                 getattr(dep, key, None) != getattr(target, key, None)
-                for key in ("aggregated_router", "router_stack_id", "common_labels", "common_annotations")
+                for key in ("router", "llmd_release_id", "router_stack_id", "common_labels", "common_annotations")
             )
             or dep.tolerations != target.tolerations
             or _serving_snapshot(dep) != snapshot

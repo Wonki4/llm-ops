@@ -266,11 +266,17 @@ def _opt(value: str | None) -> str | None:
     return (value or "").strip() or None
 
 
-async def apply_stack(db: AsyncSession, stack: CustomLlmdStack, *, verb: str = "apply") -> None:
-    """Apply the Application CR, the EPP Ingress and the direct pair (502 on failure)."""
+async def apply_stack(db: AsyncSession, stack: CustomLlmdStack, *, verb: str = "apply", ingress: bool = True) -> None:
+    """Apply the Application CR, the EPP Ingress and the direct pair (502 on failure).
+
+    ``ingress=False`` applies only the Application: the router comes up without taking
+    the deployment's traffic yet.
+    """
     try:
         k8s, argocd_ns, dest_server = await argocd_placement_for(db, stack.cluster_id)
         await k8s.apply_application(argocd_ns, application_for(stack, argocd_ns, dest_server))
+        if not ingress:
+            return
         target_k8s = await k8s_for_cluster(db, stack.cluster_id)
         if not getattr(stack, "validation_private", False):
             await target_k8s.create_or_patch(stack.namespace, [ingress_for(stack)])
@@ -301,6 +307,7 @@ async def create_stack(
     ingress_class: str | None = None,
     direct_route_enabled: bool = False,
     direct_ingress_host: str | None = None,
+    llmd_release_id: uuid.UUID | None = None,
 ) -> CustomLlmdStack:
     """Validate, persist (flush only) and apply a new router stack.
 
@@ -333,6 +340,7 @@ async def create_stack(
         ingress_class=_opt(ingress_class),
         direct_route_enabled=direct_route_enabled,
         direct_ingress_host=_opt(direct_ingress_host),
+        llmd_release_id=llmd_release_id,
         created_by=user_id,
         updated_by=user_id,
     )
@@ -357,7 +365,9 @@ async def require_independent(db: AsyncSession, stack: CustomLlmdStack) -> None:
     if getattr(stack, "ingress_path", None) is None:
         return
     owner = await db.scalar(select(CustomModelDeployment.id).where(
-        CustomModelDeployment.router_stack_id == stack.id, CustomModelDeployment.aggregated_router.is_not(None),
+        CustomModelDeployment.router_stack_id == stack.id,
+        CustomModelDeployment.serving_mode == "aggregated",
+        CustomModelDeployment.llmd_release_id.is_not(None),
     ))
     if owner:
         raise HTTPException(409, f"Router is managed by aggregated deployment {owner}")

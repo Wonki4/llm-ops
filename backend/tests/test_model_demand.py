@@ -93,7 +93,7 @@ def _capacity_case(monkeypatch):
         serving_mode="aggregated",
         replicas=1,
         model_name="a",
-        aggregated_router=None,
+        llmd_release_id=None,  # no llm-d router
     )
     result = {
         "scope": "deployment",

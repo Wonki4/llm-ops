@@ -27,6 +27,7 @@ from app.api.serving_recipes import RecipeBody
 from app.db.base import CustomBase
 from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
+from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_recipe_validation import (
     CustomValidationAttempt,
@@ -37,6 +38,7 @@ from app.db.models.custom_user import CustomUser, GlobalRole
 from app.jobs.reconcile_recipe_validations import measurement_plan, tick
 from app.services import recipe_validations as service
 from app.services import validation_runtime as runtime
+from app.services.pd_serving import SIDECAR_ARGS
 from app.services.validation_protocol import (
     CandidateAdd,
     ValidationConditions,
@@ -111,6 +113,7 @@ async def db():
         "custom_benchmark_run",
         "custom_serving_recipe",
         "custom_llmd_stack",
+        "custom_llmd_release",
         "custom_k8s_cluster",
         "custom_gpu_profile",
         "custom_portal_settings",
@@ -121,6 +124,16 @@ async def db():
         engine, tables=[t for name, t in CustomBase.metadata.tables.items() if name in names]
     )
     with Session(engine, expire_on_commit=False) as session:
+        # Every deployment records an llm-d release: the default one, as the portal env used to render it.
+        session.add(CustomLlmdRelease(
+            name="llm-d-v0.9.0", chart_repo="oci://ghcr.io/llm-d/charts", chart_name="llm-d-router-standalone",
+            chart_version="v0.9.0", feature_set="router-v0.9", epp_registry="ghcr.io",
+            epp_repository="llm-d/llm-d-router-endpoint-picker", epp_tag="v0.9.0",
+            envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.33.2",
+            sidecar_repository="ghcr.io/llm-d/llm-d-router-disagg-sidecar", sidecar_tag="main",
+            sidecar_args=list(SIDECAR_ARGS), is_default=True,
+        ))
+        session.commit()
         yield TestSession(session)
     engine.dispose()
 

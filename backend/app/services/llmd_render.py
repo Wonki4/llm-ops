@@ -8,7 +8,7 @@ import copy
 
 import yaml
 
-from app.services import aggregated_router, llmd_features, llmd_releases
+from app.services import llmd_features, llmd_releases
 from app.services.llmd_features.render import EPP_CONFIG_FILE
 from app.services.llmd_manifests import deep_merge, default_llmd_values
 from app.services.model_deployment_manifests import LABEL_LLMD_MODEL
@@ -66,6 +66,32 @@ def check_extra_values(extra: dict) -> None:
                 raise ValueError(f"extra_values cannot set {path}; the portal owns it")
 
 
+def _aggregated_skeleton(ha_mode: bool) -> dict:
+    """The standalone chart defaults a single-pool router starts from, without images.
+
+    Every co-located EPP replica is active where the bundle knows ``haMode``. Engine type,
+    selector and port come from the deployment; the images come from the release.
+    """
+    epp: dict = {"replicas": 1}
+    if ha_mode:
+        epp["haMode"] = "all-active"
+    epp["resources"] = {"requests": {"cpu": "8", "memory": "8Gi"}, "limits": {"memory": "16Gi"}}
+    return {
+        "router": {
+            "epp": epp,
+            "modelServers": {"matchLabels": {}},
+            "inferencePool": {"create": False},
+            "proxy": {
+                "enabled": True,
+                "proxyType": "envoy",
+                "mode": "sidecar",
+                "presets": {"envoy": {}},
+                "resources": {"requests": {"cpu": "4", "memory": "8Gi"}, "limits": {"memory": "16Gi"}},
+            },
+        },
+    }
+
+
 def _skeleton(mode: str, release, ha_mode: bool) -> dict:
     if mode == "pd":
         values = default_llmd_values(
@@ -74,13 +100,7 @@ def _skeleton(mode: str, release, ha_mode: bool) -> dict:
         )
         del values["router"]["epp"]["image"]
         return values
-    values = aggregated_router.defaults()
-    router = values["router"]
-    del router["epp"]["image"]
-    del router["proxy"]["presets"]["envoy"]["image"]
-    if not ha_mode:
-        router["epp"].pop("haMode", None)
-    return values
+    return _aggregated_skeleton(ha_mode)
 
 
 def router_values(*, router: dict | None, mode: str, release, tags: dict, model_name: str, engine: str,

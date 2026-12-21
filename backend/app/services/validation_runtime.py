@@ -18,7 +18,7 @@ from app.config import settings
 from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
-from app.services import aggregated_router, llmd_stacks, pd_router, pd_serving
+from app.services import aggregated_router, llmd_releases, llmd_stacks, pd_router, pd_serving
 from app.services.benchmark_credentials import BenchmarkCredentials
 from app.services.benchmark_manifests import job_name_for
 from app.services.clusters import argocd_placement_for, k8s_for_cluster
@@ -82,7 +82,7 @@ async def prepare(db, job, candidate, attempt):
     if dep:
         return dep
     fields = deepcopy(unpack(candidate)["deployment"])
-    for name in ("cluster_id", "recipe_id"):
+    for name in ("cluster_id", "recipe_id", "llmd_release_id"):
         fields[name] = uuid.UUID(fields[name]) if fields.get(name) else None
     fields["recipe_id"] = candidate.recipe_id
     fields.update(
@@ -107,7 +107,8 @@ async def prepare(db, job, candidate, attempt):
         stack = await aggregated_router.prepare(db, dep)
         stack.validation_private = True
     elif pd_serving.is_pd(dep):
-        cfg = (dep.pd_config or {}).get("router") or {}
+        values, release = await pd_router.stack_values(db, dep)
+        epp = llmd_releases.images(release, dep.llmd_image_tags or {})["epp"]
         stack = CustomLlmdStack(
             id=stable_id(attempt, "router"),
             name=pd_router.stack_name(dep),
@@ -115,7 +116,7 @@ async def prepare(db, job, candidate, attempt):
             target_model_name=dep.model_name,
             cluster_id=job.cluster_id,
             namespace=job.namespace,
-            helm_values=pd_router.router_values(dep),
+            helm_values=values,
             values_snapshot={},
             validation_private=True,
             ingress_host=dep.ingress_host,
@@ -123,10 +124,13 @@ async def prepare(db, job, candidate, attempt):
             direct_route_enabled=False,
             created_by=job.created_by,
             updated_by=job.created_by,
-            **{
-                key: cfg.get(key)
-                for key in ("chart_repo", "chart_name", "chart_version", "epp_registry", "epp_repository", "epp_tag")
-            },
+            chart_repo=release.chart_repo,
+            chart_name=release.chart_name,
+            chart_version=release.chart_version,
+            epp_registry=epp["registry"],
+            epp_repository=epp["repository"],
+            epp_tag=epp["tag"],
+            llmd_release_id=release.id,
         )
         stack.values_snapshot = llmd_stacks.values_for(stack)
         db.add(stack)
@@ -147,8 +151,10 @@ def bind_node(pod, node_name):
         }
 
 
-def manifests(dep, limits, *, public=False, assets=None):
-    docs = build_all(dep, sidecar_image=settings.llmd_sidecar_image)
+def manifests(dep, limits, *, public=False, assets=None, sidecar=(None, None)):
+    """``sidecar`` is the decode sidecar ``(image, args)`` from ``llmd_releases.sidecar_for``."""
+    sidecar_image, sidecar_args = sidecar
+    docs = build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
     result = []
     for doc in docs:
         if doc["kind"] == "Ingress" and not public:
@@ -436,7 +442,11 @@ def apply_pins(dep, assets):
 async def apply(db, job, attempt, dep):
     k8s = await k8s_for_cluster(db, job.cluster_id)
     rollout = await k8s.create_or_patch(
-        job.namespace, manifests(dep, job.conditions["time_limits"], assets=attempt.state.get("assets"))
+        job.namespace,
+        manifests(
+            dep, job.conditions["time_limits"], assets=attempt.state.get("assets"),
+            sidecar=await llmd_releases.sidecar_for(db, dep),
+        ),
     )
     if dep.router_stack_id:
         await llmd_stacks.apply_stack(db, await db.get(CustomLlmdStack, dep.router_stack_id))
@@ -785,7 +795,11 @@ async def publish(db, job, attempt, dep):
     attempt.state = {
         **attempt.state,
         "effective_manifests": scrub(
-            manifests(dep, job.conditions["time_limits"], assets=attempt.state.get("assets")), unpack(candidate)
+            manifests(
+                dep, job.conditions["time_limits"], assets=attempt.state.get("assets"),
+                sidecar=await llmd_releases.sidecar_for(db, dep),
+            ),
+            unpack(candidate),
         ),
     }
     # Only this final attempt is exposed. No existing alias registration is replaced.

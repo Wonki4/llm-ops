@@ -289,7 +289,7 @@ def _pod_annotations_sent(k8s):
     return _pod_meta_sent(k8s).get("annotations") or {}
 
 
-async def test_create_applies_and_keeps_the_current_rules(client_for_user, super_user, mock_db):
+async def test_create_applies_and_keeps_the_current_rules(client_for_user, super_user, mock_db, llmd_router_env):
     mock_db.execute = AsyncMock(return_value=_result(None))
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     k8s = _k8s()
@@ -300,7 +300,7 @@ async def test_create_applies_and_keeps_the_current_rules(client_for_user, super
     assert resp.status_code == 201, resp.text
     assert _pod_labels_sent(k8s)["team"] == "ml" and _pod_labels_sent(k8s)["app"] == "llama"
     assert _pod_annotations_sent(k8s) == {"owner": "prod team"}
-    row = mock_db.add.call_args.args[0]
+    row = mock_db.add.call_args_list[0].args[0]  # the deployment; its router stack is added after it
     assert row.common_labels == {"team": "ml", "app": "{{model_name}}"}
     assert row.common_annotations == {"owner": "{{namespace}} team"}
 

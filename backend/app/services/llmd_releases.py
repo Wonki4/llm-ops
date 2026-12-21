@@ -90,6 +90,11 @@ async def usage_counts(db: AsyncSession) -> dict[uuid.UUID, int]:
     return {rid: count for rid, count in result.all()}
 
 
+def sidecar(release: CustomLlmdRelease, tags: dict | None) -> tuple[str, list[str]]:
+    """The decode sidecar image and args a release gives with these tags."""
+    return images(release, tags or {})["sidecar"], list(release.sidecar_args or [])
+
+
 async def sidecar_for(db: AsyncSession, dep) -> tuple[str | None, list[str] | None]:
     """Sidecar image and args for a prefill/decode deployment, else (None, None)."""
     if dep.serving_mode != "pd" or dep.llmd_release_id is None:
@@ -97,8 +102,7 @@ async def sidecar_for(db: AsyncSession, dep) -> tuple[str | None, list[str] | No
     release = await db.get(CustomLlmdRelease, dep.llmd_release_id)
     if release is None:
         return None, None
-    tag = (dep.llmd_image_tags or {}).get("sidecar") or release.sidecar_tag
-    return f"{release.sidecar_repository}:{tag}", list(release.sidecar_args)
+    return sidecar(release, dep.llmd_image_tags)
 
 
 def serialize(release: CustomLlmdRelease, used: int) -> dict:

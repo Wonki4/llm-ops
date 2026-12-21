@@ -6,9 +6,8 @@ from functools import partial
 
 from sqlalchemy import func, or_, select
 
-from app.config import settings
 from app.db.models.custom_model_deployment import CustomModelDeployment
-from app.services import pd_serving
+from app.services import llmd_releases, pd_serving
 from app.services.gpu_profile_store import resolve_gpu_type
 from app.services.kv_capacity import DEEPSEEK_V4_TYPES, RULE_VERSION, Scenario, estimate, final_flags, memory_size
 from app.services.kv_draft_capacity import dspark_config
@@ -138,7 +137,8 @@ async def deployment_estimate(
 ):
     """refresh_metadata discards the stored model metadata and reads it again."""
     if manifests is None:
-        manifests = build_all(dep, sidecar_image=settings.llmd_sidecar_image)
+        sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
+        manifests = build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
     pools = []
     throughput_pools = []
     sizes = []

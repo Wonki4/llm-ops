@@ -57,7 +57,7 @@ def _patches(k8s):
 # ─── rollout guard ────────────────────────────────────────────────────────────
 
 
-async def test_create_rejects_replace_with_one_replica(client_for_user, super_user, mock_db):
+async def test_create_rejects_replace_with_one_replica(client_for_user, super_user, mock_db, default_release_v11):
     mock_db.execute = AsyncMock(return_value=_result(None))
     k8s = _k8s()
     a, b, c, d = _patches(k8s)

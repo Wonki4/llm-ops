@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from app.api.model_deployments import _serialize
 from app.api.serving_overview import build_overview
+from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.services.llmd_manifests import PD_EPP_CONFIG_FILE
 
 
@@ -66,6 +67,9 @@ def _dep(**kw):
         pd_status={"prefill": {"ready": 1, "desired": 1}, "decode": {"ready": 2, "desired": 2}},
         router_stack_id=uuid.uuid4(),
         router_stack_created=True,
+        router=None,
+        llmd_release_id=None,  # a row from before every deployment recorded its llm-d release
+        llmd_image_tags=None,
         ingress_host="glm.example.com",
         ingress_path="/",
         ingress_class="nginx",
@@ -194,10 +198,10 @@ async def test_deploy_pd_applies_two_pools_and_creates_router(client_for_user, s
     assert "peakPrefillThroughput: 33821" in epp["pluginsCustomConfig"][PD_EPP_CONFIG_FILE]
 
 
-async def test_deploy_pd_links_given_router_stack(client_for_user, super_user, mock_db):
+async def test_deploy_pd_links_given_router_stack(client_for_user, super_user, mock_db, db_rows):
     k8s, patches = _deploy_env(mock_db)
     stack = _stack()
-    mock_db.get = AsyncMock(return_value=stack)
+    db_rows[(CustomLlmdStack, stack.id)] = stack  # the release is found by id too: it renders the sidecar
     create_stack = AsyncMock()
     with patches[0], patches[1], patch("app.api.model_deployments.llmd_stacks.create_stack", create_stack):
         async with client_for_user(super_user) as client:

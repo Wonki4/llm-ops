@@ -1,11 +1,13 @@
 """POST /api/admin/serving-recipes/preview: the manifests a deploy of an unsaved recipe would apply."""
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
 
+from app.services import aggregated_router
 from tests._storage import SID
 
 RECIPE = {"name": "llama", "model_path": "/models/llama", "image": "vllm/vllm-openai:v0.9",
@@ -55,7 +57,8 @@ def _docs(resp):
     return [yaml.safe_load(m["yaml"]) for m in resp.json()["manifests"]]
 
 
-async def test_preview_aggregated_renders_deployment_service_ingress(client_for_user, super_user, mock_db):
+async def test_preview_aggregated_renders_deployment_service_and_router(client_for_user, super_user, mock_db):
+    """A deploy gets its own llm-d router, which is the entry: no model Ingress."""
     mock_db.execute = AsyncMock(return_value=_result(None))
     with patch("app.api.serving_recipes.resolve_entries", AsyncMock(side_effect=_bound)) as res:
         async with client_for_user(super_user) as client:
@@ -63,8 +66,8 @@ async def test_preview_aggregated_renders_deployment_service_ingress(client_for_
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert [(m["kind"], m["name"]) for m in data["manifests"]] == [
-        ("Deployment", "llama-dep"), ("Service", "llama-svc"), ("Ingress", "llama-ing"),
-        ("values.yaml", "llama-router"),
+        ("Deployment", "llama-dep"), ("Service", "llama-svc"),
+        ("values.yaml", aggregated_router.stack_name(SimpleNamespace(model_name="llama"))),
     ]
     assert data["warnings"] == []
     assert res.await_args.args[2:] == (None, "prod")
@@ -149,6 +152,7 @@ async def test_preview_unknown_storage_400(client_for_user, super_user, mock_db)
 ])
 async def test_preview_matches_what_deploy_applies(client_for_user, super_user, mock_db, recipe, replicas):
     mock_db.execute = AsyncMock(return_value=_result(None))
+    mock_db.scalar = AsyncMock(return_value=None)  # no stack holds the aggregated router's name
     mock_db.refresh = AsyncMock()
     k8s = MagicMock()
     k8s.create_or_patch = AsyncMock()
@@ -159,6 +163,7 @@ async def test_preview_matches_what_deploy_applies(client_for_user, super_user, 
         _resolve(_bound),
         patch("app.api.model_deployments.k8s_for_cluster", AsyncMock(return_value=k8s)),
         patch("app.api.model_deployments._attach_router", AsyncMock()),
+        patch("app.services.llmd_stacks.apply_stack", AsyncMock()),
     ):
         async with client_for_user(super_user) as client:
             preview = await client.post(URL, json={**recipe, "namespace": "prod"})
@@ -174,8 +179,6 @@ async def test_preview_matches_what_deploy_applies(client_for_user, super_user, 
         spec = k8s_docs[0]["spec"]
         assert spec["template"]["spec"]["containers"][0]["args"].count("--enable-metrics") == 1
         spec["replicas"] = replicas
-        # The preview uses a placeholder host before the deployment target is chosen.
-        k8s_docs[-1]["spec"]["rules"][0]["host"] = "llama.local"
     assert k8s_docs == k8s.create_or_patch.await_args.args[1]
 
 

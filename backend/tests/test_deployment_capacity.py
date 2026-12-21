@@ -54,11 +54,11 @@ def test_identity_can_be_recomputed_at_the_measured_replica_count():
     assert deployment_identity(three, replicas=2) != deployment_identity(two)
 
 
-def _scaled_case(monkeypatch, *, measured, current, router=None, pd=False):
+def _scaled_case(monkeypatch, *, measured, current, release_id=None, pd=False):
     dep, run, result, rows = _capacity_case(monkeypatch)
     run.serving_snapshot["replicas"] = measured
     dep.replicas = dep.ready_replicas = current
-    dep.aggregated_router = router
+    dep.llmd_release_id = release_id  # a deployment with a release has its own llm-d router
     monkeypatch.setattr(dc, "measurement_matches", lambda run, dep: False)
     monkeypatch.setattr(dc, "matches_at_replicas", lambda run, dep, replicas: replicas == measured)
     monkeypatch.setattr(dc.pd_serving, "is_pd", lambda dep: pd)
@@ -86,7 +86,7 @@ def test_the_discount_is_the_callers_setting(monkeypatch):
 
 
 def test_scaling_up_behind_the_portal_router_is_proportional(monkeypatch):
-    dep, run, _ = _scaled_case(monkeypatch, measured=1, current=3, router={"enabled": True})
+    dep, run, _ = _scaled_case(monkeypatch, measured=1, current=3, release_id=uuid4())
     entry, _ = dc.deployment_evidence(run, dep)
     assert entry["rates"]["rpm"] == 18
     assert entry["scaling"]["affinity"] is True and entry["scaling"]["discount_percent"] == 0

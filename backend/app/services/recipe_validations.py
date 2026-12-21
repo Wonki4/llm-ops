@@ -16,7 +16,7 @@ from app.db.models.custom_recipe_validation import (
     CustomValidationCandidate,
 )
 from app.db.models.custom_serving_recipe import CustomServingRecipe
-from app.services import aggregated_router, crypto, pd_router, pd_serving
+from app.services import crypto, pd_serving
 from app.services.benchmark_credentials import public_snapshot
 from app.services.clusters import default_namespace
 from app.services.model_deployment_manifests import build_all
@@ -151,29 +151,13 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         "validation_state",
         "service_cluster_ip",
         "ready_replicas",
+        "router_cutover_pending",  # a candidate's router is applied with it, never cut over to
     }
+    # The router pins are columns of the deployment, so they are copied with the rest: ``router``
+    # (its features), ``llmd_release_id`` (the release it resolved) and ``llmd_image_tags`` (every
+    # tag), and the candidate renders the same chart and images however the default release moves.
     fields = {c.name: getattr(dep, c.name) for c in dep.__table__.columns if c.name not in excluded}
     fields = json.loads(json.dumps(fields, default=str))
-    if pd_serving.is_pd(dep):
-        repo, chart, version = pd_router.router_chart(dep)
-        router = fields["pd_config"].setdefault("router", {})
-        router.update(chart_repo=repo, chart_name=chart, chart_version=version)
-        image = pd_router.epp_image(router)
-        router.update(epp_registry=image["registry"], epp_repository=image["repository"], epp_tag=image["tag"])
-    if aggregated_router.enabled(dep):
-        import yaml
-
-        from app.services.llmd_manifests import deep_merge
-
-        cfg = fields["aggregated_router"]
-        repo, chart, version = aggregated_router.chart_source(cfg)
-        values = deep_merge(aggregated_router.defaults(), yaml.safe_load(cfg.get("values_yaml") or "{}"))
-        fields["aggregated_router"] = {
-            "chart_repo": repo,
-            "chart_name": chart,
-            "chart_version": version,
-            "values_yaml": yaml.safe_dump(values),
-        }
     if conditions.airgap:
         fields["env"] = {
             **(fields.get("env") or {}),
@@ -191,10 +175,6 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
                     "HF_DATASETS_OFFLINE": "1",
                 }
                 fields["pd_config"][role] = pool
-    if fields.get("pd_config"):
-        from app.config import settings
-
-        fields["pd_config"]["sidecar_image"] = fields["pd_config"].get("sidecar_image") or settings.llmd_sidecar_image
     # Nothing is exposed without publication, so the plan shows no Ingress either.
     manifests = [m for m in build_all(dep) if conditions.publish or m["kind"] != "Ingress"]
     # This is a static plan; actual files/images are checked by CPU-only preflight Jobs.

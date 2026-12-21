@@ -226,7 +226,7 @@ def test_managed_registration_with_custom_base_pins_only_its_own_service():
         model_name="internal",
         engine="vllm",
         serving_mode="aggregated",
-        aggregated_router=None,
+        llmd_release_id=None,  # no llm-d router
         litellm_model_id="id",
         router_stack_id=None,
         ingress_host="example.internal",

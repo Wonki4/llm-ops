@@ -204,8 +204,35 @@ def admin_client(client_for_user, super_user) -> AsyncClient:
 
 
 @pytest.fixture
-def default_release_v11(monkeypatch):
-    """A seeded llm-d v1.1.0 release standing in for the default release (no DB read)."""
+def db_rows(mock_db) -> dict:
+    """Rows ``mock_db.get(Model, id)`` finds, keyed by ``(Model, id)``.
+
+    An llm-d release that is not here is not found (None), as in the database. Any other
+    lookup answers the way the test set ``mock_db.get`` up (its ``return_value``).
+    """
+    from unittest.mock import DEFAULT
+
+    from app.db.models.custom_llmd_release import CustomLlmdRelease
+
+    rows: dict = {}
+
+    def _get(model, key, *args, **kwargs):
+        if isinstance(key, str):
+            try:
+                key = uuid.UUID(key)
+            except ValueError:
+                pass
+        if (model, key) in rows:
+            return rows[(model, key)]
+        return None if model is CustomLlmdRelease else DEFAULT
+
+    mock_db.get.side_effect = _get
+    return rows
+
+
+@pytest.fixture
+def default_release_v11(monkeypatch, db_rows):
+    """A seeded llm-d v1.1.0 release standing in for the default release. The mock DB finds it by id."""
     from app.db.models.custom_llmd_release import CustomLlmdRelease
     from app.services import llmd_releases
 
@@ -222,4 +249,14 @@ def default_release_v11(monkeypatch):
         return release
 
     monkeypatch.setattr(llmd_releases, "default_release", _default)
+    db_rows[(CustomLlmdRelease, release.id)] = release
     return release
+
+
+@pytest.fixture
+def llmd_router_env(mock_db, default_release_v11):
+    """A deploy records the default llm-d release and gets its own router: no stack holds the
+    router's name yet, and Argo CD is not reached. Yields the ``apply_stack`` mock."""
+    mock_db.scalar = AsyncMock(return_value=None)
+    with patch("app.services.llmd_stacks.apply_stack", AsyncMock()) as apply_stack:
+        yield apply_stack

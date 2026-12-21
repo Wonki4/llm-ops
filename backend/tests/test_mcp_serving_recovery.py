@@ -43,7 +43,7 @@ async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(m
     monkeypatch.setattr(tools, "require_mcp_super_user", AsyncMock(return_value=super_user))
     mock_db.commit = AsyncMock()
     mock_db.scalar = AsyncMock(return_value=recipe)
-    mock_db.get = AsyncMock(return_value=recipe)
+    mock_db.get.return_value = recipe  # the default llm-d release is still found by id
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     mock_db.execute = AsyncMock(return_value=_result(None))
     monkeypatch.setattr(recipes, "_by_id", AsyncMock(return_value=recipe))

@@ -57,7 +57,7 @@ async def test_invalid_namespace_422_and_nothing_applied(client_for_user, super_
     k8s.create_or_patch.assert_not_awaited()
 
 
-async def test_omitted_namespace_uses_the_cluster_default(client_for_user, super_user, mock_db):
+async def test_omitted_namespace_uses_the_cluster_default(client_for_user, super_user, mock_db, llmd_router_env):
     mock_db.execute = AsyncMock(return_value=_result(None))
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     k8s = _k8s()
@@ -95,7 +95,7 @@ INVALID = (
         (RuntimeError("boom"), 502, "Failed to apply K8s resources"),
     ],
 )
-async def test_apply_errors(client_for_user, super_user, mock_db, error, code, text):
+async def test_apply_errors(client_for_user, super_user, mock_db, llmd_router_env, error, code, text):
     mock_db.execute = AsyncMock(return_value=_result(None))
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     k8s = _k8s()
