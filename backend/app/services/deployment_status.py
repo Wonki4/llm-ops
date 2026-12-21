@@ -5,6 +5,16 @@ serving discovery endpoint so both report identical status strings.
 """
 
 
+def in_cluster(dep) -> bool:
+    """Whether the row stands for objects the portal keeps in a cluster.
+
+    A validation attempt is retired once its validation moves on: its objects are deleted
+    and the row stays only as the record its validation links to. Every other row has its
+    Deployment in a cluster, or is expected to (``Missing`` says it was removed there).
+    """
+    return getattr(dep, "validation_state", None) != "retired"
+
+
 def classify(observed: dict, desired_replicas: int) -> tuple[str, str | None]:
     """Return (status, message) from a K8s deployment status payload.
 

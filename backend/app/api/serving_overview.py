@@ -21,6 +21,7 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
 from app.services import llmd_stacks
 from app.services.clusters import NamespaceScope
+from app.services.deployment_status import in_cluster
 from app.services.external_servings import discover_servings, serving_namespace_scopes
 from app.services.litellm_registration import litellm_name
 from app.services.llmd_links import external_server, link_stacks, portal_server
@@ -86,6 +87,7 @@ def build_overview(
     ``unlinked_stacks`` so an operator can see a router pointing at nothing.
     """
     stack_status = stack_status or {}
+    deployments = [d for d in deployments if in_cluster(d)]  # a retired validation attempt is only a record
     servers = [portal_server(d) for d in deployments]
     external_by_model: dict[str, list[dict]] = {}
     for sv in external_servings or []:
