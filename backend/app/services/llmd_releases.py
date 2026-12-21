@@ -35,7 +35,7 @@ async def resolve(
         try:
             release_id = uuid.UUID(release_id)
         except ValueError:
-            raise HTTPException(400, "Invalid llm-d release id") from None
+            raise HTTPException(400, "Unknown llm-d release") from None
     release = await db.get(CustomLlmdRelease, release_id)
     if release is None:
         raise HTTPException(400, "Unknown llm-d release")
@@ -47,7 +47,8 @@ async def resolve(
 def image_tags(release: CustomLlmdRelease, overrides: dict | None, *, pd: bool) -> dict[str, str]:
     """Effective tag per image. Blank overrides fall back to the release tag."""
     overrides = overrides or {}
-    if overrides.get("sidecar") and not pd:
+    sidecar_override = overrides.get("sidecar")
+    if isinstance(sidecar_override, str) and sidecar_override.strip() and not pd:
         raise ValueError("sidecar tag only applies to prefill/decode serving")
 
     def pick(key: str, fallback: str) -> str:
@@ -69,7 +70,7 @@ def images(release: CustomLlmdRelease, tags: dict) -> dict:
             "repository": release.epp_repository,
             "tag": tags.get("epp") or release.epp_tag,
         },
-        "envoy": f"{release.envoy_repository}:{tags['envoy']}" if release.envoy_repository else None,
+        "envoy": f"{release.envoy_repository}:{tags.get('envoy') or release.envoy_tag}" if release.envoy_repository else None,
         "sidecar": f"{release.sidecar_repository}:{tags.get('sidecar') or release.sidecar_tag}",
     }
 

@@ -223,7 +223,7 @@ async def test_resolve_archived_release(mock_db):
 async def test_resolve_bad_and_missing_ids(mock_db):
     with pytest.raises(HTTPException) as exc:
         await llmd_releases.resolve(mock_db, "not-a-uuid", for_new=True)
-    assert exc.value.status_code == 400
+    assert (exc.value.status_code, exc.value.detail) == (400, "Unknown llm-d release")
     mock_db.get = AsyncMock(return_value=None)
     with pytest.raises(HTTPException) as exc:
         await llmd_releases.resolve(mock_db, uuid.uuid4(), for_new=True)
@@ -258,3 +258,44 @@ async def test_sidecar_for(mock_db):
     dep.serving_mode, dep.llmd_release_id = "pd", None
     assert await llmd_releases.sidecar_for(mock_db, dep) == (None, None)
 
+
+
+async def test_rename_to_existing_name_conflicts(admin_client, mock_db):
+    rel = _release()
+    other = _release(name="taken")
+    mock_db.get = AsyncMock(return_value=rel)
+
+    def run(stmt, *a, **k):
+        return _rows([]) if "count" in str(stmt).lower() else _scalar(other)
+
+    mock_db.execute = AsyncMock(side_effect=run)
+    r = await admin_client.put(f"/api/admin/llmd/releases/{rel.id}", json={**_as_body(rel), "name": "taken"})
+    assert r.status_code == 409
+
+
+async def test_create_integrity_error_is_409(admin_client, mock_db):
+    from sqlalchemy.exc import IntegrityError
+
+    mock_db.execute = AsyncMock(return_value=_scalar(None))
+    mock_db.flush = AsyncMock(side_effect=IntegrityError("x", {}, Exception("dup")))
+    r = await admin_client.post("/api/admin/llmd/releases", json=BODY)
+    assert r.status_code == 409
+    mock_db.rollback.assert_awaited()
+
+
+async def test_in_use_put_with_default_sidecar_args_is_ok(admin_client, mock_db):
+    from app.services import llmd_features
+
+    defaults = list(llmd_features.get("router-v1").default_sidecar_args)
+    rel = _release(sidecar_args=defaults)
+    mock_db.get = AsyncMock(return_value=rel)
+    mock_db.execute = AsyncMock(side_effect=lambda stmt, *a, **k: _rows([(rel.id, 1)]) if "count" in str(stmt).lower() else _scalar(None))
+    r = await admin_client.put(
+        f"/api/admin/llmd/releases/{rel.id}", json={**_as_body(rel), "sidecar_args": None, "description": "d"}
+    )
+    assert r.status_code == 200
+
+
+def test_blank_sidecar_override_without_pd_is_ignored():
+    rel = _release()
+    assert "sidecar" not in llmd_releases.image_tags(rel, {"sidecar": "  "}, pd=False)

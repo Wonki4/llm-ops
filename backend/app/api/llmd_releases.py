@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import require_super_user
@@ -86,6 +87,15 @@ async def _name_taken(db: AsyncSession, name: str, *, exclude: uuid.UUID | None 
     return other is not None and other.id != exclude
 
 
+async def _flush_unique(db: AsyncSession, name: str) -> None:
+    """Flush, turning a lost name race into the same 409 as the pre-check."""
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Release '{name}' already exists") from None
+
+
 async def _get_or_404(db: AsyncSession, release_id: uuid.UUID) -> CustomLlmdRelease:
     release = await db.get(CustomLlmdRelease, release_id)
     if release is None:
@@ -129,7 +139,7 @@ async def create_release(
         updated_at=now,
     )
     db.add(release)
-    await db.flush()
+    await _flush_unique(db, body.name)
     return llmd_releases.serialize(release, 0)
 
 
@@ -150,7 +160,7 @@ async def update_release(
         setattr(release, field, getattr(body, field))
     release.updated_by = user.user_id
     release.updated_at = _now()
-    await db.flush()
+    await _flush_unique(db, body.name)
     return llmd_releases.serialize(release, used)
 
 
