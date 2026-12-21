@@ -1,5 +1,6 @@
 """POST /api/admin/serving-recipes/preview: the manifests a deploy of an unsaved recipe would apply."""
 
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -197,24 +198,25 @@ async def test_preview_pd_includes_router_values_with_chart(client_for_user, sup
     assert values["router"]["modelServers"]["matchLabels"] == {"llm-d.ai/model": "llama-pd"}
 
 
-async def test_router_defaults_are_parseable_values(client_for_user, super_user, mock_db):
-    async with client_for_user(super_user) as client:
-        resp = await client.post("/api/admin/serving-recipes/router-defaults", json={})
+async def test_router_render_returns_parseable_values(client_for_user, super_user, mock_db):
+    from app.db.models.custom_llmd_release import CustomLlmdRelease
+    from app.services import llmd_releases
+
+    release = CustomLlmdRelease(
+        id=uuid.uuid4(), name="r", chart_repo="oci://x", chart_name="c", chart_version="v1.0.0",
+        feature_set="router-v1", epp_registry="ghcr.io", epp_repository="llm-d/epp", epp_tag="v1.0.0",
+        envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.33.2",
+        sidecar_repository="ghcr.io/llm-d/sidecar", sidecar_tag="v1.0.0", sidecar_args=[],
+    )
+    with patch.object(llmd_releases, "default_release", AsyncMock(return_value=release)):
+        async with client_for_user(super_user) as client:
+            resp = await client.post("/api/admin/serving-recipes/router-render", json={"serving_mode": "aggregated"})
     assert resp.status_code == 200, resp.text
     data = resp.json()
     values = yaml.safe_load(data["values_yaml"])
     assert values["router"]["inferencePool"] == {"create": False}
-    assert "matchLabels" not in values["router"]["modelServers"]  # the portal fills it per deployment
-    assert data["chart_name"] and data["chart_version"]
-
-
-async def test_router_defaults_convert_an_older_recipes_structured_fields(client_for_user, super_user, mock_db):
-    router = {"peak_prefill_throughput": 5000, "epp_replicas": 3, "epp_tag": "v0.8.0"}
-    async with client_for_user(super_user) as client:
-        resp = await client.post("/api/admin/serving-recipes/router-defaults", json={"router": router})
-    epp = yaml.safe_load(resp.json()["values_yaml"])["router"]["epp"]
-    assert epp["replicas"] == 3 and epp["image"]["tag"] == "v0.8.0"  # an explicit EPP override is kept
-    assert "peakPrefillThroughput: 5000" in next(iter(epp["pluginsCustomConfig"].values()))
+    assert values["router"]["epp"]["image"]["tag"] == "v1.0.0"
+    assert data["feature_set"] == "router-v1"
 
 
 async def test_preview_warns_rwo_pvc_shared_by_both_pools(client_for_user, super_user, mock_db, _no_pvc_lookup):

@@ -1,5 +1,6 @@
 """The recipe owns defaults; each aggregated deployment owns its router and target port."""
 
+import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -15,13 +16,22 @@ from tests.test_deployment_reapply import _recipe, _row
 from tests.test_storage_recipes_deployments import DEPLOY
 
 
-async def test_chart_and_images_match_editor_preview_and_application(client_for_user, super_user):
+async def test_chart_and_images_match_editor_preview_and_application(client_for_user, super_user, monkeypatch):
     from app.api.llmd import _serialize
+    from app.db.models.custom_llmd_release import CustomLlmdRelease
+    from app.services import llmd_releases
+
+    release = CustomLlmdRelease(
+        id=uuid.uuid4(), name="v1.0.0", chart_repo="oci://x", chart_name="c", chart_version="v1.0.0",
+        feature_set="router-v1", epp_registry="ghcr.io", epp_repository="llm-d/llm-d-router-endpoint-picker",
+        epp_tag="v1.0.0", envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.33.2",
+        sidecar_repository="ghcr.io/llm-d/sidecar", sidecar_tag="v1.0.0", sidecar_args=[],
+    )
+    monkeypatch.setattr(llmd_releases, "default_release", AsyncMock(return_value=release))
 
     async with client_for_user(super_user) as client:
         endpoint = "/api/admin/serving-recipes"
-        defaults = (await client.post(f"{endpoint}/router-defaults", json={"serving_mode": "aggregated"})).json()
-        assert defaults["chart_version"] == "v1.0.0"
+        defaults = (await client.post(f"{endpoint}/router-render", json={"serving_mode": "aggregated"})).json()
         router = yaml.safe_load(defaults["values_yaml"])["router"]
         assert router["epp"]["image"]["tag"] == "v1.0.0"
         assert router["proxy"]["presets"]["envoy"]["image"] == "docker.io/envoyproxy/envoy:distroless-v1.33.2"

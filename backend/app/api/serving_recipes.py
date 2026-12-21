@@ -20,7 +20,7 @@ from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
-from app.services import aggregated_router, llmd_stacks, pd_router
+from app.services import aggregated_router, llmd_releases, llmd_render, llmd_stacks, pd_router
 from app.services.aggregated_router import RouterOption
 from app.services.clusters import default_namespace, validate_namespace
 from app.services.common_labels import load_deployment_copy
@@ -533,26 +533,28 @@ async def saved_recipe_throughput(
     }
 
 
-class RouterDefaultsBody(BaseModel):
+class RouterRenderBody(BaseModel):
     serving_mode: ServingMode = "pd"
-    router: dict | None = None  # the recipe's current structured router fields (converting an older recipe)
+    engine: ServingEngine = "vllm"
+    router: dict | None = None
+    llmd_release_id: str | None = None
 
 
-@router.post("/router-defaults")
-async def router_defaults(body: RouterDefaultsBody, user: CustomUser = Depends(require_super_user)) -> dict:
-    """Return the recipe editor's starter Helm values and chart source for this serving mode."""
-    if body.serving_mode == "aggregated":
-        repo, chart, version = aggregated_router.chart_source({})
-        return {
-            "chart_repo": repo, "chart_name": chart, "chart_version": version,
-            "values_yaml": pd_router.dump_values(aggregated_router.defaults()),
-        }
-    return {
-        "values_yaml": pd_router.default_values_yaml(body.router),
-        "chart_repo": settings.llmd_chart_repo,
-        "chart_name": settings.llmd_chart_name,
-        "chart_version": settings.llmd_chart_version,
-    }
+@router.post("/router-render")
+async def router_render(
+    body: RouterRenderBody,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The router values.yaml and EPP config the recipe's router fields render to, for a release."""
+    if body.llmd_release_id is not None:
+        release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=False)
+    else:
+        release = await llmd_releases.default_release(db)
+    try:
+        return llmd_render.render_preview(body.router, mode=body.serving_mode, engine=body.engine, release=release)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from None
 
 
 @router.get("/{recipe_id}")

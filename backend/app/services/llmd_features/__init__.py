@@ -49,10 +49,9 @@ _ADVANCED_KEYS = ("feature_set", "epp_config")
 
 
 def get(name: str) -> FeatureSet:
-    try:
-        return FEATURE_SETS[name]
-    except KeyError:
-        raise ValueError(f"Unknown llm-d feature set '{name}'") from None
+    if not isinstance(name, str) or name not in FEATURE_SETS:
+        raise ValueError(f"Unknown llm-d feature set {name!r}")
+    return FEATURE_SETS[name]
 
 
 def _feature_defaults(feature: Feature) -> dict[str, Any]:
@@ -204,6 +203,12 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
     extra_values = router.get("extra_values")
     if extra_values is not None and not isinstance(extra_values, str):
         raise ValueError("extra_values must be a string")
+    if extra_values is not None and not extra_values.strip():
+        extra_values = None
+    if extra_values is not None:
+        from app.services import llmd_render  # llmd_render imports this package
+
+        llmd_render.check_extra_values(llmd_render.parse_extra_values(extra_values))
 
     return {
         "features": features,
