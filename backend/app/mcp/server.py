@@ -48,7 +48,14 @@ INSTRUCTIONS = (
     "propose prices from similar models in list_model_prices, say which models and how you derived them, "
     "and register only after the user accepts. unregister_model removes the LiteLLM entry and keeps the "
     "deployment running. delete_deployment cannot be undone: call it only when the user asked to delete "
-    "that deployment, with its exact model_name."
+    "that deployment, with its exact model_name. "
+    "Giving a model to callers: three different grants, so ask which one when the user only says 'access "
+    "group'. A model access group (add_model_to_model_access_group) is a label on the model that teams, keys "
+    "and users name in their models list; a unified access group (add_model_to_unified_access_group) is a "
+    "LiteLLM access group attached to teams and keys by id; grant_model_to_user gives one user the model for "
+    "their personal keys only (team keys follow the team). Use the model name callers use, create a group or "
+    "grant a user who never signed in only when the user asked for that, and check the result with "
+    "get_model_access."
 )
 
 

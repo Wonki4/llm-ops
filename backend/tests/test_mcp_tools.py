@@ -64,6 +64,12 @@ ALL_CALLS = [w[0] for w in WIRING] + [
     lambda: tools.delete_deployment(ID, "llama"), lambda: tools.preview_model_registration(ID),
     lambda: tools.register_model(ID, 0.1, 0.2, 0.05), lambda: tools.unregister_model(ID),
     lambda: tools.list_model_prices(), lambda: tools.test_model_connection(ID),
+    lambda: tools.list_model_access_groups(), lambda: tools.add_model_to_model_access_group("m", "g"),
+    lambda: tools.remove_model_from_model_access_group("m", "g"), lambda: tools.list_unified_access_groups(),
+    lambda: tools.add_model_to_unified_access_group("g", "m"),
+    lambda: tools.remove_model_from_unified_access_group("g", "m"),
+    lambda: tools.grant_model_to_user("USER001", "m"), lambda: tools.revoke_model_from_user("USER001", "m"),
+    lambda: tools.get_model_access("m"),
 ]
 
 
@@ -117,6 +123,7 @@ async def test_registers_serving_tools_with_correct_write_annotations():
         "get_rollout_status", "get_deployment_diagnostics", "preview_model_registration", "list_model_prices",
         "preview_recipe_validation", "list_recipe_validations", "get_recipe_validation",
         "get_recipe_search_guide", "get_recipe_search_context", "preview_recipe_validation_candidate",
+        "list_model_access_groups", "list_unified_access_groups", "get_model_access",
     }
     writes = {
         "create_recipe", "update_recipe", "deploy_from_recipe", "apply_deployment_recipe_patch",
@@ -124,6 +131,9 @@ async def test_registers_serving_tools_with_correct_write_annotations():
         "register_model", "unregister_model", "delete_deployment", "test_model_connection",
         "start_recipe_validation", "cancel_recipe_validation", "add_recipe_validation_candidate",
         "explain_recipe_validation_attempt", "finish_recipe_search",
+        "add_model_to_model_access_group", "remove_model_from_model_access_group",
+        "add_model_to_unified_access_group", "remove_model_from_unified_access_group",
+        "grant_model_to_user", "revoke_model_from_user",
     }
     assert {t.name for t in listed if t.annotations.read_only_hint} == reads
     assert {t.name for t in listed if not t.annotations.read_only_hint} == writes

@@ -23,7 +23,7 @@ from app.api import serving_overview as serving_overview_api
 from app.clients.k8s import K8sNotConfigured
 from app.db.models.custom_user import CustomUser
 from app.db.session import async_session_factory
-from app.mcp import serving
+from app.mcp import access, serving
 from app.mcp.auth import caller_id, require_mcp_super_user, shown
 from app.services.validation_protocol import AttemptAnalysis, CandidateAdd, SearchFinish, ValidationCreate
 
@@ -358,6 +358,66 @@ async def list_model_prices() -> dict:
     return await _run(serving.model_prices)
 
 
+async def list_model_access_groups() -> dict:
+    """Model access groups (the labels in each model's model_info.access_groups), with their models and how
+    many users' personal grants name each group; plus every model and whether it can be put in a group
+    (only models registered in LiteLLM's DB can; config.yaml models cannot)."""
+    return await _run(access.list_model_groups)
+
+
+async def add_model_to_model_access_group(model_name: str, group: str, create_if_missing: bool = False) -> dict:
+    """Put a LiteLLM model (the name callers use) into a model access group, so every team, key or user
+    whose models list names the group can call it. create_if_missing: make the group when it does not exist
+    (only when the user asked for a new group)."""
+    return await _run(
+        access.add_to_model_group, model_name=model_name, group=group, create_if_missing=create_if_missing
+    )
+
+
+async def remove_model_from_model_access_group(model_name: str, group: str) -> dict:
+    """Take a model out of a model access group. A group keeps at least one model, and config.yaml models
+    stay in their groups."""
+    return await _run(access.remove_from_model_group, model_name=model_name, group=group)
+
+
+async def list_unified_access_groups() -> dict:
+    """Unified access groups (LiteLLM's AccessGroupTable, attached to teams and keys by id): their models and
+    the teams they are attached to."""
+    return await _run(access.list_unified)
+
+
+async def add_model_to_unified_access_group(access_group: str, model_name: str) -> dict:
+    """Add a model to a unified access group (id, or a name only one group has). The group's teams can then
+    call it even when their own models list does not name it. Its MCP servers, agents, teams and keys are
+    left as they are."""
+    return await _run(access.add_to_unified, access_group=access_group, model_name=model_name)
+
+
+async def remove_model_from_unified_access_group(access_group: str, model_name: str) -> dict:
+    """Take a model out of a unified access group (id, or a name only one group has)."""
+    return await _run(access.remove_from_unified, access_group=access_group, model_name=model_name)
+
+
+async def grant_model_to_user(user_id: str, model_name: str, allow_pregrant: bool = False) -> dict:
+    """Add a model or a model access group to one user's personal grant (LiteLLM user models). LiteLLM checks
+    it only for the user's personal keys (keys without a team); team keys follow the team. A user with every
+    model is left as is. allow_pregrant: grant a user who has never signed in (check the id with the user
+    first)."""
+    return await _run(access.grant_to_user, user_id=user_id, model_name=model_name, allow_pregrant=allow_pregrant)
+
+
+async def revoke_model_from_user(user_id: str, model_name: str) -> dict:
+    """Take a model or model access group out of one user's personal grant. Nothing left means no personal
+    access (never LiteLLM's empty list, which would mean every model). Existing keys are not deleted."""
+    return await _run(access.revoke_from_user, user_id=user_id, model_name=model_name)
+
+
+async def get_model_access(model_name: str) -> dict:
+    """Who can call a model: its model access groups, the users whose personal grant reaches it (and how),
+    the teams whose models list reaches it, and the unified access groups that include it."""
+    return await _run(access.model_access, model_name=model_name)
+
+
 async def get_rollout_status(deployment_id: str, rollout: dict[str, serving.Revision] | None = None) -> dict:
     """Check live Deployment generations, pool readiness and linked router sync/health.
     Pass the rollout map returned by deploy/apply to detect superseded writes.
@@ -452,11 +512,17 @@ def register_tools(server: MCPServer) -> None:
     for fn, description in _DESCRIPTIONS:
         server.tool(description=description, annotations=READ_ONLY)(_logged(fn))
     for fn in (preview_recipe, preview_deployment_from_recipe, preview_deployment_recipe_patch,
-               get_rollout_status, get_deployment_diagnostics, preview_model_registration, list_model_prices):
+               get_rollout_status, get_deployment_diagnostics, preview_model_registration, list_model_prices,
+               list_model_access_groups, list_unified_access_groups, get_model_access):
         server.tool(annotations=READ_ONLY)(_logged(fn))
     for fn in (create_recipe, update_recipe, deploy_from_recipe, apply_deployment_recipe_patch,
                retry_aggregated_router, smoke_test_deployment, scale_deployment, register_model, unregister_model):
         server.tool(annotations=ToolAnnotations(read_only_hint=False))(_logged(fn))
+    # Grants: adding an entry that is already there changes nothing, so a retry is safe.
+    for fn in (add_model_to_model_access_group, remove_model_from_model_access_group,
+               add_model_to_unified_access_group, remove_model_from_unified_access_group,
+               grant_model_to_user, revoke_model_from_user):
+        server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))(_logged(fn))
     server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))(_logged(delete_deployment))
     # Sends requests, with the serving's key, to the cluster: not read only, so clients ask first.
     server.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=True))(_logged(test_model_connection))
