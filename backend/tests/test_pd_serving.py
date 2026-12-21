@@ -665,6 +665,16 @@ def test_decode_sidecar_rejects_wrong_port_or_prefill(cfg):
         pd_serving.validate_pd_config(cfg, engine="vllm", base_extra_args=None)
 
 
+def test_decode_sidecar_without_args_stores_none_so_the_release_decides():
+    """A block that sets only env stores no args; the release's args render, not the portal's."""
+    cfg = pd_serving.validate_pd_config(
+        {"prefill": {}, "decode": {"sidecar": {"env": {"A": "1"}}}}, engine="vllm", base_extra_args=None
+    )
+    assert "args" not in cfg["decode"]["sidecar"]
+    v1_args = ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-serving=false"]
+    assert pd_serving.sidecar_container("img", cfg["decode"]["sidecar"], v1_args)["args"] == v1_args
+
+
 def _routed_pd(release, **kw):
     """A P/D row that records ``release`` and the default P/D features."""
     return _dep(**{"router": None, "llmd_release_id": release.id, "llmd_image_tags": None, **kw})

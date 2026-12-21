@@ -184,6 +184,30 @@ async def create_job(db, user, protocol, *, count=2):
     return await service.get_job(db, result["id"]), body, recipes
 
 
+async def test_a_validated_draft_runs_with_its_own_router_not_the_saved_recipes(db, user, protocol):
+    """A validation draft is the recipe being validated: its router is what the candidate
+    deploys with (and what a search saves back), not the saved recipe's."""
+    from app.services import llmd_features
+
+    saved = llmd_features.default_router("aggregated", "router-v0.9")
+    draft_router = {**saved, "features": {k: v for k, v in saved["features"].items() if k != "prefix_cache"}}
+    assert draft_router["features"] != saved["features"]
+    fields = dict(
+        name="recipe-router", hf_repo_id="example/model", image="registry/engine:v1", model_path="/models/model",
+        gpu_count=2, engine_args={"tensor-parallel-size": 2},
+    )
+    recipe = CustomServingRecipe(id=uuid4(), **RecipeBody(**fields, router=saved).model_dump())
+    db.add(recipe)
+    await db.flush()
+    conditions = ValidationConditions.model_validate(protocol)
+    draft = RecipeBody(**fields, router=draft_router).model_dump(mode="json")
+    snap = await service.snapshot(db, str(recipe.id), conditions, None, None, user, recipe=draft)
+    assert snap["deployment"]["router"]["features"] == draft_router["features"]
+    assert snap["deployment"]["llmd_release_id"]
+    unchanged = await service.snapshot(db, str(recipe.id), conditions, None, None, user)
+    assert unchanged["deployment"]["router"]["features"] == saved["features"]
+
+
 def run_result(protocol, throughput=100, quality=None):
     return {
         "metrics": {

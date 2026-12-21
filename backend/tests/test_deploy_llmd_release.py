@@ -66,6 +66,12 @@ def _register(db_rows, row):
 
 
 @pytest.fixture
+def release_v11(db_rows):
+    """llm-d v1.1.0 with its router-v1 sidecar args (``--secure-serving=false``)."""
+    return _register(db_rows, _release(name="v1.1.0"))
+
+
+@pytest.fixture
 def release_v09(db_rows):
     return _register(db_rows, _release(
         name="v0.9.0", chart_version="v0.9.0", feature_set="router-v0.9", epp_tag="v0.9.0",
@@ -146,16 +152,52 @@ async def test_advanced_feature_set_mismatch_rejected(admin_client, release_v09,
     assert r.status_code == 400 and "router-v1" in r.text
 
 
-async def test_pd_sidecar_from_release(admin_client, env_release_v09, k8s_mock):
-    r = await admin_client.post("/api/model-deployments", json={**PD_DEPLOY, "llmd_release_id": str(env_release_v09.id),
-                                                                "llmd_image_tags": {"sidecar": "v0.9.1"}})
-    assert r.status_code == 201
+def _applied_sidecar(k8s_mock) -> dict:
     # The brief picks the decode Deployment by a "decode" name suffix; pools are named "-dep-dc" now.
     decode = next(o for o in k8s_mock.create_or_patch.await_args.args[1]
                   if o["kind"] == "Deployment" and o["metadata"]["labels"][pd_serving.LABEL_PD_ROLE] == "decode")
-    sidecar = next(c for c in decode["spec"]["template"]["spec"]["initContainers"] if c["name"] == "routing-proxy")
+    return next(c for c in decode["spec"]["template"]["spec"]["initContainers"] if c["name"] == "routing-proxy")
+
+
+async def test_pd_sidecar_from_release(admin_client, db_rows, k8s_mock):
+    """The image and args are the release's: its args differ from the portal's own SIDECAR_ARGS."""
+    args = ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=4", "--secure-proxy=false"]
+    release = _register(db_rows, _release(
+        name="v0.9-tuned", chart_version="v0.9.0", feature_set="router-v0.9", epp_tag="v0.9.0",
+        envoy_tag="distroless-v1.33.2", sidecar_tag="main", sidecar_args=args,
+    ))
+    assert args != list(pd_serving.SIDECAR_ARGS)
+    r = await admin_client.post("/api/model-deployments", json={**PD_DEPLOY, "llmd_release_id": str(release.id),
+                                                                "llmd_image_tags": {"sidecar": "v0.9.1"}})
+    assert r.status_code == 201
+    sidecar = _applied_sidecar(k8s_mock)
     assert sidecar["image"].endswith(":v0.9.1")
-    assert sidecar["args"] == ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"]
+    assert sidecar["args"] == args
+
+
+@pytest.mark.parametrize("sidecar,args", [
+    # A sidecar block that sets only env keeps the release's (router-v1) args.
+    ({"env": {"A": "1"}}, None),
+    # Args set in the block replace the release's.
+    ({"args": ["--port=8000", "--zap-log-level=2"]}, ["--port=8000", "--zap-log-level=2"]),
+])
+async def test_pd_decode_sidecar_block_keeps_the_release_args_unless_it_sets_its_own(
+    admin_client, k8s_mock, release_v11, sidecar, args
+):
+    pd_config = {"prefill": {"replicas": 1}, "decode": {"replicas": 1, "sidecar": sidecar}}
+    r = await admin_client.post("/api/model-deployments", json={
+        **PD_DEPLOY, "pd_config": pd_config, "llmd_release_id": str(release_v11.id),
+    })
+    assert r.status_code == 201, r.text
+    stored = r.json()["pd_config"]["decode"]["sidecar"]
+    assert ("args" in stored) is (args is not None)  # nothing stored that would pin the args
+    rendered = _applied_sidecar(k8s_mock)
+    if args is None:
+        assert rendered["args"] == list(release_v11.sidecar_args)
+        assert rendered["args"][-1] == "--secure-serving=false"
+        assert {"name": "A", "value": "1"} in rendered["env"]
+    else:
+        assert rendered["args"] == args
 
 
 async def test_sidecar_tag_on_aggregated_rejected(admin_client, default_release_v11):

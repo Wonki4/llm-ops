@@ -153,6 +153,46 @@ async def test_benchmark_history_requires_immutable_recipe_image_weights_and_dep
     assert await history() is None
 
 
+async def test_history_matches_the_measured_router_features_not_the_release(monkeypatch):
+    """The validation deployment that ran the benchmark records the release it ran on and owns
+    a private router; the recipe target records neither. Only the router features must match."""
+    container = {"name": "vllm", "args": ["--revision", REV]}
+    manifests = [{"kind": "Deployment", "spec": {"template": {"spec": {"containers": [container]}}}}]
+    pool = {"role": "aggregated", "replicas": 1, "metadata_source": "pinned_reference", "engine": "vllm",
+            "image": "engine@sha256:" + "f" * 64, "revision": REV}
+    params = {"random_input_len": 1024, "random_output_len": 128, "max_concurrency": 4, "cache_ratio": 50,
+              "_capacity_identity": "original"}
+    probes = [{"step": "confirmation", "target_rate": 2, "passed": True, "completed": 10,
+               "all_rates": {"rpm": r, "input_tpm": r * 1024, "output_tpm": r * 128}} for r in (119, 121)]
+    search = {"confirmed": True, "scope": "deployment", "best": {"target_rate": 2, "repetitions": 2}, "probes": probes}
+    run = SimpleNamespace(id=uuid.uuid4(), params=params, result={"capacity_search": search})
+    features = {"load_balance": {}, "prefix_cache": {}}
+    common = dict(gpu_type="B200", runtime=None, tolerations=[], namespace="test", cluster_id=None)
+    dep = SimpleNamespace(
+        **common, router={"features": dict(features), "epp": {"replicas": 1}, "extra_values": None},
+        llmd_release_id=uuid.uuid4(), router_stack_id=uuid.uuid4(), router_stack_created=True,
+    )
+    target = SimpleNamespace(
+        **common, router={"features": dict(features)}, llmd_release_id=None, router_stack_id=None,
+    )
+    db = AsyncMock()
+    db.execute.return_value = [(run, dep)]
+    monkeypatch.setitem(sys.modules, "app.services.capacity_identity",
+                        SimpleNamespace(deployment_identity=lambda _: "original"))
+    monkeypatch.setattr("app.api.benchmarks._serving_snapshot", lambda _: {})
+
+    async def history():
+        return await matching_recipe_benchmark(db, uuid.uuid4(), target, [pool], WORKLOAD, manifests)
+
+    assert dep is not target and dep.llmd_release_id != target.llmd_release_id
+    assert (await history())["rpm"] == [119, 121]
+    target.router = {"features": {"load_balance": {}}}
+    assert await history() is None
+    target.router = {"features": dict(features)}
+    dep.router_stack_created = False  # linked to a shared router the target does not name
+    assert await history() is None
+
+
 def test_shorter_workload_respects_all_pool_limits_and_never_increases_a_field():
     from app.services.recipe_capacity import _shorter_workload
 

@@ -16,7 +16,7 @@ from app.db.models.custom_recipe_validation import (
     CustomValidationCandidate,
 )
 from app.db.models.custom_serving_recipe import CustomServingRecipe
-from app.services import crypto, pd_serving
+from app.services import crypto, llmd_releases, pd_serving
 from app.services.benchmark_credentials import public_snapshot
 from app.services.clusters import default_namespace
 from app.services.model_deployment_manifests import build_all
@@ -99,6 +99,7 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         deploy_body({**recipe, "id": str(source.id) if source else None}, target),
         user,
         persist=False,
+        recipe_draft=True,  # the draft's router is measured, not the saved recipe's
     )
     pools = [pd_serving.pool_row(dep, role) for role in pd_serving.ROLES] if pd_serving.is_pd(dep) else [dep]
     gpu_count = sum(pool.gpu_count * pool.replicas for pool in pools)
@@ -175,8 +176,13 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
                     "HF_DATASETS_OFFLINE": "1",
                 }
                 fields["pd_config"][role] = pool
-    # Nothing is exposed without publication, so the plan shows no Ingress either.
-    manifests = [m for m in build_all(dep) if conditions.publish or m["kind"] != "Ingress"]
+    # Nothing is exposed without publication, so the plan shows no Ingress either. The decode
+    # sidecar is the release's, as the validation runtime applies it.
+    sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
+    manifests = [
+        m for m in build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
+        if conditions.publish or m["kind"] != "Ingress"
+    ]
     # This is a static plan; actual files/images are checked by CPU-only preflight Jobs.
     checks = [
         {"kind": "placement", "status": "ready", "message": f"{namespace}: {gpu_count} GPUs, sequential candidates"},

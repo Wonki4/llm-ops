@@ -189,6 +189,19 @@ async def test_recipe_diff_surge_gpus_and_blocked(client_for_user, super_user, m
     }
 
 
+async def test_recipe_diff_is_blocked_when_the_recorded_release_does_not_resolve(
+    client_for_user, super_user, mock_db, db_rows
+):
+    dep = _row(llmd_release_id=uuid.uuid4())  # routed, but its release is not found
+    mock_db.execute = AsyncMock(return_value=_result(dep))
+    mock_db.get.return_value = _recipe(runtime=None)  # the release lookup still misses (db_rows)
+    async with client_for_user(super_user) as client:
+        resp = await client.get(f"/api/model-deployments/{dep.id}/recipe-diff")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["manifests"] == []
+    assert "llm-d release does not resolve: Unknown llm-d release" in resp.json()["rollout"]["blocked"]
+
+
 async def test_recipe_diff_flags_reregister_when_served_name_changes(client_for_user, super_user, mock_db):
     dep = _row()
     recipe = _recipe(vllm_extra_args=["--served-model-name", "llama-v2"])

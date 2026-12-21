@@ -61,7 +61,7 @@ DEFAULT_NIXL_PORT = 5600
 KV_CONNECTOR = "NixlConnector"
 # The sidecar comes from the deployment's llm-d release; these render only for rows that record none.
 DEFAULT_SIDECAR_IMAGE = "ghcr.io/llm-d/llm-d-router-disagg-sidecar:main"
-SIDECAR_ARGS =["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"]
+SIDECAR_ARGS = ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"]
 
 LABEL_ROLE = "llm-d.ai/role"  # llm-d's prefill/decode marker (EPP filters on it)
 LABEL_PD_ROLE = "llm-ops/pd-role"  # selector label so the two Deployments never overlap
@@ -240,10 +240,11 @@ class PdExtras(BaseModel):
 
 
 class SidecarSpec(BaseModel):
-    """The decode pool's routing sidecar (native-sidecar initContainer). Its image comes
-    from the llm-d release; env values accept ``fieldRef:<path>``."""
+    """The decode pool's routing sidecar (native-sidecar initContainer). Its image and args
+    come from the llm-d release; ``args`` set here replace the release's. Env values accept
+    ``fieldRef:<path>``."""
 
-    args: list[str] = list(SIDECAR_ARGS)
+    args: list[str] | None = None  # None: the release's args
     env: dict[str, str] = {}
     requests: dict[str, str] = {}
     limits: dict[str, str] = {}
@@ -251,7 +252,7 @@ class SidecarSpec(BaseModel):
     @field_validator("args")
     @classmethod
     def _port(cls, v):
-        if flag_value(v, "--port") != str(SIDECAR_PORT):
+        if v is not None and flag_value(v, "--port") != str(SIDECAR_PORT):
             raise ValueError(f"routing sidecar needs --port={SIDECAR_PORT} (the router targets decode pods on it)")
         return v
 
@@ -692,12 +693,14 @@ def role_env(spec: RoleSpec) -> list[dict]:
 def sidecar_container(image: str, spec: dict | None = None, default_args: list[str] | None = None) -> dict:
     """llm-d routing sidecar as a native sidecar (init container that keeps running).
 
-    ``spec`` is the decode pool's sidecar settings (image/args/env/resources). Its args win;
-    without them the release's ``default_args`` render, and without those the portal's
+    ``spec`` is the decode pool's sidecar settings (image/args/env/resources). Args set there
+    win; without them the release's ``default_args`` render, and without those the portal's
     ``SIDECAR_ARGS``, as for rows from before releases existed.
     """
     spec = spec or {}
-    args = spec.get("args") or default_args or SIDECAR_ARGS
+    args = spec.get("args")
+    if args is None:
+        args = default_args if default_args is not None else SIDECAR_ARGS
     container: dict = {
         "name": "routing-proxy",
         "image": (spec.get("image") or "").strip() or image,

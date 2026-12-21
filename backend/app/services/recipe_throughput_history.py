@@ -232,6 +232,20 @@ def _has_pinned_weights(manifests, pool):
     return False
 
 
+def _router_features(row) -> dict | None:
+    """The router features a measurement ran with. The release is not compared: a validation
+    deployment records the release it ran on, the recipe target none, and the release a later
+    deploy gets is the default of that day. Epp, proxy and extra values are not compared either:
+    normalization fills them in differently for a recipe and a deployment."""
+    return (getattr(row, "router", None) or {}).get("features")
+
+
+def _linked_stack(row):
+    """The shared router a P/D deployment links to. A router the deployment created for itself
+    (every validation candidate has one) is not a link."""
+    return None if getattr(row, "router_stack_created", False) else getattr(row, "router_stack_id", None)
+
+
 async def matching_recipe_benchmark(db, recipe_id, target, pools, workload, manifests, forecast=None):
     if len(pools) != 1:
         return None
@@ -286,9 +300,10 @@ async def matching_recipe_benchmark(db, recipe_id, target, pools, workload, mani
             run.params["_capacity_identity"] != deployment_identity(dep)
             or dep.gpu_type != target.gpu_type
             or dep.runtime != target.runtime
+            or _router_features(dep) != _router_features(target)
+            or _linked_stack(dep) != _linked_stack(target)
             or any(
-                getattr(dep, key, None) != getattr(target, key, None)
-                for key in ("router", "llmd_release_id", "router_stack_id", "common_labels", "common_annotations")
+                getattr(dep, key, None) != getattr(target, key, None) for key in ("common_labels", "common_annotations")
             )
             or dep.tolerations != target.tolerations
             or _serving_snapshot(dep) != snapshot

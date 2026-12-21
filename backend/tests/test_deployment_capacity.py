@@ -54,6 +54,25 @@ def test_identity_can_be_recomputed_at_the_measured_replica_count():
     assert deployment_identity(three, replicas=2) != deployment_identity(two)
 
 
+def test_identity_is_keyed_v2_and_covers_the_router_fields():
+    """v1 evidence was measured with the router in aggregated_router (and unrouted aggregated
+    serving); it resets: the identity is keyed v2 over router and llmd_release_id."""
+    import hmac
+    import json
+
+    from app.config import settings
+    from app.services.capacity_identity import _FIELDS, deployment_identity
+
+    assert {"router", "llmd_release_id"} <= set(_FIELDS) and "aggregated_router" not in _FIELDS
+    dep = SimpleNamespace(id="d", model_name="a", replicas=1, router={"features": {}}, llmd_release_id="r")
+    payload = json.dumps(
+        {key: getattr(dep, key, None) for key in _FIELDS}, sort_keys=True, separators=(",", ":"), default=str
+    ).encode()
+    secret = (settings.encryption_key or settings.session_secret_key).encode()
+    expected = hmac.digest(secret, b"llmops-capacity-deployment-v2\0" + payload, "sha256").hex()
+    assert deployment_identity(dep) == expected
+
+
 def _scaled_case(monkeypatch, *, measured, current, release_id=None, pd=False):
     dep, run, result, rows = _capacity_case(monkeypatch)
     run.serving_snapshot["replicas"] = measured

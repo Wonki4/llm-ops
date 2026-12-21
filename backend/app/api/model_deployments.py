@@ -932,16 +932,22 @@ def _apply_error(e: Exception, dep: CustomModelDeployment) -> HTTPException:
     return HTTPException(status_code=502, detail="Failed to apply K8s resources; check logs")
 
 
-async def _resolve_router(db, body: CreateDeploymentRequest) -> tuple[dict, CustomLlmdRelease, dict]:
+async def _resolve_router(
+    db, body: CreateDeploymentRequest, *, recipe_draft: bool = False
+) -> tuple[dict, CustomLlmdRelease, dict]:
     """``(router, release, tags)`` a new deployment records.
 
     The router is the recipe's when the request names one (``body.router`` is then ignored),
     else ``body.router``, else the mode's default features. The release is the requested one,
     else the default (503 when there is none); archived releases are refused. 400 when the
     router or the tags do not fit the release.
+
+    ``recipe_draft`` is internal (validation snapshots, never a request field): ``body`` is
+    built from a recipe draft, so ``body.router`` is that recipe's router and wins over the
+    saved recipe's.
     """
     router = body.router
-    if body.recipe_id:
+    if body.recipe_id and not recipe_draft:
         try:
             recipe = await db.get(CustomServingRecipe, uuid.UUID(body.recipe_id))
         except ValueError as exc:
@@ -1031,9 +1037,11 @@ async def create_deployment(
     return {**_serialize(dep), "rollout": rollout, "warnings": await _deploy_warnings(db, dep)}
 
 
-async def prepare_deployment(db, body, user, *, deployment_id=None, persist=True):
-    """Resolve and persist the serving spec before applying resources (no Kubernetes writes)."""
-    router_config, release, tags = await _resolve_router(db, body)
+async def prepare_deployment(db, body, user, *, deployment_id=None, persist=True, recipe_draft=False):
+    """Resolve and persist the serving spec before applying resources (no Kubernetes writes).
+
+    ``recipe_draft``: see ``_resolve_router`` (the validation snapshot of a recipe draft)."""
+    router_config, release, tags = await _resolve_router(db, body, recipe_draft=recipe_draft)
     # Uniqueness on model_name
     existing = await db.execute(
         select(CustomModelDeployment).where(CustomModelDeployment.model_name == body.model_name)
@@ -1481,7 +1489,10 @@ async def deployment_recipe_diff(db: AsyncSession, dep: CustomModelDeployment, r
         sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
         current_manifests = build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
         if aggregated_router.enabled(dep):
-            release = await llmd_releases.resolve(db, dep.llmd_release_id, for_new=False)
+            try:
+                release = await llmd_releases.resolve(db, dep.llmd_release_id, for_new=False)
+            except HTTPException as e:  # the recorded release is gone: show why instead of failing
+                raise ValueError(f"The deployment's llm-d release does not resolve: {e.detail}") from e
             for row, manifests in ((dep, current_manifests), (proposed, after_manifests)):
                 stack = aggregated_router.stack_for(row, release, validate_targets=False)
                 manifests.append(llmd_stacks.ingress_for(stack))
