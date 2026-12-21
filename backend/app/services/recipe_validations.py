@@ -104,6 +104,7 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         user,
         persist=False,
         recipe_draft=True,  # the draft's router is measured, not the saved recipe's
+        existing_release=llmd_release_id is not None,  # a validation keeps its release even once archived
     )
     pools = [pd_serving.pool_row(dep, role) for role in pd_serving.ROLES] if pd_serving.is_pd(dep) else [dep]
     gpu_count = sum(pool.gpu_count * pool.replicas for pool in pools)

@@ -7,7 +7,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.api import recipe_deployment
+from app.api import recipe_validations as api
 from app.api.recipe_deployment import DeployTarget
+from app.api.serving_recipes import RecipeBody
 from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
@@ -18,7 +20,7 @@ from app.services import llmd_releases
 from app.services import recipe_validations as service
 from app.services.recipe_validation_marks import validation_marks
 from app.services.serving_access import serving_scopes
-from app.services.validation_protocol import ValidationConditions
+from app.services.validation_protocol import CandidateAdd, ValidationConditions, ValidationCreate
 from tests.test_deploy_llmd_release import _register, k8s_mock  # noqa: F401  (autouse fixture)
 from tests.test_deployment_reapply import _recipe
 from tests.test_recipe_validations import create_job, db, protocol, user  # noqa: F401
@@ -136,13 +138,47 @@ async def test_a_candidate_deploys_with_the_validations_release_not_the_default(
     assert deployment["router"]  # the snapshot's router, rendered for the release's feature set
 
 
+async def _search_job(db, user, protocol, release_id):  # noqa: F811
+    protocol["search"] = {"target_model": "example/model", "max_candidates": 2}
+    job, _, _ = await create_job(db, user, protocol, count=0, llmd_release_id=release_id)
+    await tick(db, job)
+    return job
+
+
+def _draft_add():
+    draft = RecipeBody(
+        name="baseline", model_path="example/model", image="engine:v1", gpu_count=2,
+        engine_args={"max-model-len": 4096},
+    ).model_dump(mode="json")
+    return CandidateAdd(request_key="first", recipe=draft, expected_candidate_count=0, hypothesis="Baseline")
+
+
 async def test_a_candidate_added_later_uses_the_validations_release(db, user, protocol, release_v10):  # noqa: F811
-    job, _, recipes = await _create(db, user, protocol, str(release_v10.id))
-    conditions = ValidationConditions.model_validate(job.conditions)
-    snap = await service.snapshot(
-        db, str(recipes[0].id), conditions, job.cluster_id, job.namespace, user, llmd_release_id=job.llmd_release_id
-    )
-    assert snap["deployment"]["llmd_release_id"] == str(release_v10.id)
+    job = await _search_job(db, user, protocol, str(release_v10.id))
+    detail = await api.add_candidate(str(job.id), _draft_add(), user, db)
+    candidate = await db.get(CustomValidationCandidate, UUID(detail["candidates"][0]["id"]))
+    assert service.unpack(candidate)["deployment"]["llmd_release_id"] == str(release_v10.id)
+
+
+async def test_a_candidate_can_still_join_a_validation_whose_release_was_archived(db, user, protocol, release_v10):  # noqa: F811
+    job = await _search_job(db, user, protocol, str(release_v10.id))
+    release_v10.archived = True
+    await db.flush()
+    preview = await api.preview_candidate(str(job.id), _draft_add(), user, db)
+    assert preview["snapshot"]["deployment"]["llmd_release_id"] == str(release_v10.id)
+    detail = await api.add_candidate(str(job.id), _draft_add(), user, db)
+    candidate = await db.get(CustomValidationCandidate, UUID(detail["candidates"][0]["id"]))
+    assert service.unpack(candidate)["deployment"]["llmd_release_id"] == str(release_v10.id)
+    with pytest.raises(HTTPException) as error:  # but a NEW validation on it is refused
+        await api.create_validation(
+            ValidationCreate(
+                request_key="another", name="Again", model_name="m", conditions=protocol,
+                llmd_release_id=str(release_v10.id),
+            ),
+            user,
+            db,
+        )
+    assert error.value.status_code == 400
 
 
 async def test_a_validation_from_before_releases_falls_back_to_the_default(db, user, protocol):  # noqa: F811

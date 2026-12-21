@@ -937,7 +937,7 @@ def _apply_error(e: Exception, dep: CustomModelDeployment) -> HTTPException:
 
 
 async def _resolve_router(
-    db, body: CreateDeploymentRequest, *, recipe_draft: bool = False
+    db, body: CreateDeploymentRequest, *, recipe_draft: bool = False, existing_release: bool = False
 ) -> tuple[dict, CustomLlmdRelease, dict]:
     """``(router, release, tags)`` a new deployment records.
 
@@ -948,7 +948,8 @@ async def _resolve_router(
 
     ``recipe_draft`` is internal (validation snapshots, never a request field): ``body`` is
     built from a recipe draft, so ``body.router`` is that recipe's router and wins over the
-    saved recipe's.
+    saved recipe's. ``existing_release`` is internal too: the release already belongs to a validation, so an
+    archived one still resolves.
     """
     router = body.router
     if body.recipe_id and not recipe_draft:
@@ -959,7 +960,7 @@ async def _resolve_router(
         if recipe is None:
             raise HTTPException(404, "Serving recipe not found")
         router = recipe.router
-    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=True)
+    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=not existing_release)
     mode, feature_set = body.serving_mode, release.feature_set
     try:
         if router is None:
@@ -1041,11 +1042,11 @@ async def create_deployment(
     return {**_serialize(dep), "rollout": rollout, "warnings": await _deploy_warnings(db, dep)}
 
 
-async def prepare_deployment(db, body, user, *, deployment_id=None, persist=True, recipe_draft=False):
+async def prepare_deployment(db, body, user, *, deployment_id=None, persist=True, recipe_draft=False, existing_release=False):
     """Resolve and persist the serving spec before applying resources (no Kubernetes writes).
 
     ``recipe_draft``: see ``_resolve_router`` (the validation snapshot of a recipe draft)."""
-    router_config, release, tags = await _resolve_router(db, body, recipe_draft=recipe_draft)
+    router_config, release, tags = await _resolve_router(db, body, recipe_draft=recipe_draft, existing_release=existing_release)
     # Uniqueness on model_name
     existing = await db.execute(
         select(CustomModelDeployment).where(CustomModelDeployment.model_name == body.model_name)

@@ -107,6 +107,12 @@ async def preview_candidate(
     }
 
 
+async def _release_and_snapshots(body, user, db):
+    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=True)
+    cid, ns, snapshots = await _snapshots(body, user, db, release.id)
+    return release, cid, ns, snapshots
+
+
 async def _snapshots(body, user, db, llmd_release_id=None):
     cid, namespace = await service.scope(db, body.cluster_id, body.namespace)
     snapshots = [
@@ -129,8 +135,7 @@ async def _snapshots(body, user, db, llmd_release_id=None):
 async def preview_validation(
     body: ValidationCreate, user: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)
 ):
-    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=True)
-    cid, ns, snaps = await _snapshots(body, user, db, release.id)
+    _, cid, ns, snaps = await _release_and_snapshots(body, user, db)
     return {
         "cluster_id": str(cid) if cid else None,
         "namespace": ns,
@@ -144,7 +149,9 @@ async def preview_validation(
 async def create_validation(
     body: ValidationCreate, user: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)
 ):
-    request_hash = digest(body.model_dump(mode="json", exclude={"request_key"}))
+    # An id-less request hashes as it did before releases, so rows created then still replay.
+    unhashed = {"request_key"} | ({"llmd_release_id"} if body.llmd_release_id is None else set())
+    request_hash = digest(body.model_dump(mode="json", exclude=unhashed))
     existing = await db.scalar(
         select(CustomRecipeValidation).where(
             CustomRecipeValidation.created_by == user.user_id, CustomRecipeValidation.request_key == body.request_key
