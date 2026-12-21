@@ -554,13 +554,14 @@ def test_stack_key_reads_the_values_snapshot_and_env_for_blank_chart_columns():
     assert m.stack_release_key(agg_stack, None, {}).envoy_repository == "mirror/envoy"
 
 
-def test_standalone_stack_matches_chart_version_and_epp_tag_only():
+def test_standalone_stack_matches_chart_name_version_and_epp_tag_not_the_registry():
     book = _book()
-    stack = {"chart_repo": "oci://elsewhere", "chart_name": "x", "chart_version": "v1.1.0", "epp_registry": None,
+    stack = {"chart_repo": "oci://elsewhere", "chart_name": "llm-d-router-standalone", "chart_version": "v1.1.0", "epp_registry": None,
              "epp_repository": None, "epp_tag": None,
              "values_snapshot": {"router": {"epp": {"image": {"registry": "m", "repository": "e", "tag": "v1.1.0"}}}}}
     assert book.standalone(stack)["name"] == "v1.1.0"
     assert book.standalone({**stack, "chart_version": "v2.0.0"}) is None
+    assert book.standalone({**stack, "chart_name": "x"}) is None  # another chart: left unlabelled
 
 
 # ─── deployments: what runs does not change ───────────────────────────────────

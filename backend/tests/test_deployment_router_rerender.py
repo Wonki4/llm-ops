@@ -288,6 +288,16 @@ async def test_pd_release_change_moves_the_sidecar_and_the_stack(
     assert config.startswith("apiVersion: llm-d.ai/v1alpha1\n")
 
 
+async def test_pd_release_change_is_refused_on_a_stack_the_deployment_does_not_own(
+    admin_client, pd_dep, release_v09, k8s_mock, stack_of
+):
+    pd_dep.router_stack_created = False  # it linked a shared stack
+    r = await _put(admin_client, pd_dep, {"llmd_release_id": str(release_v09.id)})
+    assert r.status_code == 409, r.text
+    assert "does not own" in r.json()["detail"]
+    k8s_mock.apply_stack.assert_not_awaited()
+
+
 async def test_plain_pd_edit_leaves_the_stack_alone(admin_client, pd_dep, k8s_mock, stack_of):
     before = copy.deepcopy(stack_of(pd_dep).values_snapshot)
     r = await _put(admin_client, pd_dep, {"engine_args": {"max-num-seqs": 8}})

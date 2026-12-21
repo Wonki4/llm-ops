@@ -1283,6 +1283,11 @@ async def _resolve_router_updates(db: AsyncSession, dep: CustomModelDeployment, 
     if not sets_release and "router" not in updates:
         return
     changed = "llmd_release_id" in updates and str(updates["llmd_release_id"]) != str(dep.llmd_release_id)
+    if changed and pd_serving.is_pd(dep) and dep.router_stack_id and not dep.router_stack_created:
+        # The linked router is shared and not rendered here: it would keep running the old EPP.
+        raise HTTPException(
+            409, f"This deployment uses router stack {dep.router_stack_id}, which it does not own; change the release there"
+        )
     release = await llmd_releases.resolve(
         db, updates["llmd_release_id"] if changed else dep.llmd_release_id, for_new=changed
     )

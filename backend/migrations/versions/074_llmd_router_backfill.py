@@ -721,10 +721,19 @@ class ReleaseBook:
         return row
 
     def standalone(self, stack_row: dict) -> dict | None:
-        """A stack no deployment owns: the release with its chart version and EPP tag."""
+        """A stack no deployment owns: the release with its chart name, chart version and EPP tag.
+
+        The registry is ignored on purpose (air-gapped mirrors use their own); a stack on another chart
+        stays unlabelled."""
         key = stack_release_key(stack_row, None, self.env)
         return next(
-            (r for r in self.rows if r.get("chart_version") == key.chart_version and r.get("epp_tag") == key.epp_tag),
+            (
+                r
+                for r in self.rows
+                if r.get("chart_name") == key.chart_name
+                and r.get("chart_version") == key.chart_version
+                and r.get("epp_tag") == key.epp_tag
+            ),
             None,
         )
 
