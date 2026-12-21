@@ -146,7 +146,8 @@ def _check_advanced(advanced: Any) -> dict | None:
     get(advanced.get("feature_set"))  # unknown feature set -> ValueError
     text = advanced.get("epp_config")
     try:
-        parsed = yaml.safe_load(text) if isinstance(text, str) else None
+        # {{model_name}} is filled at render (render_epp_config); unquoted it is YAML only then.
+        parsed = yaml.safe_load(render.fill_model_name(text, "model")) if isinstance(text, str) else None
     except yaml.YAMLError:
         parsed = None
     if not isinstance(parsed, dict) or parsed.get("kind") != "EndpointPickerConfig":

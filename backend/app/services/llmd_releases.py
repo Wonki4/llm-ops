@@ -63,6 +63,11 @@ def image_tags(release: CustomLlmdRelease, overrides: dict | None, *, pd: bool) 
     return tags
 
 
+def _ref(repository: str, tag: str | None) -> str:
+    """``repository:tag``; a blank tag (an untagged pin kept by migration 074) leaves it untagged."""
+    return f"{repository}:{tag}" if tag else repository
+
+
 def images(release: CustomLlmdRelease, tags: dict) -> dict:
     return {
         "epp": {
@@ -70,8 +75,9 @@ def images(release: CustomLlmdRelease, tags: dict) -> dict:
             "repository": release.epp_repository,
             "tag": tags.get("epp") or release.epp_tag,
         },
-        "envoy": f"{release.envoy_repository}:{tags.get('envoy') or release.envoy_tag}" if release.envoy_repository else None,
-        "sidecar": f"{release.sidecar_repository}:{tags.get('sidecar') or release.sidecar_tag}",
+        "envoy": _ref(release.envoy_repository, tags.get("envoy") or release.envoy_tag)
+        if release.envoy_repository else None,
+        "sidecar": _ref(release.sidecar_repository, tags.get("sidecar") or release.sidecar_tag),
     }
 
 

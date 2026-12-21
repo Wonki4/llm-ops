@@ -74,6 +74,22 @@ def test_advanced_needs_known_feature_set_and_mapping():
                                        mode="aggregated", engine="vllm", feature_set="router-v1")
 
 
+MODEL_NAME_CONFIG = (
+    "apiVersion: llm-d.ai/v1\nkind: EndpointPickerConfig\nplugins:\n- type: token-producer\n"
+    "  parameters:\n    modelName: {{model_name}}\n"
+)
+
+
+@pytest.mark.parametrize("placeholder", ["{{model_name}}", "{{ model_name }}", '"{{model_name}}"'])
+def test_advanced_config_may_name_the_model_with_a_placeholder(placeholder):
+    """The placeholder is filled at render; unquoted it is not YAML until then."""
+    text = MODEL_NAME_CONFIG.replace("{{model_name}}", placeholder)
+    base = llmd_features.default_router("aggregated", "router-v1")
+    router = {**base, "advanced": {"feature_set": "router-v1", "epp_config": text}}
+    out = llmd_features.normalize_router(router, mode="aggregated", engine="vllm", feature_set="router-v1")
+    assert out["advanced"] == {"feature_set": "router-v1", "epp_config": text}
+
+
 def test_check_release():
     router = llmd_features.default_router("aggregated", "router-v1")
     llmd_features.check_release(router, mode="aggregated", feature_set="router-v1", chart_version="v1.0.0")

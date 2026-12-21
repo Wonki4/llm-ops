@@ -87,6 +87,29 @@ def test_advanced_replaces_whole_config():
     assert _render("aggregated", "router-v1", router) == router["advanced"]["epp_config"]
 
 
+ADVANCED_MODEL_NAME = (
+    "apiVersion: llm-d.ai/v1\nkind: EndpointPickerConfig\nplugins:\n- type: token-producer\n"
+    "  parameters:\n    modelName: {{model_name}}\n- type: queue-scorer\n"
+    "  parameters:\n    note: '{{ model_name }} queue'\n"
+)
+
+
+def test_advanced_fills_the_served_model_name():
+    router = llmd_features.default_router("aggregated", "router-v1")
+    router["advanced"] = {"feature_set": "router-v1", "epp_config": ADVANCED_MODEL_NAME}
+    cfg = yaml.safe_load(_render("aggregated", "router-v1", router, served_model="Qwen/Qwen3-8B"))
+    assert cfg["plugins"][0]["parameters"]["modelName"] == "Qwen/Qwen3-8B"
+    assert cfg["plugins"][1]["parameters"]["note"] == "Qwen/Qwen3-8B queue"
+    assert router["advanced"]["epp_config"] == ADVANCED_MODEL_NAME
+
+
+def test_advanced_keeps_the_placeholder_without_a_served_model():
+    """Like the features path: the recipe preview has no served model yet."""
+    router = llmd_features.default_router("pd", "router-v0.9")
+    router["advanced"] = {"feature_set": "router-v0.9", "epp_config": ADVANCED_MODEL_NAME}
+    assert _render("pd", "router-v0.9", router) == ADVANCED_MODEL_NAME
+
+
 def test_render_does_not_mutate_router():
     router = llmd_features.default_router("pd", "router-v1")
     before = copy.deepcopy(router)

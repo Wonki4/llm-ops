@@ -9,16 +9,26 @@ EPP_CONFIG_FILE: dict[str, str] = {"pd": "pd-config.yaml", "aggregated": "epp-co
 _MODEL_PLACEHOLDER = "{{model_name}}"
 
 
+def fill_model_name(text: str, name: str) -> str:
+    """``text`` with each ``{{model_name}}`` (spaces inside allowed) replaced by ``name``."""
+    from app.services.pd_serving import fill_model_name as fill  # lazy: keeps this package import-light
+
+    return fill(text, name)
+
+
 def render_epp_config(router: dict, *, mode: str, feature_set: str, served_model: str | None = None) -> str:
     """The EPP config text for ``router`` (as ``normalize_router`` returns it).
 
-    An ``advanced`` override is returned as written. The router dict is not modified.
+    An ``advanced`` override is returned as written, with ``{{model_name}}`` filled with
+    ``served_model`` when there is one (without one it stays, as on the features path). The
+    router dict is not modified.
     """
     from . import get  # package init imports this module
 
     advanced = router.get("advanced")
     if advanced:
-        return advanced["epp_config"]
+        text = advanced["epp_config"]
+        return fill_model_name(text, served_model) if served_model else text
 
     fs = get(feature_set)
     features = router.get("features") or {}

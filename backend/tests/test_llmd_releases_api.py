@@ -210,6 +210,16 @@ def test_images_shape():
     assert llmd_releases.images(no_envoy, {"epp": "e"})["envoy"] is None
 
 
+def test_images_keep_an_untagged_reference():
+    """Migration 074 keeps an untagged pin's blank tag, so the image string stays as it ran."""
+    rel = _release(envoy_repository="mirror/envoy", envoy_tag="", sidecar_repository="registry:5000/sidecar",
+                   sidecar_tag="")
+    out = llmd_releases.images(rel, llmd_releases.image_tags(rel, None, pd=True))
+    assert (out["envoy"], out["sidecar"]) == ("mirror/envoy", "registry:5000/sidecar")
+    assert llmd_releases.images(rel, {"sidecar": "v2"})["sidecar"] == "registry:5000/sidecar:v2"
+    assert llmd_releases.sidecar(rel, {"sidecar": ""})[0] == "registry:5000/sidecar"
+
+
 async def test_resolve_archived_release(mock_db):
     rel = _release(archived=True, name="old")
     mock_db.get = AsyncMock(return_value=rel)
