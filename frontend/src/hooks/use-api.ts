@@ -77,8 +77,12 @@ import type {
   ServingRecipeInput,
   ServingRecipePreview,
   ServingRecipePreviewBody,
-  RouterDefaults,
-  PdRouterConfig,
+  LlmdRelease,
+  LlmdReleaseInput,
+  LlmdFeatureSet,
+  RouterRenderBody,
+  RouterRenderResult,
+  ConvertRouterBody,
   CreateDeploymentBody,
   PersonalAccess,
   PersonalAccessBody,
@@ -2144,25 +2148,86 @@ export function usePreviewServingRecipe(body: ServingRecipePreviewBody | null) {
   return { ...query, rerender };
 }
 
-/** The portal's router chart + starter values.yaml (cached; seeds new P/D recipes). */
-export function useRouterDefaults(mode: "pd" | "aggregated" = "pd", enabled = true) {
+const LLMD_RELEASES_KEY = ["llmd-releases"];
+
+/** Registered llm-d releases (chart + image versions), newest first. */
+export function useLlmdReleases() {
   return useQuery({
-    queryKey: ["serving-recipe-router-defaults", mode],
-    enabled,
-    queryFn: () =>
-      apiFetch<RouterDefaults>("/api/admin/serving-recipes/router-defaults", { method: "POST", body: JSON.stringify({ serving_mode: mode }) }),
+    queryKey: LLMD_RELEASES_KEY,
+    queryFn: () => apiFetch<LlmdRelease[]>("/api/admin/llmd/releases"),
+  });
+}
+
+export function useCreateLlmdRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: LlmdReleaseInput) =>
+      apiFetch<LlmdRelease>("/api/admin/llmd/releases", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LLMD_RELEASES_KEY }),
+  });
+}
+
+export function useUpdateLlmdRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: LlmdReleaseInput }) =>
+      apiFetch<LlmdRelease>(`/api/admin/llmd/releases/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LLMD_RELEASES_KEY }),
+  });
+}
+
+export function useSetDefaultLlmdRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiFetch<LlmdRelease>(`/api/admin/llmd/releases/${id}/default`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LLMD_RELEASES_KEY }),
+  });
+}
+
+export function useArchiveLlmdRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      apiFetch<LlmdRelease>(`/api/admin/llmd/releases/${id}/archive`, {
+        method: "POST",
+        body: JSON.stringify({ archived }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LLMD_RELEASES_KEY }),
+  });
+}
+
+/** The code-defined router feature sets (router-v0.9, router-v1); they change only with a portal release. */
+export function useLlmdFeatureSets() {
+  return useQuery({
+    queryKey: ["llmd-feature-sets"],
+    queryFn: () => apiFetch<LlmdFeatureSet[]>("/api/admin/llmd/feature-sets"),
     staleTime: Infinity,
   });
 }
 
-/** A values.yaml rendered from an older recipe's structured router fields. */
-export function useConvertRouterValues() {
+/** The values.yaml and EPP config a router renders to for a release (a mutation: started by a button or an edit, not by opening a screen). */
+export function useRouterRender() {
   return useMutation({
-    mutationFn: (router: PdRouterConfig) =>
-      apiFetch<RouterDefaults>("/api/admin/serving-recipes/router-defaults", {
+    mutationFn: (body: RouterRenderBody) =>
+      apiFetch<RouterRenderResult>("/api/admin/serving-recipes/router-render", {
         method: "POST",
-        body: JSON.stringify({ router }),
+        body: JSON.stringify(body),
       }),
+  });
+}
+
+/** Give a running deployment without a router its llm-d router (the Ingress moves once the router is healthy). */
+export function useConvertDeploymentRouter(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ConvertRouterBody) =>
+      apiFetch<ModelDeployment>(`/api/model-deployments/${id}/router/convert`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => Promise.all(["model-deployments", "llmd-stacks"].map(key =>
+      qc.invalidateQueries({ queryKey: [key] })
+    )),
   });
 }
 
