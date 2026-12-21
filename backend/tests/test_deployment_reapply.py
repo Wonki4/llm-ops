@@ -4,12 +4,16 @@ import types
 import uuid
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.services import engine_record as er
 from app.services import recipe_reapply as rr
 from app.services.storage_store import UnresolvedStorageError
 from tests.test_storage_recipes_deployments import DEPLOY, _k8s, _phases, _refresh, _resolved, _result
+
+pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
 
 RECIPE_ID = uuid.UUID("55555555-5555-5555-5555-555555555555")
 SID = "11111111-1111-1111-1111-111111111111"

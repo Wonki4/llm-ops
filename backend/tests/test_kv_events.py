@@ -16,6 +16,8 @@ from app.services.serving_engines import serve_argv
 from tests.test_litellm_registration import _patches
 from tests.test_storage_recipes_deployments import _dep_row, _k8s, _refresh, _result
 
+pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
+
 KV = {"endpoint": "tcp://*:5556", "replay_endpoint": "tcp://*:5559"}
 POD_IP_ENV = {"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}}
 KV_PORTS = [

@@ -254,6 +254,15 @@ def default_release_v11(monkeypatch, db_rows):
 
 
 @pytest.fixture
+def no_llmd_conversion():
+    """Saving an edit or re-applying a recipe also moves a single-pool deployment without a router
+    onto llm-d (tests/test_router_convert.py). Tests about something else in those saves keep their
+    legacy rows out of it."""
+    with patch("app.api.model_deployments._convertible", return_value=False):
+        yield
+
+
+@pytest.fixture
 def llmd_router_env(mock_db, default_release_v11):
     """A deploy records the default llm-d release and gets its own router: no stack holds the
     router's name yet, and Argo CD is not reached. Yields the ``apply_stack`` mock."""

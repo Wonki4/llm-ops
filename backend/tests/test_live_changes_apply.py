@@ -14,6 +14,8 @@ from tests.test_deployment_reapply import _patches, _recipe, _row
 from tests.test_live_changes import live_state, pd_row
 from tests.test_storage_recipes_deployments import _k8s, _refresh, _result
 
+pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
+
 STORED = {"basis": "applied", "live_hash": "abcd", "detected_at": "t", "pools": {"main": {}}}
 
 

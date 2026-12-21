@@ -15,6 +15,8 @@ from tests.test_pd_serving import _dep as _pd_dep
 from tests.test_pd_serving import _extras
 from tests.test_storage_recipes_deployments import DEPLOY, _k8s, _refresh, _result
 
+pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
+
 RULES = {"team": "ml-platform", "app": "{{model_name}}", "env": "{{ namespace }}", "gpu": "{{gpu_type}}"}
 
 

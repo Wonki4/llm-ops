@@ -8,6 +8,8 @@ import pytest
 from app.services.litellm_registration import litellm_name, registration, served_model_name
 from tests.test_storage_recipes_deployments import DEPLOY, _dep_row, _k8s, _phases, _refresh, _resolved, _result
 
+pytestmark = pytest.mark.usefixtures("no_llmd_conversion")
+
 
 def _agg(**kw):
     return _dep_row(**{"storages": [], **kw})
