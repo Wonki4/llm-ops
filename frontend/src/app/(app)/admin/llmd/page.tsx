@@ -6,12 +6,14 @@ import { Loader2, Plus, Trash2, Network, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
-import { useLlmdStacks, useDeleteLlmdStack, useK8sClusterSettings } from "@/hooks/use-api";
+import { useLlmdStacks, useDeleteLlmdStack, useK8sClusterSettings, useLlmdReleases } from "@/hooks/use-api";
 import type { LlmdStackSummary } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LlmdReleasesTab } from "@/components/llmd-releases-tab";
 import { ServingScopeFilter, useClusterName, useServingScope } from "@/components/serving-scope-filter";
 import { inScope } from "@/lib/serving-scope";
 
@@ -26,7 +28,10 @@ export default function LlmdPage() {
 
 function LlmdStacks() {
   const t = useTranslations("llmd");
+  const tr = useTranslations("llmd.releases");
   const ts = useTranslations("serving");
+  const { data: releases } = useLlmdReleases();
+  const releaseName = (id: string | null) => (id ? releases?.find((r) => r.id === id)?.name : undefined);
   const { data: allStacks, isLoading } = useLlmdStacks();
   const settings = useK8sClusterSettings();
   const [scope, setScope] = useServingScope(settings.data);
@@ -61,6 +66,12 @@ function LlmdStacks() {
         </Button>
       </div>
 
+      <Tabs defaultValue="stacks">
+        <TabsList>
+          <TabsTrigger value="stacks">{tr("tabStacks")}</TabsTrigger>
+          <TabsTrigger value="releases">{tr("tabReleases")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="stacks" className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ServingDeployTabs scope={scope} />
         <ServingScopeFilter scope={scope} onChange={setScope} items={allStacks ?? []} settings={settings.data} />
@@ -89,6 +100,12 @@ function LlmdStacks() {
                   <div className="text-xs text-muted-foreground mt-0.5 space-x-2 font-mono">
                     <span>→ {s.target_model_name}</span><span>{clusterName(s.cluster_id)} / {s.namespace}</span>
                   </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>{tr("release")}: {releaseName(s.llmd_release_id) ?? tr("none")}</span>
+                    {s.features.map((f) => (
+                      <Badge key={f} variant="outline">{t.has(`feature.${f}`) ? t(`feature.${f}`) : f}</Badge>
+                    ))}
+                  </div>
                   {s.status_message && <p className="text-xs text-muted-foreground mt-1">{s.status_message}</p>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -110,6 +127,11 @@ function LlmdStacks() {
         )}
       </CardContent>
     </Card>
+        </TabsContent>
+        <TabsContent value="releases">
+          <LlmdReleasesTab />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

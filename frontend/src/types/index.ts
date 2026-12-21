@@ -1021,10 +1021,10 @@ export interface LlmdStackSummary {
   chart_name: string;
   chart_version: string;
   epp_image: string;
-  /** Not emitted by the stack serializer yet; the release the stack was created from. */
-  llmd_release_id?: string | null;
-  /** Enabled router features with their inputs, when the serializer emits them. */
-  features?: Record<string, RouterFeatureValues> | null;
+  /** The release the stack takes its chart and EPP image from; null for a legacy stack. */
+  llmd_release_id: string | null;
+  /** Sorted keys of the router features the owning deployment enabled; empty for a standalone stack. */
+  features: string[];
   chart_overrides: {
     chart_repo: string | null;
     chart_name: string | null;

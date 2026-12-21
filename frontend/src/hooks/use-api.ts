@@ -1939,6 +1939,8 @@ export interface CreateLlmdStackBody {
   ingress_class?: string | null;
   direct_route_enabled?: boolean;
   direct_ingress_host?: string | null;
+  /** When set, the chart and EPP image come from this release; leave the free fields out. */
+  llmd_release_id?: string | null;
 }
 
 export interface UpdateLlmdStackBody {
@@ -1954,6 +1956,8 @@ export interface UpdateLlmdStackBody {
   ingress_class?: string | null;
   direct_route_enabled?: boolean;
   direct_ingress_host?: string | null;
+  /** When set, the chart and EPP image come from this release; leave the free fields out. */
+  llmd_release_id?: string | null;
 }
 
 export interface LlmdChartDefaults {

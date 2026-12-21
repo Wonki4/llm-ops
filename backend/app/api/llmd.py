@@ -21,7 +21,7 @@ from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
-from app.services import llmd_stacks
+from app.services import llmd_releases, llmd_stacks
 from app.services.clusters import argocd_placement_for, k8s_for_cluster, scan_scopes
 from app.services.external_servings import scan_clusters
 from app.services.llmd_links import external_server, link_stacks, portal_server
@@ -49,6 +49,7 @@ class CreateLlmdStackRequest(BaseModel):
     ingress_class: str | None = None  # empty -> global llmd_ingress_class
     direct_route_enabled: bool = False
     direct_ingress_host: str | None = None
+    llmd_release_id: str | None = None  # fills the chart and EPP fields from the release
 
     @field_validator("ingress_host", "direct_ingress_host")
     @classmethod
@@ -69,6 +70,7 @@ class UpdateLlmdStackRequest(BaseModel):
     ingress_class: str | None = None
     direct_route_enabled: bool | None = None
     direct_ingress_host: str | None = None
+    llmd_release_id: str | None = None  # fills the chart and EPP fields from the release
 
     @field_validator("ingress_host", "direct_ingress_host")
     @classmethod
@@ -81,7 +83,54 @@ class DefaultValuesRequest(BaseModel):
     endpoint_selector: str | None = None
 
 
-def _serialize(stack: CustomLlmdStack, status_fields: dict) -> dict:
+_RELEASE_FIELDS = (
+    "chart_repo",
+    "chart_name",
+    "chart_version",
+    "epp_registry",
+    "epp_repository",
+    "epp_tag",
+)
+
+
+async def _release_for(db: AsyncSession, body, *, stored: uuid.UUID | None = None):
+    """The release a request names, or None. The chart and EPP fields in the same body must
+    be absent or equal to it (the release is the single source). A release the stack already
+    holds stays usable when archived; any other must be selectable for new work."""
+    if body.llmd_release_id is None:
+        return None
+    same = stored is not None and str(stored) == str(body.llmd_release_id).strip().lower()
+    release = await llmd_releases.resolve(db, body.llmd_release_id, for_new=not same)
+    for field in _RELEASE_FIELDS:
+        given = getattr(body, field)
+        if given is not None and given.strip() and given.strip() != getattr(release, field):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{field} conflicts with llm-d release '{release.name}'; omit it or use the release's value",
+            )
+    return release
+
+
+async def _stack_features(db: AsyncSession, stack_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
+    """Sorted ``router.features`` keys of the deployment that owns each stack. One query,
+    database only: opening the page reads nothing from the cluster for this."""
+    if not stack_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(CustomModelDeployment.router_stack_id, CustomModelDeployment.router).where(
+                CustomModelDeployment.router_stack_id.in_(stack_ids)
+            )
+        )
+    ).all()
+    out: dict[uuid.UUID, list[str]] = {}
+    for stack_id, router in rows:
+        features = router.get("features") if isinstance(router, dict) else None
+        out[stack_id] = sorted(features) if isinstance(features, dict) else []
+    return out
+
+
+def _serialize(stack: CustomLlmdStack, status_fields: dict, features: list[str] | None = None) -> dict:
     epp_image = "{}/{}:{}".format(*llmd_stacks.epp_image(stack))
     actual = (stack.values_snapshot or {}).get("router") or {}
     if isinstance(actual, dict) and isinstance(actual.get("epp"), dict):
@@ -99,6 +148,8 @@ def _serialize(stack: CustomLlmdStack, status_fields: dict) -> dict:
         "chart_name": llmd_stacks.chart_source(stack)[1],
         "chart_version": llmd_stacks.chart_source(stack)[2],
         "epp_image": epp_image,
+        "llmd_release_id": str(stack.llmd_release_id) if stack.llmd_release_id else None,
+        "features": list(features or []),
         "ingress_host": llmd_stacks.ingress_host(stack),
         "ingress_class": llmd_stacks.ingress_class(stack),
         "chart_overrides": {
@@ -132,7 +183,8 @@ async def list_stacks(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     rows = (await db.execute(select(CustomLlmdStack).order_by(CustomLlmdStack.created_at.desc()))).scalars().all()
-    return {"stacks": [_serialize(s, await llmd_stacks.live_status(db, s)) for s in rows]}
+    features = await _stack_features(db, [s.id for s in rows])
+    return {"stacks": [_serialize(s, await llmd_stacks.live_status(db, s), features.get(s.id)) for s in rows]}
 
 
 @router.get("/{stack_id}/applied")
@@ -224,11 +276,13 @@ async def create_stack(
     user: CustomUser = Depends(require_super_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    release = await _release_for(db, body)
+    chart = {f: getattr(release if release else body, f) for f in _RELEASE_FIELDS}
     values = llmd_stacks.parse_values_yaml(body.values_yaml) or default_llmd_values(
         body.target_model_name,
-        epp_registry=settings.llmd_epp_image_registry,
-        epp_repository=settings.llmd_epp_image_repository,
-        epp_tag=settings.llmd_epp_image_tag,
+        epp_registry=chart["epp_registry"] or settings.llmd_epp_image_registry,
+        epp_repository=chart["epp_repository"] or settings.llmd_epp_image_repository,
+        epp_tag=chart["epp_tag"] or settings.llmd_epp_image_tag,
     )
     stack = await llmd_stacks.create_stack(
         db,
@@ -238,16 +292,12 @@ async def create_stack(
         namespace=body.namespace,
         values=values,
         user_id=user.user_id,
-        chart_repo=body.chart_repo,
-        chart_name=body.chart_name,
-        chart_version=body.chart_version,
-        epp_registry=body.epp_registry,
-        epp_repository=body.epp_repository,
-        epp_tag=body.epp_tag,
+        **chart,
         ingress_host=body.ingress_host,
         ingress_class=body.ingress_class,
         direct_route_enabled=body.direct_route_enabled,
         direct_ingress_host=body.direct_ingress_host,
+        llmd_release_id=release.id if release else None,
     )
     await db.commit()
     await db.refresh(stack)
@@ -286,6 +336,7 @@ async def update_stack(
         raise HTTPException(status_code=404, detail="Stack not found")
 
     await llmd_stacks.require_independent(db, stack)
+    release = await _release_for(db, body, stored=stack.llmd_release_id)
     if body.namespace is not None:
         stack.namespace = body.namespace
     if body.values_yaml is not None:
@@ -303,6 +354,10 @@ async def update_stack(
         val = getattr(body, field)
         if val is not None:
             setattr(stack, field, val.strip() or None)
+    if release is not None:
+        for field in _RELEASE_FIELDS:
+            setattr(stack, field, getattr(release, field))
+        stack.llmd_release_id = release.id
     if body.direct_route_enabled is not None:
         stack.direct_route_enabled = body.direct_route_enabled
     if body.direct_ingress_host is not None:
@@ -332,7 +387,8 @@ async def update_stack(
             logger.info("llm-d direct cleanup failed for %s: %s", stack.name, e)
     await db.commit()
     await db.refresh(stack)
-    return _serialize(stack, await llmd_stacks.live_status(db, stack))
+    features = await _stack_features(db, [stack.id])
+    return _serialize(stack, await llmd_stacks.live_status(db, stack), features.get(stack.id))
 
 
 @router.delete("/{stack_id}")
