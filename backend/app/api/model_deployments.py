@@ -255,6 +255,10 @@ class UpdateDeploymentRequest(BaseModel):
     ingress_class: str | None = None
     pd_config: dict | None = None  # validated against the row's engine/extra args in the handler
     runtime: dict | None = None
+    # The llm-d release and image tags of the router. The router's features are the recipe's:
+    # they change by re-applying the recipe, not here. Null keeps the current value.
+    llmd_release_id: str | None = None
+    llmd_image_tags: dict[str, str] | None = None
     # Replace engine values that were changed in the cluster. Not a field of the row.
     discard_live_changes: bool = False
 
@@ -1232,6 +1236,71 @@ async def update_deployment(
     )  # fmt: skip
 
 
+def _checked_router(router: dict | None, *, mode: str, engine: str | None, release: CustomLlmdRelease) -> dict:
+    """``router`` normalised for ``release``'s feature set and checked against its chart.
+    ValueError when it does not fit."""
+    router = llmd_features.normalize_router(
+        router, mode=mode, engine=engine or "vllm", feature_set=release.feature_set
+    )
+    llmd_features.check_release(router, mode=mode, feature_set=release.feature_set, chart_version=release.chart_version)
+    return router
+
+
+async def _resolve_router_updates(db: AsyncSession, dep: CustomModelDeployment, updates: dict) -> None:
+    """Settle what an update says about the router, in place: 400 when it does not fit.
+
+    - ``llmd_release_id`` resolves only when it differs from the stored one, so an archived
+      release stays usable by the deployments already on it;
+    - tags merge over the stored ones, or over the new release's when the release changes
+      (the stored overrides were the old release's);
+    - the router (a re-apply copies the recipe's) is normalised and checked against the release
+      the deployment will have.
+    A deployment without a release has no router stack and keeps today's behaviour.
+    """
+    for key in ("llmd_release_id", "llmd_image_tags"):
+        if key in updates and updates[key] is None:
+            del updates[key]
+    sets_release = "llmd_release_id" in updates or "llmd_image_tags" in updates
+    if dep.llmd_release_id is None:
+        if sets_release:
+            raise HTTPException(400, "This deployment has no llm-d release")
+        return
+    if not sets_release and "router" not in updates:
+        return
+    changed = "llmd_release_id" in updates and str(updates["llmd_release_id"]) != str(dep.llmd_release_id)
+    release = await llmd_releases.resolve(
+        db, updates["llmd_release_id"] if changed else dep.llmd_release_id, for_new=changed
+    )
+    updates.pop("llmd_release_id", None)
+    if changed:
+        updates["llmd_release_id"] = release.id
+    pd = pd_serving.is_pd(dep)
+    body_tags = updates.pop("llmd_image_tags", None)
+    try:
+        if body_tags is not None or changed:
+            merged = {**({} if changed else dep.llmd_image_tags or {}), **(body_tags or {})}
+            updates["llmd_image_tags"] = llmd_releases.image_tags(release, merged, pd=pd)
+        if "router" in updates or changed:
+            updates["router"] = _checked_router(
+                updates.get("router", dep.router),
+                mode="pd" if pd else "aggregated",
+                engine=updates.get("engine") or dep.engine,
+                release=release,
+            )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _router_needs_rerender(dep, updates: dict) -> bool:
+    """True when ``updates`` change what the router stack is rendered from: the release,
+    the image tags or the router features."""
+    if "llmd_release_id" in updates and str(updates["llmd_release_id"]) != str(dep.llmd_release_id):
+        return True
+    if "llmd_image_tags" in updates and updates["llmd_image_tags"] != dep.llmd_image_tags:
+        return True
+    return "router" in updates and updates["router"] != dep.router
+
+
 def _sets_replicas(updates: dict) -> bool:
     """True when the caller chose a replica count: theirs then wins over the cluster's."""
     if updates.get("replicas") is not None:
@@ -1286,6 +1355,8 @@ async def _apply_update(
         raise live_changes.conflict(found, reveal=reveal_live_changes)
     if discard_live_changes and seen_live_hash is not None and seen_live_hash != (found or {}).get("live_hash"):
         raise _live_changes_moved()
+    await _resolve_router_updates(db, dep, updates)
+    rerender = _router_needs_rerender(dep, updates)
     previous = list(dep.storages or [])
     previous_pd = dict(dep.pd_config or {}) if dep.pd_config else None
     for field, value in updates.items():
@@ -1322,6 +1393,16 @@ async def _apply_update(
     await db.flush()
     await db.refresh(dep)
 
+    # Render the router before the pods roll: a router that does not render stops the update.
+    router_stack = pd_stack = None
+    if rerender and aggregated_router.enabled(dep):
+        router_stack = await aggregated_router.prepare(db, dep, rerender=True)
+    elif rerender and pd_serving.is_pd(dep) and dep.llmd_release_id is not None:
+        try:
+            pd_stack = await pd_router.rerender(db, dep)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     pools = live_changes.pool_deployments(dep)
     owner = owner_of(live.get(next(iter(pools))))  # keep the selector the live Deployment was created with
     versions = {
@@ -1348,13 +1429,31 @@ async def _apply_update(
         )  # fmt: skip
 
     if aggregated_router.enabled(dep):
-        await aggregated_router.sync(db, dep)
+        if router_stack is not None:
+            # Task 12 owns the cutover: the model Ingress stays until it has finished.
+            await aggregated_router.sync(db, dep, reserved=router_stack, ingress=not dep.router_cutover_pending)
+        else:
+            await aggregated_router.sync(db, dep)
+    elif pd_stack is not None:
+        await _apply_pd_stack(db, dep, pd_stack)
 
     if dep.litellm_model_id and registered_as is not None and _registration_key(dep) != registered_as:
         await _unregister(litellm, dep)
         dep.litellm_wanted = True  # the edit dropped the entry; register the new values once Ready
 
     return {**_serialize(dep), "rollout": rollout, "warnings": await _deploy_warnings(db, dep)}
+
+
+async def _apply_pd_stack(db: AsyncSession, dep: CustomModelDeployment, stack: CustomLlmdStack) -> None:
+    """Apply a re-rendered P/D router stack; its failure is reported on the row, as the aggregated router's is."""
+    try:
+        await llmd_stacks.apply_stack(db, stack)
+    except HTTPException as exc:
+        dep.router_apply_error = str(exc.detail)
+        dep.status_message = dep.router_apply_error
+    else:
+        dep.router_apply_error = None
+    await db.flush()
 
 
 @router.post("/{deployment_id}/router/retry")
@@ -1493,10 +1592,17 @@ async def deployment_recipe_diff(db: AsyncSession, dep: CustomModelDeployment, r
                 release = await llmd_releases.resolve(db, dep.llmd_release_id, for_new=False)
             except HTTPException as e:  # the recorded release is gone: show why instead of failing
                 raise ValueError(f"The deployment's llm-d release does not resolve: {e.detail}") from e
-            for row, manifests in ((dep, current_manifests), (proposed, after_manifests)):
-                stack = aggregated_router.stack_for(row, release, validate_targets=False)
+            # Before is what is deployed (the stored stack keeps older values until a re-render);
+            # after is a fresh render with the recipe's router.
+            stored = await db.get(CustomLlmdStack, dep.router_stack_id) if dep.router_stack_id else None
+            proposed.router = _checked_router(
+                proposed.router, mode="aggregated", engine=proposed.engine, release=release
+            )
+            current = stored or aggregated_router.stack_for(dep, release, validate_targets=False)
+            after = aggregated_router.stack_for(proposed, release, validate_targets=False)
+            for stack, manifests in ((current, current_manifests), (after, after_manifests)):
                 manifests.append(llmd_stacks.ingress_for(stack))
-                manifests.append({"kind": "values.yaml", "metadata": {"name": stack.name}, **stack.helm_values})
+                manifests.append({"kind": "values.yaml", "metadata": {"name": stack.name}, **stack.values_snapshot})
         # The applied-engine record repeats the container, which the diff already shows.
         manifests = manifest_diff.manifest_diffs(
             engine_record.without_record(current_manifests), engine_record.without_record(after_manifests)

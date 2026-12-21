@@ -7,9 +7,12 @@ router features it copied from its recipe and the image tags it chose. The porta
 
 from __future__ import annotations
 
+import copy
+
 import yaml
 
 from app.db.models.custom_llmd_release import CustomLlmdRelease
+from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.services import llmd_releases, llmd_render
 from app.services.litellm_registration import served_model_name
 from app.services.pd_serving import SIDECAR_PORT
@@ -34,6 +37,29 @@ async def stack_values(db, dep) -> tuple[dict, CustomLlmdRelease]:
         engine=dep.engine or "vllm", port=SIDECAR_PORT, served_model=served_model_name(dep),
     )
     return values, release
+
+
+async def rerender(db, dep) -> CustomLlmdStack | None:
+    """Replace the values, chart and EPP columns of the router stack this serving created with
+    a new render from its release, tags and router; the caller applies it. None when the
+    serving has no stack of its own (an existing router it linked is not edited here).
+    ValueError when the router does not render for the release."""
+    if not dep.router_stack_id or not dep.router_stack_created:
+        return None
+    stack = await db.get(CustomLlmdStack, dep.router_stack_id)
+    if stack is None:
+        return None
+    values, release = await stack_values(db, dep)
+    epp = llmd_releases.images(release, dep.llmd_image_tags or {})["epp"]
+    stack.helm_values = values
+    stack.values_snapshot = copy.deepcopy(values)
+    stack.llmd_release_id = release.id
+    stack.chart_repo, stack.chart_name = release.chart_repo, release.chart_name
+    stack.chart_version = release.chart_version
+    stack.epp_registry, stack.epp_repository, stack.epp_tag = epp["registry"], epp["repository"], epp["tag"]
+    stack.updated_by = dep.updated_by
+    await db.flush()
+    return stack
 
 
 class _LiteralDumper(yaml.SafeDumper):
