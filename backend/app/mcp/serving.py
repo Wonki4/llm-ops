@@ -1,24 +1,36 @@
 """Serving recovery operations invoked inside the authenticated MCP database session."""
 
+import asyncio
 import hashlib
 import json
 import uuid
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import HTTPException
 from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import BaseModel
+from sqlalchemy import select
 
+from app.api import deployment_registration
 from app.api import model_deployments as deployments
 from app.api import serving_recipes as recipes
 from app.api.recipe_deployment import DeployTarget, deploy_body
-from app.clients.litellm import get_litellm_client
+from app.clients.litellm import deployment_base_prices, get_litellm_client
 from app.db.models.custom_llmd_stack import CustomLlmdStack
+from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.services import aggregated_router, llmd_stacks, pd_serving, recipe_reapply
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
-from app.services.litellm_registration import registration_state
+from app.services.litellm_registration import (
+    _http_base,
+    litellm_name,
+    registration,
+    registration_preview,
+    registration_prices,
+    registration_state,
+)
 from app.services.llmd_manifests import llmd_service_name
 from app.services.model_deployment_manifests import k8s_resource_names
 from app.services.serving_diagnostics import workload_diagnostics
@@ -141,6 +153,143 @@ async def scale(deployment_id, replicas, role, user, db):
         "previous_replicas": previous,
         "replicas": replicas,
     }
+
+
+async def delete(deployment_id, confirm_model_name, user, db):
+    """Delete a deployment as the portal's delete button does, once the caller names it."""
+    dep = await deployments._deployment_or_404(db, deployment_id, for_update=True)
+    if confirm_model_name != dep.model_name:
+        raise ValueError("confirm_model_name does not match this deployment's model_name; read it with get_deployment")
+    entry = dep.litellm_model_id
+    result = await deployments.remove_deployment(db, get_litellm_client(), dep)
+    return {**result, "model_name": dep.model_name, "removed_litellm_model_id": entry}
+
+
+# LiteLLM's price fields and the names the MCP shows them under, in USD per 1M tokens.
+PRICE_NAMES = {
+    "input_cost_per_token": "input",
+    "output_cost_per_token": "output",
+    "cache_read_input_token_cost": "cache_read",
+}
+_MILLION = 1_000_000
+
+
+def prices_per_million(prices: dict | None) -> dict | None:
+    if not prices:
+        return None
+    return {short: _per_million(prices.get(field)) for field, short in PRICE_NAMES.items()}
+
+
+def _per_token(per_million: float) -> float:
+    # Through Decimal, so 0.2 per 1M is stored as 2e-07 and not 2.0000000000000002e-07.
+    return float(Decimal(str(per_million)) / _MILLION)
+
+
+def _per_million(per_token) -> float | None:
+    return None if per_token is None else round(per_token * _MILLION, 9)
+
+
+def _other_scheme(api_base: str) -> str:
+    scheme, rest = api_base.split("://", 1)
+    return f"{'http' if scheme.lower() == 'https' else 'https'}://{rest}"
+
+
+async def _probe(litellm, params: dict) -> dict:
+    """Ask LiteLLM to call the serving at ``params['api_base']``; the outcome without the reply."""
+    try:
+        answer = await litellm.test_connection(params)
+    except Exception as exc:
+        return {"connection": "error", "error": f"LiteLLM connection test failed: {type(exc).__name__}"}
+    if answer.get("status") == "success":
+        return {"connection": "ok", "error": None}
+    error = str((answer.get("result") or {}).get("error") or "no error message")
+    return {"connection": "error", "error": error[:300]}
+
+
+async def registration_check(deployment_id, model_name, api_base, check_connection, user, db):
+    """What a registration would send now, and which of https and http LiteLLM can reach."""
+    dep = await deployments._deployment_or_404(db, deployment_id)
+    deployments.require_validation_editable(dep)
+    litellm = get_litellm_client()
+    status = await deployment_registration.registration_status(db, litellm, dep, model_name)
+    ready, router_base, _ = await deployment_registration.registration_target(db, dep)
+    base = _http_base(api_base) if api_base else status["api_base"]
+    candidates = [base, _other_scheme(base)] if base else []
+    checks = [{"connection": "not_checked", "error": None} for _ in candidates]
+    if check_connection and ready and candidates:
+        sent = registration(dep, router_base)
+        params = {"model": sent["litellm_model"], **({"api_key": sent["api_key"]} if sent.get("api_key") else {})}
+        checks = await asyncio.gather(*(_probe(litellm, {**params, "api_base": c}) for c in candidates))
+    return {
+        **status,
+        "deployment_id": str(dep.id),
+        "api_base_candidates": [{"api_base": c, **check} for c, check in zip(candidates, checks, strict=True)],
+        "saved_prices_per_million_tokens": prices_per_million(registration_prices(dep)),
+    }
+
+
+async def register(deployment_id, prices, model_name, api_base, user, db):
+    """Register the deployment in LiteLLM with these prices, or ask for it until it is Ready."""
+    dep = await deployments._deployment_or_404(db, deployment_id, for_update=True)
+    deployments.require_validation_editable(dep)
+    if model_name is not None:
+        model_name = deployment_registration.RegistrationRequest(litellm_model_name=model_name).litellm_model_name
+    if api_base is not None:
+        dep.litellm_api_base = _http_base(api_base)
+    dep.litellm_prices = {field: _per_token(prices[short]) for field, short in PRICE_NAMES.items()}
+    reason = await deployment_registration.register_deployment(
+        db, get_litellm_client(), dep, user, name=model_name, set_name=model_name is not None
+    )
+    _, router_base, _ = await deployment_registration.registration_target(db, dep)
+    return {
+        "deployment_id": str(dep.id),
+        "state": registration_state(dep),
+        "litellm_model_id": dep.litellm_model_id,
+        "model_name": litellm_name(dep),
+        "api_base": registration_preview(dep, router_base)["api_base"],
+        "prices_per_million_tokens": prices_per_million(dep.litellm_prices),
+        "waiting_for": reason,
+    }
+
+
+async def unregister(deployment_id, user, db):
+    dep = await deployments._deployment_or_404(db, deployment_id, for_update=True)
+    entry = dep.litellm_model_id
+    await deployment_registration.unregister_deployment(db, get_litellm_client(), dep, user)
+    return {"deployment_id": str(dep.id), "state": registration_state(dep), "removed_litellm_model_id": entry}
+
+
+async def model_prices(user, db):
+    """Every LiteLLM entry's base prices, with the portal deployment behind it, to price a similar model."""
+    rows = await get_litellm_client().get_model_info()
+    ids = [str((row.get("model_info") or {}).get("id")) for row in rows if (row.get("model_info") or {}).get("id")]
+    owners = {}
+    if ids:
+        found = await db.execute(select(CustomModelDeployment).where(CustomModelDeployment.litellm_model_id.in_(ids)))
+        owners = {dep.litellm_model_id: dep for dep in found.scalars().all()}
+    models = []
+    for row in rows:
+        model_id = str((row.get("model_info") or {}).get("id") or "") or None
+        owner = owners.get(model_id)
+        base = deployment_base_prices(row)
+        models.append(
+            {
+                "model_name": row.get("model_name"),
+                "provider_model": (row.get("litellm_params") or {}).get("model"),
+                "litellm_model_id": model_id,
+                "prices": {short: _per_million(base.get(field)) for field, short in PRICE_NAMES.items()},
+                "portal_deployment": None
+                if owner is None
+                else {
+                    "deployment_id": str(owner.id),
+                    "model_path": owner.model_path,
+                    "gpu_type": owner.gpu_type,
+                    "gpu_count": owner.gpu_count,
+                    "serving_mode": owner.serving_mode,
+                },
+            }
+        )
+    return {"unit": "USD per 1M tokens", "models": models}
 
 
 class Revision(BaseModel):

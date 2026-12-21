@@ -39,7 +39,15 @@ INSTRUCTIONS = (
     "external blocker. For PD, both pools and the linked router must be ready. Verify recovery "
     "with smoke_test_deployment and report the observed response or remaining blocker. "
     "To change how many replicas run, use scale_deployment (name the prefill or decode pool for PD) "
-    "only when the user asks for that count; it does not edit the recipe."
+    "only when the user asks for that count; it does not edit the recipe. "
+    "To make a deployment callable, run preview_model_registration with check_connection=true first. "
+    "The default address is https; when only the http candidate connects, tell the user the traffic "
+    "would be plain HTTP and pass that api_base to register_model only after they agree. "
+    "register_model needs input, output and cached-input prices in USD per 1M tokens: ask the user, or "
+    "propose prices from similar models in list_model_prices, say which models and how you derived them, "
+    "and register only after the user accepts. unregister_model removes the LiteLLM entry and keeps the "
+    "deployment running. delete_deployment cannot be undone: call it only when the user asked to delete "
+    "that deployment, with its exact model_name."
 )
 
 

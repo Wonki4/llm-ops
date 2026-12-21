@@ -123,6 +123,11 @@ claude mcp add --transport http --client-id portal-mcp --callback-port 8765 \
 | `preview_deployment_recipe_patch` | 배포 ID와 JSON Merge Patch를 받아 공유 레시피에서 수정될 필드, 해당 배포에서 달라지는 YAML과 `preview_id`를 반환합니다. 배열은 교체하고 `null`은 키를 지웁니다. |
 | `apply_deployment_recipe_patch` | 같은 배포 ID, 패치, `preview_id`로 적용합니다. 적용 시점에 대상과 변경 내용을 다시 확인하고, 연결된 공유 레시피를 갱신하고 지정한 배포 하나에만 재적용합니다. 다른 배포의 미리보기이거나 변경 내용이 달라졌으면 409를 반환합니다. |
 | `scale_deployment(deployment_id, replicas, role)` | 실행 중인 배포의 replica 수를 바꿉니다. 화면의 replica "적용" 버튼과 같은 동작이며, 레시피는 바꾸지 않습니다. PD 배포는 `role`에 `prefill` 또는 `decode`를 지정해 그 풀만 바꾸고, 일반 배포는 `role`을 비웁니다. `0`이면 Pod만 내리고 배포는 남습니다. 이전 개수와 새 개수를 반환합니다. 검증 작업이 만든 배포와, `replace` 롤아웃에서 1개로 줄이는 경우는 거부합니다. 바꾼 뒤에는 `rollout` 없이 `get_rollout_status`로 준비 상태를 봅니다. |
+| `delete_deployment(deployment_id, confirm_model_name)` | 배포를 삭제합니다. Kubernetes 객체, 이 배포가 만든 llm-d 라우터, LiteLLM 항목, 포털 행이 모두 지워지며 되돌릴 수 없습니다. 잘못된 id로 지우는 일을 막기 위해 `get_deployment`에서 읽은 배포의 `model_name`을 그대로 `confirm_model_name`에 넣어야 합니다. 검증 작업이 만든 배포는 거부합니다. |
+| `preview_model_registration(deployment_id, model_name, api_base, check_connection)` | LiteLLM에 등록하면 보낼 내용을 보여 줍니다. 호출 이름, provider 모델, 주소, 준비 여부, 같은 이름의 다른 연결 수, 저장된 가격이 들어 있습니다. `api_base_candidates`에는 기본 주소(저장된 주소가 없으면 https)와 같은 주소의 다른 scheme이 들어 있습니다. `check_connection=true`이면 LiteLLM이 자기 네트워크에서 각 후보에 짧은 chat 요청을 보내 성공 여부나 오류를 알려 줍니다. 등록은 하지 않습니다. |
+| `register_model(deployment_id, input_cost_per_million_tokens, output_cost_per_million_tokens, cache_read_cost_per_million_tokens, model_name, api_base)` | 배포를 LiteLLM에 등록합니다. 가격 세 개(USD / 1M 토큰: 입력, 출력, 캐시 입력)는 필수입니다. `api_base`는 기본 주소를 바꿀 때만 넣습니다(예: 사내망에서 http를 쓰는 경우). 가격과 주소는 배포에 저장되어 이후 재등록(설정 변경 뒤나 포털 화면에서의 등록)에도 그대로 쓰입니다. 아직 Ready가 아니면 요청만 기록하고, Ready가 되면 등록됩니다. 이미 등록돼 있으면 새 항목을 만든 뒤 이전 항목을 지웁니다. |
+| `unregister_model(deployment_id)` | LiteLLM 항목을 지워 더는 호출되지 않게 하거나, 대기 중인 등록 요청을 취소합니다. 배포는 계속 실행되고 저장된 가격과 주소도 남습니다. |
+| `list_model_prices` | LiteLLM의 모든 모델 항목의 기본 가격(USD / 1M 토큰)과, 포털 배포라면 그 모델 경로·GPU 종류와 개수·서빙 방식을 보여 줍니다. 비슷한 모델을 참고해 가격을 정할 때 씁니다. 자격 증명은 반환하지 않습니다. |
 | `smoke_test_deployment` | 준비된 배포의 고유 LiteLLM 등록 ID로 짧은 chat completion을 수행하고 실제 응답을 처리한 모델 ID까지 확인합니다. |
 
 예를 들어 `list_recipes`에서 찾은 ID로 `update_recipe`에 `{"engine_args":{"max-model-len":8192}}`를 보내면 해당 인자만 바뀝니다. 새 배포와 명시적으로 레시피를 재적용하는 배포가 수정본을 사용합니다.
@@ -133,6 +138,16 @@ diff에서 decode 변경을 확인한 뒤 같은 배포에 적용합니다. 같�
 추가 복구가 필요하면 같은 배포 ID로 다시 미리 보고 적용합니다. 공유 라우터 설정은 복구 도구로 변경할 수 없습니다. 새 풀들이 Ready이고 라우터가 Synced/Healthy가 되면
 `smoke_test_deployment`를 호출합니다. 이 검증은 LiteLLM 등록, chat completions 지원 및 프록시의
 `x-litellm-model-id` 응답 헤더를 사용합니다. 로그에 GPU 할당 대기 등 외부 원인이 보이면 그 상태와 근거를 보고합니다.
+
+모델 등록은 다음 순서로 합니다. 먼저 `preview_model_registration`을 `check_connection=true`로 호출합니다. 기본 주소는
+`https://<인그레스 호스트>/v1`(PD는 라우터 주소)입니다. 사내망에서 인그레스에 TLS가 없거나 LiteLLM이 믿지 않는 인증서를 쓰면
+https 후보는 실패하고 http 후보만 성공합니다. 이때 MCP 클라이언트는 평문 HTTP로 통신하게 된다는 점을 사용자에게 알리고,
+동의를 받은 뒤에만 그 http 주소를 `register_model`의 `api_base`로 넘깁니다. 연결 시험은 백엔드가 아니라 LiteLLM이 직접
+보내므로, 실제 호출과 같은 경로를 시험합니다.
+
+가격은 사용자에게 받거나, `list_model_prices`에서 비슷한 모델(같은 계열, 비슷한 크기, 같은 GPU 구성)의 가격을 참고해
+제안하고 사용자가 받아들인 값으로 등록합니다. 캐시 입력 가격은 LiteLLM이 `model_info`에서만 읽으므로 세 가격 모두
+`model_info`로 보냅니다.
 
 ## 5. 토큰과 보안
 

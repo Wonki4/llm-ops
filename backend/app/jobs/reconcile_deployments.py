@@ -93,6 +93,8 @@ def _registration_id(dep: CustomModelDeployment, payload: dict) -> str:
     a change in what LiteLLM must be told gives a new id, never a stale entry.
     """
     fields = {k: payload.get(k) for k in ("model_name", "litellm_model", "api_base")}
+    if payload.get("model_info"):  # only rows with prices, so other rows keep the ids they have
+        fields["prices"] = payload["model_info"]
     return str(uuid.uuid5(dep.id, json.dumps(fields, sort_keys=True)))
 
 

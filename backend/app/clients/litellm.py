@@ -306,6 +306,15 @@ class LiteLLMClient:
             payload["model_info"] = {**(model_info or {}), **({"id": model_id} if model_id else {})}
         return await self._request("POST", "/model/new", json=payload)
 
+    async def test_connection(self, litellm_params: dict, mode: str = "chat") -> dict:
+        """Have LiteLLM call a model with these params from its own network, without adding it.
+
+        Returns ``{"status": "success" | "error", "result": {...}}``; an error carries ``result.error``.
+        """
+        return await self._request(
+            "POST", "/health/test_connection", json={"litellm_params": litellm_params, "mode": mode}
+        )
+
     async def update_model_connection(self, model_id: str, *, params: dict, model_name: str | None = None) -> dict:
         payload: dict[str, Any] = {"litellm_params": params}
         if model_name is not None:

@@ -283,6 +283,73 @@ async def scale_deployment(
     return await _run(serving.scale, deployment_id=deployment_id, replicas=replicas, role=role)
 
 
+async def delete_deployment(deployment_id: str, confirm_model_name: str) -> dict:
+    """Delete a deployment: its Kubernetes objects, its own llm-d router, its LiteLLM entry and its row.
+    This cannot be undone. Only when the user asked to delete this deployment: pass its exact model_name
+    from get_deployment as confirm_model_name. A validation job's deployment is refused.
+    """
+    return await _run(serving.delete, deployment_id=deployment_id, confirm_model_name=confirm_model_name)
+
+
+async def preview_model_registration(
+    deployment_id: str, model_name: str | None = None, api_base: str | None = None, check_connection: bool = False
+) -> dict:
+    """What register_model would send: the LiteLLM model name, provider model, api_base, readiness,
+    other connections under the same name and the deployment's saved prices (USD per 1M tokens).
+    api_base_candidates holds the default address (https unless a base was saved) and the same address
+    over the other scheme. check_connection=true has LiteLLM send a short chat request to each candidate
+    from its own network and reports ok or the error, without registering anything.
+    """
+    return await _run(
+        serving.registration_check, deployment_id=deployment_id, model_name=model_name, api_base=api_base,
+        check_connection=check_connection,
+    )
+
+
+PricePerMillion = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+async def register_model(
+    deployment_id: str,
+    input_cost_per_million_tokens: PricePerMillion,
+    output_cost_per_million_tokens: PricePerMillion,
+    cache_read_cost_per_million_tokens: PricePerMillion,
+    model_name: str | None = None,
+    api_base: str | None = None,
+) -> dict:
+    """Register a portal deployment in LiteLLM so it can be called, billed at the given prices in USD per
+    1M tokens (input, output, cached input). Take prices from the user, or propose them from similar models
+    in list_model_prices and get the user's agreement first. model_name: the name callers use (default:
+    the deployment's). api_base: only to replace the default address, e.g. an http:// one when the user
+    accepts plain HTTP inside their network; it is saved with the deployment. Prices and api_base are kept
+    for later registrations. A deployment that is not Ready yet is registered when it becomes Ready.
+    An existing entry is replaced by a new one.
+    """
+    prices = {
+        "input": input_cost_per_million_tokens,
+        "output": output_cost_per_million_tokens,
+        "cache_read": cache_read_cost_per_million_tokens,
+    }
+    return await _run(
+        serving.register, deployment_id=deployment_id, prices=prices, model_name=model_name, api_base=api_base
+    )
+
+
+async def unregister_model(deployment_id: str) -> dict:
+    """Remove the deployment's LiteLLM entry so it can no longer be called, or cancel a pending request.
+    The deployment keeps running and keeps its saved prices and address.
+    """
+    return await _run(serving.unregister, deployment_id=deployment_id)
+
+
+async def list_model_prices() -> dict:
+    """Base prices (USD per 1M tokens: input, output, cached input) of every LiteLLM model entry, and the
+    portal deployment behind each one (model path, GPU type and count, serving mode), to price a model
+    like a similar one. Credentials are not returned.
+    """
+    return await _run(serving.model_prices)
+
+
 async def get_rollout_status(deployment_id: str, rollout: dict[str, serving.Revision] | None = None) -> dict:
     """Check live Deployment generations, pool readiness and linked router sync/health.
     Pass the rollout map returned by deploy/apply to detect superseded writes.
@@ -377,8 +444,9 @@ def register_tools(server: MCPServer) -> None:
     for fn, description in _DESCRIPTIONS:
         server.tool(description=description, annotations=READ_ONLY)(_logged(fn))
     for fn in (preview_recipe, preview_deployment_from_recipe, preview_deployment_recipe_patch,
-               get_rollout_status, get_deployment_diagnostics):
+               get_rollout_status, get_deployment_diagnostics, preview_model_registration, list_model_prices):
         server.tool(annotations=READ_ONLY)(_logged(fn))
     for fn in (create_recipe, update_recipe, deploy_from_recipe, apply_deployment_recipe_patch,
-               retry_aggregated_router, smoke_test_deployment, scale_deployment):
+               retry_aggregated_router, smoke_test_deployment, scale_deployment, register_model, unregister_model):
         server.tool(annotations=ToolAnnotations(read_only_hint=False))(_logged(fn))
+    server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))(_logged(delete_deployment))
