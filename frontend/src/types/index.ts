@@ -1133,10 +1133,10 @@ export interface PdSecurityContext {
   capabilities?: string[];
 }
 
-/** The decode pool's routing sidecar (initContainer); a blank image uses the portal's sidecar image. */
+/** The decode pool's routing sidecar (initContainer); the image comes from the llm-d release, and args set here replace the release's. */
 export interface SidecarSpec {
-  image?: string | null;
-  args?: string[];
+  /** null = the release's args. */
+  args?: string[] | null;
   env?: Record<string, string>;
   requests?: Record<string, string>;
   limits?: Record<string, string>;
@@ -1286,7 +1286,6 @@ export interface PdConfig {
   decode?: PdRoleOverride;
   nixl_port?: number;
   kv_transfer_extra?: Record<string, unknown>;
-  sidecar_image?: string | null;
   router?: PdRouterConfig;
 }
 

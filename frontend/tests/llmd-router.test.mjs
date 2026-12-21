@@ -5,7 +5,10 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/llmd-router.ts", import.meta.url), "utf8");
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { featureLabelKey, isMovingTag, toggleFeature, incompatibleFeatures, defaultRouter } = await import(
+const {
+  featureLabelKey, isMovingTag, toggleFeature, incompatibleFeatures, defaultRouter,
+  switchRouterMode, setFeatureInput, routerInputIssues, inputGatedByChart, unknownFeatureKeys, setResource, resourceValue,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(js).toString("base64")}`
 );
 
@@ -191,4 +194,101 @@ test("featureLabelKey finds the label key of a feature in any set and is null fo
   assert.equal(featureLabelKey(sets, "precise_prefix_cache"), "llmd.feature.precisePrefixCache");
   assert.equal(featureLabelKey(sets, "nope"), null);
   assert.equal(featureLabelKey(undefined, "load_balance"), null);
+});
+
+test("switchRouterMode resets features to the new mode's defaults, keeps epp, proxy and extra values and clears advanced", () => {
+  const base = {
+    ...defaultRouter(SET_V1, "aggregated"),
+    epp: { replicas: 1, resources: { limits: { cpu: "2" } } },
+    proxy: { resources: { requests: { memory: "1Gi" } } },
+    extra_values: "tolerations: []",
+    advanced: { feature_set: "router-v1", epp_config: "x" },
+  };
+  const r = switchRouterMode(base, SET_V1, "pd");
+  assert.deepEqual(r.features, defaultRouter(SET_V1, "pd").features);
+  assert.deepEqual(r.epp, base.epp);
+  assert.deepEqual(r.proxy, base.proxy);
+  assert.equal(r.extra_values, "tolerations: []");
+  assert.equal(r.advanced, null);
+  assert.ok(base.advanced);
+});
+
+test("switchRouterMode sets epp.replicas to 1 when the new defaults need a single EPP", () => {
+  const base = { ...defaultRouter(SET_V1, "aggregated"), epp: { replicas: 3 } };
+  assert.equal(switchRouterMode(base, SET_V1, "pd").epp.replicas, 1);
+  assert.equal(switchRouterMode(base, SET_V1, "aggregated").epp.replicas, 3);
+});
+
+test("setFeatureInput sets and clears one input without touching the rest", () => {
+  const base = defaultRouter(SET_V1, "aggregated");
+  const r = setFeatureInput(base, "load_balance", "queue_weight", 5);
+  assert.deepEqual(r.features.load_balance, { queue_weight: 5, kv_cache_weight: 2 });
+  assert.equal(base.features.load_balance.queue_weight, 2);
+  const cleared = setFeatureInput(r, "load_balance", "queue_weight", undefined);
+  assert.deepEqual(cleared.features.load_balance, { kv_cache_weight: 2 });
+  assert.equal(setFeatureInput(base, "nope", "x", 1), base);
+});
+
+test("a required input without a default blocks until filled", () => {
+  const router = toggleFeature(defaultRouter(SET_V1, "aggregated"), "prefix_affinity", SET_V1, "aggregated");
+  assert.deepEqual(routerInputIssues(router, SET_V1, "1.0.0"), [
+    { feature: "prefix_affinity", field: "peak_prefill_throughput", reason: "required" },
+  ]);
+  const filled = setFeatureInput(router, "prefix_affinity", "peak_prefill_throughput", 1000);
+  assert.deepEqual(routerInputIssues(filled, SET_V1, "1.0.0"), []);
+  // pd mode ships the default, so nothing is missing.
+  assert.deepEqual(routerInputIssues(defaultRouter(SET_V1, "pd"), SET_V1, "1.0.0"), []);
+});
+
+test("routerInputIssues checks min, max and whole numbers", () => {
+  let r = defaultRouter(SET_V1, "pd");
+  r = setFeatureInput(r, "prefix_affinity", "affinity_threshold", 1.5);
+  r = setFeatureInput(r, "prefix_affinity", "max_prefix_tokens_to_match", -1);
+  r = setFeatureInput(r, "pd_disagg", "decode_weight", 1.5);
+  r = setFeatureInput(r, "pd_disagg", "non_cached_tokens", Number.NaN);
+  assert.deepEqual(routerInputIssues(r, SET_V1, "1.0.0").map(i => `${i.feature}.${i.field}:${i.reason}`).sort(), [
+    "pd_disagg.decode_weight:integer",
+    "pd_disagg.non_cached_tokens:number",
+    "prefix_affinity.affinity_threshold:max",
+    "prefix_affinity.max_prefix_tokens_to_match:min",
+  ].sort());
+});
+
+test("routerInputIssues ignores unknown features and inputs gated by chart version", () => {
+  const gated = { ...num("block_size", 64, { minimum: 1, min_chart_version: "1.2.0" }) };
+  const set = { ...SET_V1, features: [f("precise_prefix_cache", ["aggregated"], [gated])] };
+  const router = { ...defaultRouter(SET_V1, "aggregated"), features: { precise_prefix_cache: { block_size: 0 }, gone: { x: 1 } } };
+  assert.deepEqual(routerInputIssues(router, set, "1.0.0"), []);
+  assert.equal(routerInputIssues(router, set, "1.2.0").length, 1);
+});
+
+test("inputGatedByChart compares chart versions", () => {
+  const field = (v) => num("x", 1, { min_chart_version: v });
+  assert.equal(inputGatedByChart(field(null), "1.0.0"), false);
+  assert.equal(inputGatedByChart(field("1.2.0"), "1.1.9"), true);
+  assert.equal(inputGatedByChart(field("1.2.0"), "v1.2.0"), false);
+  assert.equal(inputGatedByChart(field("1.2.0"), "1.10.0"), false);
+  assert.equal(inputGatedByChart(field("1.2.0"), ""), false);
+});
+
+test("unknownFeatureKeys lists enabled keys the set does not define", () => {
+  const router = { ...defaultRouter(SET_V1, "aggregated"), features: { load_balance: {}, gone: {} } };
+  assert.deepEqual(unknownFeatureKeys(router, SET_V1), ["gone"]);
+  assert.deepEqual(toggleFeature(router, "gone", SET_V1, "aggregated").features, { load_balance: {} });
+});
+
+test("setResource edits one resource value and prunes empty sections", () => {
+  let epp = setResource(undefined, "requests", "cpu", "500m");
+  assert.deepEqual(epp, { resources: { requests: { cpu: "500m" } } });
+  epp = setResource(epp, "limits", "memory", "2Gi");
+  assert.deepEqual(epp.resources, { requests: { cpu: "500m" }, limits: { memory: "2Gi" } });
+  assert.equal(resourceValue(epp, "limits", "memory"), "2Gi");
+  assert.equal(resourceValue(undefined, "limits", "memory"), "");
+  epp = setResource({ replicas: 2, ...epp }, "requests", "cpu", "");
+  assert.deepEqual(epp, { replicas: 2, resources: { limits: { memory: "2Gi" } } });
+  epp = setResource(epp, "limits", "memory", "  ");
+  assert.deepEqual(epp, { replicas: 2 });
+  // Other keys (ephemeral-storage) survive.
+  const kept = setResource({ resources: { requests: { "ephemeral-storage": "1Gi", cpu: "1" } } }, "requests", "cpu", "");
+  assert.deepEqual(kept, { resources: { requests: { "ephemeral-storage": "1Gi" } } });
 });

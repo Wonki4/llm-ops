@@ -170,7 +170,7 @@ function PdExtrasSection({
 
 type SidecarMapKey = "env" | "requests" | "limits";
 
-/** The decode pool's routing sidecar (native-sidecar initContainer): image, args, env, resources. */
+/** The decode pool's routing sidecar (native-sidecar initContainer): args, env, resources. The image and default args come from the llm-d release. */
 function SidecarSection({ value, onChange }: { value: SidecarSpec; onChange: (next: SidecarSpec) => void }) {
   const t = useTranslations("servingRecipes");
   const id = (k: string) => `pd-decode-sidecar-${k}`;
@@ -186,16 +186,10 @@ function SidecarSection({ value, onChange }: { value: SidecarSpec; onChange: (ne
   }
   return (
     <FormSection title={t("pdSidecarSection")} hint={t("pdSidecarSectionHint")}>
-      <Field id={id("image")} label={t("pdSidecarImage")}>
-        <Input
-          id={id("image")} className="font-mono" placeholder={t("pdSidecarImageDefault")}
-          value={value.image ?? ""} onChange={(e) => onChange({ ...value, image: e.target.value.trim() || null })}
-        />
-      </Field>
-      <Field id={id("args")} label={t("pdExtrasArgs")}>
+      <Field id={id("args")} label={t("pdExtrasArgs")} hint={t("pdSidecarArgsHint")}>
         <Area
           id={id("args")} rows={4} value={text.args} placeholder="--port=8000"
-          onChange={(v) => { setText((s) => ({ ...s, args: v })); onChange({ ...value, args: linesToList(v) ?? [] }); }}
+          onChange={(v) => { setText((s) => ({ ...s, args: v })); onChange({ ...value, args: linesToList(v) ?? null }); }}
         />
       </Field>
       <Field id={id("env")} label={t("pdExtrasEnv")}>

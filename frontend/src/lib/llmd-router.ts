@@ -1,6 +1,6 @@
 // Pure helpers for the llm-d router feature picker. They mirror the backend rules in
 // backend/app/services/llmd_features (conflicts, requires_any, modes, mandatory_in).
-import type { LlmdFeature, LlmdFeatureSet, RecipeRouter, RouterFeatureValues } from "@/types";
+import type { LlmdFeature, LlmdFeatureSet, LlmdInputField, RecipeRouter, RouterFeatureValues } from "@/types";
 
 export type RouterMode = "aggregated" | "pd";
 
@@ -129,4 +129,107 @@ export function incompatibleFeatures(
   const defined = new Set(set.features.map(f => f.key));
   const known = set.features.filter(f => enabled.includes(f.key) && !f.modes.includes(mode)).map(f => f.key);
   return [...known, ...enabled.filter(k => !defined.has(k))];
+}
+
+/** Dotted numeric parts of a chart version, ignoring a leading `v` and any `-rc`/`+build` suffix; null when it has none. */
+function versionParts(version: string): number[] | null {
+  const match = /^v?(\d+(?:\.\d+)*)/.exec(String(version ?? "").trim());
+  return match ? match[1].split(".").map(Number) : null;
+}
+
+/** True when the input needs a newer chart than the release's, so it is shown but disabled. An unparsable version never gates. */
+export function inputGatedByChart(field: LlmdInputField, chartVersion: string): boolean {
+  if (!field.min_chart_version) return false;
+  const need = versionParts(field.min_chart_version);
+  const have = versionParts(chartVersion);
+  if (!need || !have) return false;
+  for (let i = 0; i < Math.max(need.length, have.length); i++) {
+    const a = have[i] ?? 0;
+    const b = need[i] ?? 0;
+    if (a !== b) return a < b;
+  }
+  return false;
+}
+
+/**
+ * The router after a mode switch: features reset to the new mode's defaults (the old mode's
+ * features do not carry over), EPP, proxy and extra values stay, and `advanced` is cleared
+ * because EPP configs differ per mode. A single-EPP default forces `epp.replicas` to 1.
+ */
+export function switchRouterMode(router: RecipeRouter, set: LlmdFeatureSet, mode: RouterMode): RecipeRouter {
+  const features = defaultRouter(set, mode).features;
+  const single = Object.keys(features).some(k => set.features.find(f => f.key === k)?.single_epp);
+  const epp = single && router.epp.replicas !== 1 ? { ...router.epp, replicas: 1 } : router.epp;
+  return { ...router, features, epp, advanced: null };
+}
+
+/** One input of an enabled feature set (`undefined` clears it, so the default applies). Returns the input when the feature is off. */
+export function setFeatureInput(
+  router: RecipeRouter, key: string, name: string, value: number | boolean | string | undefined,
+): RecipeRouter {
+  const current = router.features[key];
+  if (!current) return router;
+  const { [name]: _old, ...rest } = current;
+  void _old;
+  return { ...router, features: { ...router.features, [key]: value === undefined ? rest : { ...rest, [name]: value } } };
+}
+
+export type RouterInputReason = "required" | "number" | "integer" | "min" | "max";
+export interface RouterInputIssue { feature: string; field: string; reason: RouterInputReason }
+
+/**
+ * What the backend's `normalize_router` would reject in the enabled features' inputs: a required
+ * input without a default left empty, a non-number, a fraction in an integer input, a value outside
+ * min/max. Inputs the chart is too old for are skipped (they are disabled), as are unknown features.
+ */
+export function routerInputIssues(router: RecipeRouter, set: LlmdFeatureSet, chartVersion: string): RouterInputIssue[] {
+  const issues: RouterInputIssue[] = [];
+  for (const [key, values] of Object.entries(router.features)) {
+    const feature = set.features.find(f => f.key === key);
+    if (!feature) continue;
+    for (const field of feature.fields) {
+      if (inputGatedByChart(field, chartVersion)) continue;
+      const value = values?.[field.name];
+      const add = (reason: RouterInputReason) => issues.push({ feature: key, field: field.name, reason });
+      if (value === undefined || value === null || value === "") {
+        if (field.required && (field.default === null || field.default === undefined)) add("required");
+        continue;
+      }
+      if (field.kind === "bool" || field.kind === "choice") continue;
+      if (typeof value !== "number" || !Number.isFinite(value)) add("number");
+      else if (field.kind === "int" && !Number.isInteger(value)) add("integer");
+      else if (field.minimum !== null && value < field.minimum) add("min");
+      else if (field.maximum !== null && value > field.maximum) add("max");
+    }
+  }
+  return issues;
+}
+
+/** Enabled keys that no feature in the set defines (toggling one off drops it). */
+export function unknownFeatureKeys(router: RecipeRouter, set: LlmdFeatureSet): string[] {
+  const defined = new Set(set.features.map(f => f.key));
+  return Object.keys(router.features).filter(k => !defined.has(k));
+}
+
+type ResourceSection = { resources?: Record<string, unknown> } & Record<string, unknown>;
+type ResourceBucket = "requests" | "limits";
+
+/** A cpu/memory value out of an `epp` or `proxy` section, as text for an input. */
+export function resourceValue(section: ResourceSection | undefined, bucket: ResourceBucket, name: string): string {
+  const entries = section?.resources?.[bucket];
+  const value = entries && typeof entries === "object" ? (entries as Record<string, unknown>)[name] : undefined;
+  return value === undefined || value === null ? "" : String(value);
+}
+
+/** The section with one resource value set (blank removes it); emptied buckets and `resources` are dropped. */
+export function setResource<T extends ResourceSection>(section: T | undefined, bucket: ResourceBucket, name: string, value: string): T {
+  const base = (section ?? {}) as ResourceSection;
+  const { resources, ...others } = base;
+  const { [bucket]: current, ...otherBuckets } = (resources ?? {}) as Record<string, unknown>;
+  const entries = { ...((current && typeof current === "object" ? current : {}) as Record<string, unknown>) };
+  const text = value.trim();
+  if (text) entries[name] = text;
+  else delete entries[name];
+  const nextResources = { ...otherBuckets, ...(Object.keys(entries).length ? { [bucket]: entries } : {}) };
+  return { ...others, ...(Object.keys(nextResources).length ? { resources: nextResources } : {}) } as T;
 }
