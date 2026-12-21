@@ -23,7 +23,7 @@ from app.services.benchmark_credentials import BenchmarkCredentials
 from app.services.benchmark_manifests import job_name_for
 from app.services.clusters import argocd_placement_for, k8s_for_cluster
 from app.services.model_deployment_manifests import build_all, k8s_resource_names, serving_api_key
-from app.services.recipe_validations import unpack
+from app.services.recipe_validations import current_deployment_fields, unpack
 from app.services.serving_engines import engine_flags
 from app.services.validation_protocol import effective_flag, without_flags
 
@@ -81,7 +81,7 @@ async def prepare(db, job, candidate, attempt):
     dep = await db.get(CustomModelDeployment, dep_id)
     if dep:
         return dep
-    fields = deepcopy(unpack(candidate)["deployment"])
+    fields = deepcopy(current_deployment_fields(unpack(candidate)))
     for name in ("cluster_id", "recipe_id", "llmd_release_id"):
         fields[name] = uuid.UUID(fields[name]) if fields.get(name) else None
     fields["recipe_id"] = candidate.recipe_id

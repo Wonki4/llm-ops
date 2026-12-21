@@ -1543,3 +1543,31 @@ async def test_the_team_recipe_list_reports_the_validation_mark(db, user, protoc
         "decode_replicas": None,
         "validation": None,
     }
+
+
+async def legacy_candidate(db, user, protocol):
+    """A candidate whose snapshot was planned before llm-d releases (it carries `aggregated_router`)."""
+    from app.services import crypto
+
+    job, _, _ = await create_job(db, user, protocol, count=1)
+    candidate = (await db.scalars(select(CustomValidationCandidate))).first()
+    snap = service.unpack(candidate)
+    snap["deployment"].pop("llmd_release_id", None)
+    snap["deployment"].pop("router", None)
+    snap["deployment"]["aggregated_router"] = None
+    candidate.snapshot_encrypted = crypto.encrypt(json.dumps(snap))
+    return job, candidate
+
+
+async def test_prepare_fails_at_once_on_a_snapshot_planned_before_llmd_releases(db, user, protocol):
+    job, candidate = await legacy_candidate(db, user, protocol)
+    with pytest.raises(ValueError, match="planned before llm-d releases"):
+        await runtime.prepare(db, job, candidate, SimpleNamespace(id=uuid4()))
+    assert not (await db.scalars(select(CustomModelDeployment))).all()
+
+
+async def test_saving_a_winner_refuses_a_snapshot_planned_before_llmd_releases(db, user, protocol):
+    job, candidate = await legacy_candidate(db, user, protocol)
+    with pytest.raises(ValueError, match="planned before llm-d releases"):
+        await service.save_search_winner(db, job, candidate, SimpleNamespace(image="x"))
+    assert not (await db.scalars(select(CustomServingRecipe).where(CustomServingRecipe.name.like("%" + str(job.id))))).all()

@@ -32,6 +32,21 @@ def unpack(candidate):
     return json.loads(crypto.decrypt(candidate.snapshot_encrypted))
 
 
+LEGACY_SNAPSHOT_MESSAGE = "This validation was planned before llm-d releases; start it again"
+
+
+def current_deployment_fields(snapshot):
+    """The deployment part of a snapshot, refused when it predates llm-d releases.
+
+    Before releases, a snapshot copied the removed `aggregated_router` column. Such a candidate would
+    have no release and no router, so it cannot be run or saved; the planner must start it again.
+    """
+    fields = snapshot["deployment"]
+    if "aggregated_router" in fields:
+        raise ValueError(LEGACY_SNAPSHOT_MESSAGE)
+    return fields
+
+
 def merge_patch(source, patch):
     if not isinstance(patch, dict):
         return deepcopy(patch)
@@ -242,7 +257,9 @@ async def save_search_winner(db, job, candidate, deployment):
 
     recipe_id = uuid.uuid5(job.id, "validated-recipe")
     if not await db.get(CustomServingRecipe, recipe_id):
-        recipe = deepcopy(unpack(candidate)["recipe"])
+        snapshot = unpack(candidate)
+        current_deployment_fields(snapshot)
+        recipe = deepcopy(snapshot["recipe"])
         # Runtime restored these image/revision pins from the measured asset snapshot.
         for field in SAVED_FROM_DEPLOYMENT:
             recipe[field] = getattr(deployment, field)
