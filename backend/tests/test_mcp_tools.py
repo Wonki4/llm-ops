@@ -60,6 +60,7 @@ ALL_CALLS = [w[0] for w in WIRING] + [
     lambda: tools.preview_deployment_recipe_patch(ID, {}), lambda: tools.apply_deployment_recipe_patch(ID, {}, "test"),
     lambda: tools.get_rollout_status(ID), lambda: tools.get_deployment_diagnostics(ID, "decode"),
     lambda: tools.smoke_test_deployment(ID, {}), lambda: tools.retry_aggregated_router(ID),
+    lambda: tools.scale_deployment(ID, 2),
 ]
 
 
@@ -116,7 +117,7 @@ async def test_registers_serving_tools_with_correct_write_annotations():
     }
     writes = {
         "create_recipe", "update_recipe", "deploy_from_recipe", "apply_deployment_recipe_patch",
-        "retry_aggregated_router", "smoke_test_deployment",
+        "retry_aggregated_router", "smoke_test_deployment", "scale_deployment",
         "start_recipe_validation", "cancel_recipe_validation", "add_recipe_validation_candidate",
         "explain_recipe_validation_attempt", "finish_recipe_search",
     }

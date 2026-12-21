@@ -8,7 +8,7 @@ import functools
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -271,6 +271,18 @@ async def retry_aggregated_router(deployment_id: str) -> dict:
     return await _run(model_deployments.retry_aggregated_router, deployment_id=deployment_id)
 
 
+async def scale_deployment(
+    deployment_id: str,
+    replicas: Annotated[int, Field(ge=0, le=2**31 - 1)],
+    role: Literal["prefill", "decode"] | None = None,
+) -> dict:
+    """Set how many replicas a deployment runs; for a P/D deployment name the pool (prefill or decode).
+    0 stops the pods and keeps the deployment. Only the Kubernetes replica count changes, not the recipe.
+    Then call get_rollout_status without a rollout map (scaling moves the generation) until it is ready.
+    """
+    return await _run(serving.scale, deployment_id=deployment_id, replicas=replicas, role=role)
+
+
 async def get_rollout_status(deployment_id: str, rollout: dict[str, serving.Revision] | None = None) -> dict:
     """Check live Deployment generations, pool readiness and linked router sync/health.
     Pass the rollout map returned by deploy/apply to detect superseded writes.
@@ -368,5 +380,5 @@ def register_tools(server: MCPServer) -> None:
                get_rollout_status, get_deployment_diagnostics):
         server.tool(annotations=READ_ONLY)(_logged(fn))
     for fn in (create_recipe, update_recipe, deploy_from_recipe, apply_deployment_recipe_patch,
-               retry_aggregated_router, smoke_test_deployment):
+               retry_aggregated_router, smoke_test_deployment, scale_deployment):
         server.tool(annotations=ToolAnnotations(read_only_hint=False))(_logged(fn))

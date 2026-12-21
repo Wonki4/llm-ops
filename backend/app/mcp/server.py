@@ -37,7 +37,9 @@ INSTRUCTIONS = (
     "and rolls only the target. Poll the same deployment with its new rollout. Do not reapply identical settings while "
     "waiting for capacity or while an update is progressing. Stop on a superseded rollout or an "
     "external blocker. For PD, both pools and the linked router must be ready. Verify recovery "
-    "with smoke_test_deployment and report the observed response or remaining blocker."
+    "with smoke_test_deployment and report the observed response or remaining blocker. "
+    "To change how many replicas run, use scale_deployment (name the prefill or decode pool for PD) "
+    "only when the user asks for that count; it does not edit the recipe."
 )
 
 

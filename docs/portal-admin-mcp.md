@@ -122,6 +122,7 @@ claude mcp add --transport http --client-id portal-mcp --callback-port 8765 \
 | `get_deployment_diagnostics` | `aggregated`, `prefill`, `decode`, `router` 중 하나를 지정해 Pod 상태와 이벤트, 컨테이너 현재·직전 로그를 읽습니다. 클러스터 자격 증명에 Pod·로그 조회와 core Event 목록 권한이 필요합니다. |
 | `preview_deployment_recipe_patch` | 배포 ID와 JSON Merge Patch를 받아 공유 레시피에서 수정될 필드, 해당 배포에서 달라지는 YAML과 `preview_id`를 반환합니다. 배열은 교체하고 `null`은 키를 지웁니다. |
 | `apply_deployment_recipe_patch` | 같은 배포 ID, 패치, `preview_id`로 적용합니다. 적용 시점에 대상과 변경 내용을 다시 확인하고, 연결된 공유 레시피를 갱신하고 지정한 배포 하나에만 재적용합니다. 다른 배포의 미리보기이거나 변경 내용이 달라졌으면 409를 반환합니다. |
+| `scale_deployment(deployment_id, replicas, role)` | 실행 중인 배포의 replica 수를 바꿉니다. 화면의 replica "적용" 버튼과 같은 동작이며, 레시피는 바꾸지 않습니다. PD 배포는 `role`에 `prefill` 또는 `decode`를 지정해 그 풀만 바꾸고, 일반 배포는 `role`을 비웁니다. `0`이면 Pod만 내리고 배포는 남습니다. 이전 개수와 새 개수를 반환합니다. 검증 작업이 만든 배포와, `replace` 롤아웃에서 1개로 줄이는 경우는 거부합니다. 바꾼 뒤에는 `rollout` 없이 `get_rollout_status`로 준비 상태를 봅니다. |
 | `smoke_test_deployment` | 준비된 배포의 고유 LiteLLM 등록 ID로 짧은 chat completion을 수행하고 실제 응답을 처리한 모델 ID까지 확인합니다. |
 
 예를 들어 `list_recipes`에서 찾은 ID로 `update_recipe`에 `{"engine_args":{"max-model-len":8192}}`를 보내면 해당 인자만 바뀝니다. 새 배포와 명시적으로 레시피를 재적용하는 배포가 수정본을 사용합니다.

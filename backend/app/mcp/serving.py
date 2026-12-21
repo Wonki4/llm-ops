@@ -125,6 +125,24 @@ async def recovery_recipe(deployment_id, patch, user, db, *, preview_id=None):
     return await deployments.apply_deployment_recipe(db, dep, recipe, get_litellm_client(), user)
 
 
+async def scale(deployment_id, replicas, role, user, db):
+    """Set the replica count of an aggregated deployment, or of one P/D pool, as the portal's scale buttons do."""
+    dep = await deployments._deployment_or_404(db, deployment_id, for_update=True)
+    body = deployments.ReplicaRequest(replicas=replicas)
+    if role is None:
+        previous = dep.replicas
+        await deployments.scale_deployment_replicas(db, dep, body, user)
+    else:
+        previous = (pd_serving.pd_config_of(dep).get(role) or {}).get("replicas", 1)
+        await deployments.scale_pool_replicas(db, dep, role, body, user)
+    return {
+        "deployment_id": str(dep.id),
+        "role": role or "aggregated",
+        "previous_replicas": previous,
+        "replicas": replicas,
+    }
+
+
 class Revision(BaseModel):
     uid: str
     generation: int
