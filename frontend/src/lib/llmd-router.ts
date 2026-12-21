@@ -42,45 +42,63 @@ function satisfied(feature: LlmdFeature, features: Record<string, unknown>): boo
 
 /**
  * The router after the user flips one feature. Turning one on turns off what it conflicts
- * with and turns on what it requires; a feature that something enabled needs, or that the
- * mode makes mandatory, stays on. Returns the input itself when nothing can change.
+ * with, turns on what it requires and, for a `single_epp` feature, sets `epp.replicas` to 1.
+ * A feature that an enabled one needs, or that the mode makes mandatory, stays on. Turning off
+ * a key the set does not define always works. Returns the input itself when nothing can change.
  */
 export function toggleFeature(router: RecipeRouter, key: string, set: LlmdFeatureSet, mode: RouterMode): RecipeRouter {
   if (router.advanced) return router;
   const feature = set.features.find(f => f.key === key);
-  if (!feature) return router;
   const current = router.features;
+  const remove = (k: string): RecipeRouter => {
+    const { [k]: _removed, ...rest } = current;
+    void _removed;
+    return { ...router, features: rest };
+  };
 
   if (key in current) {
+    if (!feature) return remove(key); // dropped after the feature set changed
     if (feature.mandatory_in.includes(mode)) return router;
+    // A feature may go off while an alternative requirement is still on; the backend allows it.
     const needed = set.features.some(
       other => other.key !== key && other.key in current && other.requires_any.includes(key)
         && !other.requires_any.some(k => k !== key && k in current),
     );
-    if (needed) return router;
-    const { [key]: _removed, ...rest } = current;
-    void _removed;
-    return { ...router, features: rest };
+    return needed ? router : remove(key);
   }
 
-  if (!feature.modes.includes(mode)) return router;
+  if (!feature || !feature.modes.includes(mode)) return router;
+  const mandatory = (k: string) => !!set.features.find(f => f.key === k)?.mandatory_in.includes(mode);
   const next: Record<string, RouterFeatureValues> = { ...current };
-  const turnOn = (target: LlmdFeature) => {
-    for (const other of target.conflicts) delete next[other];
-    next[target.key] = featureDefaults(target);
-  };
-  turnOn(feature);
-  if (!satisfied(feature, next)) {
+  const targets: LlmdFeature[] = [feature];
+
+  // Check what it requires before changing anything.
+  const afterConflicts = (k: string) => k in current && !feature.conflicts.includes(k);
+  if (feature.requires_any.length > 0 && !feature.requires_any.some(afterConflicts)) {
     const required = feature.requires_any
       .map(k => set.features.find(f => f.key === k))
-      .find((f): f is LlmdFeature => !!f && f.modes.includes(mode));
-    if (required) turnOn(required);
+      .find((f): f is LlmdFeature => !!f && f.modes.includes(mode) && !feature.conflicts.includes(f.key));
+    if (!required) return router;
+    targets.push(required);
+  }
+  for (const target of targets) {
+    for (const other of target.conflicts) {
+      if (!(other in next)) continue;
+      if (mandatory(other)) return router;
+      delete next[other];
+    }
+    next[target.key] = featureDefaults(target);
   }
   // A conflict removed above may have been what another feature required.
   for (const other of set.features) {
-    if (other.key in next && !satisfied(other, next)) delete next[other.key];
+    if (other.key in next && !satisfied(other, next)) {
+      if (mandatory(other.key)) return router;
+      delete next[other.key];
+    }
   }
-  return { ...router, features: next };
+  const single = targets.some(t => t.single_epp);
+  const epp = single && router.epp.replicas !== 1 ? { ...router.epp, replicas: 1 } : router.epp;
+  return { ...router, features: next, epp };
 }
 
 /**

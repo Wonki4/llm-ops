@@ -151,3 +151,33 @@ test("advanced written for another set is incompatible", () => {
   assert.deepEqual(incompatibleFeatures(r, SET_V09, "aggregated", "1.0.0"), ["advanced"]);
   assert.deepEqual(incompatibleFeatures({ ...r, advanced: { feature_set: "router-v1", epp_config: "x" } }, SET_V1, "aggregated", "1.0.0"), []);
 });
+
+test("turning on a single_epp feature sets epp.replicas to 1", () => {
+  const base = { ...defaultRouter(SET_V1, "aggregated"), epp: { replicas: 3 } };
+  const r = toggleFeature(base, "prefix_affinity", SET_V1, "aggregated");
+  assert.equal(r.epp.replicas, 1);
+  assert.equal(base.epp.replicas, 3);
+  const plain = toggleFeature(base, "load_balance", SET_V1, "aggregated");
+  assert.equal(plain.epp.replicas, 3);
+});
+
+test("an unmet requirement leaves the router untouched, conflicts included", () => {
+  const x = f("x", BOTH, [], { requires_any: ["pd_disagg"], conflicts: ["load_balance"] });
+  const set = { ...SET_V1, features: [...SET_V1.features, x] };
+  const base = defaultRouter(set, "aggregated");
+  assert.equal(toggleFeature(base, "x", set, "aggregated"), base);
+});
+
+test("a mandatory feature is never removed by a conflict", () => {
+  const m = f("m", ["pd"], [], { conflicts: ["pd_disagg"] });
+  const set = { ...SET_V1, features: [...SET_V1.features, m] };
+  const base = defaultRouter(set, "pd");
+  assert.equal(toggleFeature(base, "m", set, "pd"), base);
+});
+
+test("an enabled key the set does not define can be turned off", () => {
+  const base = { ...defaultRouter(SET_V09, "aggregated"), features: { load_balance: {}, precise_prefix_cache: {} } };
+  const r = toggleFeature(base, "precise_prefix_cache", SET_V09, "aggregated");
+  assert.deepEqual(Object.keys(r.features), ["load_balance"]);
+  assert.ok("precise_prefix_cache" in base.features);
+});
