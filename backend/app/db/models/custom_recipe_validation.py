@@ -23,6 +23,9 @@ class CustomRecipeValidation(CustomBase):
         UUID(as_uuid=True), ForeignKey("custom_k8s_cluster.id", ondelete="RESTRICT")
     )
     namespace: Mapped[str] = mapped_column(String(128))
+    llmd_release_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("custom_llmd_release.id", ondelete="RESTRICT"), nullable=True
+    )
     # Execution conditions are immutable after creation; changing them starts a new job.
     conditions: Mapped[dict] = mapped_column(JSONB)
     search_state: Mapped[dict | None] = mapped_column(JSONB)

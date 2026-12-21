@@ -57,6 +57,8 @@ class CustomServingRecipe(CustomBase):
     # {"shm_size_gi", "host_ipc", "privileged", "extra_resources"} (see pd_serving.Runtime)
     runtime: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     env: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Router features the recipe turns on: {"features": {...}, "advanced": ...}. NULL = not set yet.
+    router: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

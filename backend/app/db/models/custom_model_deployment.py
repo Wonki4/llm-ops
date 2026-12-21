@@ -115,6 +115,16 @@ class CustomModelDeployment(CustomBase):
     # A person asked for this deployment to be registered in LiteLLM. It only matters while
     # litellm_model_id is null: the reconciler registers a Ready deployment that has the request.
     litellm_wanted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Router features in effect, the llm-d release used and the image tags actually applied.
+    router: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    llmd_release_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("custom_llmd_release.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    llmd_image_tags: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # A router is wanted but not yet applied; an admin's save or button starts the cutover.
+    router_cutover_pending: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # True: the K8s objects predate the short -dep/-svc/-ing suffixes and keep
     # their original names. Set by the reconciler when it finds them.
     legacy_names: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

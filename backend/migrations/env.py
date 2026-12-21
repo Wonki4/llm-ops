@@ -17,6 +17,7 @@ from app.db.base import CustomBase
 
 # Import all models so metadata is populated
 from app.db.models import (  # noqa: F401
+    CustomLlmdRelease,
     CustomModelCatalog,
     CustomModelStatusHistory,
     CustomTeamJoinRequest,
