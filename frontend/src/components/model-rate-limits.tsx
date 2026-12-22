@@ -535,12 +535,12 @@ export function AppliedRateLimits({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+      <CardHeader className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div className="space-y-1">
           <CardTitle className="text-base">{t("title")}</CardTitle>
           <Intro t={t} />
         </div>
-        <Button size="sm" onClick={() => setDialog({ start: empty, editing: null })}>
+        <Button size="sm" className="shrink-0" onClick={() => setDialog({ start: empty, editing: null })}>
           <Plus className="size-4" />
           {t("addException")}
         </Button>
