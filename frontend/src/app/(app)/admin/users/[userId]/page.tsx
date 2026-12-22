@@ -1,6 +1,7 @@
 "use client";
 
 import { ModelDemandPanel } from "@/components/model-demand";
+import { AppliedRateLimits } from "@/components/model-rate-limits";
 
 import { Suspense, use, useMemo, useState } from "react";
 import Link from "next/link";
@@ -275,6 +276,12 @@ function AdminUserDetailPage({
       </div>
 
       <ModelDemandPanel scope="user" subject={user.litellm_user_id ?? userId} admin keys={keys}/>
+
+      <AppliedRateLimits
+        page={{ userId: user.litellm_user_id ?? user.user_id }}
+        teams={teams.map((x) => ({ id: x.team_id, name: x.team_alias || x.team_id }))}
+        keys={keys.map((k) => ({ id: k.token, name: k.key_alias || k.key_name || `${k.token.slice(0, 12)}…` }))}
+      />
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Card>

@@ -1,0 +1,601 @@
+"use client";
+
+import { Fragment, useState } from "react";
+import Link from "next/link";
+import { useTranslations } from "next-intl";
+import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useAdminUsers, useDiscoverTeams, useModels } from "@/hooks/use-api";
+import { useDebounced } from "@/hooks/use-debounced";
+import {
+  useAppliedRateLimits,
+  useDeleteRateLimit,
+  useModelRateLimits,
+  useMyRateLimits,
+  useSaveRateLimit,
+  type LitellmModelLimit,
+  type RateLimitInput,
+} from "@/hooks/use-model-rate-limits";
+import {
+  byModel,
+  changeableSubject,
+  ownsRule,
+  parseLimit,
+  RATE_LIMIT_SCOPES,
+  type AppliedRateLimit,
+  type RateLimitPage,
+  type RateLimitRule,
+  type RateLimitScope,
+} from "@/lib/model-rate-limits";
+
+const EVERYONE = { team_id: "", user_id: "", key_hash: "" };
+
+type Texts = ReturnType<typeof useTranslations<"modelRateLimits">>;
+
+function shown(value: number | null, t: Texts) {
+  return value === null ? <span className="text-muted-foreground">{t("unlimited")}</span> : value.toLocaleString();
+}
+
+/** The person, team or key a limit is about. */
+function target(
+  limit: { scope: RateLimitScope; user_id: string; team_id: string; team_alias: string | null; key_hash: string; key_alias: string | null },
+  t: Texts,
+) {
+  const team = limit.team_alias || limit.team_id;
+  if (limit.scope === "key") return limit.key_hash ? limit.key_alias || `${limit.key_hash.slice(0, 12)}…` : t("eachKey");
+  if (limit.scope === "team") return team || t("eachTeam");
+  if (limit.scope === "team_user") return `${team} · ${limit.user_id || t("eachMember")}`;
+  return limit.user_id || t("eachUser");
+}
+
+function Intro({ t }: { t: Texts }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      {t("hint")} {t("needsRedis")}
+    </p>
+  );
+}
+
+function LimitInputs({
+  id,
+  rpm,
+  tpm,
+  onRpm,
+  onTpm,
+  t,
+}: {
+  id: string;
+  rpm: string;
+  tpm: string;
+  onRpm: (v: string) => void;
+  onTpm: (v: string) => void;
+  t: Texts;
+}) {
+  return (
+    <>
+      {(
+        [
+          ["RPM", rpm, onRpm],
+          ["TPM", tpm, onTpm],
+        ] as const
+      ).map(([name, value, change]) => (
+        <div key={name} className="w-36 space-y-1">
+          <Label htmlFor={`${id}-${name}`}>{name}</Label>
+          <Input
+            id={`${id}-${name}`}
+            inputMode="numeric"
+            value={value}
+            placeholder={t("unlimited")}
+            aria-invalid={parseLimit(value) === undefined || undefined}
+            onChange={(e) => change(e.target.value)}
+          />
+        </div>
+      ))}
+    </>
+  );
+}
+
+// ─── One exception ────────────────────────────────────────────
+
+interface Draft {
+  model: string;
+  scope: RateLimitScope;
+  team_id: string;
+  user_id: string;
+  key_hash: string;
+  rpm: string;
+  tpm: string;
+}
+
+interface Choices {
+  /** Fields the page already decides. */
+  fixed: Partial<Draft>;
+  scopes: RateLimitScope[];
+  teams?: { id: string; name: string }[];
+  keys?: { id: string; name: string }[];
+}
+
+function UserPicker({ id, value, onPick, t }: { id: string; value: string; onPick: (id: string) => void; t: Texts }) {
+  const [search, setSearch] = useState("");
+  const settled = useDebounced(search.trim(), 300);
+  const users = useAdminUsers(1, 8, settled, "");
+  if (value)
+    return (
+      <div className="flex items-center gap-2 text-sm">
+        <span className="font-medium">{value}</span>
+        <Button type="button" variant="ghost" size="sm" onClick={() => onPick("")}>
+          {t("pickAnother")}
+        </Button>
+      </div>
+    );
+  return (
+    <div className="space-y-1">
+      <Input id={id} value={search} placeholder={t("searchUser")} onChange={(e) => setSearch(e.target.value)} />
+      {settled && (
+        <ul className="max-h-44 overflow-y-auto rounded-md border text-sm">
+          {users.data?.users.map((u) => (
+            <li key={u.user_id}>
+              <button type="button" className="w-full px-3 py-1.5 text-left hover:bg-muted" onClick={() => onPick(u.user_id)}>
+                {u.user_id} <span className="text-muted-foreground">{u.display_name || u.email}</span>
+              </button>
+            </li>
+          ))}
+          {users.data?.users.length === 0 && <li className="px-3 py-1.5 text-muted-foreground">{t("noUsers")}</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; editing: string | null; choices: Choices; onClose: () => void }) {
+  const t = useTranslations("modelRateLimits");
+  const tc = useTranslations("common");
+  const [draft, setDraft] = useState(start);
+  const [error, setError] = useState<string | null>(null);
+  const save = useSaveRateLimit();
+  const allTeams = useDiscoverTeams();
+  const models = useModels();
+  const change = (part: Partial<Draft>) => setDraft((d) => ({ ...d, ...part }));
+
+  const { fixed } = choices;
+  const teams = choices.teams ?? allTeams.data?.map((x) => ({ id: x.team_id, name: x.team_alias || x.team_id })) ?? [];
+  const wantsTeam = draft.scope === "team" || draft.scope === "team_user";
+  const wantsUser = draft.scope === "user" || draft.scope === "team_user";
+  // A member limit without a person is the limit for every member of the team.
+  const memberOptional = draft.scope === "team_user" && fixed.user_id === undefined;
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const rpm = parseLimit(draft.rpm);
+    const tpm = parseLimit(draft.tpm);
+    if (rpm === undefined || tpm === undefined) return setError(t("badNumber"));
+    if (!draft.model.trim()) return setError(t("needsModel"));
+    if (wantsTeam && !draft.team_id) return setError(t("needsTeam"));
+    if (wantsUser && !draft.user_id && !memberOptional) return setError(t("needsUser"));
+    if (draft.scope === "key" && !draft.key_hash) return setError(t("needsKey"));
+    const body: RateLimitInput = {
+      model: draft.model.trim(),
+      scope: draft.scope,
+      team_id: wantsTeam ? draft.team_id : "",
+      user_id: wantsUser ? draft.user_id : "",
+      key_hash: draft.scope === "key" ? draft.key_hash : "",
+      rpm,
+      tpm,
+    };
+    save.mutate(body, {
+      onSuccess: () => {
+        toast.success(t("saved"));
+        onClose();
+      },
+      onError: (e) => setError(e.message),
+    });
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <form onSubmit={submit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>{editing ? t("changeLimit") : t("addException")}</DialogTitle>
+            <DialogDescription>{editing ?? t("exceptionsHint")}</DialogDescription>
+          </DialogHeader>
+          {!editing && (
+            <>
+              {fixed.model === undefined && (
+                <div className="space-y-1">
+                  <Label htmlFor="limit-model">{t("model")}</Label>
+                  <Input id="limit-model" list="limit-models" value={draft.model} onChange={(e) => change({ model: e.target.value })} />
+                  <datalist id="limit-models">
+                    {models.data?.map((m) => <option key={m.model_name} value={m.model_name} />)}
+                  </datalist>
+                </div>
+              )}
+              <div className="space-y-1">
+                <Label htmlFor="limit-scope">{t("scope")}</Label>
+                <FormSelect id="limit-scope" value={draft.scope} onValueChange={(v) => change({ scope: v as RateLimitScope })}>
+                  {choices.scopes.map((s) => (
+                    <FormSelectItem key={s} value={s}>
+                      {t(`scope_${s}`)}
+                    </FormSelectItem>
+                  ))}
+                </FormSelect>
+                <p className="text-xs text-muted-foreground">{t(`scopeHint_${draft.scope}`)}</p>
+              </div>
+              {wantsTeam && fixed.team_id === undefined && (
+                <div className="space-y-1">
+                  <Label htmlFor="limit-team">{t("scope_team")}</Label>
+                  <FormSelect id="limit-team" value={draft.team_id} onValueChange={(v) => change({ team_id: v })}>
+                    {teams.map((x) => (
+                      <FormSelectItem key={x.id} value={x.id}>
+                        {x.name}
+                      </FormSelectItem>
+                    ))}
+                  </FormSelect>
+                </div>
+              )}
+              {wantsUser && fixed.user_id === undefined && (
+                <div className="space-y-1">
+                  <Label htmlFor="limit-user">{t("scope_user")}</Label>
+                  <UserPicker id="limit-user" value={draft.user_id} onPick={(user_id) => change({ user_id })} t={t} />
+                  {memberOptional && <p className="text-xs text-muted-foreground">{t("memberOptional")}</p>}
+                </div>
+              )}
+              {draft.scope === "key" && (
+                <div className="space-y-1">
+                  <Label htmlFor="limit-key">{t("scope_key")}</Label>
+                  <FormSelect id="limit-key" value={draft.key_hash} onValueChange={(v) => change({ key_hash: v })}>
+                    {choices.keys?.map((x) => (
+                      <FormSelectItem key={x.id} value={x.id}>
+                        {x.name}
+                      </FormSelectItem>
+                    ))}
+                  </FormSelect>
+                </div>
+              )}
+            </>
+          )}
+          <div className="flex gap-4">
+            <LimitInputs id="limit" rpm={draft.rpm} tpm={draft.tpm} onRpm={(rpm) => change({ rpm })} onTpm={(tpm) => change({ tpm })} t={t} />
+          </div>
+          <p className="text-xs text-muted-foreground">{t("replacesDefault")}</p>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {tc("cancel")}
+            </Button>
+            <Button type="submit" disabled={save.isPending}>
+              {save.isPending && <Loader2 className="size-4 animate-spin" />}
+              {tc("save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RowActions({ name, onEdit, ruleId }: { name: string; onEdit?: () => void; ruleId?: string }) {
+  const t = useTranslations("modelRateLimits");
+  const remove = useDeleteRateLimit();
+  function confirmRemove() {
+    if (!ruleId || !window.confirm(t("removeConfirm", { name }))) return;
+    remove.mutate(ruleId, { onSuccess: () => toast.success(t("removed")), onError: (e) => toast.error(e.message) });
+  }
+  return (
+    <div className="flex justify-end gap-1">
+      {onEdit && (
+        <Button variant="ghost" size="icon" aria-label={t("changeOf", { name })} onClick={onEdit}>
+          <Pencil className="size-3.5" />
+        </Button>
+      )}
+      {ruleId && (
+        <Button variant="ghost" size="icon" aria-label={t("removeOf", { name })} disabled={remove.isPending} onClick={confirmRemove}>
+          <Trash2 className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+const asText = (value: number | null) => (value === null ? "" : String(value));
+
+// ─── A model's page ───────────────────────────────────────────
+
+function DefaultRow({ model, scope, rule }: { model: string; scope: RateLimitScope; rule?: RateLimitRule }) {
+  const t = useTranslations("modelRateLimits");
+  const tc = useTranslations("common");
+  const [rpm, setRpm] = useState(asText(rule?.rpm ?? null));
+  const [tpm, setTpm] = useState(asText(rule?.tpm ?? null));
+  const save = useSaveRateLimit();
+  const next = { rpm: parseLimit(rpm), tpm: parseLimit(tpm) };
+  const valid = next.rpm !== undefined && next.tpm !== undefined;
+  const changed = next.rpm !== (rule?.rpm ?? null) || next.tpm !== (rule?.tpm ?? null);
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (next.rpm === undefined || next.tpm === undefined) return;
+    save.mutate(
+      { ...EVERYONE, model, scope, rpm: next.rpm, tpm: next.tpm },
+      { onSuccess: () => toast.success(t("saved")), onError: (e) => toast.error(e.message) },
+    );
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-4 border-b py-4 last:border-0">
+      <div className="min-w-56 flex-1">
+        <p className="font-medium">{t(`scope_${scope}`)}</p>
+        <p className="text-xs text-muted-foreground">{t(`scopeHint_${scope}`)}</p>
+      </div>
+      <LimitInputs id={`default-${scope}`} rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} t={t} />
+      <Button type="submit" variant="outline" disabled={!valid || !changed || save.isPending}>
+        {tc("save")}
+      </Button>
+      {!valid && (
+        <p role="alert" className="w-full text-right text-xs text-destructive">
+          {t("badNumber")}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function LitellmLimits({ limits, t }: { limits: LitellmModelLimit[]; t: Texts }) {
+  return (
+    <section className="space-y-2">
+      <h2 className="font-semibold">{t("litellmLimits")}</h2>
+      <p className="text-sm text-muted-foreground">{t("litellmLimitsHint")}</p>
+      <div className="rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("scope")}</TableHead>
+              <TableHead>{t("target")}</TableHead>
+              <TableHead className="text-right">RPM</TableHead>
+              <TableHead className="text-right">TPM</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {limits.map((x) => (
+              <TableRow key={`${x.scope}-${x.subject}`}>
+                <TableCell>{t(`scope_${x.scope}`)}</TableCell>
+                <TableCell>
+                  {x.name || `${x.subject.slice(0, 12)}…`} {x.owner && <span className="text-muted-foreground">{x.owner}</span>}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{x.rpm?.toLocaleString() ?? "-"}</TableCell>
+                <TableCell className="text-right tabular-nums">{x.tpm?.toLocaleString() ?? "-"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </section>
+  );
+}
+
+/** The limits of one model: the defaults for everyone and the exceptions. */
+export function ModelRateLimitTab({ modelName }: { modelName: string }) {
+  const t = useTranslations("modelRateLimits");
+  const query = useModelRateLimits(modelName);
+  const [dialog, setDialog] = useState<{ start: Draft; editing: string | null } | null>(null);
+  if (query.isPending) return <p aria-busy="true">{t("loading")}</p>;
+  if (query.isError) return <p role="alert">{query.error.message}</p>;
+
+  const isDefault = (r: RateLimitRule) => !r.team_id && !r.user_id && !r.key_hash;
+  const exceptions = byModel(query.data.rules.filter((r) => !isDefault(r)))[0]?.[1] ?? [];
+  const empty: Draft = { ...EVERYONE, model: modelName, scope: "user", rpm: "", tpm: "" };
+  return (
+    <div className="max-w-4xl space-y-8">
+      <Intro t={t} />
+      <section className="space-y-2">
+        <h2 className="font-semibold">{t("defaults")}</h2>
+        <p className="text-sm text-muted-foreground">{t("defaultsHint")}</p>
+        <div className="rounded-lg border px-4">
+          {RATE_LIMIT_SCOPES.map((scope) => {
+            const rule = query.data.rules.find((r) => r.scope === scope && isDefault(r));
+            return <DefaultRow key={`${scope}-${rule?.updated_at}`} model={modelName} scope={scope} rule={rule} />;
+          })}
+        </div>
+      </section>
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold">{t("exceptions")}</h2>
+            <p className="text-sm text-muted-foreground">
+              {t("exceptionsHint")} {t("keyExceptionsHint")}
+            </p>
+          </div>
+          <Button size="sm" onClick={() => setDialog({ start: empty, editing: null })}>
+            <Plus className="size-4" />
+            {t("addException")}
+          </Button>
+        </div>
+        {exceptions.length === 0 ? (
+          <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{t("noExceptions")}</p>
+        ) : (
+          <div className="rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("scope")}</TableHead>
+                  <TableHead>{t("target")}</TableHead>
+                  <TableHead className="text-right">RPM</TableHead>
+                  <TableHead className="text-right">TPM</TableHead>
+                  <TableHead>{t("changedBy")}</TableHead>
+                  <TableHead className="w-20" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {exceptions.map((r) => {
+                  const name = target(r, t);
+                  return (
+                    <TableRow key={r.id}>
+                      <TableCell>{t(`scope_${r.scope}`)}</TableCell>
+                      <TableCell>
+                        {name} {r.key_owner && <span className="text-muted-foreground">{r.key_owner}</span>}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{shown(r.rpm, t)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{shown(r.tpm, t)}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground">{r.updated_by}</TableCell>
+                      <TableCell>
+                        <RowActions
+                          name={name}
+                          ruleId={r.id}
+                          onEdit={() => setDialog({ start: { ...r, rpm: asText(r.rpm), tpm: asText(r.tpm) }, editing: `${t(`scope_${r.scope}`)} · ${name}` })}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </section>
+      {query.data.litellm.length > 0 && <LitellmLimits limits={query.data.litellm} t={t} />}
+      {dialog && (
+        <ExceptionDialog {...dialog} choices={{ fixed: { model: modelName }, scopes: ["user", "team_user", "team"] }} onClose={() => setDialog(null)} />
+      )}
+    </div>
+  );
+}
+
+// ─── A user's or a team's page ────────────────────────────────
+
+function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions?: (limit: AppliedRateLimit) => React.ReactNode }) {
+  const t = useTranslations("modelRateLimits");
+  return (
+    <div className="rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t("scope")}</TableHead>
+            <TableHead>{t("target")}</TableHead>
+            <TableHead className="text-right">RPM</TableHead>
+            <TableHead className="text-right">TPM</TableHead>
+            <TableHead>{t("source")}</TableHead>
+            {actions && <TableHead className="w-20" />}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {byModel(limits).map(([model, list]) => (
+            <Fragment key={model}>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableCell colSpan={actions ? 6 : 5} className="font-mono text-xs font-medium">
+                  {model}
+                </TableCell>
+              </TableRow>
+              {list.map((x) => (
+                <TableRow key={`${x.rule_id}-${x.team_id}-${x.user_id}-${x.key_hash}`}>
+                  <TableCell title={t(`scopeHint_${x.scope}`)}>{t(`scope_${x.scope}`)}</TableCell>
+                  <TableCell>{target(x, t)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{shown(x.rpm, t)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{shown(x.tpm, t)}</TableCell>
+                  <TableCell>
+                    <Badge variant={x.source === "exception" ? "secondary" : "outline"}>{t(`source_${x.source}`)}</Badge>
+                  </TableCell>
+                  {actions && <TableCell>{actions(x)}</TableCell>}
+                </TableRow>
+              ))}
+            </Fragment>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+/** What applies to a user or a team, with exceptions for them. Super users only. */
+export function AppliedRateLimits({
+  page,
+  teams,
+  keys,
+}: {
+  page: RateLimitPage;
+  teams?: { id: string; name: string }[];
+  keys?: { id: string; name: string }[];
+}) {
+  const t = useTranslations("modelRateLimits");
+  const query = useAppliedRateLimits(page);
+  const [dialog, setDialog] = useState<{ start: Draft; editing: string | null } | null>(null);
+  const ofTeam = page.teamId !== undefined;
+  const fixed: Partial<Draft> = ofTeam ? { team_id: page.teamId } : { user_id: page.userId };
+  const scopes: RateLimitScope[] = ofTeam ? ["team", "team_user"] : ["user", "team_user", "key"];
+  const empty: Draft = { ...EVERYONE, model: "", rpm: "", tpm: "", ...fixed, scope: scopes[0] };
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+        <div className="space-y-1">
+          <CardTitle className="text-base">{t("title")}</CardTitle>
+          <Intro t={t} />
+        </div>
+        <Button size="sm" onClick={() => setDialog({ start: empty, editing: null })}>
+          <Plus className="size-4" />
+          {t("addException")}
+        </Button>
+      </CardHeader>
+      <CardContent>
+        {query.isPending && <p aria-busy="true">{t("loading")}</p>}
+        {query.isError && <p role="alert">{query.error.message}</p>}
+        {query.data?.length === 0 && <p className="text-sm text-muted-foreground">{t("noLimits")}</p>}
+        {!!query.data?.length && (
+          <AppliedTable
+            limits={query.data}
+            actions={(x) => {
+              const subject = changeableSubject(x, page);
+              const name = target(x, t);
+              if (!subject)
+                return x.scope === "team" ? (
+                  <Link className="text-xs underline" href={`/admin/teams/${encodeURIComponent(x.team_id)}?tab=budget`}>
+                    {t("onTeamPage")}
+                  </Link>
+                ) : null;
+              return (
+                <RowActions
+                  name={`${x.model} ${name}`}
+                  ruleId={ownsRule(x, page) ? x.rule_id : undefined}
+                  onEdit={() =>
+                    setDialog({
+                      start: { ...subject, model: x.model, scope: x.scope, rpm: asText(x.rpm), tpm: asText(x.tpm) },
+                      editing: `${x.model} · ${t(`scope_${x.scope}`)} · ${name}`,
+                    })
+                  }
+                />
+              );
+            }}
+          />
+        )}
+      </CardContent>
+      {dialog && <ExceptionDialog {...dialog} choices={{ fixed, scopes, teams, keys }} onClose={() => setDialog(null)} />}
+    </Card>
+  );
+}
+
+/** The signed-in user's own limits. Nothing to show means no card. */
+export function MyRateLimits() {
+  const t = useTranslations("modelRateLimits");
+  const query = useMyRateLimits();
+  if (!query.data?.length) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">{t("title")}</CardTitle>
+        <p className="text-sm text-muted-foreground">{t("myHint")}</p>
+      </CardHeader>
+      <CardContent>
+        <AppliedTable limits={query.data} />
+      </CardContent>
+    </Card>
+  );
+}

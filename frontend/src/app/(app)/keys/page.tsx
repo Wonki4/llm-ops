@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
 import { ModelLimitOverrides } from "@/components/model-limit-overrides";
+import { MyRateLimits } from "@/components/model-rate-limits";
 import {
   Card,
   CardContent,
@@ -297,6 +298,8 @@ export default function AllKeysPage() {
           </Table>
         </div>
       )}
+
+      <MyRateLimits />
     </div>
   );
 }
