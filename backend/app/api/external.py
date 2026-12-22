@@ -16,6 +16,7 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
+from app.services.model_rate_limits import MAX_CALLED_NAME
 from app.services.sso_keys import get_or_issue_sso_key
 from app.services.user_provisioning import (
     IdentityMismatchError,
@@ -319,7 +320,7 @@ async def token_auth(
 
 class RateLimitsRequest(BaseModel):
     key_hash: str = Field(pattern="^[0-9a-f]{64}$")  # SHA-256 of the key, as LiteLLM stores it
-    model: str = Field(min_length=1, max_length=256)
+    model: str = Field(min_length=1, max_length=MAX_CALLED_NAME)
 
 
 @router.post("/rate-limits")

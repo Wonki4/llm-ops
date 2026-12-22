@@ -235,9 +235,14 @@ def gateway(client, db, monkeypatch):
         assert response.status_code == 200, response.text
         return {x["scope"]: (x["subject"], x["rpm"], x["tpm"]) for x in response.json()["limits"]}
 
-    known = [{"model_name": "org/A", "model_info": {"id": "deployment-of-a"}}, {"model_name": "unlisted"}]
+    known = [
+        {"model_name": "a-copy", "litellm_params": {"model": "hosted_vllm/A"}},
+        {"model_name": "org/A", "model_info": {"id": "deployment-of-a"}, "litellm_params": {"model": "hosted_vllm/A"}},
+        {"model_name": "unlisted"},
+    ]
     app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=known))
-    monkeypatch.setattr(rate_limit_service, "_names_by_id", ({}, float("-inf")))
+    monkeypatch.setattr(rate_limit_service, "_catalog", rate_limit_service.Catalog())
+    monkeypatch.setattr(rate_limit_service, "_read_again_at", float("-inf"))
     return ask
 
 
@@ -262,12 +267,13 @@ async def test_unlimited_exceptions_and_unknown_keys_are_not_sent(client, db, ga
     assert await gateway("9" * 64) == {}
 
 
-async def test_a_deployment_id_counts_as_its_model(client, db, gateway):
-    """LiteLLM also takes a deployment's id as the model name, which must not dodge the model's limits."""
+@pytest.mark.parametrize("name", ["deployment-of-a", "org/A[1m]", "claude-router-" + b"org/A".hex(), "hosted_vllm/A"])
+async def test_other_names_litellm_takes_count_as_the_model(client, db, gateway, name):
+    """None of them may dodge the model's limits."""
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     await put(client, scope="user", rpm=100)
-    assert await gateway(KEY1, "deployment-of-a") == {"user": ("HONG", 100, None)}
-    asked = {"json": {"key_hash": KEY1, "model": "deployment-of-a"}, "headers": {"X-Api-Key": "shared"}}
+    assert await gateway(KEY1, name) == {"user": ("HONG", 100, None)}
+    asked = {"json": {"key_hash": KEY1, "model": name}, "headers": {"X-Api-Key": "shared"}}
     assert (await client.post("/api/external/rate-limits", **asked)).json()["model"] == "org/A"
 
 

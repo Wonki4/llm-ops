@@ -19,7 +19,7 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_rate_limits import Caller, called_model, counted_as, pick, subject_error
+from app.services.model_rate_limits import Caller, called_models, counted_as, pick, subject_error
 
 router = APIRouter(tags=["model-rate-limits"])
 
@@ -313,12 +313,13 @@ async def limits_for_key(
     db: AsyncSession, litellm_db: AsyncSession, litellm: LiteLLMClient, key_hash: str, name: str
 ) -> dict:
     """The model a call means by ``name`` and the limits it has to stay within with this key."""
-    model = await called_model(litellm, name)
-    return {"model": model, "limits": await _limits(db, litellm_db, key_hash, model)}
+    models = await called_models(litellm, name)
+    rules = await _by_model(db, Rule.model.in_(models))
+    model = next((m for m in models if m in rules), models[0])
+    return {"model": model, "limits": await _limits(litellm_db, key_hash, rules[model])}
 
 
-async def _limits(db: AsyncSession, litellm_db: AsyncSession, key_hash: str, model: str) -> list[dict]:
-    rules = (await db.scalars(select(Rule).where(Rule.model == model))).all()
+async def _limits(litellm_db: AsyncSession, key_hash: str, rules: list[Rule]) -> list[dict]:
     if not rules:
         return []
     key = (
