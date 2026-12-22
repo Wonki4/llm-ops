@@ -4,11 +4,11 @@ import asyncio
 
 import httpx
 import pytest
-from limit_state import PlayedBackend, forget, rule
+from limit_state import PlayedBackend, budget, forget, rule
 
 from app import limit_rules
 from app.config import settings
-from app.limit_rules import Limit, hash_key, rules_for
+from app.limit_rules import Limit, budgets_for, hash_key, known, owner_of, rules_for, subjects_of
 
 _RealAsyncClient = httpx.AsyncClient
 KEY = hash_key("sk-hong")
@@ -256,7 +256,7 @@ async def test_known_rules_hold_for_ten_minutes(backend, caplog, trouble):
     setattr(backend, trouble, {"hangs": True, "status": 503}[trouble])
     backend.now += 590
     assert await applying() == {"user": ("HONG", 100)}
-    assert "rate limits" in caplog.text
+    assert "rate-limits" in caplog.text
     asked = backend.asked
     assert await applying() == {"user": ("HONG", 100)}
     assert backend.asked == asked, "a failing backend is not asked again for every request"
@@ -294,3 +294,117 @@ async def test_only_the_first_requests_wait_for_a_backend_that_hangs(backend):
 async def test_an_answer_that_makes_no_sense_lets_requests_through(backend):
     backend.rules = [{"model": "A"}]
     assert await applying() == {}
+
+
+# ─── Budgets, prices and months ───────────────────────────────
+
+SCOPES = ("user", "team_user", "key", "team")
+
+
+async def test_a_model_and_all_models_have_budgets_for_each_subject(backend):
+    key_hash = hash_key("sk-team")
+    backend.owners[key_hash] = ["HONG", "team-x"]
+    backend.budgets = [budget(s, 5, model=m) for s in SCOPES for m in ("A", "*")]
+    found = await budgets_for("sk-team", ["A"])
+    assert {(b.scope, b.model) for b in found} == {(s, m) for s in ("team_user", "key", "team") for m in ("A", "*")}
+    assert {b.scope: (b.subject, b.who) for b in found} == {
+        "team_user": ("team-x:HONG", ("team-x", "HONG", "")),
+        "key": (key_hash, ("", "", key_hash)),
+        "team": ("team-x", ("team-x", "", "")),
+    }
+
+
+async def test_a_personal_key_has_the_budget_of_its_user(backend):
+    backend.budgets = [budget(s, 5) for s in SCOPES] + [budget("user", 9, user_id="HONG")]
+    found = await budgets_for("sk-1", ["A"])
+    assert [(b.scope, b.subject, b.nanos) for b in found] == [("user", "HONG", 9), ("key", hash_key("sk-1"), 5)]
+
+
+async def test_an_empty_exception_lifts_a_budget_and_zero_does_not(backend):
+    backend.budgets = [budget("user", 5), budget("user", None, user_id="HONG"), budget("key", 0)]
+    assert [(b.scope, b.nanos) for b in await budgets_for("sk-1", ["A"])] == [("key", 0)]
+
+
+async def test_naming_two_models_checks_the_total_once(backend):
+    backend.budgets = [budget("user", 5, model=m) for m in ("A", "B", "*", "C")]
+    found = await budgets_for("sk-1", ["A", "B", "A"])
+    assert [b.model for b in found] == ["A", "B", "*"]
+
+
+async def test_the_total_holds_for_models_nobody_knows_too(backend):
+    backend.budgets = [budget("user", 5, model="*")]
+    assert [b.model for b in await budgets_for("sk-1", ["no-such-model"])] == ["*"]
+    assert [b.model for b in await budgets_for("sk-1", ["x" * 100_000])] == ["*"]
+
+
+async def test_a_limit_exception_leaves_the_budget_alone(backend):
+    backend.rules = [rule("user", rpm=10), rule("user", user_id="HONG")]
+    backend.budgets = [budget("user", 5)]
+    assert await rules_for("sk-1", "A") == []
+    assert [b.nanos for b in await budgets_for("sk-1", ["A"])] == [5]
+
+
+async def test_without_budgets_nobody_waits_for_an_owner(backend):
+    assert await budgets_for("sk-1", ["A"]) == []
+    assert backend.asked_owners == []
+
+
+async def test_the_owner_of_a_key(backend):
+    backend.owners = {hash_key("sk-team"): ["HONG", "team-x"], hash_key("sk-gone"): None}
+    assert await owner_of("sk-team") == ("HONG", "team-x")
+    assert await owner_of("sk-gone") is None
+
+
+def test_a_call_counts_for_its_subjects_whatever_the_rules():
+    assert subjects_of("hash", ("HONG", "")) == [("user", "HONG"), ("key", "hash")]
+    of_team = [("team_user", "team-x:HONG"), ("key", "hash"), ("team", "team-x")]
+    assert subjects_of("hash", ("HONG", "team-x")) == of_team
+    assert subjects_of("hash", None) == [("key", "hash")]
+
+
+async def test_prices_and_months_outlive_the_rules(backend):
+    backend.rules = [rule("user", rpm=10)]
+    backend.budgets = [budget("user", 5)]
+    backend.prices = {"a1": [1e-6, 2e-6, 0, 0]}
+    await rules_for("sk-1", "A")
+    backend.status = 503
+    backend.now += 601
+    assert await rules_for("sk-1", "A") == [] and await budgets_for("sk-1", ["A"]) == []
+    assert known().prices == {"a1": (1e-6, 2e-6, 0, 0)}
+    assert known().month(0) == "2026-12"
+    assert known().meant_by("A") == ["A"]
+
+
+async def test_prices_stay_when_the_backend_does_not_know_them(backend):
+    backend.prices = {"a1": [1e-6, 0, 0, 0]}
+    await rules_for("sk-1", "A")
+    backend.prices = None
+    backend.budgets = [budget("user", 7)]
+    backend.now += 31
+    assert [b.nanos for b in await budgets_for("sk-1", ["A"])] == [7]
+    assert known().prices == {"a1": (1e-6, 0, 0, 0)}
+
+
+async def test_an_older_backend_sends_only_rules(backend, monkeypatch):
+    backend.rules = [rule("user", rpm=10)]
+    everything = backend.answer
+
+    def only_rules(request):
+        answer = everything(request)
+        if request.url.path.endswith("rate-limits"):
+            return httpx.Response(200, json={k: answer.json()[k] for k in ("rules", "names")})
+        return answer
+
+    monkeypatch.setattr(backend, "answer", only_rules)
+    assert [limit.rpm for limit in await rules_for("sk-1", "A")] == [10]
+    assert await budgets_for("sk-1", ["A"]) == []
+    assert (known().prices, known().month(0)) == ({}, None)
+
+
+async def test_the_month_turns_without_the_backend(backend):
+    assert known() is None
+    backend.months = [["2026-12", 1798729200], ["2027-01", 1801407600]]
+    await rules_for("sk-1", "A")
+    months = [known().month(now) for now in (1798729199, 1798729200, 1801407599, 1801407600)]
+    assert months == ["2026-12", "2027-01", "2027-01", None]
+    assert (known().starts_again("2026-12"), known().starts_again("2026-02")) == ("2027-01-01", "2026-03-01")

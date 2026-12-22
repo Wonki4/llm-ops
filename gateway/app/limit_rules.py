@@ -1,8 +1,8 @@
-"""Which per-model limits apply to a call.
+"""Which limits and budgets apply to a call, and what the backend knows about models.
 
 The backend knows the rules and whose a key is. Asking it about every user and model would
 cost more than the calls themselves, so the gateway keeps both: all rules, read again twice
-a minute, and the owner of every key it has seen. Finding the limits of a call is then a few
+a minute, and the owner of every key it has seen. Finding the rules of a call is then a few
 dictionary lookups, however many people call.
 
 The backend cannot block a request: what is known stays in use for a while without it, and
@@ -13,7 +13,7 @@ import asyncio
 import hashlib
 import logging
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from sys import intern
 from time import monotonic
@@ -39,6 +39,7 @@ _GATHER_AGING = 1.0  # owners to check again are collected for this long
 _TIMEOUT = httpx.Timeout(3.0, connect=1.0)
 
 _ANYONE = ("", "", "")
+_ALL_MODELS = "*"  # a budget over all models together
 
 # How LiteLLM lists a model to Claude Code (``proxy/common_utils/model_listing_utils.py``). It turns
 # such a name back before it routes a call.
@@ -56,6 +57,15 @@ class Limit:
     model: str
     rpm: int | None
     tpm: int | None
+
+
+@dataclass(frozen=True)
+class Budget:
+    scope: str
+    subject: str
+    model: str  # "*" = all models together
+    nanos: int  # nano-dollars a month
+    who: tuple[str, str, str]  # the subject as team, user and key
 
 
 def hash_key(key: str) -> str:
@@ -83,6 +93,43 @@ async def rules_for(key: str, name: str) -> list[Limit]:
             if rpm is not None or tpm is not None:
                 limits.append(Limit(scope, subject, model, rpm, tpm))
     return limits
+
+
+async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
+    """The budgets a call with ``key`` has to stay within: of every model it may reach, and of all models."""
+    rules = await _current_rules()
+    if not rules or not rules.budgets:
+        return []
+    meant = (m for name in names if len(name) <= _MAX_NAME for m in rules.meant_by(name))
+    models = [m for m in dict.fromkeys([*meant, _ALL_MODELS]) if m in rules.budgets]
+    if not models or (owner := await owner_of(key)) is None:
+        return []
+    subjects = list(_subjects(hash_key(key), *owner))
+    budgets = []
+    for model in models:
+        of_model = rules.budgets[model]
+        for scope, subject, candidates in subjects:
+            nanos = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), None)
+            if nanos is not None:
+                budgets.append(Budget(scope, subject, model, nanos, who=candidates[0]))
+    return budgets
+
+
+async def owner_of(key: str) -> tuple[str, str] | None:
+    """The user and the team of a key, an empty string for none. None when the key is unknown."""
+    return await _owner_of(hash_key(key))
+
+
+def subjects_of(key_hash: str, owner: tuple[str, str] | None) -> list[tuple[str, str]]:
+    """Whose totals the cost of a call belongs to, as scope and subject."""
+    if owner is None:
+        return [("key", key_hash)]
+    return [(scope, subject) for scope, subject, _ in _subjects(key_hash, *owner)]
+
+
+def known() -> "Rules | None":
+    """What the backend said last, however long ago. Costs are worked out with it even when rules are too old."""
+    return _rules
 
 
 def _subjects(key_hash: str, user: str, team: str) -> Iterator[tuple[str, str, list[tuple[str, str, str]]]]:
@@ -121,7 +168,7 @@ async def _ask_backend(method: str, path: str, read: Callable[[dict], Any], **re
         answer = read(resp.json())
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         _ask_again_at = monotonic() + _ASK_AGAIN
-        logger.warning("Could not read the rate limits, going on with what is known: %r", e)
+        logger.warning("The backend did not answer about %s, going on with what is known: %r", path, e)
         return None
     _ask_again_at = 0.0
     return answer
@@ -131,14 +178,28 @@ async def _ask_backend(method: str, path: str, read: Callable[[dict], Any], **re
 
 
 @dataclass(frozen=True)
-class _Rules:
-    # By model, then by (scope, team, user, key).
+class Rules:
+    # Limits and budgets by model, then by (scope, team, user, key).
     of_model: dict[str, dict[tuple[str, str, str, str], tuple[int | None, int | None]]]
+    budgets: dict[str, dict[tuple[str, str, str, str], int | None]]
     # What LiteLLM serves, by each of the names it takes for it.
     models: frozenset[str]
     by_deployment_id: dict[str, str]
     by_target: dict[str, list[str]]  # litellm_params.model
+    # By deployment id: dollars per token for input, output, cache read and cache write.
+    prices: dict[str, tuple[float, ...]]
+    months: list[tuple[str, float]]  # this one and the next ones, with the time each ends
     read_at: float
+
+    def month(self, now: float) -> str | None:
+        """The month ``now`` is in. The backend decides where a month starts."""
+        return next((name for name, ends_at in self.months if now < ends_at), None)
+
+    @staticmethod
+    def starts_again(month: str) -> str:
+        """The day a budget of ``month`` starts again."""
+        year, number = map(int, month.split("-"))
+        return f"{year + number // 12}-{number % 12 + 1:02}-01"
 
     def meant_by(self, name: str) -> list[str]:
         """The models a request may mean by ``name``, most likely first.
@@ -167,11 +228,11 @@ def _forms(name: str) -> list[str]:
     return list(dict.fromkeys(forms))
 
 
-_rules: _Rules | None = None
+_rules: Rules | None = None
 _reading: asyncio.Task | None = None
 
 
-async def _current_rules() -> _Rules | None:
+async def _current_rules() -> Rules | None:
     global _reading
     now = monotonic()
     age = now - _rules.read_at if _rules else float("inf")
@@ -186,17 +247,24 @@ async def _read_rules() -> None:
     global _rules, _reading
     asked_at = monotonic()
 
-    def read(answer: dict) -> _Rules:
-        of_model = defaultdict(dict)
+    def read(answer: dict) -> Rules:
+        of_model, budgets = defaultdict(dict), defaultdict(dict)
         for r in answer["rules"]:
             of_model[r["model"]][r["scope"], r["team_id"], r["user_id"], r["key_hash"]] = (r["rpm"], r["tpm"])
+        for b in answer.get("budgets", []):  # a backend older than this gateway sends none
+            budgets[b["model"]][b["scope"], b["team_id"], b["user_id"], b["key_hash"]] = b["nanos"]
         if (names := answer["names"]) is not None:
             known = frozenset(names["models"]), names["by_deployment_id"], names["by_target"]
         elif _rules:  # a backend that has just started and cannot reach LiteLLM
             known = _rules.models, _rules.by_deployment_id, _rules.by_target
         else:
             known = frozenset(), {}, {}
-        return _Rules(dict(of_model), *known, asked_at)
+        if (prices := answer.get("prices")) is not None:
+            prices = {deployment: tuple(map(float, p)) for deployment, p in prices.items()}
+        else:
+            prices = _rules.prices if _rules else {}
+        months = [(name, float(ends_at)) for name, ends_at in answer.get("months", [])]
+        return Rules(dict(of_model), dict(budgets), *known, prices, months, asked_at)
 
     try:
         _rules = await _ask_backend("GET", "rate-limits", read) or _rules

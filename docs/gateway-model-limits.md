@@ -117,6 +117,6 @@ Rate limit reached for model A: 100 requests per minute per user (personal keys)
 | 게이트웨이 로그 | 뜻 |
 |---|---|
 | `Redis cannot count rate limits, letting requests through` | Redis에 닿지 못해 한도 없이 통과했습니다 |
-| `Could not read the rate limits, going on with what is known` | 백엔드가 답하지 않습니다. 기억한 한도를 10분까지 쓰고, 그 뒤와 처음 보는 키는 한도 없이 통과합니다 |
+| `The backend did not answer about rate-limits, going on with what is known` | 백엔드가 답하지 않습니다. 기억한 한도를 10분까지 쓰고, 그 뒤와 처음 보는 키는 한도 없이 통과합니다 |
 
 기능을 끄려면 `APP_REDIS_URL`을 비우고 게이트웨이를 다시 시작합니다. 정해 둔 한도는 지워지지 않습니다.
