@@ -31,6 +31,9 @@ KEY_ORDER = (
 # Each model costs a lookup of its rules.
 _MAX_MODELS = 16
 
+# Routes that name a model without calling it.
+_NOT_A_CALL = ("messages/count_tokens", "responses/input_tokens")
+
 _PER = {"user": "user", "team_user": "team member", "key": "key", "team": "team"}
 
 _background: set[asyncio.Task] = set()
@@ -52,6 +55,8 @@ class Meter:
                 payload = json.loads(content)
             except (ValueError, RecursionError):
                 pass
+        if isinstance(payload, dict) and payload.get("status") in ("queued", "in_progress"):
+            return  # runs on in the background, and what it uses is never seen here
         await self._settle(tokens_per_call(payload, len(self._per_call)))
 
     def stream(self) -> StreamUsage:
@@ -86,7 +91,7 @@ def _keep_one_key(headers: dict[str, str]) -> str:
         return ""
     value = headers[used]
     if value.startswith("AWS4-HMAC-SHA256"):
-        found = re.search(r"Credential=(?:Bearer\s+)?([^/\s,]+)", value)
+        found = re.search(r"Credential=Bearer\s+([^/\s,]+)", value) or re.search(r"Credential=([^/\s,]+)", value)
         return found.group(1) if found else ""
     for scheme in ("Bearer ", "bearer ", "Basic "):
         if value.startswith(scheme):
@@ -94,16 +99,21 @@ def _keep_one_key(headers: dict[str, str]) -> str:
     return value
 
 
+def _integer(digits: str) -> int | float:
+    """LiteLLM's parser reads large integers as floats. Python refuses those with thousands of digits."""
+    return int(digits) if len(digits) < 20 else float(digits)
+
+
 async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
-    """The models named in form fields, and the payload."""
+    """The models named in form fields, and the payload. Raises RecursionError for absurd nesting."""
     if "form" in request.headers.get("content-type", "").lower():
         async with request.form() as form:
             if form:
                 fields = {k: v for k, v in form.items() if isinstance(v, str)}
                 return [v for v in form.getlist("model") if isinstance(v, str)], fields
     try:
-        return [], json.loads(body)
-    except (ValueError, RecursionError):
+        return [], json.loads(body, parse_int=_integer)
+    except ValueError:
         return [], None  # LiteLLM refuses it
 
 
@@ -113,6 +123,10 @@ def _error(path: str, status: int, kind: str, code: str, message: str, headers: 
     else:
         content = {"error": {"message": message, "type": kind, "param": None, "code": code}}
     return JSONResponse(content, status_code=status, headers=headers)
+
+
+def _too_deep(path: str) -> JSONResponse:
+    return _error(path, 400, "invalid_request_error", "invalid_json", "The request is nested too deeply")
 
 
 def _refused(path: str, refusal: Refusal) -> JSONResponse:
@@ -140,7 +154,12 @@ async def admit(
         return _error("", 404, "invalid_request_error", "not_found", "Not found")
     path = target.path.removeprefix(prefix).rstrip("/")
     key = _keep_one_key(headers)
-    in_form, payload = await _read(request, body)
+    if path in _NOT_A_CALL:
+        return None, body
+    try:
+        in_form, payload = await _read(request, body)
+    except RecursionError:
+        return _too_deep(path)
     models = called_models([*target.params.get_list("model"), *in_form], payload)
     if len(set(models)) > _MAX_MODELS:
         message = f"A request can name at most {_MAX_MODELS} models"
@@ -158,13 +177,19 @@ async def admit(
             requests, reserved = claims.get(limit, (0, 0))
             claims[limit] = (requests + 1, reserved + tokens)
 
+    counts_tokens = any(limit.tpm is not None for limit in claims)
+    asking = with_stream_usage(path, payload) if counts_tokens else None
+    try:
+        rewritten = json.dumps(asking).encode() if asking is not None else body
+    except RecursionError:
+        return _too_deep(path)
+
     answer = await rate_limit.acquire(claims)
     if isinstance(answer, Refusal):
         return _refused(path, answer)
-    if answer is None or all(limit.tpm is None for limit in claims):
+    if answer is None or not counts_tokens:
         return None, body
-    asking = with_stream_usage(path, payload)
     if asking is not None:
-        body = json.dumps(asking).encode()
         headers.pop("content-length", None)
-    return Meter(answer, per_call, strip_usage=asking is not None), body
+        headers["content-type"] = "application/json"  # it may have been a form
+    return Meter(answer, per_call, strip_usage=asking is not None), rewritten

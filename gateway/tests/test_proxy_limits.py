@@ -157,6 +157,16 @@ async def test_an_unreachable_redis_does_not_block(upstreams, redis, monkeypatch
         ({"ocp-apim-subscription-key": "sk-6", "x-goog-api-key": "5"}, "sk-5", "x-goog-api-key"),
         ({"ocp-apim-subscription-key": "sk-6"}, "sk-6", "ocp-apim-subscription-key"),
         ({"Authorization": "Bearer 7"}, "sk-7", "authorization"),
+        (
+            {"Authorization": "AWS4-HMAC-SHA256 Credential=sk-8/20260101/r/s/aws4_request, Signature=x"},
+            "sk-8",
+            "authorization",
+        ),
+        (
+            {"Authorization": "AWS4-HMAC-SHA256 Credential=x, Credential=Bearer sk-9/20260101/r/s"},
+            "sk-9",
+            "authorization",
+        ),
     ],
 )
 async def test_the_key_litellm_would_use_is_counted_and_the_others_are_dropped(
@@ -179,6 +189,25 @@ async def test_the_key_litellm_would_use_is_counted_and_the_others_are_dropped(
 )
 async def test_naming_a_model_elsewhere_counts_too(upstreams, redis, path, body):
     assert [(await call(path, body)).status_code for _ in range(3)] == [200, 200, 429]
+
+
+async def test_a_body_only_litellm_could_read_does_not_slip_through(upstreams, redis):
+    many_digits = b'{"model": "A", "messages": [], "x": ' + b"1" * 5000 + b"}"
+    assert [(await call(content=many_digits)).status_code for _ in range(3)] == [200, 200, 429]
+
+
+async def test_absurd_nesting_is_refused_or_counted(upstreams, redis):
+    """How deep Python reads and writes JSON depends on its version."""
+    upstreams.limit_tokens(1000)
+    raw = b'{"model": "A", "stream": true, "x": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    answer = await call(content=raw)
+    assert (answer.status_code, len(upstreams.sent), len(await redis.keys("*"))) in [(400, 0, 0), (200, 1, 1)]
+
+
+@pytest.mark.parametrize("path", ["/v1/messages/count_tokens", "/v1/responses/input_tokens"])
+async def test_counting_tokens_is_not_a_call(upstreams, redis, path):
+    assert [(await call(path)).status_code for _ in range(4)] == [200] * 4
+    assert await redis.keys("*") == []
 
 
 async def test_a_form_names_its_model_too(upstreams, redis):
@@ -230,7 +259,7 @@ async def test_used_tokens_replace_the_reservation(upstreams, redis):
     assert await counted(redis, "t") == 18
 
 
-@pytest.mark.parametrize("failure", ["status", "unreachable", "timeout"])
+@pytest.mark.parametrize("failure", ["status", "unreachable", "timeout", "dropped", "dropped midway"])
 async def test_a_failed_request_gives_its_tokens_back_but_counts_as_a_request(upstreams, redis, failure):
     upstreams.rules = {"A": [{"scope": "user", "subject": "HONG", "rpm": 10, "tpm": 1000}]}
 
@@ -239,10 +268,18 @@ async def test_a_failed_request_gives_its_tokens_back_but_counts_as_a_request(up
             raise httpx.ConnectError("no")
         if failure == "timeout":
             raise httpx.ReadTimeout("slow")
+        if failure == "dropped":
+            raise httpx.RemoteProtocolError("closed")
+        if failure == "dropped midway":
+            return httpx.Response(200, stream=Broken(), headers={"content-type": "application/json"})
         return httpx.Response(500, json={"error": {"message": "boom"}})
 
     upstreams.answer = answer
-    assert (await call()).status_code in (500, 502, 504)
+    if failure.startswith("dropped"):
+        with pytest.raises(httpx.TransportError):
+            await call()
+    else:
+        assert (await call()).status_code in (500, 502, 504)
     assert await counted(redis, "t") == 0
     assert await counted(redis, "r") == 1
 
@@ -291,6 +328,22 @@ async def test_a_client_that_asked_for_usage_keeps_it(upstreams, redis):
     answer = await call(body=CHAT | {"stream": True, "stream_options": {"include_usage": True}})
     assert answer.content == events(HELLO, LAST, "[DONE]")
     assert await settled(redis, "t", 18)
+
+
+async def test_a_form_that_becomes_json_says_so(upstreams, redis):
+    upstreams.limit_tokens(1000)
+    upstreams.answer = streaming(HELLO, LAST, "[DONE]")
+    await call("/v1/completions", data={"model": "A", "prompt": "hi", "stream": "true"})
+    sent = upstreams.sent[0]
+    assert sent.headers["content-type"] == "application/json"
+    assert json.loads(sent.content)["stream_options"] == {"include_usage": True}
+
+
+async def test_a_response_that_runs_on_in_the_background_keeps_its_reservation(upstreams, redis):
+    upstreams.limit_tokens(1000)
+    upstreams.answer = lambda request: httpx.Response(200, json={"id": "r", "status": "queued", "usage": None})
+    await call("/v1/responses", {"model": "A", "input": "x" * 400, "max_output_tokens": 50, "background": True})
+    assert await counted(redis, "t") == 150
 
 
 async def test_a_request_limit_alone_leaves_the_body_as_it_came(upstreams, redis):

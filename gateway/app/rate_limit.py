@@ -31,10 +31,10 @@ _RULES_TTL = 30.0  # seconds a changed rule needs to arrive
 _RULES_MAX_AGE = 600.0  # how old rules may get while the backend cannot answer
 _ASK_AGAIN = 5.0  # pause after a failed lookup
 _MAX_CACHED = 10_000
-_MAX_MODEL_NAME = 256  # longer than any rule can be
+_MAX_MODEL_NAME = 2066  # no name a rule could be for is longer, see MAX_CALLED_NAME in the backend
 _REDIS_PAUSE = 1.0  # pause after a Redis failure, so an outage does not slow every request down
 
-_TIMEOUT = httpx.Timeout(connect=1.0, read=5.0, write=5.0, pool=3.0)
+_TIMEOUT = httpx.Timeout(3.0, connect=1.0)
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,11 @@ class _Rules:
 _rules: dict[tuple[str, str], _Rules] = {}
 _asking: dict[tuple[str, str], asyncio.Task] = {}
 
+# Set while the backend does not answer at all. Requests then go on with what is known, and one
+# of them asks again now and then without waiting.
+_backend_hangs = False
+_ask_again_at = 0.0
+
 
 def hash_key(key: str) -> str:
     """The form LiteLLM stores a key in. The key itself never leaves the gateway for the backend."""
@@ -86,18 +91,30 @@ async def rules_for(key: str, model: str) -> list[Limit]:
     """The limits a call with ``key`` to ``model`` has to stay within."""
     if len(model) > _MAX_MODEL_NAME:
         return []
-    call = (hash_key(key), model)
+    global _ask_again_at
+    call, now = (hash_key(key), model), monotonic()
     known = _rules.get(call)
-    if known is not None and monotonic() < known.ask_again_at:
+    if known is not None and now < known.ask_again_at:
         return known.limits
+    if _backend_hangs and now < _ask_again_at:
+        return _last_known(call, now)
     asking = _asking.get(call)
     if asking is None:
         asking = _asking[call] = asyncio.create_task(_ask(call))
         asking.add_done_callback(lambda _: _asking.pop(call, None))
+    if _backend_hangs:
+        _ask_again_at = now + _ASK_AGAIN
+        return _last_known(call, now)
     return await asyncio.shield(asking)
 
 
+def _last_known(call: tuple[str, str], now: float) -> list[Limit]:
+    old = _rules.get(call)
+    return old.limits if old is not None and now - old.read_at < _RULES_MAX_AGE else []
+
+
 async def _ask(call: tuple[str, str]) -> list[Limit]:
+    global _backend_hangs, _ask_again_at
     now = monotonic()
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_verify) as client:
@@ -106,11 +123,14 @@ async def _ask(call: tuple[str, str]) -> list[Limit]:
                 headers={"X-Api-Key": settings.backend_api_key},
                 json={"key_hash": call[0], "model": call[1]},
             )
+        _backend_hangs = False
         resp.raise_for_status()
         answer = resp.json()
         limits = [Limit(model=answer["model"], **limit) for limit in answer["limits"]]
         rules = _Rules(limits, read_at=now, ask_again_at=now + _RULES_TTL)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        if isinstance(e, httpx.TransportError):
+            _backend_hangs, _ask_again_at = True, monotonic() + _ASK_AGAIN
         old = _rules.get(call)
         if old is not None and now - old.read_at < _RULES_MAX_AGE:
             logger.warning("Could not read the rate limits, using the last known ones: %r", e)

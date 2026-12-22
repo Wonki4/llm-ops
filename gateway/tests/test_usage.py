@@ -1,6 +1,7 @@
 """Reading models and token usage. The payloads are what LiteLLM 1.102.0 sent in front of a vLLM server."""
 
 import json
+import time
 
 import pytest
 
@@ -22,6 +23,9 @@ from app.usage import StreamUsage, called_models, estimate, tokens_per_call, wit
         ([], {"model": "A", "context_window_fallbacks": [{"A": ["B"]}]}, ["A", "B"]),
         ([], {"model": "A", "router_settings_override": {"fallbacks": [{"A": ["B"]}]}}, ["A", "B"]),
         ([], {"model": "A", "fallbacks": ["A"]}, ["A"]),
+        # LiteLLM walks over these the way Python does, and takes the names of an object.
+        ([], {"model": "A", "fallbacks": {"B": 1}}, ["A", "B"]),
+        ([], {"model": "A", "fallbacks": [{"A": {"B": 1}}]}, ["A", "B"]),
         ([], {"model": None}, []),
         ([], {"model": 5, "fallbacks": "B"}, []),
         ([], [], []),
@@ -67,6 +71,8 @@ def test_images_and_audio_do_not_count_as_text():
         {"type": "", "text": TEXT},
         {"type": "", "image_url": {"url": "data:image/png;base64," + "A" * 100_000}},
         {"type": "", "source": {"type": "", "media_type": "", "data": "A" * 100_000}},
+        {"type": "", "file": {"file_data": "A" * 100_000}},
+        {"type": "", "encrypted_content": "A" * 100_000},
     ]
     assert estimate("chat/completions", {"messages": [{"role": "", "content": parts}], "max_tokens": 1}) == 101
 
@@ -223,6 +229,9 @@ def test_the_start_of_a_message_is_not_its_final_usage():
             {"include_usage": True, "x": 1},
         ),
         ("chat/completions", {"stream": True, "stream_options": {"include_usage": True}}, None),
+        # Not a yes to LiteLLM, which then leaves the usage out of the answer.
+        ("chat/completions", {"stream": True, "stream_options": {"include_usage": 1}}, {"include_usage": True}),
+        ("chat/completions", {"stream": True, "stream_options": "x"}, {"include_usage": True}),
         ("chat/completions", {"stream": False}, None),
         ("chat/completions", {}, None),
         ("messages", {"stream": True}, None),
@@ -234,3 +243,12 @@ def test_usage_is_asked_for_only_where_it_would_be_missing(path, payload, option
     asked = with_stream_usage(path, payload)
     assert (asked and asked["stream_options"]) == options
     assert json.dumps(payload) == before
+
+
+def test_a_huge_event_does_not_hold_up_the_gateway():
+    event = sse({"choices": [{"index": 0, "delta": {"content": "x" * 10_000_000}}]})
+    stream, passed, began = StreamUsage(strip=True), [], time.perf_counter()
+    for i in range(0, len(event), 65536):
+        passed.append(stream.feed(event[i : i + 65536]))
+    assert time.perf_counter() - began < 1
+    assert b"".join(passed) == event

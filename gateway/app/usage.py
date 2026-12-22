@@ -15,6 +15,7 @@ _OUTPUT_LIMITS = {
     "responses": ("max_output_tokens",),
 }
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
+_BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _CHARS_PER_TOKEN = 4
 _MAX_RESERVED_OUTPUT = 1000
 
@@ -32,8 +33,9 @@ def _fallbacks(payload: dict) -> Iterator[str]:
     override = payload.get("router_settings_override")
     todo = [s.get(f) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
     while todo:
+        # LiteLLM iterates over these, which gives the keys of an object.
         value = todo.pop(0)
-        if not isinstance(value, list):
+        if not isinstance(value, list | dict):
             continue
         for item in value:
             if isinstance(item, str):
@@ -66,7 +68,7 @@ def _text_tokens(value: Any) -> int:
         if isinstance(item, str):
             chars += 0 if item.startswith("data:") else len(item)
         elif isinstance(item, dict):
-            todo += [v for k, v in item.items() if k != "data"]  # base64 of an image or a sound
+            todo += [v for k, v in item.items() if k not in _BINARY_FIELDS]
         elif isinstance(item, list):
             todo += item
         elif isinstance(item, int) and not isinstance(item, bool):
@@ -89,8 +91,10 @@ def with_stream_usage(path: str, payload: Any) -> dict | None:
     """The request with usage switched on, or None when the answer reports it anyway."""
     if path not in ("chat/completions", "completions") or not isinstance(payload, dict) or not payload.get("stream"):
         return None
-    options = payload.get("stream_options") or {}
-    if not isinstance(options, dict) or options.get("include_usage"):
+    options = payload.get("stream_options")
+    options = options if isinstance(options, dict) else {}
+    # LiteLLM takes nothing but true for a yes, and leaves the usage out of the answer otherwise.
+    if options.get("include_usage") is True:
         return None
     return payload | {"stream_options": options | {"include_usage": True}}
 
@@ -140,6 +144,7 @@ class StreamUsage:
     def __init__(self, strip: bool):
         self._strip = strip
         self._pending = b""
+        self._searched = 0  # how far the pending bytes hold no end of an event
         self._usage: dict[str, int] = {}
         self._final = False
 
@@ -152,12 +157,13 @@ class StreamUsage:
         self._pending += chunk
         kept = []
         start = 0
-        for end in _EVENT_END.finditer(self._pending):
+        for end in _EVENT_END.finditer(self._pending, self._searched):
             event = self._pending[start : end.end()]
             if not self._read(event):
                 kept.append(event)
             start = end.end()
         self._pending = self._pending[start:]
+        self._searched = max(0, len(self._pending) - 3)  # the end may arrive in two parts
         return b"".join(kept) if self._strip else chunk
 
     def flush(self) -> bytes:

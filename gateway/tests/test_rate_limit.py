@@ -170,12 +170,15 @@ class Backend:
     def __init__(self):
         self.asked = []
         self.status = 200
+        self.hangs = False
         self.limits = [{"scope": "user", "subject": "HONG", "rpm": 100, "tpm": None}]
 
     async def handler(self, request):
         body = json.loads(request.content)
         self.asked.append((request.url.path, request.headers["x-api-key"], body))
         await asyncio.sleep(0)
+        if self.hangs:
+            raise httpx.ReadTimeout("no answer")
         model = "A" if body["model"] == "id-of-a" else body["model"]
         return httpx.Response(self.status, json={"model": model, "limits": self.limits})
 
@@ -237,6 +240,40 @@ async def test_old_rules_hold_for_ten_minutes_when_the_backend_is_down(backend, 
     assert await rate_limit.rules_for("sk-secret", "A") == [limit("user", "HONG", 100)]
 
 
+async def test_only_the_first_request_waits_for_a_backend_that_hangs(backend):
+    await rate_limit.rules_for("sk-secret", "A")
+    backend.hangs = True
+    backend.now += 31
+    assert await rate_limit.rules_for("sk-secret", "A") == [limit("user", "HONG", 100)]
+    assert len(backend.asked) == 2
+    # No other request asks for a while, whatever its key and model.
+    assert await rate_limit.rules_for("sk-secret", "A") == [limit("user", "HONG", 100)]
+    assert await rate_limit.rules_for("sk-other", "B") == []
+    assert len(backend.asked) == 2
+    # Later one asks again, and gets its answer without waiting for the backend's.
+    backend.now += 6
+    asking = asyncio.create_task(rate_limit.rules_for("sk-other", "B"))
+    await asyncio.sleep(0)
+    assert asking.done() and asking.result() == []
+    await asyncio.sleep(0.05)
+    assert len(backend.asked) == 3
+    # The first answer ends it.
+    backend.hangs = False
+    backend.now += 6
+    assert await rate_limit.rules_for("sk-other", "B") == []
+    await asyncio.sleep(0.05)
+    assert await rate_limit.rules_for("sk-other", "B") == [limit("user", "HONG", 100, model="B")]
+    assert await rate_limit.rules_for("sk-third", "C") == [limit("user", "HONG", 100, model="C")]
+
+
+async def test_an_error_about_one_request_says_nothing_about_the_others(backend):
+    """Nobody may switch the limits off for everyone with a request the backend cannot answer."""
+    backend.status = 500
+    assert await rate_limit.rules_for("sk-secret", "odd") == []
+    backend.status = 200
+    assert await rate_limit.rules_for("sk-other", "A") == [limit("user", "HONG", 100)]
+
+
 async def test_the_rule_cache_does_not_grow_without_end(backend, monkeypatch):
     monkeypatch.setattr(rate_limit, "_MAX_CACHED", 10)
     for i in range(50):
@@ -245,7 +282,7 @@ async def test_the_rule_cache_does_not_grow_without_end(backend, monkeypatch):
 
 
 async def test_an_absurdly_long_model_name_is_not_looked_up(backend):
-    assert await rate_limit.rules_for("sk-secret", "x" * 257) == []
+    assert await rate_limit.rules_for("sk-secret", "x" * 5000) == []
     assert backend.asked == []
 
 

@@ -221,6 +221,11 @@ async def proxy_inference(request: Request, path: str) -> Response:
             status_code=504,
             media_type="application/json",
         )
+    except httpx.TransportError:
+        await client.aclose()
+        if meter:
+            await meter.settle()
+        raise
 
     resp_headers = _response_headers(upstream.headers)
     content_type = upstream.headers.get("content-type", "")
@@ -251,9 +256,15 @@ async def proxy_inference(request: Request, path: str) -> Response:
         )
 
     # ── Regular (non-streaming) response ─────────────────────────
-    content = await upstream.aread()
-    await upstream.aclose()
-    await client.aclose()
+    try:
+        content = await upstream.aread()
+    except httpx.TransportError:
+        if meter:
+            await meter.settle()
+        raise
+    finally:
+        await upstream.aclose()
+        await client.aclose()
     if meter:
         await meter.settle(content if upstream.is_success else None)
 
