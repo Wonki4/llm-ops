@@ -192,7 +192,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
         meter, body = admitted
 
     # ── Upstream request (always stream so we can inspect headers) ─
-    client = httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_verify)
+    client = httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_context)
     try:
         upstream = await client.send(
             client.build_request(

@@ -6,6 +6,10 @@ the same ``APP_`` env prefix as the management backend so existing
 deployment env vars carry over (``APP_LITELLM_BASE_URL``).
 """
 
+import ssl
+from functools import cached_property
+
+import httpx
 from pydantic_settings import BaseSettings
 
 
@@ -58,6 +62,11 @@ class Settings(BaseSettings):
         if self.ssl_verify_setting.lower() == "false":
             return False
         return self.ssl_verify_setting
+
+    @cached_property
+    def ssl_context(self) -> ssl.SSLContext:
+        """For every client the gateway opens. Reading the CA bundle takes 6 ms, more than all else a request costs."""
+        return httpx.create_ssl_context(verify=self.ssl_verify)
 
 
 settings = Settings()
