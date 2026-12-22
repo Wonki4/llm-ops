@@ -1,6 +1,6 @@
 # 검증 실측 처리량을 배포와 한도 계산에 쓰기
 
-상태: 승인 대기
+상태: 2026-12-22 사용자 승인
 
 ## 의도
 
@@ -102,12 +102,12 @@ Prefill과 Decode의 비율이 측정 때와 다릅니다. 덜 늘어난 Decode�
 
 - `capacity_scaling.py`를 새로 만든다. DB를 읽지 않는 함수만 둔다. 레시피 화면을 맡은 세션도 이 파일을 쓴다.
   - `replica_counts(serving_mode, replicas, pd_config)`는 `{"aggregated": 4}`나 `{"prefill": 6, "decode": 4}`를 돌려준다.
-  - `replica_scaling(measured, current, affinity, discount_percent)`는 배수, 측정 때의 개수, 지금 개수, 비율이 달라졌는지를 돌려준다. 개수가 0이거나 모드가 다르면 `None`이다.
+  - `replica_scaling(measured, current, affinity, discount_percent)`는 배수, 측정 때의 개수, 지금 개수를 돌려준다. 비율이 달라졌으면 `limiting`에 덜 늘어난 풀의 이름이 들어간다. 개수가 0이거나 모드가 다르면 `None`이다.
   - `scaled_rates(rates, scaling)`는 세 값에 배수를 곱하고 내림한다.
   - `routes_by_prefix(router)`는 라우터 설정에 프리픽스 라우팅이 있는지 본다.
 - `capacity_identity.py`는 지문을 P/D 개수까지 바꿔서 다시 계산할 수 있게 하고, 검증이 저장한 설정과 배포를 비교하는 함수를 둔다. 비교는 배포의 "레시피에서 다시 적용"이 쓰는 `recipe_reapply.changes`를 그대로 쓴다. 저장된 지문 값은 바뀌지 않는다.
 - `deployment_capacity.py`의 판정 하나를 배포 화면과 한도 계산이 계속 함께 쓴다.
-- 배포 용량 응답의 `scaling`은 `{"measured": {…}, "current": {…}, "ratio_changed", "affinity", "discount_percent", "factor"}`로 바뀐다. 어디서 쟀는지, 요청 조건, 릴리스 차이가 새로 붙는다. 이 응답을 쓰는 곳은 포털 화면뿐이다.
+- 배포 용량 응답의 `scaling`은 `{"measured": {…}, "current": {…}, "limiting", "affinity", "discount_percent", "factor"}`로 바뀐다. 어디서 쟀는지, 요청 조건, 릴리스 차이가 새로 붙는다. 이 응답을 쓰는 곳은 포털 화면뿐이다.
 - 측정 하나가 여러 배포의 근거가 될 수 있으므로, 한도 계산 요청은 측정 ID와 배포 ID를 함께 보낸다.
 
 검증이 저장한 설정에는 자격 증명이 들어 있을 수 있다. 비교에만 쓰고 응답에는 넣지 않는다.
