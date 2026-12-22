@@ -11,9 +11,12 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from time import monotonic
+from typing import Protocol, TypeVar
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
-from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +60,19 @@ def _candidates(scope: str, caller: Caller) -> list[tuple[str, str, str]]:
     return [(team, "", ""), default] if team else []
 
 
-def pick(rules: Iterable[CustomModelRateLimit], caller: Caller) -> dict[str, CustomModelRateLimit]:
+class Rule(Protocol):
+    """A rate limit or a budget. Both name whom they are for in the same way."""
+
+    scope: str
+    team_id: str
+    user_id: str
+    key_hash: str
+
+
+R = TypeVar("R", bound=Rule)
+
+
+def pick(rules: Iterable[R], caller: Caller) -> dict[str, R]:
     """The one rule per scope that applies to ``caller``. ``rules`` are those of a single model."""
     by_subject = {(r.scope, r.team_id, r.user_id, r.key_hash): r for r in rules}
     picked = {}
@@ -67,6 +82,15 @@ def pick(rules: Iterable[CustomModelRateLimit], caller: Caller) -> dict[str, Cus
                 picked[scope] = rule
                 break
     return picked
+
+
+async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, tuple[str, str]]:
+    """The user and the team of each key, an empty string for none. Keys LiteLLM does not know are left out."""
+    rows = await litellm_db.execute(
+        text('SELECT token, user_id, team_id FROM "LiteLLM_VerificationToken" WHERE token = ANY(:tokens)'),
+        {"tokens": key_hashes},
+    )
+    return {r.token: (r.user_id or "", r.team_id or "") for r in rows}
 
 
 @dataclass(frozen=True)

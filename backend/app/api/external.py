@@ -11,12 +11,13 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.keys import require_personal_access
-from app.api.model_rate_limits import key_owners, rules_for_gateway
+from app.api.model_rate_limits import rules_for_gateway
 from app.auth.jwt import verify_token
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
+from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
 from app.services.user_provisioning import (
     IdentityMismatchError,

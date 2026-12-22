@@ -1,7 +1,7 @@
 """Per-model rate limits the inference gateway enforces.
 
 Super users set them. A user can read the ones that apply to them. The gateway reads all
-rules and the owners of keys through ``/api/external``, with the two functions at the end.
+rules and the owners of keys through ``/api/external``, with ``rules_for_gateway`` and ``key_owners``.
 """
 
 import uuid
@@ -317,12 +317,3 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
     )
     names = await model_names(litellm)
     return {"rules": [dict(r._mapping) for r in rules], "names": asdict(names) if names else None}
-
-
-async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, tuple[str, str]]:
-    """The user and the team of each key, an empty string for none. Keys LiteLLM does not know are left out."""
-    rows = await litellm_db.execute(
-        text('SELECT token, user_id, team_id FROM "LiteLLM_VerificationToken" WHERE token = ANY(:tokens)'),
-        {"tokens": key_hashes},
-    )
-    return {r.token: (r.user_id or "", r.team_id or "") for r in rows}

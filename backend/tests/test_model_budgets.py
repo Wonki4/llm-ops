@@ -1,0 +1,172 @@
+"""What is spent per month: when a month starts, writing it down once, and adding it up."""
+
+import asyncio
+import os
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+from app.db.models.custom_model_spend import CustomModelSpend, CustomSpendBatch
+from app.services.model_budgets import SpendRow, Subject, add_spend, months, spend_of
+
+KEY1, KEY2, KEY3, GONE = "1" * 64, "2" * 64, "3" * 64, "9" * 64
+DOLLAR = 10**9
+TABLES = [CustomModelSpend.__table__, CustomSpendBatch.__table__]
+
+
+def spent(key_hash, user_id, team_id, dollars, model="glm-5", deployment="d1", month="2026-12"):
+    return SpendRow(month, key_hash, user_id, team_id, model, deployment, round(dollars * DOLLAR), 1, 10, 20, 30, 40)
+
+
+@pytest.fixture
+async def engine():
+    url = os.environ.get("RATE_LIMIT_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set RATE_LIMIT_TEST_DATABASE_URL to a throwaway PostgreSQL to exercise the queries")
+    engine = create_async_engine(url)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+async def db(engine):
+    async with engine.connect() as conn:
+        # Every commit in the code under test lands in this outer transaction, which is rolled back.
+        outer = await conn.begin()
+        for table in TABLES:
+            await conn.run_sync(table.create, checkfirst=True)
+        await conn.execute(
+            text('CREATE TEMP TABLE "LiteLLM_VerificationToken"(token text, user_id text, team_id text)')
+        )
+        await conn.execute(
+            text(
+                f"""INSERT INTO "LiteLLM_VerificationToken" VALUES
+                ('{KEY1}', 'HONG', 'team-x'), ('{KEY2}', 'HONG', NULL), ('{KEY3}', 'KIM', 'team-x')"""
+            )
+        )
+        async with AsyncSession(bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
+            yield session
+        await outer.rollback()
+
+
+async def rows(db):
+    return {
+        (r.key_hash, r.user_id, r.team_id, r.model): r
+        for r in await db.scalars(select(CustomModelSpend).execution_options(populate_existing=True))
+    }
+
+
+# ─── Months ───────────────────────────────────────────────────
+
+
+def test_a_month_starts_on_the_first_in_korea():
+    turn = datetime(2026, 12, 31, 15, tzinfo=UTC)
+    assert months(turn - timedelta(seconds=1))[0] == ("2026-12", 1798729200)
+    assert [name for name, _ in months(turn)] == ["2027-01", "2027-02", "2027-03"]
+
+
+# ─── Writing ──────────────────────────────────────────────────
+
+
+async def test_a_batch_sent_again_adds_nothing(db):
+    batch = [spent(KEY2, "HONG", "", 1.5)]
+    assert await add_spend(db, db, "one", batch) is True
+    assert await add_spend(db, db, "one", batch) is False
+    row = (await rows(db))[KEY2, "HONG", "", "glm-5"]
+    assert (row.nanos, row.requests) == (1_500_000_000, 1)
+    assert (row.input_tokens, row.output_tokens, row.cache_read_tokens, row.cache_write_tokens) == (10, 20, 30, 40)
+    assert await add_spend(db, db, "two", batch) is True
+    row = (await rows(db))[KEY2, "HONG", "", "glm-5"]
+    assert (row.nanos, row.requests, row.cache_write_tokens) == (3_000_000_000, 2, 80)
+
+
+async def test_two_sends_at_the_same_moment_add_once(engine):
+    async with engine.begin() as conn:
+        for table in TABLES:
+            await conn.run_sync(table.create)
+    try:
+
+        async def send(number):
+            async with AsyncSession(engine) as db:
+                return await add_spend(db, db, number, [spent(f"{i:064x}", "HONG", "", 1) for i in range(300)])
+
+        assert sorted(await asyncio.gather(send("same"), send("same"), send("other"))) == [False, True, True]
+        async with AsyncSession(engine) as db:
+            assert await spend_of(db, "2026-12", [Subject("user", user_id="HONG")]) == {
+                Subject("user", user_id="HONG"): {"glm-5": 600 * DOLLAR}
+            }
+    finally:
+        async with engine.begin() as conn:
+            for table in TABLES:
+                await conn.run_sync(table.drop)
+
+
+async def test_an_unknown_owner_is_filled_in(db):
+    await add_spend(db, db, "one", [spent(KEY1, None, None, 1), spent(KEY1, "HONG", "team-x", 2)])
+    assert {k: r.nanos for k, r in (await rows(db)).items()} == {(KEY1, "HONG", "team-x", "glm-5"): 3 * DOLLAR}
+
+
+async def test_a_deleted_key_is_recorded_without_an_owner(db):
+    await add_spend(db, db, "one", [spent(GONE, None, None, 1)])
+    assert list(await rows(db)) == [(GONE, "", "", "glm-5")]
+
+
+async def test_an_odd_name_does_not_stop_the_batch(db):
+    odd = [spent(KEY2, "HONG", "", 1, model=m, deployment="d\x001" * 200) for m in ("a\x00b", "x" * 5000, "glm-5")]
+    await add_spend(db, db, "one", odd)
+    assert [model for *_, model in sorted(await rows(db))] == ["ab", "glm-5", "x" * 256]
+
+
+async def test_batch_numbers_older_than_a_day_go_away(db):
+    now = datetime.now(UTC)
+    db.add_all(
+        [
+            CustomSpendBatch(id="old", received_at=now - timedelta(hours=25)),
+            CustomSpendBatch(id="recent", received_at=now - timedelta(hours=23)),
+        ]
+    )
+    await db.commit()
+    await add_spend(db, db, "new", [])
+    assert set(await db.scalars(select(CustomSpendBatch.id))) == {"recent", "new"}
+
+
+# ─── Adding up ────────────────────────────────────────────────
+
+
+async def test_personal_and_team_keys_add_up_apart(db):
+    used = [spent(KEY2, "HONG", "", 30), spent(GONE, "HONG", "", 25), spent(KEY1, "HONG", "team-x", 40)]
+    await add_spend(db, db, "one", used)
+    asked = [
+        Subject("user", user_id="HONG"),
+        Subject("team_user", "team-x", "HONG"),
+        Subject("key", key_hash=KEY2),
+        Subject("team", "team-x"),
+    ]
+    found = await spend_of(db, "2026-12", asked)
+    assert [found[s]["glm-5"] // DOLLAR for s in asked] == [55, 40, 30, 40]
+
+
+async def test_only_the_month_the_subject_and_its_models_count(db):
+    await add_spend(
+        db,
+        db,
+        "one",
+        [
+            spent(KEY1, "HONG", "team-x", 1),
+            spent(KEY1, "HONG", "team-x", 2, deployment="d2"),
+            spent(KEY1, "HONG", "team-x", 4, model="qwen"),
+            spent(KEY3, "KIM", "team-x", 8),
+            spent(KEY1, "HONG", "team-y", 16),
+            spent(KEY1, "HONG", "team-x", 32, month="2026-11"),
+        ],
+    )
+    member, other = Subject("team_user", "team-x", "HONG"), Subject("team_user", "team-y", "KIM")
+    team = Subject("team", "team-x")
+    found = await spend_of(db, "2026-12", [member, other, team])
+    assert found == {
+        member: {"glm-5": 3 * DOLLAR, "qwen": 4 * DOLLAR},
+        other: {},
+        team: {"glm-5": 11 * DOLLAR, "qwen": 4 * DOLLAR},
+    }
