@@ -1965,7 +1965,7 @@ export default function TeamDetailPage({
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("colAlias")}</TableHead>
-                    <TableHead>{t("colKey")}</TableHead>
+                    <TableHead className="hidden md:table-cell">{t("colKey")}</TableHead>
                     <TableHead className="hidden md:table-cell">{t("colExpiry")}</TableHead>
                     <TableHead>{t("colModels")}</TableHead>
                     <TableHead className="hidden md:table-cell">{t("colCreatedAt")}</TableHead>
