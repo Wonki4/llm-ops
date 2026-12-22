@@ -15,10 +15,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user, require_super_user
+from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_rate_limits import Caller, counted_as, pick, subject_error
+from app.services.model_rate_limits import Caller, called_model, counted_as, pick, subject_error
 
 router = APIRouter(tags=["model-rate-limits"])
 
@@ -307,8 +308,15 @@ async def list_mine(
 # ─── The gateway ──────────────────────────────────────────────
 
 
-async def limits_for_key(db: AsyncSession, litellm_db: AsyncSession, key_hash: str, model: str) -> list[dict]:
-    """The limits a call with this key to this model has to stay within."""
+async def limits_for_key(
+    db: AsyncSession, litellm_db: AsyncSession, litellm: LiteLLMClient, key_hash: str, name: str
+) -> dict:
+    """The model a call means by ``name`` and the limits it has to stay within with this key."""
+    model = await called_model(litellm, name)
+    return {"model": model, "limits": await _limits(db, litellm_db, key_hash, model)}
+
+
+async def _limits(db: AsyncSession, litellm_db: AsyncSession, key_hash: str, model: str) -> list[dict]:
     rules = (await db.scalars(select(Rule).where(Rule.model == model))).all()
     if not rules:
         return []

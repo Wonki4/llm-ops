@@ -9,11 +9,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.auth.deps import get_current_user
+from app.clients.litellm import get_litellm_client
 from app.config import settings
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.main import app
+from app.services import model_rate_limits as rate_limit_service
 
 ADMIN = "/api/admin/model-rate-limits"
 KEY1, KEY2, KEY3 = "1" * 64, "2" * 64, "3" * 64
@@ -55,7 +57,8 @@ async def db():
             """INSERT INTO "LiteLLM_TeamMembership" VALUES ('HONG','team-x'),('HONG','team-y'),('KIM','team-x')""",
             f"""INSERT INTO "LiteLLM_VerificationToken" VALUES
                ('{KEY1}','hong-1','HONG','team-x','{{"model_tpm_limit": {{"org/A": 5000}}}}'),
-               ('{KEY2}','hong-2','HONG',NULL,'{{}}'), ('{KEY3}','kim-1','KIM','team-x','{{"model_rpm_limit": null}}')""",
+               ('{KEY2}','hong-2','HONG',NULL,'{{}}'),
+               ('{KEY3}','kim-1','KIM','team-x','{{"model_rpm_limit": null}}')""",
         ):
             await conn.execute(text(statement))
         async with AsyncSession(bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
@@ -232,6 +235,9 @@ def gateway(client, db, monkeypatch):
         assert response.status_code == 200, response.text
         return {x["scope"]: (x["subject"], x["rpm"], x["tpm"]) for x in response.json()["limits"]}
 
+    known = [{"model_name": "org/A", "model_info": {"id": "deployment-of-a"}}, {"model_name": "unlisted"}]
+    app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=known))
+    monkeypatch.setattr(rate_limit_service, "_names_by_id", ({}, float("-inf")))
     return ask
 
 
@@ -254,3 +260,21 @@ async def test_unlimited_exceptions_and_unknown_keys_are_not_sent(client, db, ga
     await put(client, scope="user", user_id="HONG", rpm=None)
     assert await gateway(KEY1) == {}
     assert await gateway("9" * 64) == {}
+
+
+async def test_a_deployment_id_counts_as_its_model(client, db, gateway):
+    """LiteLLM also takes a deployment's id as the model name, which must not dodge the model's limits."""
+    sign_in(person("admin", GlobalRole.SUPER_USER), db)
+    await put(client, scope="user", rpm=100)
+    assert await gateway(KEY1, "deployment-of-a") == {"user": ("HONG", 100, None)}
+    asked = {"json": {"key_hash": KEY1, "model": "deployment-of-a"}, "headers": {"X-Api-Key": "shared"}}
+    assert (await client.post("/api/external/rate-limits", **asked)).json()["model"] == "org/A"
+
+
+async def test_limits_still_work_when_litellm_cannot_list_its_models(client, db, gateway):
+    sign_in(person("admin", GlobalRole.SUPER_USER), db)
+    await put(client, scope="user", rpm=100)
+    down = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
+    app.dependency_overrides[get_litellm_client] = lambda: down
+    assert await gateway(KEY1) == {"user": ("HONG", 100, None)}
+    assert await gateway(KEY1, "something-else") == {}

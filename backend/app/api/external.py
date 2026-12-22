@@ -328,6 +328,7 @@ async def rate_limits(
     _key: str = Depends(verify_external_api_key),
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
+    litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     """The per-model limits the inference gateway counts a call against. Empty when there are none."""
-    return {"limits": await limits_for_key(db, litellm_db, body.key_hash, body.model)}
+    return await limits_for_key(db, litellm_db, litellm, body.key_hash, body.model)

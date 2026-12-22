@@ -3,11 +3,17 @@
 The inference gateway enforces them and the screens show them, both through ``pick``.
 """
 
+import asyncio
+import logging
 import re
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
+
+logger = logging.getLogger(__name__)
 
 SCOPES = ("user", "team_user", "key", "team")
 
@@ -69,3 +75,23 @@ def counted_as(scope: str, caller: Caller) -> str:
         "key": caller.key_hash,
         "team": caller.team_id,
     }[scope]
+
+
+# Model names by deployment id, and when they were read.
+_NAMES_TTL = 60
+_names_by_id: tuple[dict[str, str], float] = ({}, float("-inf"))
+
+
+async def called_model(litellm: LiteLLMClient, name: str) -> str:
+    """The model a request means. LiteLLM also takes a deployment's id in place of the model name."""
+    global _names_by_id
+    names, read_at = _names_by_id
+    if time.monotonic() - read_at > _NAMES_TTL:
+        try:
+            # The gateway waits for this answer before it forwards a call.
+            rows = await asyncio.wait_for(litellm.get_model_info(), timeout=2)
+            names = {i: r["model_name"] for r in rows if (i := (r.get("model_info") or {}).get("id"))}
+        except Exception:
+            logger.warning("Could not read deployment ids from LiteLLM, using the last known ones", exc_info=True)
+        _names_by_id = (names, time.monotonic())
+    return names.get(name, name)
