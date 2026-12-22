@@ -39,7 +39,7 @@ _GATHER_AGING = 1.0  # owners to check again are collected for this long
 _TIMEOUT = httpx.Timeout(3.0, connect=1.0)
 
 _ANYONE = ("", "", "")
-_ALL_MODELS = "*"  # a budget over all models together
+ALL_MODELS = "*"  # a budget over all models together
 
 # How LiteLLM lists a model to Claude Code (``proxy/common_utils/model_listing_utils.py``). It turns
 # such a name back before it routes a call.
@@ -101,7 +101,7 @@ async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     if not rules or not rules.budgets:
         return []
     meant = (m for name in names if len(name) <= _MAX_NAME for m in rules.meant_by(name))
-    models = [m for m in dict.fromkeys([*meant, _ALL_MODELS]) if m in rules.budgets]
+    models = [m for m in dict.fromkeys([*meant, ALL_MODELS]) if m in rules.budgets]
     if not models or (owner := await owner_of(key)) is None:
         return []
     subjects = list(_subjects(hash_key(key), *owner))

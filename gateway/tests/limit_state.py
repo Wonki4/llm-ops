@@ -110,3 +110,13 @@ async def call(path="/v1/chat/completions", body=CHAT, headers=None, **more):
     async with RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
         more = more or {"json": body}
         return await client.post(path, headers=headers or {"Authorization": "Bearer sk-hong"}, **more)
+
+
+# ─── Streams ──────────────────────────────────────────────────
+
+HELLO = {"choices": [{"index": 0, "delta": {"content": "hi"}}]}
+LAST = {"choices": [{"index": 0, "delta": {}}], "usage": USAGE}
+
+
+def events(*payloads):
+    return "".join(f"data: {p if isinstance(p, str) else json.dumps(p)}\n\n" for p in payloads).encode()

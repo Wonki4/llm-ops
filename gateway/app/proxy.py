@@ -6,10 +6,12 @@ relayed in real time.
 """
 
 import json
+from collections.abc import AsyncIterator
 
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
+from starlette.types import Send
 
 from app import metering, rate_limit, sso
 from app.config import settings
@@ -123,6 +125,20 @@ def _response_headers(headers: httpx.Headers) -> dict[str, str]:
     return {k: v for k, v in headers.items() if k.lower() not in _HOP_HEADERS and k.lower() != "content-length"}
 
 
+class _Metered(StreamingResponse):
+    """Ends its generator together with the response.
+
+    A client that leaves while something is sent to it would otherwise keep the generator, and with
+    it the connection to LiteLLM and the count, until Python clears it away.
+    """
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            await self.body_iterator.aclose()
+
+
 @router.api_route(
     "/v1/{path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
@@ -135,7 +151,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
     * Detects ``text/event-stream`` responses and relays SSE chunks in
       real time via :class:`StreamingResponse`.
     * Non-streaming responses are read in full and returned directly.
-    * Refuses requests over a per-model rate limit when Redis is configured.
+    * Refuses requests over a rate limit or budget when Redis is configured.
     """
 
     # ── Build target URL ─────────────────────────────────────────
@@ -182,7 +198,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
 
     body = await request.body()
 
-    # ── Per-model rate limits ────────────────────────────────────
+    # ── Rate limits and budgets ──────────────────────────────────
     # Off without a Redis address. Counts the request under the final key.
     meter: metering.Meter | None = None
     if rate_limit.is_enabled() and request.method == "POST":
@@ -233,23 +249,20 @@ async def proxy_inference(request: Request, path: str) -> Response:
     # ── SSE streaming response ───────────────────────────────────
     if "text/event-stream" in content_type:
 
-        async def _relay() -> bytes:  # type: ignore[override]
-            usage = meter.stream() if meter else None
-            complete = False
+        async def _close() -> None:
+            await upstream.aclose()
+            await client.aclose()
+
+        async def _relay() -> AsyncIterator[bytes]:
             try:
                 async for chunk in upstream.aiter_bytes():
-                    yield usage.feed(chunk) if usage else chunk  # type: ignore[misc]
-                complete = True
-                if usage:
-                    yield usage.flush()  # type: ignore[misc]
+                    yield chunk
             finally:
-                if meter:
-                    meter.stream_ended(usage, complete)
-                await upstream.aclose()
-                await client.aclose()
+                await _close()
 
-        return StreamingResponse(
-            content=_relay(),
+        response = _Metered if meter else StreamingResponse
+        return response(
+            content=meter.relay(upstream, _close) if meter else _relay(),
             status_code=upstream.status_code,
             headers=resp_headers,
             media_type="text/event-stream",
@@ -266,7 +279,10 @@ async def proxy_inference(request: Request, path: str) -> Response:
         await upstream.aclose()
         await client.aclose()
     if meter:
-        await meter.settle(content if upstream.is_success else None)
+        if upstream.is_success:
+            await meter.settle(content, upstream.headers.get(metering.DEPLOYMENT_HEADER, ""))
+        else:
+            await meter.settle()
 
     return Response(
         content=content,

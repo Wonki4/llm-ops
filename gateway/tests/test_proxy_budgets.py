@@ -1,0 +1,400 @@
+"""Monthly budgets through the gateway: backend, LiteLLM and the model server are played, Redis is real."""
+
+import asyncio
+import json
+import time
+
+import httpx
+import pytest
+from limit_state import CHAT, HELLO, LAST, USAGE, budget, call, events, rule
+
+from app import metering, spend
+from app.limit_rules import hash_key
+from app.main import app
+
+DOLLAR = 10**9
+MONTH = "2026-12"
+KEY = hash_key("sk-hong")
+DONE = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+STREAM = CHAT | {"stream": True}
+# Dollars per token of input, output, cache read and cache write.
+PRICES = {"a1": [0.01, 0.1, 0.001, 0.02], "b1": [0.02, 0.2, 0.002, 0.04]}
+ON_A, ON_B = 810_000_000, 1_620_000_000  # what USAGE costs there
+
+
+@pytest.fixture(autouse=True)
+def sold(upstreams):
+    """Two models with prices, and no rules."""
+    upstreams.backend.rules = []
+    upstreams.backend.names = {"models": ["A", "B"], "by_deployment_id": {"a1": "A", "b1": "B"}, "by_target": {}}
+    upstreams.backend.prices = PRICES
+    upstreams.answer = answered()
+    return upstreams
+
+
+def bearer(key):
+    return {"Authorization": f"Bearer {key}"}
+
+
+def answered(deployment="a1", payload=None, **more):
+    payload = {"choices": [], "usage": USAGE} if payload is None else payload
+    headers = {"x-litellm-model-id": deployment} if deployment else {}
+    return lambda request: httpx.Response(200, headers=headers, json=payload, **more)
+
+
+async def recorded(redis):
+    """What goes to the portal: model, deployment, money, requests and the four kinds of tokens. By key."""
+    found = {}
+    for name in await redis.keys("gwspend:*"):
+        for field, numbers in (await redis.hgetall(name)).items():
+            month, key, user, team, model, deployment = json.loads(field)
+            found.setdefault((month, key, user, team), []).append([model, deployment, *map(int, numbers.split())])
+    return {who: sorted(rows) for who, rows in found.items()}
+
+
+async def of_hong(redis):
+    return (await recorded(redis)).get((MONTH, KEY, "HONG", ""), [])
+
+
+async def eventually(read, *args):
+    """What is counted beside the response, once it is there."""
+    for _ in range(300):
+        if found := await read(*args):
+            return found
+        await asyncio.sleep(0.01)
+    return found
+
+
+# ─── Blocking ─────────────────────────────────────────────────
+
+
+async def test_personal_and_team_keys_have_their_own_budget(upstreams, redis):
+    personal, team, glm = hash_key("sk-personal-1"), hash_key("sk-team-x"), CHAT | {"model": "glm-5"}
+    backend = upstreams.backend
+    backend.names["models"] = ["glm-5", "A"]
+    backend.owners = {personal: ["HONG", ""], team: ["HONG", "team-x"]}
+    backend.budgets = [budget("user", 50 * DOLLAR, "glm-5"), budget("team_user", 80 * DOLLAR, "glm-5")]
+    backend.totals = {
+        ("user", "", "HONG", "", "glm-5"): 55 * DOLLAR,
+        ("team_user", "team-x", "HONG", "", "glm-5"): 40 * DOLLAR,
+    }
+    blocked = await call(body=glm, headers=bearer("sk-personal-1"))
+    assert blocked.status_code == 429
+    assert blocked.json()["error"] == {
+        "message": "Budget reached for model glm-5: $50.00 per month per user (personal keys). "
+        "It starts again on 2027-01-01.",
+        "type": "rate_limit_error",
+        "param": None,
+        "code": "budget_exceeded",
+    }
+    assert blocked.headers["x-should-retry"] == "false"
+    assert "retry-after" not in blocked.headers
+    assert upstreams.sent == []
+    assert (await call(body=glm, headers=bearer("sk-team-x"))).status_code == 200
+    assert (await call(body=CHAT, headers=bearer("sk-personal-1"))).status_code == 200
+
+
+async def test_the_answer_that_reaches_the_budget_is_the_last(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", DOLLAR)]
+    assert [(await call()).status_code for _ in range(4)] == [200, 200, 429, 429]
+    assert await redis.get(f"gwspent:{MONTH}:user:HONG:A") == str(2 * ON_A)
+
+
+async def test_all_models_together_have_a_budget_too(upstreams, redis):
+    upstreams.backend.budgets = [budget("key", 2 * DOLLAR, "*")]
+    assert (await call()).status_code == 200
+    upstreams.answer = answered("b1")
+    assert (await call(body=CHAT | {"model": "B"})).status_code == 200
+    blocked = await call()
+    assert blocked.json()["error"]["message"] == (
+        "Budget reached for all models: $2.00 per month per key. It starts again on 2027-01-01."
+    )
+
+
+async def test_messages_answers_in_its_own_format(upstreams, redis):
+    upstreams.backend.budgets = [budget("team", 1234 * DOLLAR, "*"), budget("user", 0)]
+    blocked = await call("/v1/messages")
+    assert blocked.status_code == 429
+    assert blocked.json() == {
+        "type": "error",
+        "error": {
+            "type": "rate_limit_error",
+            "message": "Budget reached for model A: $0.00 per month per user (personal keys). "
+            "It starts again on 2027-01-01.",
+        },
+    }
+
+
+async def test_a_blocked_call_uses_no_rpm(upstreams, redis):
+    upstreams.backend.rules = [rule("user", 2)]
+    upstreams.backend.budgets = [budget("user", 0)]
+    assert [(await call()).json()["error"]["code"] for _ in range(4)] == ["budget_exceeded"] * 4
+    assert await redis.keys("gwlimit:*") == []
+
+
+async def test_every_model_a_request_names_needs_money_left(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", 0, "B")]
+    assert (await call()).status_code == 200
+    assert (await call(body=CHAT | {"fallbacks": ["B"]})).status_code == 429
+
+
+async def test_what_was_spent_before_counts_from_the_first_call(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", 50 * DOLLAR)]
+    upstreams.backend.totals = {("user", "", "HONG", "", "A"): 50 * DOLLAR}
+    assert (await call()).status_code == 429
+    assert upstreams.backend.asked_totals == [[("user", "", "HONG", "", "A")]]
+    assert (await call()).status_code == 429
+    assert len(upstreams.backend.asked_totals) == 1
+
+
+async def test_a_backend_without_totals_blocks_nobody(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", 0)]
+    upstreams.backend.failing = {"spend-totals"}
+    assert (await call()).status_code == 200
+    assert await of_hong(redis) == [["A", "a1", ON_A, 1, 11, 7, 0, 0]]
+
+
+async def test_a_backend_older_than_the_gateway_limits_as_before(upstreams, redis):
+    upstreams.backend.rules = [rule("user", 2)]
+    upstreams.backend.prices, upstreams.backend.months = None, []
+    assert [(await call()).status_code for _ in range(3)] == [200, 200, 429]
+    assert await recorded(redis) == {}
+
+
+async def test_spend_goes_on_after_redis_was_emptied(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", 50 * DOLLAR)]
+    upstreams.backend.totals = {("user", "", "HONG", "", "A"): 49 * DOLLAR}
+
+    class Emptied(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await redis.flushall()
+            yield json.dumps({"choices": [], "usage": USAGE}).encode()
+
+    upstreams.answer = lambda request: httpx.Response(200, stream=Emptied(), headers={"x-litellm-model-id": "a1"})
+    assert (await call()).status_code == 200
+    assert await redis.keys("gwspent:*") == [], "not started at the money of one answer"
+    upstreams.answer = answered()
+    assert (await call()).status_code == 200
+    assert await redis.get(f"gwspent:{MONTH}:user:HONG:A") == str(49 * DOLLAR + ON_A)
+
+
+# ─── What an answer costs, and whom ───────────────────────────
+
+
+async def test_a_model_without_rules_is_recorded(upstreams, redis):
+    await call()
+    assert await recorded(redis) == {(MONTH, KEY, "HONG", ""): [["A", "a1", ON_A, 1, 11, 7, 0, 0]]}
+
+
+async def test_a_fallback_is_paid_once_by_the_model_that_answered(upstreams, redis):
+    upstreams.answer = answered("b1")
+    await call(body=CHAT | {"fallbacks": ["B"]})
+    assert await of_hong(redis) == [["B", "b1", ON_B, 1, 11, 7, 0, 0]]
+
+
+async def test_every_answer_to_a_comma_list_is_paid_by_its_model(upstreams, redis):
+    answers = [{"choices": [], "usage": USAGE}, {"choices": [], "usage": USAGE | {"completion_tokens": 1}}]
+    upstreams.answer = answered("", answers)
+    await call(body=CHAT | {"model": "A,B"})
+    assert await of_hong(redis) == [["A", "", ON_A, 1, 11, 7, 0, 0], ["B", "", 420_000_000, 1, 11, 1, 0, 0]]
+
+
+async def test_messages_counts_cached_input_apart(upstreams, redis):
+    usage = {"input_tokens": 10, "output_tokens": 1, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 5}
+    upstreams.answer = answered(payload={"type": "message", "content": [], "usage": usage})
+    await call("/v1/messages")
+    assert await of_hong(redis) == [["A", "a1", 400_000_000, 1, 10, 1, 100, 5]]
+
+
+def refuse(request):
+    raise httpx.ConnectError("no")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda request: httpx.Response(400, json={"error": {}, "usage": USAGE}),
+        lambda request: httpx.Response(500, json={"error": {}}),
+        refuse,
+        lambda request: httpx.Response(
+            500, content=events(HELLO, LAST), headers={"content-type": "text/event-stream"}
+        ),
+    ],
+    ids=["400", "500", "unreachable", "a stream with status 500"],
+)
+async def test_a_failed_request_costs_nothing(upstreams, redis, answer):
+    upstreams.answer = answer
+    await call(body=STREAM)
+    await metering.finish()
+    await spend.close()
+    assert await recorded(redis) == {}
+
+
+async def test_an_answer_without_tokens_is_not_recorded(upstreams, redis):
+    upstreams.answer = lambda request: httpx.Response(200, content=b"ID3", headers={"content-type": "audio/mpeg"})
+    assert (await call("/v1/audio/speech", {"model": "A", "input": "hi"})).content == b"ID3"
+    assert await recorded(redis) == {}
+
+
+async def test_a_background_response_costs_what_was_expected(upstreams, redis):
+    upstreams.answer = answered(payload={"id": "r", "status": "queued", "usage": None})
+    await call("/v1/responses", {"model": "A", "input": "x" * 400, "max_output_tokens": 50, "background": True})
+    assert await of_hong(redis) == [["A", "a1", 6_000_000_000, 1, 100, 50, 0, 0]]
+
+
+async def test_an_answer_that_ends_in_the_next_month_counts_there(upstreams, redis):
+    upstreams.backend.months = [[MONTH, time.time() + 0.2], ["2027-01", 4_000_000_000]]
+
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(0.3)
+            yield json.dumps({"choices": [], "usage": USAGE}).encode()
+
+    upstreams.answer = lambda request: httpx.Response(200, stream=Slow())
+    await call()
+    assert [who[0] for who in await recorded(redis)] == ["2027-01"]
+
+
+async def test_a_key_nobody_knows_yet_is_recorded_without_an_owner(upstreams, redis):
+    upstreams.backend.failing = {"key-owners"}
+    assert (await call()).status_code == 200
+    assert await recorded(redis) == {(MONTH, KEY, None, None): [["A", "a1", ON_A, 1, 11, 7, 0, 0]]}
+
+
+# ─── Streams ──────────────────────────────────────────────────
+
+
+class Stream(httpx.AsyncByteStream):
+    """Events, and seconds to wait between them."""
+
+    def __init__(self, *steps):
+        self.steps = steps
+        self.closed = False
+
+    async def __aiter__(self):
+        for step in self.steps:
+            if isinstance(step, float):
+                await asyncio.sleep(step)
+            elif isinstance(step, Exception):
+                raise step
+            else:
+                yield events(step)
+
+    async def aclose(self):
+        self.closed = True
+
+
+def streaming(*steps):
+    stream = Stream(*steps)
+    headers = {"content-type": "text/event-stream", "x-litellm-model-id": "a1"}
+    return stream, lambda request: httpx.Response(200, stream=stream, headers=headers)
+
+
+async def leave(until, body=STREAM, path="/v1/chat/completions", stuck=False):
+    """Call, and hang up once ``until`` arrived so often. Returns what came, and how long the end took.
+
+    ``stuck``: the client stops reading before it goes, so the gateway is sending and not reading.
+    """
+    what, times = until
+    asked, gone, came, left_at = False, asyncio.Event(), b"", 0.0
+
+    async def receive():
+        nonlocal asked
+        if not asked:
+            asked = True
+            return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        nonlocal came, left_at
+        came += message.get("body", b"")
+        if came.count(what) >= times:
+            left_at = left_at or time.perf_counter()
+            gone.set()
+            if stuck:
+                await asyncio.sleep(60)
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "http_version": "1.1", "method": "POST"}
+    scope |= {"scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b""}
+    await app(scope | {"headers": [(b"authorization", b"Bearer sk-hong")]}, receive, send)
+    return came, time.perf_counter() - left_at
+
+
+async def test_a_stream_counts_without_the_client_noticing(upstreams, redis):
+    stream, upstreams.answer = streaming(HELLO, DONE, LAST, "[DONE]")
+    assert (await call(body=STREAM)).content == events(HELLO, DONE, "[DONE]")
+    assert json.loads(upstreams.sent[0].content)["stream_options"] == {"include_usage": True}
+    assert await eventually(of_hong, redis) == [["A", "a1", ON_A, 1, 11, 7, 0, 0]]
+    assert stream.closed
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+async def test_hanging_up_after_the_answer_counts_the_real_tokens(upstreams, redis, stuck):
+    stream, upstreams.answer = streaming(HELLO, DONE, 0.3, LAST, "[DONE]")
+    came, took = await leave((b'"stop"', 1), stuck=stuck)
+    assert b"usage" not in came
+    assert took < 0.2, "the client does not wait for it"
+    assert await eventually(of_hong, redis) == [["A", "a1", ON_A, 1, 11, 7, 0, 0]]
+    await metering.finish()
+    assert stream.closed
+
+
+async def test_nobody_waits_long_for_the_usage(upstreams, redis, monkeypatch):
+    monkeypatch.setattr(metering, "_READ_ON", 0.1)
+    stream, upstreams.answer = streaming(HELLO, HELLO, DONE, 60.0, LAST)
+    await leave((b'"stop"', 1))
+    [row] = await eventually(of_hong, redis)
+    assert row[2:] == [310_000_000, 1, 1, 3, 0, 0], "a roughly right answer, not nothing"
+    await metering.finish()
+    assert stream.closed
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+async def test_hanging_up_in_the_middle_counts_what_was_sent(upstreams, redis, stuck):
+    stream, upstreams.answer = streaming(*[HELLO, 0.001] * 100, LAST)
+    body = STREAM | {"messages": [{"role": "user", "content": "x" * 400}]}
+    await leave((b'"hi"', 40), body, stuck=stuck)
+    [row] = await eventually(of_hong, redis)
+    assert row[:2] == ["A", "a1"]
+    # By length: 4 characters of the role, 400 of the text.
+    assert row[4] == 101
+    assert 40 <= row[5] <= 42
+    assert row[2] == round((101 * 0.01 + row[5] * 0.1) * DOLLAR)
+    await metering.finish()
+    assert stream.closed
+
+
+async def test_a_stream_that_never_said_its_usage_is_estimated(upstreams, redis):
+    _, upstreams.answer = streaming(*[HELLO] * 5, DONE, "[DONE]")
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 9000}}
+    await call(body=STREAM | {"messages": [{"role": "user", "content": [image]}]})
+    [row] = await eventually(of_hong, redis)
+    assert row[4:6] == [1000 + (len("user") + len("image_url")) // 4, 6]
+
+
+async def test_a_stream_that_breaks_off_costs_what_it_sent(upstreams, redis):
+    _, upstreams.answer = streaming(HELLO, HELLO, httpx.ReadError("connection lost"))
+    with pytest.raises(httpx.ReadError):
+        await call(body=STREAM)
+    [row] = await eventually(of_hong, redis)
+    assert row[4:6] == [1, 2]
+
+
+async def test_messages_say_their_input_first(upstreams, redis):
+    start = {"type": "message_start", "message": {"usage": {"input_tokens": 500, "output_tokens": 1}}}
+    word = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}}
+    _, upstreams.answer = streaming(start, word, word, word, 60.0)
+    await leave((b'"hi"', 3), path="/v1/messages")
+    [row] = await eventually(of_hong, redis)
+    assert row[4:6] == [500, 3]
+
+
+async def test_the_budget_holds_for_streams_too(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", DOLLAR)]
+    codes = []
+    for _ in range(3):
+        _, upstreams.answer = streaming(HELLO, DONE, LAST, "[DONE]")
+        codes.append((await call(body=STREAM)).status_code)
+        await metering.finish()
+    assert codes == [200, 200, 429]

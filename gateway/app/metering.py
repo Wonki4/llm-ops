@@ -1,23 +1,34 @@
-"""Applies the per-model rate limits to one request on its way to LiteLLM.
+"""Applies the rate limits and budgets to one request on its way to LiteLLM.
 
 ``admit`` finds the key and every model the request may call, exactly as LiteLLM will,
-and counts it. The returned ``Meter`` corrects the reserved tokens afterwards.
+and counts it. The returned ``Meter`` corrects the reserved tokens afterwards, and adds
+what the answer cost.
 """
 
 import asyncio
 import json
 import re
-from collections.abc import Sequence
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from app import rate_limit
-from app.limit_rules import Limit, rules_for
-from app.rate_limit import Refusal, Reservation
-from app.usage import StreamUsage, called_models, expected, tokens_per_call, with_stream_usage
+from app import rate_limit, spend
+from app.cost import Tokens, cost_of, tokens_of
+from app.limit_rules import ALL_MODELS, Limit, budgets_for, hash_key, known, owner_of, rules_for
+from app.rate_limit import Missing, Refusal, Reservation, Spent
+from app.usage import (
+    Expected,
+    StreamUsage,
+    called_models,
+    expected,
+    tokens_per_call,
+    usage_per_answer,
+    with_stream_usage,
+)
 
 # Headers LiteLLM takes a key from, in its order (``get_api_key`` in user_api_key_auth.py).
 KEY_ORDER = (
@@ -29,13 +40,17 @@ KEY_ORDER = (
     "ocp-apim-subscription-key",
 )
 
-# Each model costs up to three counters.
+DEPLOYMENT_HEADER = "x-litellm-model-id"  # LiteLLM's name for the deployment that answered
+
+# Each model costs up to three counters and three totals.
 _MAX_MODELS = 16
 
 # Routes that name a model without calling it.
 _NOT_A_CALL = ("messages/count_tokens", "responses/input_tokens")
 
 _PER = {"user": "user (personal keys)", "team_user": "team member", "key": "key", "team": "team"}
+
+_READ_ON = 2.0  # seconds a finished stream has to say its usage after the client left
 
 _background: set[asyncio.Task] = set()
 
@@ -47,15 +62,33 @@ async def finish(seconds: float = 3) -> None:
 
 
 class Meter:
-    """The reserved tokens of one admitted request."""
+    """What one admitted request used: corrects the tokens held for it, and adds what it cost."""
 
-    def __init__(self, reservation: Reservation, per_call: Sequence[list[Limit]], strip_usage: bool):
-        self._reservation = reservation
+    def __init__(
+        self,
+        path: str,
+        key_hash: str,
+        owner: tuple[str, str] | None,
+        models: list[str],
+        per_call: Sequence[list[Limit]],
+        expected: Expected,
+        reservation: Reservation | None,
+        strip_usage: bool,
+    ):
+        self._path = path
+        self._key_hash = key_hash
+        self._owner = owner
+        self._models = models  # one per call, like the limits
         self._per_call = per_call
+        self._expected = expected
+        self._reservation = reservation
         self._strip_usage = strip_usage
 
-    async def settle(self, content: bytes | None = None) -> None:
-        """Count what a whole response used. Without content the request failed and used nothing."""
+    async def settle(self, content: bytes | None = None, deployment: str = "") -> None:
+        """Count a whole response. Without content the request failed: it used nothing and costs nothing.
+
+        Comes back when the next call will be held against it.
+        """
         payload = None
         if content is not None:
             try:
@@ -63,29 +96,102 @@ class Meter:
             except (ValueError, RecursionError):
                 pass
         if isinstance(payload, dict) and payload.get("status") in ("queued", "in_progress"):
-            return  # runs on in the background, and what it uses is never seen here
-        await self._settle(tokens_per_call(payload, len(self._per_call)))
-
-    def stream(self) -> StreamUsage:
-        return StreamUsage(strip=self._strip_usage)
-
-    def stream_ended(self, usage: StreamUsage, complete: bool) -> None:
-        """Count what a stream used. One that broke off before it said so keeps its reservation.
-
-        Runs beside the response: after a client hung up nothing can be awaited here.
-        """
-        if not complete and usage.tokens is None:
+            # Runs on in the background, and what it uses is never seen here.
+            await self._charge([(self._models, Tokens(self._expected.input, self._expected.output, 0, 0))], deployment)
             return
-        task = asyncio.create_task(self._settle([usage.tokens or 0] * len(self._per_call)))
-        _background.add(task)
-        task.add_done_callback(_background.discard)
+        used = [tokens_of(self._path, usage) for usage in usage_per_answer(payload)]
+        # LiteLLM answers a comma list with a list, in the order of the names.
+        answers = [(self._models[i : i + 1] or self._models, tokens) for i, tokens in enumerate(used)]
+        if not isinstance(payload, list):
+            answers = [(self._models, tokens) for tokens in used]
+        await asyncio.gather(
+            self._correct(tokens_per_call(payload, len(self._per_call))), self._charge(answers, deployment)
+        )
 
-    async def _settle(self, tokens: list[int]) -> None:
+    async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
+        """Pass a stream on, and count it when it is over or the client has left."""
+        usage = StreamUsage(strip=self._strip_usage)
+        chunks = response.aiter_bytes()
+        reading: asyncio.Task | None = None
+        ended = False
+        try:
+            while True:
+                if usage.answered and not usage.complete:
+                    # Only the usage is still to come. A client that leaves now must not stop it.
+                    reading = asyncio.create_task(_next(chunks))
+                    chunk = await asyncio.shield(reading)
+                    reading = None
+                else:
+                    chunk = await anext(chunks, None)
+                if chunk is None:
+                    break
+                yield usage.feed(chunk)
+            ended = True
+            yield usage.flush()
+        finally:
+            # Beside the response: nothing can be awaited here after the client hung up.
+            task = asyncio.create_task(self._stream_ended(response, chunks, reading, usage, ended, close))
+            _background.add(task)
+            task.add_done_callback(_background.discard)
+
+    async def _stream_ended(
+        self,
+        response: httpx.Response,
+        chunks: AsyncIterator[bytes],
+        reading: asyncio.Task | None,
+        usage: StreamUsage,
+        ended: bool,
+        close: Callable[[], Awaitable[None]],
+    ) -> None:
+        try:
+            if not response.is_success:
+                await self._correct([0] * len(self._per_call))
+                return
+            if usage.answered and not usage.complete and not ended:
+                try:
+                    async with asyncio.timeout(_READ_ON):
+                        while not usage.complete:
+                            chunk = await (reading or _next(chunks))
+                            reading = None
+                            if chunk is None:
+                                break
+                            usage.feed(chunk)
+                except (TimeoutError, httpx.HTTPError):
+                    pass  # it is estimated
+            tokens = tokens_of(self._path, usage.counts)
+            if not usage.complete:
+                if not (tokens.input or tokens.cache_read or tokens.cache_write):
+                    tokens = tokens._replace(input=self._expected.input)
+                tokens = tokens._replace(output=max(tokens.output, usage.pieces))
+            # What broke off before it said its usage keeps the tokens held for it.
+            if ended or usage.complete:
+                await self._correct([usage.tokens or 0] * len(self._per_call))
+            await self._charge([(self._models, tokens)], response.headers.get(DEPLOYMENT_HEADER, ""))
+        finally:
+            await close()
+
+    async def _correct(self, tokens: list[int]) -> None:
+        """Replace the tokens held against the limits by those that were used."""
+        if self._reservation is None:
+            return
         used: dict[Limit, int] = {}
         for limits, count in zip(self._per_call, tokens, strict=True):
             for limit in limits:
                 used[limit] = used.get(limit, 0) + count
         await rate_limit.settle(self._reservation, used)
+
+    async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str) -> None:
+        """Add what each answer cost to the month it ended in. ``answers`` say who may have given them."""
+        rules = known()
+        month = rules.month(time.time()) if rules else None
+        if month is None:
+            return  # the backend has never said what a model costs
+        costs = [cost_of(rules, self._path, names, deployment, tokens) for names, tokens in answers if any(tokens)]
+        await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, month) for cost in costs))
+
+
+async def _next(chunks: AsyncIterator[bytes]) -> bytes | None:
+    return await anext(chunks, None)
 
 
 def _keep_one_key(headers: dict[str, str]) -> str:
@@ -147,13 +253,25 @@ def _refused(path: str, refusal: Refusal) -> JSONResponse:
     return _error(path, 429, "rate_limit_error", "rate_limit_exceeded", message, headers)
 
 
+def _spent(path: str, spent: Spent, starts_again: str) -> JSONResponse:
+    budget = spent.budget
+    what = "all models" if budget.model == ALL_MODELS else f"model {budget.model}"
+    message = (
+        f"Budget reached for {what}: ${budget.nanos / 10**9:,.2f} per month per {_PER[budget.scope]}. "
+        f"It starts again on {starts_again}."
+    )
+    # OpenAI's and Anthropic's libraries try a 429 again unless this says that it is of no use.
+    headers = {"x-should-retry": "false"}
+    return _error(path, 429, "rate_limit_error", "budget_exceeded", message, headers)
+
+
 async def admit(
     request: Request, base_url: str, target: httpx.URL, headers: dict[str, str], body: bytes
 ) -> tuple[Meter | None, bytes] | JSONResponse:
     """Count a request, or answer why it may not pass.
 
     ``target`` is the URL as it will be sent: a model or a way out of /v1 hidden in the path
-    shows only there. Returns the meter, if tokens are counted, and the body to forward.
+    shows only there. Returns the meter, if it calls a model, and the body to forward.
     ``headers`` keep a single credential.
     """
     prefix = f"{httpx.URL(base_url).path.rstrip('/')}/v1/"
@@ -175,28 +293,38 @@ async def admit(
         return None, body
 
     names = list(dict.fromkeys(models))
-    rules = dict(zip(names, await asyncio.gather(*(rules_for(key, n) for n in names)), strict=True))
-    per_call = [rules[name] for name in models]
-    tokens = expected(path, payload).reserved
+    # One after the other: only the first has something to wait for, and that only for a new key.
+    limits_of = {name: await rules_for(key, name) for name in names}
+    budgets = await budgets_for(key, names)
+    owner = await owner_of(key)
+    per_call = [limits_of[name] for name in models]
+    likely = expected(path, payload)
     claims: dict[Limit, tuple[int, int]] = {}
     for limits in per_call:
         for limit in limits:
             requests, reserved = claims.get(limit, (0, 0))
-            claims[limit] = (requests + 1, reserved + tokens)
+            claims[limit] = (requests + 1, reserved + likely.reserved)
 
-    counts_tokens = any(limit.tpm is not None for limit in claims)
-    asking = with_stream_usage(path, payload) if counts_tokens else None
+    asking = with_stream_usage(path, payload)
     try:
         rewritten = json.dumps(asking).encode() if asking is not None else body
     except RecursionError:
         return _too_deep(path)
 
-    answer = await rate_limit.acquire(claims)
+    rules = known()
+    month = rules.month(time.time()) if rules else None
+    if month is None:
+        budgets = []
+    answer = await rate_limit.acquire(claims, budgets, month or "")
+    if isinstance(answer, Missing):
+        await spend.load(month, answer.budgets)
+        answer = await rate_limit.acquire(claims, budgets, month, skip_missing=True)
     if isinstance(answer, Refusal):
         return _refused(path, answer)
-    if answer is None or not counts_tokens:
-        return None, body
+    if isinstance(answer, Spent):
+        return _spent(path, answer, rules.starts_again(month))
     if asking is not None:
         headers.pop("content-length", None)
         headers["content-type"] = "application/json"  # it may have been a form
-    return Meter(answer, per_call, strip_usage=asking is not None), rewritten
+    meter = Meter(path, hash_key(key), owner, models, per_call, likely, answer, strip_usage=asking is not None)
+    return meter, rewritten

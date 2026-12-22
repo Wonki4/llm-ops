@@ -19,14 +19,13 @@ from redis.exceptions import RedisError
 from app import limit_rules, rate_limit
 from app.batch import Batch
 from app.cost import Cost
-from app.limit_rules import Budget, subjects_of
+from app.limit_rules import ALL_MODELS, Budget, subjects_of
 from app.rate_limit import total_key
 
 logger = logging.getLogger(__name__)
 
 PARTS = 64  # lists of unwritten costs, split by key
 
-_ALL_MODELS = "*"
 _COSTS_AT_ONCE = 200
 _TOTALS_AT_ONCE = 1000  # the most the backend takes
 _TRY_AGAIN = 1.0
@@ -100,7 +99,7 @@ def charge(key_hash: str, owner: tuple[str, str] | None, cost: Cost, month: str)
     user, team = owner or (None, None)
     field = json.dumps([month, key_hash, user, team, model, cost.deployment], separators=(",", ":"))
     if (unsent := _unsent.get(field)) is None:
-        totals = [total_key(month, *s, m) for s in subjects_of(key_hash, owner) for m in (model, _ALL_MODELS)]
+        totals = [total_key(month, *s, m) for s in subjects_of(key_hash, owner) for m in (model, ALL_MODELS)]
         unsent = _unsent[field] = _Unsent([list_key(int(key_hash[:4], 16) % PARTS), *totals])
     for i, number in enumerate((cost.nanos, 1, *cost.tokens)):
         unsent.numbers[i] += number

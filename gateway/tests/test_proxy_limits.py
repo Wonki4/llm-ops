@@ -5,7 +5,7 @@ import json
 
 import httpx
 import pytest
-from limit_state import CHAT, USAGE, RealAsyncClient, call, rule
+from limit_state import CHAT, HELLO, LAST, USAGE, RealAsyncClient, call, events, rule
 
 from app import metering
 from app.config import settings
@@ -14,7 +14,7 @@ from app.main import app
 
 
 async def counted(redis, field):
-    return sum([int(await redis.hget(k, field) or 0) for k in await redis.keys("*")])
+    return sum([int(await redis.hget(k, field) or 0) for k in await redis.keys("gwlimit:*")])
 
 
 # ─── Off ──────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ async def test_anthropic_clients_get_their_own_error_shape(upstreams, redis):
     upstreams.backend.rules = [rule("team_user", tpm=1000)]
     upstreams.backend.owners = {hash_key("sk-hong"): ["HONG", "X"]}
     await call("/v1/messages")
-    await redis.hset((await redis.keys("*"))[0], "t", 1000)
+    await redis.hset((await redis.keys("gwlimit:*"))[0], "t", 1000)
     refused = await call("/v1/messages")
     assert refused.status_code == 429
     assert refused.json()["type"] == "error"
@@ -61,14 +61,17 @@ async def test_anthropic_clients_get_their_own_error_shape(upstreams, redis):
     assert "1,000 tokens per minute per team member" in refused.json()["error"]["message"]
 
 
-async def test_models_without_rules_and_other_requests_are_not_counted(upstreams, redis):
+async def test_a_model_without_rules_counts_for_no_limit_but_what_it_costs_is_kept(upstreams, redis):
     for _ in range(4):
         assert (await call(body=CHAT | {"model": "free"})).status_code == 200
         assert (await call("/v1/responses/cancel", body={})).status_code == 200
         assert (await call(content=b"not json")).status_code == 200
     async with RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
         assert (await client.get("/v1/models", headers={"Authorization": "Bearer sk-hong"})).status_code == 200
-    assert await redis.keys("*") == []
+    assert await redis.keys("gwlimit:*") == []
+    [costs] = await redis.keys("gwspend:*")  # so that a budget set later knows them
+    [(who, numbers)] = (await redis.hgetall(costs)).items()
+    assert (json.loads(who)[4], numbers.split()[1]) == ("free", "4")
 
 
 async def test_an_unreachable_redis_does_not_block(upstreams, redis, monkeypatch):
@@ -145,13 +148,13 @@ async def test_absurd_nesting_is_refused_or_counted(upstreams, redis):
     upstreams.limit_tokens(1000)
     raw = b'{"model": "A", "stream": true, "x": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
     answer = await call(content=raw)
-    assert (answer.status_code, len(upstreams.sent), len(await redis.keys("*"))) in [(400, 0, 0), (200, 1, 1)]
+    assert (answer.status_code, len(upstreams.sent), len(await redis.keys("gwlimit:*"))) in [(400, 0, 0), (200, 1, 1)]
 
 
 @pytest.mark.parametrize("path", ["/v1/messages/count_tokens", "/v1/responses/input_tokens"])
 async def test_counting_tokens_is_not_a_call(upstreams, redis, path):
     assert [(await call(path)).status_code for _ in range(4)] == [200] * 4
-    assert await redis.keys("*") == []
+    assert await redis.keys("gwlimit:*") == []
 
 
 async def test_a_form_names_its_model_too(upstreams, redis):
@@ -228,14 +231,6 @@ async def test_a_failed_request_gives_its_tokens_back_but_counts_as_a_request(up
     assert await counted(redis, "r") == 1
 
 
-def events(*payloads):
-    return "".join(f"data: {p if isinstance(p, str) else json.dumps(p)}\n\n" for p in payloads).encode()
-
-
-HELLO = {"choices": [{"index": 0, "delta": {"content": "hi"}}]}
-LAST = {"choices": [{"index": 0, "delta": {}}], "usage": USAGE}
-
-
 def streaming(*payloads):
     def answer(request):
         wants = (json.loads(request.content).get("stream_options") or {}).get("include_usage")
@@ -290,11 +285,15 @@ async def test_a_response_that_runs_on_in_the_background_keeps_its_reservation(u
     assert await counted(redis, "t") == 150
 
 
-async def test_a_request_limit_alone_leaves_the_body_as_it_came(upstreams, redis):
-    upstreams.answer = streaming(HELLO, "[DONE]")
-    raw = b'{ "model":"A",  "stream": true }'
+async def test_a_stream_is_asked_for_its_usage_without_a_token_limit_too(upstreams, redis):
+    """What it costs is counted for every model. Anything but a chat stream stays as it came."""
+    upstreams.answer = streaming(HELLO, LAST, "[DONE]")
+    answer = await call(content=b'{ "model":"A",  "stream": true }')
+    assert json.loads(upstreams.sent[0].content)["stream_options"] == {"include_usage": True}
+    assert answer.content == events(HELLO, "[DONE]")
+    raw = b'{ "model":"A" }'
     await call(content=raw)
-    assert upstreams.sent[0].content == raw
+    assert upstreams.sent[1].content == raw
 
 
 class Broken(httpx.AsyncByteStream):
