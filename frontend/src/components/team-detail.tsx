@@ -15,6 +15,7 @@ import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import { ModelIcon } from "@/components/model-icon";
+import { KeyLimitCell, MyRateLimits } from "@/components/model-rate-limits";
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
@@ -2005,10 +2006,10 @@ export default function TeamDetailPage({
                           </div>
                         </TableCell>
                         <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                          {key.tpm_limit?.toLocaleString() ?? "-"}
+                          <KeyLimitCell item={key} kind="tpm" />
                         </TableCell>
                         <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                          {key.rpm_limit?.toLocaleString() ?? "-"}
+                          <KeyLimitCell item={key} kind="rpm" />
                         </TableCell>
                         <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
                           {key.expires ? formatDate(key.expires, localeTag) : "-"}
@@ -2040,6 +2041,7 @@ export default function TeamDetailPage({
               </Table>
             </div>
           )}
+          <MyRateLimits keys={my_keys} teamNames={new Map([[teamId, team.team_alias]])} />
         </TabsContent>
 
         <TabsContent value="models" className="mt-6 space-y-4">
