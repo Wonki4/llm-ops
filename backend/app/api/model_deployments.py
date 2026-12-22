@@ -22,7 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import require_super_user
 from app.clients.k8s import K8sClient, K8sNotConfigured, get_k8s_client  # noqa: F401
 from app.clients.litellm import LiteLLMClient, get_litellm_client
-from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_external_serving import CustomExternalServing
 from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
@@ -56,6 +55,8 @@ from app.services.deployment_capacity import (
     ESTIMATE_SCENARIO,
     deployment_capacity_summary,
     deployment_estimate_summary,
+    live_deployments,
+    load_measurements,
 )
 from app.services.deployment_status import in_cluster
 from app.services.external_servings import discover_servings, serialize_registration
@@ -440,30 +441,26 @@ async def _capacity_summaries(db: AsyncSession, deployments: list[CustomModelDep
 
     if not deployments:
         return {}
-    rows = await db.execute(
-        select(CustomBenchmarkRun)
-        .where(
-            CustomBenchmarkRun.deployment_id.in_([d.id for d in deployments]),
-            CustomBenchmarkRun.status == "succeeded",
-            CustomBenchmarkRun.result.has_key("capacity_search"),
-        )
-        .order_by(CustomBenchmarkRun.created_at.desc(), CustomBenchmarkRun.id.desc())
-    )
-    runs: dict = {}
-    for run in rows.scalars().all():
-        kept = runs.setdefault(run.deployment_id, [])
-        if len(kept) < _CAPACITY_RUNS_PER_DEPLOYMENT:
-            kept.append(run)
+    measurements = await load_measurements(db, deployments=deployments)
     discount = await no_affinity_discount(db)
-    out = {}
+    summaries = {}
     for dep in deployments:
-        summary = deployment_capacity_summary(dep, runs.get(dep.id, []), discount)
-        out[str(dep.id)] = {
+        own = [m for m in measurements if m.concerns(dep)][:_CAPACITY_RUNS_PER_DEPLOYMENT]
+        summaries[str(dep.id)] = deployment_capacity_summary(dep, own, discount)
+    names: dict[str, str] = {}
+    if any(summary["llmd_release"] for summary in summaries.values()):
+        rows = await db.execute(select(CustomLlmdRelease.id, CustomLlmdRelease.name))
+        names = {str(id_): name for id_, name in rows}
+    return {
+        id_: {
             **summary,
             "run_id": str(summary["run_id"]) if summary["run_id"] else None,
             "measured_at": summary["measured_at"].isoformat() if summary["measured_at"] else None,
+            "llmd_release": summary["llmd_release"]
+            and {when: names.get(release) for when, release in summary["llmd_release"].items()},
         }
-    return out
+        for id_, summary in summaries.items()
+    }
 
 
 @router.get("/capacity")
@@ -472,11 +469,7 @@ async def list_deployment_capacity(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Measured capacity of every live deployment, for the deployment list."""
-    result = await db.execute(select(CustomModelDeployment))
-    deployments = [
-        d for d in result.scalars().all() if getattr(d, "validation_state", None) not in ("candidate", "retired")
-    ]
-    return {"items": await _capacity_summaries(db, deployments)}
+    return {"items": await _capacity_summaries(db, await live_deployments(db))}
 
 
 @router.get("/external")
