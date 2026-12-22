@@ -15,7 +15,7 @@ import { useMyRateLimits } from "@/hooks/use-model-rate-limits";
 import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
 import { ALL_MODELS, budgetsInTeam, hasBudget, money, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
 import { limitsInTeam, limitsOfKey, limitsOfUser, type Rate } from "@/lib/model-rate-limits";
-import type { ApiKey, Team, TeamMembership } from "@/types";
+import type { ApiKey, Team, TeamMembership, User } from "@/types";
 
 type Texts = ReturnType<typeof useTranslations<"modelRateLimits">>;
 
@@ -155,62 +155,87 @@ function BudgetHint({ text, starts }: { text: string; starts: string }) {
 
 // ─── The user, and a team ─────────────────────────────────────
 
-/** Numbers over all models together, if there are any, then per model. */
-function LimitsCard<T>({
-  title,
-  hint,
-  columns,
-  total,
-  models,
-  cells,
-  testId = "rate-limits",
-}: {
-  title: string;
-  hint: React.ReactNode;
-  columns: string[];
-  total?: T;
-  models: (T & { model: string })[];
-  cells: (row: T) => React.ReactNode;
-  testId?: string;
-}) {
-  const t = useTranslations("modelRateLimits");
-  if (!total && models.length === 0) return null;
+function SubjectCard({ title, hint, testId, children }: { title: string; hint?: React.ReactNode; testId: string; children: React.ReactNode }) {
   return (
     <Card data-testid={testId}>
       <CardHeader>
         <CardTitle className="text-base">{title}</CardTitle>
-        <p className="text-sm text-muted-foreground">{hint}</p>
+        {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
       </CardHeader>
-      <CardContent>
-        <div className="rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {[t("model"), ...columns].map((name) => (
-                  <TableHead key={name} className="break-keep whitespace-normal">
-                    {name}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="tabular-nums [&_td]:align-top">
-              {total && (
-                <TableRow className="font-bold">
-                  <TableCell>{t("allModels")}</TableCell>
-                  {cells(total)}
-                </TableRow>
-              )}
-              {models.map((x) => (
-                <TableRow key={x.model}>
-                  <TableCell className="font-mono text-xs leading-5">{x.model}</TableCell>
-                  {cells(x)}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </CardContent>
+      <CardContent className="space-y-6">{children}</CardContent>
     </Card>
+  );
+}
+
+function Part({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
+      {children}
+    </section>
+  );
+}
+
+function NumbersTable({ columns, children }: { columns: string[]; children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {columns.map((name) => (
+              <TableHead key={name} className="break-keep whitespace-normal">
+                {name}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody className="tabular-nums [&_td]:align-top">{children}</TableBody>
+      </Table>
+    </div>
+  );
+}
+
+function ModelRows<T extends { model: string }>({ models, cells }: { models: T[]; cells: (row: T) => React.ReactNode }) {
+  return models.map((x) => (
+    <TableRow key={x.model}>
+      <TableCell className="font-mono text-xs leading-5">{x.model}</TableCell>
+      {cells(x)}
+    </TableRow>
+  ));
+}
+
+/** Budgets over all models together, if there are any, then per model. */
+function BudgetsCard<T extends { model: string }>({ hint, columns, rows, cells, testId }: { hint: React.ReactNode; columns: string[]; rows: T[]; cells: (row: T) => React.ReactNode; testId: string }) {
+  const t = useTranslations("modelBudgets");
+  const shared = useTranslations("modelRateLimits");
+  const total = rows.find((x) => x.model === ALL_MODELS);
+  if (rows.length === 0) return null;
+  return (
+    <SubjectCard testId={testId} title={t("title")} hint={hint}>
+      <NumbersTable columns={[shared("model"), ...columns]}>
+        {total && (
+          <TableRow className="font-bold">
+            <TableCell>{t("allModels")}</TableCell>
+            {cells(total)}
+          </TableRow>
+        )}
+        <ModelRows models={rows.filter((x) => x.model !== ALL_MODELS)} cells={cells} />
+      </NumbersTable>
+    </SubjectCard>
+  );
+}
+
+function TpmRpmCells({ rate, t }: { rate: Rate; t: Texts }) {
+  return (
+    <>
+      <TableCell>
+        <Limit value={rate.tpm} t={t} />
+      </TableCell>
+      <TableCell>
+        <Limit value={rate.rpm} t={t} />
+      </TableCell>
+    </>
   );
 }
 
@@ -227,43 +252,61 @@ function RateCell({ rate, t }: { rate: Rate; t: Texts }) {
 /** The limits of one team and of the signed-in user in it. */
 export function TeamRateLimits({ team, member }: { team: Team; member: TeamMembership }) {
   const t = useTranslations("modelRateLimits");
+  const models = limitsInTeam(useMyRateLimits().data ?? [], team);
   return (
-    <LimitsCard
-      title={t("teamTitle")}
-      hint={t("teamHint")}
-      columns={[t("col_team"), t("col_team_user")]}
-      total={{ team: totalOf(team), team_user: totalOf(member) }}
-      models={limitsInTeam(useMyRateLimits().data ?? [], team)}
-      cells={(x) => (
-        <>
-          <RateCell rate={x.team} t={t} />
-          <RateCell rate={x.team_user} t={t} />
-        </>
+    <SubjectCard testId="rate-limits" title={t("limits")} hint={t("teamHint")}>
+      <Part title={t("rates")}>
+        <NumbersTable columns={[t("target"), "TPM", "RPM"]}>
+          <TableRow>
+            <TableCell>{t("col_team")}</TableCell>
+            <TpmRpmCells rate={totalOf(team)} t={t} />
+          </TableRow>
+          <TableRow>
+            <TableCell>{t("col_team_user")}</TableCell>
+            <TpmRpmCells rate={totalOf(member)} t={t} />
+          </TableRow>
+        </NumbersTable>
+      </Part>
+      {models.length > 0 && (
+        <Part title={t("ratesPerModel")}>
+          <NumbersTable columns={[t("model"), t("col_team"), t("col_team_user")]}>
+            <ModelRows
+              models={models}
+              cells={(x) => (
+                <>
+                  <RateCell rate={x.team} t={t} />
+                  <RateCell rate={x.team_user} t={t} />
+                </>
+              )}
+            />
+          </NumbersTable>
+        </Part>
       )}
-    />
+    </SubjectCard>
   );
 }
 
-/** The limits of the signed-in user's personal keys. LiteLLM's TPM and RPM of the user also count team keys, so they are not in here. */
-export function MyRateLimits() {
+/** The limits of the signed-in user. LiteLLM counts team keys into its TPM and RPM of the user, the gateway counts only personal keys, so each part says what it counts. */
+export function MyRateLimits({ me }: { me: User }) {
   const t = useTranslations("modelRateLimits");
+  const models = limitsOfUser(useMyRateLimits().data ?? []);
   return (
-    <LimitsCard<Rate>
-      title={t("mineTitle")}
-      hint={t("mineHint")}
-      columns={["TPM", "RPM"]}
-      models={limitsOfUser(useMyRateLimits().data ?? [])}
-      cells={(x) => (
-        <>
-          <TableCell>
-            <Limit value={x.tpm} t={t} />
-          </TableCell>
-          <TableCell>
-            <Limit value={x.rpm} t={t} />
-          </TableCell>
-        </>
+    <SubjectCard testId="rate-limits" title={t("limits")}>
+      <Part title={t("rates")} hint={t("allMineHint")}>
+        <NumbersTable columns={["TPM", "RPM"]}>
+          <TableRow>
+            <TpmRpmCells rate={totalOf(me)} t={t} />
+          </TableRow>
+        </NumbersTable>
+      </Part>
+      {models.length > 0 && (
+        <Part title={t("ratesPerModel")} hint={t("mineHint")}>
+          <NumbersTable columns={[t("model"), "TPM", "RPM"]}>
+            <ModelRows models={models} cells={(x) => <TpmRpmCells rate={x} t={t} />} />
+          </NumbersTable>
+        </Part>
       )}
-    />
+    </SubjectCard>
   );
 }
 
@@ -281,13 +324,11 @@ export function MyBudgets() {
   const mine = query.data?.subjects.find((x) => x.scope === "user");
   if (!query.data || !mine || !hasBudget(mine)) return null;
   return (
-    <LimitsCard
+    <BudgetsCard
       testId="my-budgets"
-      title={t("title")}
       hint={<BudgetHint text={t("mineHint")} starts={query.data.starts_again} />}
       columns={[t("spent"), t("budget")]}
-      total={mine.models.find((x) => x.model === ALL_MODELS)}
-      models={mine.models.filter((x) => x.model !== ALL_MODELS)}
+      rows={mine.models}
       cells={(x) => (
         <>
           <TableCell>
@@ -308,15 +349,12 @@ export function TeamBudgets({ teamId }: { teamId: string }) {
   const shared = useTranslations("modelRateLimits");
   const data = useMyBudgets(teamId).data;
   if (!data) return null;
-  const rows = budgetsInTeam(data.subjects);
   return (
-    <LimitsCard
+    <BudgetsCard
       testId="team-budgets"
-      title={t("title")}
       hint={<BudgetHint text={t("teamHint")} starts={data.starts_again} />}
       columns={[shared("col_team"), shared("col_team_user")]}
-      total={rows.find((x) => x.model === ALL_MODELS)}
-      models={rows.filter((x) => x.model !== ALL_MODELS)}
+      rows={budgetsInTeam(data.subjects)}
       cells={(x) => (
         <>
           <TableCell className="break-keep whitespace-normal">

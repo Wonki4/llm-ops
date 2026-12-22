@@ -71,8 +71,8 @@ function LimitInputs({
     <>
       {(
         [
-          ["RPM", rpm, onRpm],
           ["TPM", tpm, onTpm],
+          ["RPM", rpm, onRpm],
         ] as const
       ).map(([name, value, change]) => (
         <div key={name} className="w-36 space-y-1">
@@ -228,8 +228,8 @@ function LitellmLimits({ limits, t }: { limits: LitellmModelLimit[]; t: Texts })
             <TableRow>
               <TableHead>{t("scope")}</TableHead>
               <TableHead>{t("target")}</TableHead>
-              <TableHead className="text-right">RPM</TableHead>
               <TableHead className="text-right">TPM</TableHead>
+              <TableHead className="text-right">RPM</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -239,8 +239,8 @@ function LitellmLimits({ limits, t }: { limits: LitellmModelLimit[]; t: Texts })
                 <TableCell>
                   {x.name || `${x.subject.slice(0, 12)}…`} {x.owner && <span className="text-muted-foreground">{x.owner}</span>}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{x.rpm?.toLocaleString() ?? "-"}</TableCell>
                 <TableCell className="text-right tabular-nums">{x.tpm?.toLocaleString() ?? "-"}</TableCell>
+                <TableCell className="text-right tabular-nums">{x.rpm?.toLocaleString() ?? "-"}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -264,7 +264,7 @@ export function ModelRateLimitTab({ modelName }: { modelName: string }) {
   return (
     <div className="max-w-4xl space-y-6">
       <div className="space-y-2">
-        <h2 className="text-lg font-semibold">{t("tabTitle")}</h2>
+        <h2 className="text-lg font-semibold">{t("rates")}</h2>
         <Intro t={t} />
       </div>
       <section className="space-y-2">
@@ -299,8 +299,8 @@ export function ModelRateLimitTab({ modelName }: { modelName: string }) {
                 <TableRow>
                   <TableHead>{t("scope")}</TableHead>
                   <TableHead>{t("target")}</TableHead>
-                  <TableHead className="text-right">RPM</TableHead>
                   <TableHead className="text-right">TPM</TableHead>
+                  <TableHead className="text-right">RPM</TableHead>
                   <TableHead>{t("changedBy")}</TableHead>
                   <TableHead className="w-20" />
                 </TableRow>
@@ -314,8 +314,8 @@ export function ModelRateLimitTab({ modelName }: { modelName: string }) {
                       <TableCell>
                         {name} {r.key_owner && <span className="text-muted-foreground">{r.key_owner}</span>}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{shown(r.rpm, t)}</TableCell>
                       <TableCell className="text-right tabular-nums">{shown(r.tpm, t)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{shown(r.rpm, t)}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{r.updated_by}</TableCell>
                       <TableCell>
                         <RowActions
@@ -351,8 +351,8 @@ function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions
           <TableRow>
             <TableHead>{t("scope")}</TableHead>
             <TableHead>{t("target")}</TableHead>
-            <TableHead className="text-right">RPM</TableHead>
             <TableHead className="text-right">TPM</TableHead>
+            <TableHead className="text-right">RPM</TableHead>
             <TableHead>{t("source")}</TableHead>
             <TableHead className="w-20" />
           </TableRow>
@@ -369,8 +369,8 @@ function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions
                 <TableRow key={`${x.rule_id}-${x.team_id}-${x.user_id}-${x.key_hash}`}>
                   <TableCell title={t(`scopeHint_${x.scope}`)}>{t(`scope_${x.scope}`)}</TableCell>
                   <TableCell>{targetName(x, t)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{shown(x.rpm, t)}</TableCell>
                   <TableCell className="text-right tabular-nums">{shown(x.tpm, t)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{shown(x.rpm, t)}</TableCell>
                   <TableCell>
                     <Badge variant={x.source === "exception" ? "secondary" : "outline"}>{t(`source_${x.source}`)}</Badge>
                   </TableCell>
@@ -407,7 +407,7 @@ export function AppliedRateLimits({
     <Card>
       <CardHeader className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div className="space-y-1">
-          <CardTitle className="text-base">{t("title")}</CardTitle>
+          <CardTitle className="text-base">{t("ratesPerModel")}</CardTitle>
           <Intro t={t} />
         </div>
         <Button size="sm" className="shrink-0" onClick={() => setDialog({ start: empty, editing: null })}>

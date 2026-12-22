@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { AlertCircle, ArrowRight, Boxes, DollarSign, Gauge, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRight, Boxes, DollarSign, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useDeleteKey, useMe, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
@@ -122,18 +122,6 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardLimits")}</CardTitle>
-            <Gauge className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-lg font-bold tabular-nums">
-              TPM {me.tpm_limit?.toLocaleString() ?? "-"} · RPM {me.rpm_limit?.toLocaleString() ?? "-"}
-            </div>
-            <p className="text-xs text-muted-foreground">{t("limitsHint")}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">{t("cardModels")}</CardTitle>
             <Boxes className="size-4 text-muted-foreground" />
           </CardHeader>
@@ -195,7 +183,7 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
         </Card>
       )}
 
-      <MyRateLimits />
+      <MyRateLimits me={me} />
     </div>
   );
 }
