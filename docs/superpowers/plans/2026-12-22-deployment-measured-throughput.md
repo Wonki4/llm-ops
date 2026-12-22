@@ -44,21 +44,21 @@
 - `deployment_capacity.load_measurements(db, *, deployments=None, run_id=None, offset=0, limit=None) -> list[Measurement]`, newest first.
 - `deployment_capacity.deployment_evidence(measurement, dep, discount_percent) -> (entry | None, reason | None)`; the entry has `rates`, `measured_rates`, `scaling`, `source`, `workload`, `llmd_release`. New reasons: `other_cluster`, `shared_router`.
 
-- [ ] Write failing tests on SQLite with a real validation job, candidate and recipe-made deployment
-- [ ] Implement, run, commit
+- [x] Write failing tests on SQLite with a real validation job, candidate and recipe-made deployment
+- [x] Implement, run, commit
 
 ### Task 3: Screens' queries and the limit proposal
 
 **Files:** Modify `model_deployments.py` (`_capacity_summaries`), `model_demand.py`; tests as above and `test_model_demand.py`
 
-- [ ] `GET /api/model-deployments/capacity` and `/{id}/capacity` include recipe measurements and release names
-- [ ] `GET /api/model-demand/baselines` returns one item per run and deployment; `POST /simulate` takes `deployment_id`
-- [ ] Commit
+- [x] `GET /api/model-deployments/capacity` and `/{id}/capacity` include recipe measurements and release names
+- [x] `GET /api/model-demand/baselines` returns one item per run and deployment; `POST /simulate` takes `deployment_id`
+- [x] Commit
 
 ### Task 4: Screens
 
 **Files:** Modify `deployment-capacity.tsx`, `model-demand.tsx`, `types/index.ts`, `messages/{ko,en}.json`; create `frontend/src/lib/capacity-scaling.ts` and its node test
 
-- [ ] Card: badge with both counts, source and date, request shape, ratio and release notices, measured and scaled rows
-- [ ] Demand: option key is run and deployment, both counts in the option, measured and scaled rates under the choice
-- [ ] tsc, eslint, node tests, build, screenshots with mocked responses, commit
+- [x] Card: badge with both counts, source and date, request shape, ratio and release notices, measured and scaled rows
+- [x] Demand: option key is run and deployment, both counts in the option, measured and scaled rates under the choice
+- [x] tsc, eslint, node tests, build, screenshots with mocked responses, commit

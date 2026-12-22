@@ -17,7 +17,7 @@ export function countsMessage({ measured, current }: CapacityScaling): Message {
 export function scalingNotes({ limiting, affinity, discount_percent, factor }: CapacityScaling): Message[] {
   const notes: Message[] = [];
   if (limiting) notes.push(["ratioChanged", { pool: POOLS[limiting], factor: Math.round(factor * 100) / 100 }]);
-  if (discount_percent > 0) notes.push(["scaledDiscount", { percent: discount_percent }]);
+  if (discount_percent > 0) notes.push([factor > 1 ? "scaledDiscount" : "growthDiscounted", { percent: discount_percent }]);
   else if (!affinity && factor > 1) notes.push(["scaledNoAffinity", {}]);
   return notes;
 }

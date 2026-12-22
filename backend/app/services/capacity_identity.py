@@ -6,7 +6,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from app.config import settings
-from app.services import pd_serving, recipe_reapply
+from app.services import crypto, pd_serving, recipe_reapply
 
 # Only fields that can affect compute, workload identity or routing. Publication
 # status and LiteLLM IDs change when a verified private deployment is promoted.
@@ -89,8 +89,9 @@ def validated_configurations(candidate, assets: dict | None) -> list[dict]:
 
     try:
         fields = current_deployment_fields(unpack(candidate))
-    except ValueError:
-        return []  # planned before llm-d releases: today's deployments do not serve that way
+    except (ValueError, crypto.InvalidToken):
+        # Planned before llm-d releases, which no deployment serves without today, or with an earlier key.
+        return []
     if not assets:
         return [fields]
     pinned = SimpleNamespace(**deepcopy(fields))

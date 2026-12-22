@@ -87,6 +87,11 @@ def test_identity_is_keyed_v2_and_covers_the_router_fields():
     assert deployment_identity(dep) == expected
 
 
+def _routed(**fields):
+    """With an llm-d release and the router of its own that comes with it."""
+    return {"llmd_release_id": uuid4(), "router_stack_id": uuid4(), "router_stack_created": True, **fields}
+
+
 def _scaled_case(*, measured, current, **fields):
     dep, measurement, _, rows = _capacity_case(replicas=measured, **fields)
     dep.replicas = dep.ready_replicas = current
@@ -114,8 +119,8 @@ def test_the_discount_is_the_callers_setting():
 
 
 def test_scaling_up_behind_the_portal_router_is_proportional():
-    # A deployment with a release has its own llm-d router; without settings it routes by prefix.
-    dep, measurement, _ = _scaled_case(measured=1, current=3, llmd_release_id=uuid4())
+    # A router without settings of its own routes by prefix.
+    dep, measurement, _ = _scaled_case(measured=1, current=3, **_routed())
     entry, _ = dc.deployment_evidence(measurement, dep)
     assert entry["rates"]["rpm"] == 18
     assert entry["scaling"]["affinity"] is True and entry["scaling"]["discount_percent"] == 0
@@ -123,7 +128,7 @@ def test_scaling_up_behind_the_portal_router_is_proportional():
 
 def test_a_router_without_prefix_routing_does_not_avoid_the_discount():
     router = {"features": {"load_balance": {}}}
-    dep, measurement, _ = _scaled_case(measured=1, current=3, llmd_release_id=uuid4(), router=router)
+    dep, measurement, _ = _scaled_case(measured=1, current=3, **_routed(router=router))
     entry, _ = dc.deployment_evidence(measurement, dep)
     assert entry["rates"]["rpm"] == 14 and entry["scaling"]["affinity"] is False
 

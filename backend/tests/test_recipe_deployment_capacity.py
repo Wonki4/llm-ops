@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -284,6 +285,20 @@ async def test_a_stopped_or_starting_deployment_is_not_ready(db, user, protocol)
     assert (await capacity(db, user, dep))["reason"] == "not_ready"
 
 
+@pytest.mark.parametrize("fields", [{}, PD], ids=["aggregated", "pd"])
+async def test_a_router_that_is_not_there_as_configured_gives_no_value(db, user, protocol, fields):  # noqa: F811
+    recipe, cluster = await add_recipe(db, **fields), await add_cluster(db)
+    await validate(db, user, protocol, recipe, cluster)
+    dep = await deploy(db, user, recipe, cluster)
+    # The cluster keeps the earlier router when applying the edited one fails.
+    dep.router_apply_error = "Argo CD refused the application"
+    assert (await capacity(db, user, dep))["reason"] == "not_ready"
+    dep.router_apply_error = None
+    assert (await capacity(db, user, dep))["status"] == "valid"
+    dep.router_stack_id, dep.router_stack_created = None, False  # creating it failed
+    assert (await capacity(db, user, dep))["reason"] == "not_ready"
+
+
 async def test_another_cluster_is_not_the_measured_hardware(db, user, protocol):  # noqa: F811
     recipe, cluster, other = await add_recipe(db), await add_cluster(db), await add_cluster(db, "other")
     await validate(db, user, protocol, recipe, cluster)
@@ -321,6 +336,51 @@ async def test_the_newest_matching_measurement_wins(db, user, protocol):  # noqa
     assert (await capacity(db, user, dep))["run_id"] == str(new.id)
 
 
+async def test_the_reason_is_of_the_measurement_that_describes_the_deployment(db, user, protocol):  # noqa: F811
+    recipe, cluster, other = await add_recipe(db), await add_cluster(db), await add_cluster(db, "other")
+    *_, run = await validate(db, user, protocol, recipe, cluster)
+    dep = await deploy(db, user, recipe, cluster, replicas=2)
+    dep.ready_replicas = 1
+    await validate(db, user, protocol, recipe, other, days=1)
+    recipe.image = "registry/engine:v2"
+    await validate(db, user, protocol, recipe, cluster, days=2)
+    out = await capacity(db, user, dep)
+    assert (out["status"], out["reason"], out["run_id"]) == ("stale", "not_ready", str(run.id))
+
+
+async def test_many_newer_validations_of_other_settings_do_not_hide_the_match(db, user, protocol):  # noqa: F811
+    recipe, cluster = await add_recipe(db), await add_cluster(db)
+    *_, run = await validate(db, user, protocol, recipe, cluster)
+    dep = await deploy(db, user, recipe, cluster, replicas=2)
+    recipe.image = "registry/engine:v2"
+    for day in range(1, 22):
+        await validate(db, user, protocol, recipe, cluster, days=day)
+    assert (await capacity(db, user, dep))["run_id"] == str(run.id)
+
+
+async def test_a_validation_encrypted_with_an_earlier_key_is_passed_over(db, user, protocol):  # noqa: F811
+    recipe, cluster = await add_recipe(db), await add_cluster(db)
+    _, candidate, *_ = await validate(db, user, protocol, recipe, cluster)
+    candidate.snapshot_encrypted = Fernet(Fernet.generate_key()).encrypt(b"{}").decode()
+    out = await capacity(db, user, await deploy(db, user, recipe, cluster, replicas=1))
+    assert (out["status"], out["reason"]) == ("stale", "config_changed")
+
+
+@pytest.mark.parametrize("published", [False, True])
+async def test_other_llmd_image_tags_of_the_same_release_are_named(db, user, protocol, published):  # noqa: F811
+    recipe, cluster = await add_recipe(db), await add_cluster(db)
+    *_, measured, _ = await validate(db, user, protocol, recipe, cluster)
+    dep = measured if published else await deploy(db, user, recipe, cluster, replicas=1)
+    if published:
+        measured.validation_state = "published"
+        ready(measured)
+    assert (await capacity(db, user, dep))["llmd_release"] is None
+    dep.llmd_image_tags = {**dep.llmd_image_tags, "epp": "v0.0.1-custom"}
+    out = await capacity(db, user, dep)
+    assert out["status"] == "valid"
+    assert out["llmd_release"] == {"measured": "llm-d-v0.9.0", "current": "llm-d-v0.9.0"}
+
+
 async def test_another_llmd_release_is_named_not_refused(db, user, protocol):  # noqa: F811
     recipe, cluster = await add_recipe(db), await add_cluster(db)
     await validate(db, user, protocol, recipe, cluster)
@@ -334,6 +394,15 @@ async def test_another_llmd_release_is_named_not_refused(db, user, protocol):  #
     out = await capacity(db, user, dep)
     assert out["rates"]["rpm"] == 960
     assert out["llmd_release"] == {"measured": "llm-d-v0.9.0", "current": "llm-d-v0.9.1"}
+
+
+async def test_a_deployment_from_before_llmd_releases_has_no_release_to_compare(db, user, protocol):  # noqa: F811
+    recipe, cluster = await add_recipe(db), await add_cluster(db)
+    await validate(db, user, protocol, recipe, cluster)
+    dep = await deploy(db, user, recipe, cluster, replicas=2)
+    dep.llmd_release_id = dep.llmd_image_tags = dep.router_stack_id = None
+    out = await capacity(db, user, dep)
+    assert out["llmd_release"] is None and out["scaling"]["affinity"] is False
 
 
 async def test_a_published_deployment_keeps_its_value_when_its_pools_are_scaled(db, user, protocol):  # noqa: F811

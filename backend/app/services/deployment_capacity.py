@@ -101,7 +101,9 @@ async def load_measurements(db, *, deployments=None, run_id=None, offset=0, limi
 def measurement_matches(run, dep) -> bool:
     """The run measured this very deployment, unchanged since but for its replica counts."""
     stored = (run.params or {}).get("_capacity_identity")
-    return bool(stored) and stored == deployment_identity(dep, run.serving_snapshot or {})
+    if not stored or run.deployment_id != dep.id:
+        return False
+    return stored == deployment_identity(dep, run.serving_snapshot or {})
 
 
 def _all_ready(dep, counts: dict) -> bool:
@@ -112,6 +114,11 @@ def _all_ready(dep, counts: dict) -> bool:
     # Scaling a pool from the portal stores its count before its pods are up.
     pools = dep.pd_status or {}
     return all(((pools.get(role) or {}).get("ready") or 0) >= count for role, count in counts.items())
+
+
+def _router_applied(dep) -> bool:
+    """A deployment served through an llm-d router has one, and it runs the settings of the row."""
+    return not dep.router_apply_error and (dep.router_stack_id is not None or not aggregated_router.routed(dep))
 
 
 def _keeps_prefixes(dep) -> bool:
@@ -135,9 +142,17 @@ def workload_of(run) -> dict:
 
 
 def _release_change(measurement, dep) -> dict | None:
-    """The llm-d release ids when the deployment runs another one than was measured."""
-    measured, current = measurement.configurations[0].get("llmd_release_id"), dep.llmd_release_id
-    return None if str(measured) == str(current) else {"measured": measured, "current": str(current)}
+    """The llm-d release ids when the deployment runs another release than was measured, or the same
+    release with other image tags."""
+    if not measurement.configurations:
+        return None
+    measured, tags = (measurement.configurations[0].get(key) for key in ("llmd_release_id", "llmd_image_tags"))
+    current = dep.llmd_release_id
+    if not measured or not current:
+        return None
+    # Without tags on the row the release's own are used.
+    same_tags = not tags or not dep.llmd_image_tags or tags == dep.llmd_image_tags
+    return None if str(measured) == str(current) and same_tags else {"measured": str(measured), "current": str(current)}
 
 
 def deployment_evidence(measurement, dep, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT):
@@ -168,7 +183,7 @@ def deployment_evidence(measurement, dep, discount_percent: float = DEFAULT_NO_A
     snapshot = run.serving_snapshot or {}
     measured = replica_counts(*(snapshot.get(key) for key in ("serving_mode", "replicas", "pd_config")))
     current = replica_counts(dep.serving_mode, dep.replicas, dep.pd_config)
-    if not _all_ready(dep, current):
+    if not _all_ready(dep, current) or not _router_applied(dep):
         return None, "not_ready"
     # Retired candidate measurements and URL-only/router measurements cannot establish a live deployment's capacity.
     if measurement.candidate is None and not (
@@ -198,7 +213,7 @@ def deployment_evidence(measurement, dep, discount_percent: float = DEFAULT_NO_A
         "scaling": scaling,
         "source": "deployment" if own else "recipe",
         "workload": workload_of(run),
-        "llmd_release": None if own else _release_change(measurement, dep),
+        "llmd_release": _release_change(measurement, dep),
     }, None
 
 
@@ -212,16 +227,16 @@ def deployment_capacity_summary(
     """What the serving screens show for one deployment.
 
     ``measurements`` are the ones that concern it, newest first. The newest one
-    that still counts wins, as in the limit proposal; when none does, the
-    newest one's reason explains why.
+    that still counts wins, as in the limit proposal. When none does, the newest
+    one that measured these settings explains why, and otherwise the newest.
     """
     summary = dict.fromkeys((
         "reason", "run_id", "measured_at", "measured_rates", "rates", "scaling", "source", "workload", "llmd_release",
     ))
     if not measurements:
         return {"status": "none", **summary}
-    newest_reason = None
-    for position, measurement in enumerate(measurements):
+    refused = []
+    for measurement in measurements:
         entry, reason = deployment_evidence(measurement, dep, discount_percent)
         if entry:
             return {
@@ -234,12 +249,10 @@ def deployment_capacity_summary(
                 "rates": _whole(entry["rates"]),
                 "measured_rates": _whole(entry["measured_rates"]),
             }
-        if position == 0:
-            newest_reason = reason
-    newest = measurements[0].run
-    return {
-        "status": "stale", **summary, "reason": newest_reason, "run_id": newest.id, "measured_at": newest.created_at,
-    }
+        refused.append((measurement.run, reason))
+    described = (item for item in refused if item[1] not in ("other_cluster", "config_changed"))
+    run, reason = next(described, refused[0])
+    return {"status": "stale", **summary, "reason": reason, "run_id": run.id, "measured_at": run.created_at}
 
 
 # The defaults of the recipe screen's throughput scenario.

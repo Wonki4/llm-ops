@@ -41,6 +41,8 @@ test("a changed pool ratio names the pool that decided", () => {
 test("growing without prefix routing says so, discounted or not", () => {
   assert.deepEqual(scalingNotes(scaling({ affinity: false, discount_percent: 20, factor: 3.2 })), [["scaledDiscount", { percent: 20 }]]);
   assert.deepEqual(scalingNotes(scaling({ affinity: false })), [["scaledNoAffinity", {}]]);
+  // From 5 to 6 replicas the discount takes the whole increase away.
+  assert.deepEqual(scalingNotes(scaling({ affinity: false, discount_percent: 20, factor: 1 })), [["growthDiscounted", { percent: 20 }]]);
   // Fewer replicas share a prefix better, not worse.
   assert.deepEqual(scalingNotes(scaling({ affinity: false, current: { aggregated: 1 }, factor: 0.5 })), []);
 });
@@ -52,10 +54,13 @@ test("one run measured for two deployments is two choices", () => {
 test("every message exists in both languages and uses the values it is given", () => {
   const used = [
     countsMessage(scaling()), countsMessage(pools(6, 4)),
-    ...scalingNotes(pools(6, 2, { limiting: "decode", discount_percent: 20, affinity: false })),
+    ...scalingNotes(pools(4, 3, { limiting: "prefill", discount_percent: 20, affinity: false, factor: 1 })),
+    ...scalingNotes(scaling({ affinity: false, discount_percent: 20 })),
     ...scalingNotes(scaling({ affinity: false })),
   ];
-  assert.equal(used.length, 5);
+  assert.deepEqual(used.map(([key]) => key), [
+    "countsReplicas", "countsPools", "ratioChanged", "growthDiscounted", "scaledDiscount", "scaledNoAffinity",
+  ]);
   for (const [key, values] of used) {
     for (const locale of ["ko", "en"]) {
       assert.ok(messages[locale][key], `${locale}.${key}`);

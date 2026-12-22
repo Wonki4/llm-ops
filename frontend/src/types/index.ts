@@ -814,7 +814,8 @@ export interface DeploymentCapacity {
   source: "deployment" | "recipe" | null;
   /** The request shape it was measured with. */
   workload: Record<string, string | number> | null;
-  /** Names of the llm-d releases, when the deployment runs another one than was measured. */
+  /** Names of the llm-d releases, when the deployment runs another one than was measured; the same name
+   *  twice when only the image tags differ. */
   llmd_release: { measured: string | null; current: string | null } | null;
 }
 

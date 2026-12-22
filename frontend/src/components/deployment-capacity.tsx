@@ -120,7 +120,9 @@ function Measured({ capacity }: { capacity: DeploymentCapacity }) {
         )}
         {release && (
           <p className="text-sm text-muted-foreground" data-testid="capacity-release-note">
-            {t("releaseChanged", { measured: release.measured ?? "-", current: release.current ?? "-" })}
+            {release.measured === release.current
+              ? t("releaseTagsChanged", { release: release.current ?? "-" })
+              : t("releaseChanged", { measured: release.measured ?? "-", current: release.current ?? "-" })}
           </p>
         )}
         <RatesTable rows={[

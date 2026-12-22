@@ -432,9 +432,6 @@ async def list_deployments(
     return {"deployments": out}
 
 
-_CAPACITY_RUNS_PER_DEPLOYMENT = 20
-
-
 async def _capacity_summaries(db: AsyncSession, deployments: list[CustomModelDeployment]) -> dict[str, dict]:
     """Measured capacity per deployment id, judged against the deployment as it is now."""
     from app.api.portal_settings import no_affinity_discount
@@ -445,8 +442,8 @@ async def _capacity_summaries(db: AsyncSession, deployments: list[CustomModelDep
     discount = await no_affinity_discount(db)
     summaries = {}
     for dep in deployments:
-        own = [m for m in measurements if m.concerns(dep)][:_CAPACITY_RUNS_PER_DEPLOYMENT]
-        summaries[str(dep.id)] = deployment_capacity_summary(dep, own, discount)
+        concerning = [m for m in measurements if m.concerns(dep)]
+        summaries[str(dep.id)] = deployment_capacity_summary(dep, concerning, discount)
     names: dict[str, str] = {}
     if any(summary["llmd_release"] for summary in summaries.values()):
         rows = await db.execute(select(CustomLlmdRelease.id, CustomLlmdRelease.name))
