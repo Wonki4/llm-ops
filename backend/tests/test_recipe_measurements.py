@@ -8,7 +8,6 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
-import app.db.models.custom_portal_settings  # noqa: F401  (the db fixture creates its table)
 from app.api import recipe_validations as api
 from app.api import serving_recipes
 from app.api.serving_recipes import RecipeBody
@@ -16,8 +15,10 @@ from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_gpu_profile import CustomGpuProfile
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
 from app.db.models.custom_llmd_release import CustomLlmdRelease
+from app.db.models.custom_portal_settings import CustomPortalSettings
 from app.db.models.custom_recipe_validation import CustomValidationAttempt, CustomValidationCandidate
 from app.db.models.custom_serving_recipe import CustomServingRecipe
+from app.services import llmd_features, recipe_measurements
 from app.services import recipe_validations as service
 from app.services.recipe_measurements import measured_throughput
 from app.services.recipe_validation_marks import validation_marks
@@ -124,6 +125,7 @@ async def test_a_tag_image_on_a_pvc_shows_what_its_validation_measured(db, user,
         "measured_at": run.finished_at,
         "validation": {"id": str(job.id), "name": "Validation"},
         "rates": RATES,
+        "scaling": None,
         "may_be_higher": False,
         "workload": {
             "workload_type": "synthetic", "input_length_mode": "tokenizer", "random_input_len": 4096,
@@ -291,3 +293,86 @@ async def test_the_endpoint_answers_without_the_recipes_secrets(db, user, protoc
     with pytest.raises(HTTPException) as error:
         await serving_recipes.recipe_measured_throughput(uuid4(), user, db)
     assert error.value.status_code == 404
+
+
+def pools(prefill, decode):
+    return {"prefill": {"replicas": prefill}, "decode": {"replicas": decode, "gpu_count": 2}}
+
+
+async def pd_measured(db, user, protocol, *, measured=(3, 2), now=(6, 4), rates=RATES, **fields):  # noqa: F811
+    """A P/D recipe measured at some pool counts and edited to others since."""
+    recipe, job, candidate = await validated(
+        db, user, protocol, serving_mode="pd", gpu_count=1, engine_args={}, pd_config=pools(*measured), **fields
+    )
+    run = await measure(db, job, candidate, result={"capacity_search": search(rates)})
+    edited = {**RECIPE, "engine_args": {}, "serving_mode": "pd", "pd_config": pools(*now)}
+    recipe.pd_config = RecipeBody(**edited).pd_config
+    return recipe, run
+
+
+async def test_a_pd_recipe_with_other_pool_counts_shows_the_scaled_measurement(db, user, protocol):  # noqa: F811
+    recipe, run = await pd_measured(db, user, protocol)
+    [entry] = await shown(db, recipe)
+    assert entry["run_id"] == str(run.id)
+    assert entry["rates"] == {"rpm": 960, "input_tpm": 3932160, "output_tpm": 491520}
+    assert entry["scaling"] == {
+        "measured": {"prefill": 3, "decode": 2}, "current": {"prefill": 6, "decode": 4}, "limiting": None,
+        "affinity": True, "discount_percent": 0, "factor": 2, "measured_rates": RATES,
+    }
+    assert [pool["replicas"] for pool in entry["pools"]] == [3, 2]  # the pools stay the measured ones
+    assert await validation_marks(db, [recipe]) == {}
+
+
+async def test_the_pool_that_grew_least_decides_when_the_ratio_changed(db, user, protocol):  # noqa: F811
+    recipe, _ = await pd_measured(db, user, protocol, now=(6, 2), rates={**RATES, "rpm": 480.5})
+    [entry] = await shown(db, recipe)
+    assert entry["rates"]["rpm"] == 480
+    assert (entry["scaling"]["limiting"], entry["scaling"]["factor"]) == ("decode", 1)
+    assert entry["scaling"]["measured_rates"]["rpm"] == 480.5
+
+
+async def test_growing_without_prefix_routing_takes_the_portals_discount(db, user, protocol):  # noqa: F811
+    router = llmd_features.default_router("pd", "router-v0.9")
+    router["features"].pop("prefix_affinity")
+    recipe, _ = await pd_measured(db, user, protocol, router=router)
+    [entry] = await shown(db, recipe)
+    assert (entry["scaling"]["discount_percent"], entry["rates"]["rpm"]) == (20, 768)
+    db.add(CustomPortalSettings(key="capacity_no_affinity_discount_percent", value="50"))
+    await db.flush()
+    answer = await serving_recipes.recipe_measured_throughput(recipe.id, user, db)
+    assert answer["measurements"][0]["rates"]["rpm"] == 480
+
+
+async def test_any_other_change_next_to_the_counts_hides_the_measurement(db, user, protocol):  # noqa: F811
+    recipe, _ = await pd_measured(db, user, protocol)
+    config = recipe.pd_config
+    recipe.pd_config = {**config, "decode": {**config["decode"], "gpu_count": 4}}
+    assert await shown(db, recipe) == []
+    recipe.pd_config = config
+    recipe.image = "registry/engine:v2"
+    assert await shown(db, recipe) == []
+    recipe.image = RECIPE["image"]
+    assert len(await shown(db, recipe)) == 1
+
+
+async def test_counts_the_rule_cannot_compare_show_nothing(db, user, protocol, monkeypatch):  # noqa: F811
+    recipe, _ = await pd_measured(db, user, protocol)
+    monkeypatch.setattr(recipe_measurements, "replica_scaling", lambda *args, **kwargs: None)
+    assert await shown(db, recipe) == []
+
+
+async def test_a_measurement_at_todays_counts_hides_the_scaled_one(db, user, protocol):  # noqa: F811
+    recipe, _ = await pd_measured(db, user, protocol, measured=(2, 1), now=(4, 2))
+    _, job, candidate = await validated(db, user, protocol, recipe, name="At 4 and 2")
+    exact = await measure(db, job, candidate, days=-5)  # older, and still the one that was really measured
+    other = await measure(db, job, candidate, days=-6, workload={"random_input_len": 1024})
+    entries = await shown(db, recipe)
+    assert [(e["run_id"], e["scaling"]) for e in entries] == [(str(exact.id), None), (str(other.id), None)]
+
+
+async def test_scaled_measurements_follow_the_exact_ones(db, user, protocol):  # noqa: F811
+    recipe, scaled = await pd_measured(db, user, protocol, measured=(2, 1), now=(4, 2))
+    _, job, candidate = await validated(db, user, protocol, recipe, name="At 4 and 2")
+    exact = await measure(db, job, candidate, days=-5, workload={"random_input_len": 1024})
+    entries = await shown(db, recipe)
+    assert [(e["run_id"], bool(e["scaling"])) for e in entries] == [(str(exact.id), False), (str(scaled.id), True)]

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.api.model_deployments import _apply_pool_profiles, pvc_warnings
+from app.api.portal_settings import no_affinity_discount
 from app.auth.deps import require_super_user
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
 from app.db.models.custom_llmd_release import CustomLlmdRelease
@@ -518,7 +519,7 @@ async def recipe_measured_throughput(
     recipe = await _by_id(db, str(recipe_id))
     if not recipe:
         raise HTTPException(404, "Recipe not found")
-    return await measured_throughput(db, recipe)
+    return await measured_throughput(db, recipe, await no_affinity_discount(db))
 
 
 @router.post("/{recipe_id}/kv-capacity")

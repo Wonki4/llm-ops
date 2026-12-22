@@ -1502,12 +1502,23 @@ export interface CacheThroughputEstimate {
   effective_concurrency: number;
   phase_seconds?: { prefill: [number, number]; decode: [number, number] };
 }
-/** One capacity search that a validation confirmed with exactly the recipe's settings. */
+/** One capacity search that a validation confirmed with the recipe's settings. */
 export interface RecipeMeasurement {
   run_id: string;
   measured_at: string;
   validation: { id: string; name: string };
   rates: CapacityRates;
+  /** Set when only the P/D pool counts changed since: `rates` are scaled to the current counts. */
+  scaling: {
+    measured: Record<"prefill" | "decode", number>;
+    current: Record<"prefill" | "decode", number>;
+    /** The pool that decided the factor when the ratio between the pools changed. */
+    limiting: "prefill" | "decode" | null;
+    affinity: boolean;
+    discount_percent: number;
+    factor: number;
+    measured_rates: CapacityRates;
+  } | null;
   /** No higher load overloaded the server, so the search ended for another reason. */
   may_be_higher: boolean;
   workload: {
@@ -1533,7 +1544,7 @@ export interface RecipeMeasurement {
   llmd_release: { id: string; name: string; is_default: boolean } | null;
 }
 export interface RecipeMeasuredThroughput {
-  /** Newest first, one per set of conditions. */
+  /** One per set of conditions. Those at the current counts come before scaled ones, each newest first. */
   measurements: RecipeMeasurement[];
   /** A validation passed with these settings but searched for no maximum. */
   passed_without_search: { id: string; name: string } | null;

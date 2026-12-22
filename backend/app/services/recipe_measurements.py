@@ -1,4 +1,7 @@
-"""The throughput that passed validations measured with exactly a recipe's settings."""
+"""The throughput that passed validations measured with a recipe's settings.
+
+A P/D recipe whose pool counts alone changed since keeps its measurement, scaled to today's counts.
+"""
 
 import json
 
@@ -8,6 +11,8 @@ from app.db.models.custom_benchmark_run import CustomBenchmarkRun as Run
 from app.db.models.custom_llmd_release import CustomLlmdRelease as Release
 from app.db.models.custom_recipe_validation import CustomValidationAttempt as Attempt
 from app.services import pd_serving
+from app.services.capacity_scaling import replica_counts, replica_scaling, routes_by_prefix, scaled_rates
+from app.services.deployment_capacity import DEFAULT_NO_AFFINITY_DISCOUNT
 from app.services.recipe_validation_marks import current_settings, measured_settings, passed_candidates
 from app.services.recipe_validations import unpack
 from app.services.validation_protocol import number
@@ -68,13 +73,47 @@ def _measured_pools(evidence, recipe) -> list[dict]:
     ]
 
 
-def _entry(run, evidence, search, pools) -> dict:
+def _without_counts(settings: dict) -> dict:
+    """The settings without the replicas of the P/D pools; those of an aggregated recipe as they are."""
+    if settings["serving_mode"] != "pd":
+        return settings
+    pools = {
+        role: {key: value for key, value in settings["pd_config"][role].items() if key != "replicas"}
+        for role in pd_serving.ROLES
+    }
+    return {**settings, "pd_config": {**settings["pd_config"], **pools}}
+
+
+async def _matching(db, recipe, discount_percent: float) -> dict:
+    """Candidate id → its evidence and how its measurement scales, None when nothing changed since."""
+    current = current_settings(recipe)
+    found = (await passed_candidates(db, [recipe])).get(recipe.id, []) if current is not None else []
+    matching = {}
+    for evidence in found:
+        measured = await measured_settings(db, evidence)
+        if measured == current:
+            matching[evidence.candidate.id] = evidence, None
+        elif measured is not None and _without_counts(measured) == _without_counts(current):
+            scaling = replica_scaling(
+                replica_counts("pd", None, measured["pd_config"]),
+                replica_counts("pd", None, current["pd_config"]),
+                affinity=routes_by_prefix(current["router"]),
+                discount_percent=discount_percent,
+            )
+            if scaling:
+                matching[evidence.candidate.id] = evidence, scaling
+    return matching
+
+
+def _entry(run, evidence, search, pools, scaling) -> dict:
     params = run.params or {}
+    rates = {key: search["best"]["slo_rates"][key] for key in RATES}
     return {
         "run_id": str(run.id),
         "measured_at": run.finished_at or run.created_at,
         "validation": {"id": str(evidence.job_id), "name": evidence.job_name},
-        "rates": {key: search["best"]["slo_rates"][key] for key in RATES},
+        "rates": scaled_rates(rates, scaling) if scaling else rates,
+        "scaling": {**scaling, "measured_rates": rates} if scaling else None,
         "may_be_higher": _may_be_higher(search),
         "workload": {
             "workload_type": params.get("workload_type", "synthetic"),
@@ -89,14 +128,12 @@ def _entry(run, evidence, search, pools) -> dict:
     }
 
 
-async def measured_throughput(db, recipe) -> dict:
-    """The newest measurement per set of conditions, newest first. Reads the database only."""
-    current = current_settings(recipe)
-    matching = {
-        found.candidate.id: found
-        for found in (await passed_candidates(db, [recipe])).get(recipe.id, [])
-        if current is not None and await measured_settings(db, found) == current
-    }
+async def measured_throughput(db, recipe, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT) -> dict:
+    """One measurement per set of conditions. Reads the database only.
+
+    Those at today's counts come before scaled ones and replace them, each newest first.
+    """
+    matching = await _matching(db, recipe, discount_percent)
     rows = await db.execute(
         select(Run, Attempt.candidate_id, Attempt.state)
         .join(Attempt, Run.validation_attempt_id == Attempt.id)
@@ -104,29 +141,31 @@ async def measured_throughput(db, recipe) -> dict:
         .order_by(func.coalesce(Run.finished_at, Run.created_at).desc())
     )
     measured = [
-        (run, matching[candidate_id], search)
+        (run, *matching[candidate_id], search)
         for run, candidate_id, state in rows.all()
         if (state or {}).get("outcome") == "passed" and (search := _confirmed_search(run))
     ]
+    measured.sort(key=lambda row: row[2] is not None)
 
-    named = {found.release_id for found in matching.values()} - {None}
+    named = {evidence.release_id for evidence, _ in matching.values()} - {None}
     releases = await db.scalars(select(Release).where(or_(Release.is_default, Release.id.in_(named))))
     releases = {release.id: release for release in releases.all()}
     entries: dict[str, dict] = {}
-    for run, evidence, search in measured:
-        entry = _entry(run, evidence, search, _measured_pools(evidence, recipe))
-        conditions = [entry[key] for key in ("workload", "slo", "pools", "cluster_id")]
+    for run, evidence, scaling, search in measured:
+        entry = _entry(run, evidence, search, _measured_pools(evidence, recipe), scaling)
+        conditions = [entry[key] for key in ("workload", "slo", "cluster_id")]
         conditions.append(((run.params or {}).get("scenario") or {}).get("input_hash"))
+        conditions.append([(pool["gpu_type"], pool["gpu_count"]) for pool in entry["pools"]])
         release = releases.get(evidence.release_id)
         entry["llmd_release"] = release and {
             "id": str(release.id), "name": release.name, "is_default": release.is_default,
         }
         entries.setdefault(json.dumps(conditions, sort_keys=True), entry)
-    first = next(iter(matching.values()), None)
+    exact = next((evidence for evidence, scaling in matching.values() if scaling is None), None)
     return {
         "measurements": list(entries.values()),
         "passed_without_search": (
-            {"id": str(first.job_id), "name": first.job_name} if first and not entries else None
+            {"id": str(exact.job_id), "name": exact.job_name} if exact and not entries else None
         ),
         "default_release": next((r.name for r in releases.values() if r.is_default), None),
     }

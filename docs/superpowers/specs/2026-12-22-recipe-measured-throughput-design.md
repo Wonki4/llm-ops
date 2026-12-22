@@ -58,6 +58,8 @@
 
 prefill과 decode 개수를 빼고 나머지 설정이 측정 때와 같으면 그 측정을 환산한다. 예를 들어 prefill 3개와 decode 2개로 잰 레시피를 6개와 4개로 바꾸면 2배다. 비율이 달라졌을 때의 값도 `capacity_scaling.py`의 규칙이 정하고, 그 규칙이 환산할 수 없다고 하면 보여 주지 않는다.
 
+- 비율이 달라졌으면 두 배수 중 작은 쪽을 곱하고, 어느 쪽에 맞췄는지와 실제 처리량이 더 클 수 있음을 알린다.
+- 프리픽스 라우팅을 끈 레시피를 늘렸으면 배포 화면과 같은 포털 설정의 할인율을 적용하고 알린다. 기본값은 20%다.
 - 환산한 줄에는 "환산" 표시를 붙이고 측정 때의 개수, 지금 개수, 측정한 원래 값을 함께 적는다.
 - 같은 조건에서 지금 개수 그대로 잰 측정이 있으면 환산한 줄은 보여 주지 않는다.
 - "검증 완료" 표시의 기준은 바뀌지 않는다. 개수가 다르면 표시는 붙지 않고 환산값만 보인다.
@@ -111,6 +113,7 @@ RPM 480      입력 TPM 1,966,080      출력 TPM 245,760
     "run_id": "…", "measured_at": "…",
     "validation": {"id": "…", "name": "…"},
     "rates": {"rpm": 480.2, "input_tpm": 1966080.0, "output_tpm": 245760.0},
+    "scaling": null,
     "may_be_higher": false,
     "workload": {"workload_type": "synthetic", "input_length_mode": "tokenizer", "random_input_len": 4096,
                  "random_output_len": 512, "max_concurrency": 32, "cache_ratio": 90, "scenario_id": null},

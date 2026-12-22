@@ -5,9 +5,10 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
 import { useClusterName } from "@/components/serving-scope-filter";
+import { Badge } from "@/components/ui/badge";
 import { useRecipeMeasuredThroughput } from "@/hooks/use-api";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
-import type { RecipeMeasurement, ServingRecipe } from "@/types";
+import type { CapacityRates, RecipeMeasurement, ServingRecipe } from "@/types";
 
 const LINK = "text-sm text-primary underline-offset-4 hover:underline";
 const OBJECTIVES = ["ttft_ms", "tpot_ms", "e2el_ms", "min_slo_percent"] as const;
@@ -22,14 +23,28 @@ function Measurement({ entry, defaultRelease }: { entry: RecipeMeasurement; defa
   const hardware = entry.pools.flatMap(pool => pool.role === "aggregated"
     ? [gpu(pool), t("oneReplica")] : [t(pool.role, { replicas: pool.replicas, gpu: gpu(pool) })]);
   if (entry.pools.length > 1) hardware.push(t("wholePd"));
-  const release = entry.llmd_release;
+  const { llmd_release: release, scaling } = entry;
+  const rate = (key: keyof CapacityRates, rates: CapacityRates) =>
+    format.number(rates[key], { maximumFractionDigits: key === "rpm" ? 1 : 0 });
   const cautions = [
+    scaling?.limiting && t("ratioChanged", {
+      pool: scaling.limiting === "prefill" ? "Prefill" : "Decode",
+      factor: format.number(scaling.factor, { maximumFractionDigits: 2 }),
+    }),
+    scaling && scaling.discount_percent > 0 && t("discounted", { percent: scaling.discount_percent }),
     entry.pools.some(pool => pool.gpu_differs) && t("gpuDiffers"),
     release && !release.is_default && defaultRelease && t("releaseDiffers", { current: defaultRelease }),
     entry.may_be_higher && t("mayBeHigher"),
   ].filter(Boolean);
 
   return <li className="space-y-3 border-t pt-4 first:border-t-0 first:pt-0">
+    {scaling && <p className="flex flex-wrap items-center gap-2 text-sm">
+      <Badge variant="outline">{t("scaled")}</Badge>
+      {t("scaledCounts", {
+        fromPrefill: scaling.measured.prefill, fromDecode: scaling.measured.decode,
+        toPrefill: scaling.current.prefill, toDecode: scaling.current.decode,
+      })}
+    </p>}
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <BenchmarkWorkloadSummary run={{ kind: "performance", params: entry.workload, result: null }} />
       {entry.workload.scenario_id && <span className="text-xs text-muted-foreground">
@@ -39,7 +54,9 @@ function Measurement({ entry, defaultRelease }: { entry: RecipeMeasurement; defa
       {(["rpm", "input_tpm", "output_tpm"] as const).map(key => <div className="rounded-md bg-muted/50 px-3 py-2" key={key}>
         <dt className="text-xs text-muted-foreground">{t(key)}</dt>
         <dd data-testid={`measured-${key}`} className="mt-1 text-xl font-semibold tabular-nums">
-          {format.number(entry.rates[key], { maximumFractionDigits: key === "rpm" ? 1 : 0 })}</dd>
+          {rate(key, entry.rates)}</dd>
+        {scaling && <dd className="text-xs tabular-nums text-muted-foreground">
+          {t("measuredRate", { value: rate(key, scaling.measured_rates) })}</dd>}
       </div>)}
     </dl>
     <div className="space-y-1 text-sm text-muted-foreground">
@@ -59,7 +76,7 @@ function Measurement({ entry, defaultRelease }: { entry: RecipeMeasurement; defa
   </li>;
 }
 
-/** Throughput that validations measured with exactly the saved settings, apart from anything calculated. */
+/** Throughput that validations measured with the saved settings, apart from anything estimated. */
 export function RecipeMeasuredThroughput({ recipe }: { recipe: ServingRecipe }) {
   const t = useTranslations("recipeMeasured");
   const { data, error, isPending } = useRecipeMeasuredThroughput(recipe);
@@ -68,7 +85,7 @@ export function RecipeMeasuredThroughput({ recipe }: { recipe: ServingRecipe }) 
     className="space-y-4 rounded-lg border bg-card p-4">
     <div>
       <h2 className="font-semibold">{t("title")}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{t("description")}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{t(recipe.serving_mode === "pd" ? "descriptionPd" : "description")}</p>
     </div>
     {isPending && <div aria-busy="true" className="h-20 animate-pulse rounded-md bg-muted" />}
     {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}

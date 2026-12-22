@@ -47,7 +47,7 @@
 - `recipe_measurements.measured_throughput(db, recipe) -> dict`, shaped as in the spec's 조회 section, with `cluster_id` instead of a cluster object because the page already resolves names.
 - `GET /api/admin/serving-recipes/{recipe_id}/measured-throughput`.
 
-- [ ] **Step 1: Write the failing tests** using `create_job`, `db`, `user`, `protocol` from `tests.test_recipe_validations`. A helper `measure(db, job, candidate, **overrides)` adds a passed attempt and its succeeded run with a confirmed search. Tests:
+- [x] **Step 1: Write the failing tests** using `create_job`, `db`, `user`, `protocol` from `tests.test_recipe_validations`. A helper `measure(db, job, candidate, **overrides)` adds a passed attempt and its succeeded run with a confirmed search. Tests:
   - tag image and PVC path recipe, scope `endpoint`: one measurement with rates `{"rpm": 480, "input_tpm": 1966080, "output_tpm": 245760}` and the workload, slo, pools, cluster, release and validation fields
   - gone after an engine argument changes, back when it is restored, kept on rename
   - unconfirmed search, failed attempt, failed run, NaN or missing rate: none
@@ -59,10 +59,10 @@
   - passed without a search: `passed_without_search` names the validation
   - the response JSON does not contain `private-test-value`
   - unknown recipe: 404
-- [ ] **Step 2: Run them, expect failure** on the missing module.
-- [ ] **Step 3: Implement.** One row per condition key: workload with the scenario's `input_hash`, slo, pools and cluster.
-- [ ] **Step 4: Run the new tests and `tests/test_recipe_validations.py tests/test_llmd_release_flows.py`**, expect pass.
-- [ ] **Step 5: Commit** `feat(recipes): return the throughput validations measured for a recipe`.
+- [x] **Step 2: Run them, expect failure** on the missing module.
+- [x] **Step 3: Implement.** One row per condition key: workload with the scenario's `input_hash`, slo, pools and cluster.
+- [x] **Step 4: Run the new tests and `tests/test_recipe_validations.py tests/test_llmd_release_flows.py`**, expect pass.
+- [x] **Step 5: Commit** `feat(recipes): return the throughput validations measured for a recipe`.
 
 ### Task 2: Measured throughput card
 
@@ -76,11 +76,11 @@
 - Consumes the Task 1 endpoint.
 - Produces `useRecipeMeasuredThroughput(recipe)` keyed on `recipe.id` and `recipe.updated_at`, and `<RecipeMeasuredThroughput recipe={recipe} />` with `data-testid="recipe-measured-throughput"`.
 
-- [ ] **Step 1: Write a Playwright script** in the scratchpad with mocked `/api/proxy` answers for: measured, two conditions, other GPU and other release, passed without a search, none, request error. It asserts the card's texts and that the card is above the estimate heading.
-- [ ] **Step 2: Run it, expect failure** because the card does not exist.
-- [ ] **Step 3: Implement** the card outside `SavedCapacity`, so that it does not wait for the cluster lookup. Empty states link to `/admin/benchmarks/validations/new?recipes=<id>`.
-- [ ] **Step 4: Run the script, `tsc --noEmit`, `eslint`, `next build`, `node --test tests/*.test.mjs` and the ko/en key parity check**, expect pass.
-- [ ] **Step 5: Commit** `feat(recipes): show measured throughput above the estimates`.
+- [x] **Step 1: Write a Playwright script** in the scratchpad with mocked `/api/proxy` answers for: measured, two conditions, other GPU and other release, passed without a search, none, request error. It asserts the card's texts and that the card is above the estimate heading.
+- [x] **Step 2: Run it, expect failure** because the card does not exist.
+- [x] **Step 3: Implement** the card outside `SavedCapacity`, so that it does not wait for the cluster lookup. Empty states link to `/admin/benchmarks/validations/new?recipes=<id>`.
+- [x] **Step 4: Run the script, `tsc --noEmit`, `eslint`, `next build`, `node --test tests/*.test.mjs` and the ko/en key parity check**, expect pass.
+- [x] **Step 5: Commit** `feat(recipes): show measured throughput above the estimates`.
 
 ### Task 3: Scaled measurement when only P/D counts changed
 
@@ -88,8 +88,8 @@ Starts when the other session sends the commit that adds `backend/app/services/c
 
 **Files:** the Task 1 and Task 2 files.
 
-- [ ] **Step 1: Write the failing tests**: 3 and 2 measured, recipe now 6 and 4, rates doubled with `scaling` holding the measured and current counts and the measured rates; any other setting changed as well, none; a measurement at the current counts hides the scaled one; the mark stays absent; a change the rule refuses to scale, none.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement** by comparing settings without the two `replicas` fields when the exact comparison fails and both sides are P/D, then calling the shared rule.
-- [ ] **Step 4: Show it** with a "환산" badge, both counts and the measured rates; extend the Playwright script.
-- [ ] **Step 5: Run every check from Tasks 1 and 2, then commit** `feat(recipes): scale a P/D measurement when only the pool counts changed`.
+- [x] **Step 1: Write the failing tests**: 3 and 2 measured, recipe now 6 and 4, rates doubled with `scaling` holding the measured and current counts and the measured rates; any other setting changed as well, none; a measurement at the current counts hides the scaled one; the mark stays absent; a change the rule refuses to scale, none.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement** by comparing settings without the two `replicas` fields when the exact comparison fails and both sides are P/D, then calling the shared rule.
+- [x] **Step 4: Show it** with a "환산" badge, both counts and the measured rates; extend the Playwright script.
+- [x] **Step 5: Run every check from Tasks 1 and 2, then commit** `feat(recipes): scale a P/D measurement when only the pool counts changed`.
