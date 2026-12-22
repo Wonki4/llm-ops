@@ -100,9 +100,14 @@ interface KeyWithLimits {
 
 /**
  * How much of each limited model one key can use in a minute: the smallest limit a call with it counts
- * against. ``limits`` are those of the key's owner. Models without a limit of their own are left out.
+ * against. ``limits`` and ``account``, the limit over all models together, are those of the key's owner.
+ * Models without a limit of their own are left out.
  */
-export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): ({ model: string } & Rate)[] {
+export function limitsOfKey(
+  limits: AppliedRateLimit[],
+  key: KeyWithLimits,
+  account?: { rpm_limit?: number | null; tpm_limit?: number | null },
+): ({ model: string } & Rate)[] {
   const { token, team_id } = key;
   const models = new Set([
     ...limits.map((x) => x.model),
@@ -123,8 +128,13 @@ export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): ({ 
       const rpm = smallest(own?.rpm, key.model_rpm_limit?.[model], ...added.map((x) => x.rpm));
       const tpm = smallest(own?.tpm, key.model_tpm_limit?.[model], ...added.map((x) => x.tpm));
       if (rpm === null && tpm === null) return [];
-      return [{ model, rpm: smallest(rpm, key.rpm_limit), tpm: smallest(tpm, key.tpm_limit) }];
+      return [{ model, rpm: smallest(rpm, key.rpm_limit, account?.rpm_limit), tpm: smallest(tpm, key.tpm_limit, account?.tpm_limit) }];
     });
+}
+
+/** What is added up over all keys of the user, per model. */
+export function limitsOfUser(limits: AppliedRateLimit[]): ({ model: string } & Rate)[] {
+  return byModel(limits.filter((x) => x.scope === "user" && (x.rpm !== null || x.tpm !== null))).map(([model, [{ rpm, tpm }]]) => ({ model, rpm, tpm }));
 }
 
 /** What is added up inside one team, per model: over the user's own keys there, and over the whole team. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -10,6 +10,7 @@ import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import { grantEntries } from "@/lib/access-groups";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
+import { KeyLimitsRow, MyRateLimits, useKeyLimits } from "@/components/model-rate-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
 import { UsageRangeFilter, UsageTotals, useUsageRange } from "@/components/usage-range";
 import { Badge } from "@/components/ui/badge";
@@ -181,14 +182,19 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
           </div>
         </CardContent>
       </Card>
+
+      <MyRateLimits />
     </div>
   );
 }
 
 function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   const t = useTranslations("personal");
+  const tk = useTranslations("keys");
   const localeTag = useLocaleTag();
   const deleteKey = useDeleteKey();
+  const limitsOf = useKeyLimits();
+  const rows = keys.map((key) => ({ key, limits: limitsOf(key) }));
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const remove = (token: string) => {
@@ -231,43 +237,47 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {keys.map((key) => (
-                <TableRow key={key.token} data-testid="personal-key-row">
-                  <TableCell className="font-medium">{key.key_alias || "-"}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
-                      <CopyKeyButton token={key.token} />
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {money(key.spend)}
-                    <span className="text-muted-foreground">
-                      {" / "}
-                      {key.max_budget === null ? t("unlimited") : money(key.max_budget)}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    <ResetLabel reset={spendWindow(key)} />
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <Badge variant="secondary" className="gap-1">
-                      <Boxes className="size-3" />
-                      {key.models.length > 0 ? t("keyModelCount", { count: key.models.length }) : t("keyModelsAll")}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                    {formatDay(key.created_at, localeTag)}
-                  </TableCell>
-                  <TableCell>
-                    <DeleteKeyDialog keyItem={key} onDelete={remove} isDeleting={deleting === key.token} />
-                  </TableCell>
-                </TableRow>
+              {rows.map(({ key, limits }) => (
+                <Fragment key={key.token}>
+                  <TableRow data-testid="personal-key-row" className={limits ? "border-0 hover:bg-transparent" : undefined}>
+                    <TableCell className="font-medium">{key.key_alias || "-"}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
+                        <CopyKeyButton token={key.token} />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {money(key.spend)}
+                      <span className="text-muted-foreground">
+                        {" / "}
+                        {key.max_budget === null ? t("unlimited") : money(key.max_budget)}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      <ResetLabel reset={spendWindow(key)} />
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      <Badge variant="secondary" className="gap-1">
+                        <Boxes className="size-3" />
+                        {key.models.length > 0 ? t("keyModelCount", { count: key.models.length }) : t("keyModelsAll")}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                      {formatDay(key.created_at, localeTag)}
+                    </TableCell>
+                    <TableCell>
+                      <DeleteKeyDialog keyItem={key} onDelete={remove} isDeleting={deleting === key.token} />
+                    </TableCell>
+                  </TableRow>
+                  <KeyLimitsRow limits={limits} colSpan={7} />
+                </Fragment>
               ))}
             </TableBody>
           </Table>
         </div>
       )}
+      {rows.some((x) => x.limits) && <p className="text-xs text-muted-foreground">{tk("modelLimitsHint")}</p>}
     </div>
   );
 }

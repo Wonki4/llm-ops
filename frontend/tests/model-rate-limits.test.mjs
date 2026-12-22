@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-rate-limits.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { byModel, limitsInTeam, limitsOfKey, replaced, changeableSubject, ownsRule, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { byModel, limitsInTeam, limitsOfKey, limitsOfUser, replaced, changeableSubject, ownsRule, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const limit = (scope, more = {}) => ({ rule_id: "r", model: "A", scope, team_id: "", user_id: "", key_hash: "", rpm: 1, tpm: null, source: "default", ...more });
 
@@ -87,6 +87,19 @@ test("the limits LiteLLM applies to the key count as well", () => {
   const more = { model_rpm_limit: { A: 10, D: 5 }, model_tpm_limit: { A: 900 }, tpm_limit: 150 };
   assert.deepEqual(rows(mine, key("k1", "x", more)), [["A", 10, 150], ["B", 40, 150], ["C", 9, 150], ["D", 5, 150]]);
   assert.deepEqual(rows([], key("k1", "x", { rpm_limit: 7 })), [], "a limit over all models is no model's own");
+});
+
+test("a key gets no more of a model than its owner's account may use in all", () => {
+  const account = { rpm_limit: 25, tpm_limit: 120 };
+  const of = (more) => limitsOfKey(mine, key("k3", null, more), account).map((x) => [x.model, x.rpm, x.tpm]);
+  assert.deepEqual(of(), [["A", 25, 120], ["B", 25, 120]]);
+  assert.deepEqual(of({ rpm_limit: 7 }), [["A", 7, 120], ["B", 7, 120]]);
+});
+
+test("the personal page lists what is added up over all of the user's keys, per model", () => {
+  const more = [...mine, limit("user", { model: "E", rpm: null })];
+  assert.deepEqual(limitsOfUser(more), mine.filter((x) => x.scope === "user").map(({ model, rpm, tpm }) => ({ model, rpm, tpm })));
+  assert.deepEqual(limitsOfUser([]), []);
 });
 
 test("a team's page lists what is added up in the team, per model", () => {

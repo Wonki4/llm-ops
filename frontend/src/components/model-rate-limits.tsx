@@ -31,6 +31,7 @@ import {
   changeableSubject,
   limitsInTeam,
   limitsOfKey,
+  limitsOfUser,
   ownsRule,
   parseLimit,
   RATE_LIMIT_SCOPES,
@@ -630,7 +631,7 @@ export function useKeyLimits(): (key: ApiKey) => KeyLimits | null {
   const byName = useMemo(() => new Map(models?.map((m) => [m.model_name, m])), [models]);
   return (key) => {
     const owner = key.team_id ? teams?.find((x) => x.team_id === key.team_id) : me?.models && { models: me.models };
-    const ofModels = limitsOfKey(limits ?? [], key).filter((x) => mayCall(x.model, key.models, owner, index, byName));
+    const ofModels = limitsOfKey(limits ?? [], key, me).filter((x) => mayCall(x.model, key.models, owner, index, byName));
     const total = key.rpm_limit != null || key.tpm_limit != null ? { rpm: key.rpm_limit, tpm: key.tpm_limit } : null;
     return total || ofModels.length > 0 ? { total, models: ofModels } : null;
   };
@@ -689,33 +690,43 @@ function RateCell({ rate, t }: { rate: Rate; t: Texts }) {
   );
 }
 
-/** What is added up in one team, for a member. Nothing to show means no card. */
-export function TeamRateLimits({ teamId }: { teamId: string }) {
+function LimitsCard<T extends { model: string }>({
+  title,
+  hint,
+  columns,
+  rows,
+  cells,
+}: {
+  title: string;
+  hint: string;
+  columns: string[];
+  rows: T[];
+  cells: (row: T) => React.ReactNode;
+}) {
   const t = useTranslations("modelRateLimits");
-  const rows = limitsInTeam(useMyRateLimits().data ?? [], teamId);
+  // Nothing to show means no card.
   if (rows.length === 0) return null;
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">{t("teamTitle")}</CardTitle>
-        <p className="text-sm text-muted-foreground">{t("teamHint")}</p>
+        <CardTitle className="text-base">{title}</CardTitle>
+        <p className="text-sm text-muted-foreground">{hint}</p>
       </CardHeader>
       <CardContent>
         <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t("model")}</TableHead>
-                <TableHead>{t("col_team_user")}</TableHead>
-                <TableHead>{t("col_team")}</TableHead>
+                {[t("model"), ...columns].map((name) => (
+                  <TableHead key={name}>{name}</TableHead>
+                ))}
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((x) => (
                 <TableRow key={x.model}>
                   <TableCell className="align-top font-mono text-xs font-medium">{x.model}</TableCell>
-                  <RateCell rate={x.team_user} t={t} />
-                  <RateCell rate={x.team} t={t} />
+                  {cells(x)}
                 </TableRow>
               ))}
             </TableBody>
@@ -723,5 +734,43 @@ export function TeamRateLimits({ teamId }: { teamId: string }) {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/** What is added up in one team, for a member. */
+export function TeamRateLimits({ teamId }: { teamId: string }) {
+  const t = useTranslations("modelRateLimits");
+  return (
+    <LimitsCard
+      title={t("teamTitle")}
+      hint={t("teamHint")}
+      columns={[t("col_team_user"), t("col_team")]}
+      rows={limitsInTeam(useMyRateLimits().data ?? [], teamId)}
+      cells={(x) => (
+        <>
+          <RateCell rate={x.team_user} t={t} />
+          <RateCell rate={x.team} t={t} />
+        </>
+      )}
+    />
+  );
+}
+
+/** What is added up over all keys of the signed-in user. */
+export function MyRateLimits() {
+  const t = useTranslations("modelRateLimits");
+  return (
+    <LimitsCard
+      title={t("mineTitle")}
+      hint={t("mineHint")}
+      columns={["TPM", "RPM"]}
+      rows={limitsOfUser(useMyRateLimits().data ?? [])}
+      cells={(x) => (
+        <>
+          <TableCell className="tabular-nums">{shown(x.tpm, t)}</TableCell>
+          <TableCell className="tabular-nums">{shown(x.rpm, t)}</TableCell>
+        </>
+      )}
+    />
   );
 }

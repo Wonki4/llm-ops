@@ -3625,7 +3625,9 @@
     "allModels": "All models together",
     "moreModels": "Show {count} more models",
     "fewerModels": "Show fewer",
-    "teamTitle": "The team's limits per model and minute",
-    "teamHint": "These limits add up the keys of this team. Once one is used up, calls are refused until the next minute starts."
+    "mineTitle": "Rate limits per model",
+    "mineHint": "Adds up what all of your keys, team keys included, use of a model in a minute. Once a limit is used up, calls are refused until the next minute starts.",
+    "teamTitle": "The team's rate limits per model",
+    "teamHint": "These limits per minute add up the keys of this team. Once one is used up, calls are refused until the next minute starts."
   }
 }
