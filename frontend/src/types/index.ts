@@ -1502,6 +1502,43 @@ export interface CacheThroughputEstimate {
   effective_concurrency: number;
   phase_seconds?: { prefill: [number, number]; decode: [number, number] };
 }
+/** One capacity search that a validation confirmed with exactly the recipe's settings. */
+export interface RecipeMeasurement {
+  run_id: string;
+  measured_at: string;
+  validation: { id: string; name: string };
+  rates: CapacityRates;
+  /** No higher load overloaded the server, so the search ended for another reason. */
+  may_be_higher: boolean;
+  workload: {
+    workload_type: "synthetic" | "agentic_replay";
+    input_length_mode: "tokenizer" | "text_estimate";
+    random_input_len: number | null;
+    random_output_len: number | null;
+    max_concurrency: number | null;
+    cache_ratio: number;
+    scenario_id: string | null;
+  };
+  slo: Partial<ServiceObjectives>;
+  pools: Array<{
+    role: "aggregated" | "prefill" | "decode";
+    gpu_type: string | null;
+    gpu_count: number;
+    replicas: number;
+    /** The recipe names a GPU and the validation measured on another one. */
+    gpu_differs: boolean;
+  }>;
+  cluster_id: string | null;
+  /** Null for validations before llm-d releases existed. */
+  llmd_release: { id: string; name: string; is_default: boolean } | null;
+}
+export interface RecipeMeasuredThroughput {
+  /** Newest first, one per set of conditions. */
+  measurements: RecipeMeasurement[];
+  /** A validation passed with these settings but searched for no maximum. */
+  passed_without_search: { id: string; name: string } | null;
+  default_release: string | null;
+}
 type RangePair = [number, number];
 export interface RecipeCalibration {
   repetitions: number;
