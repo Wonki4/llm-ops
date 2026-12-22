@@ -201,3 +201,72 @@ def user_client(client_for_user, regular_user) -> AsyncClient:
 def admin_client(client_for_user, super_user) -> AsyncClient:
     """Pre-configured client authenticated as super user."""
     return client_for_user(super_user)
+
+
+@pytest.fixture
+def db_rows(mock_db) -> dict:
+    """Rows ``mock_db.get(Model, id)`` finds, keyed by ``(Model, id)``.
+
+    An llm-d release that is not here is not found (None), as in the database. Any other
+    lookup answers the way the test set ``mock_db.get`` up (its ``return_value``).
+    """
+    from unittest.mock import DEFAULT
+
+    from app.db.models.custom_llmd_release import CustomLlmdRelease
+
+    rows: dict = {}
+
+    def _get(model, key, *args, **kwargs):
+        if isinstance(key, str):
+            try:
+                key = uuid.UUID(key)
+            except ValueError:
+                pass
+        if (model, key) in rows:
+            return rows[(model, key)]
+        return None if model is CustomLlmdRelease else DEFAULT
+
+    mock_db.get.side_effect = _get
+    return rows
+
+
+@pytest.fixture
+def default_release_v11(monkeypatch, db_rows):
+    """A seeded llm-d v1.1.0 release standing in for the default release. The mock DB finds it by id."""
+    from app.db.models.custom_llmd_release import CustomLlmdRelease
+    from app.services import llmd_releases
+
+    release = CustomLlmdRelease(
+        id=uuid.uuid4(), name="llm-d-v1.1.0", chart_repo="oci://ghcr.io/llm-d/charts",
+        chart_name="llm-d-router-standalone", chart_version="v1.1.0", feature_set="router-v1",
+        epp_registry="ghcr.io", epp_repository="llm-d/llm-d-router-endpoint-picker", epp_tag="v1.1.0",
+        envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.40.2",
+        sidecar_repository="ghcr.io/llm-d/llm-d-router-disagg-sidecar", sidecar_tag="v1.1.0",
+        sidecar_args=["--port=8000"], is_default=True, archived=False,
+    )
+
+    async def _default(db):
+        return release
+
+    monkeypatch.setattr(llmd_releases, "default_release", _default)
+    db_rows[(CustomLlmdRelease, release.id)] = release
+    return release
+
+
+@pytest.fixture
+def no_llmd_conversion():
+    """Saving an edit or an admin's re-apply of a recipe also moves a single-pool deployment without
+    a router onto llm-d (tests/test_router_convert.py). Put it on a single test, with
+    ``@pytest.mark.usefixtures``, whose save or diff is about something else and whose mocks have no
+    llm-d release; never on a whole module, so a new test of those saves sees the conversion."""
+    with patch("app.api.model_deployments._convertible", return_value=False):
+        yield
+
+
+@pytest.fixture
+def llmd_router_env(mock_db, default_release_v11):
+    """A deploy records the default llm-d release and gets its own router: no stack holds the
+    router's name yet, and Argo CD is not reached. Yields the ``apply_stack`` mock."""
+    mock_db.scalar = AsyncMock(return_value=None)
+    with patch("app.services.llmd_stacks.apply_stack", AsyncMock()) as apply_stack:
+        yield apply_stack

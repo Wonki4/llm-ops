@@ -19,6 +19,11 @@ from tests.test_live_changes_storage import LC
 from tests.test_storage_recipes_deployments import _refresh, _result
 
 
+@pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving a recipe reads the default llm-d release."""
+
+
 async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(mock_db, super_user, monkeypatch):
     recipe = _recipe(
         runtime=None,
@@ -38,7 +43,7 @@ async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(m
     monkeypatch.setattr(tools, "require_mcp_super_user", AsyncMock(return_value=super_user))
     mock_db.commit = AsyncMock()
     mock_db.scalar = AsyncMock(return_value=recipe)
-    mock_db.get = AsyncMock(return_value=recipe)
+    mock_db.get.return_value = recipe  # the default llm-d release is still found by id
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     mock_db.execute = AsyncMock(return_value=_result(None))
     monkeypatch.setattr(recipes, "_by_id", AsyncMock(return_value=recipe))
@@ -160,7 +165,7 @@ async def test_recover_decode_using_the_same_deployment_and_probe_its_revision(m
     with pytest.raises(ToolError, match="409"):
         await tools.apply_deployment_recipe_patch(did, {"image": "different"}, diff["preview_id"])
     with pytest.raises(ToolError, match="Router stack"):
-        await tools.preview_deployment_recipe_patch(did, {"pd_config": {"router": {"epp_replicas": 2}}})
+        await tools.preview_deployment_recipe_patch(did, {"pd_config": {"router": {"ingress_class": "other"}}})
     assert k8s.create_or_patch.await_count == 2
 
     reapplied = await tools.apply_deployment_recipe_patch(did, patch, diff["preview_id"])
@@ -247,3 +252,29 @@ async def test_smoke_says_why_an_unregistered_deployment_cannot_be_called(monkey
     monkeypatch.setattr(serving, "rollout_status", AsyncMock(return_value={"ready": True}))
     monkeypatch.setattr(serving.deployments, "_deployment_or_404", AsyncMock(return_value=dep))
     assert await serving.smoke("id", {}, None, None) == {"ok": False, "reason": reason}
+
+
+async def test_preview_deployment_calls_the_registration_preview_with_its_real_signature(monkeypatch):
+    """The MCP tool must keep matching the endpoint it calls (a removed keyword raised TypeError)."""
+    import inspect
+    import uuid
+
+    from app.api.recipe_deployment import DeployTarget
+
+    real = inspect.signature(deployments.preview_deployment_registration)
+    seen = {}
+
+    async def stub(*args, **kwargs):
+        seen["bound"] = real.bind(*args, **kwargs)
+        return {"ingress": {"kind": "Ingress"}}
+
+    recipe = {**recipes.RecipeBody(name="r", model_path="/models/m", image="vllm:v1", gpu_count=1).model_dump(),
+              "id": str(uuid.uuid4())}
+    monkeypatch.setattr(recipes, "get_recipe", AsyncMock(return_value=recipe))
+    monkeypatch.setattr(deployments, "preview_deployment_registration", stub)
+    user, db = SimpleNamespace(user_id="admin"), MagicMock()
+    out = await serving.preview_deployment(
+        recipe["id"], DeployTarget(model_name="m", ingress_host="m.example.test"), user, db
+    )
+    assert out == {"ingress": {"kind": "Ingress"}}
+    assert seen["bound"].arguments["body"].model_name == "m"

@@ -22,7 +22,9 @@ Every interval:
 8. Engine image and argument changes made in the cluster are stored on the row
    (``live_changes``) and alerted once per distinct change.
 
-The reconciler only reads the cluster. It never writes to it.
+The reconciler only reads the cluster, with one exception: the Ingress swap that finishes
+moving a deployment onto llm-d (``_cutover_router``). An admin started that move by a save or
+a button; the reconciler completes it once the router is up.
 
 Prefill/decode servings (``serving_mode == "pd"``) are observed per role:
 both K8s Deployments are read, ``pd_status`` stores the per-role view, the
@@ -53,7 +55,15 @@ from app.services import aggregated_router, live_changes, llmd_stacks, pd_servin
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
 from app.services.litellm_registration import litellm_name, registration
-from app.services.model_deployment_manifests import LABEL_MODEL, LABEL_OWNER, PORTAL_OWNERS, k8s_resource_names
+from app.services.model_deployment_manifests import (
+    LABEL_LLMD_MODEL,
+    LABEL_MODEL,
+    LABEL_OWNER,
+    PORTAL_OWNERS,
+    build_ingress,
+    k8s_resource_names,
+    owner_of,
+)
 from app.services.serving_names import model_label
 
 logger = logging.getLogger(__name__)
@@ -192,6 +202,83 @@ async def _router_target(db: AsyncSession, dep: CustomModelDeployment) -> tuple[
         return None, f"router '{stack.name}' is {sync}/{health}" + (f": {reason}" if reason else "")
     path = (dep.ingress_path or "").rstrip("/") if aggregated_router.enabled(dep) else ""
     return f"https://{llmd_stacks.ingress_host(stack)}{path}", None
+
+
+def _router_reaches_pods(dep: CustomModelDeployment, pods_status: str, observed: dict) -> bool:
+    """True when the llm-d router would find every model pod.
+
+    The pass classified the pods Ready; the rollout is complete (the controller has seen the
+    latest spec, the updated replicas equal the desired count and no old pod remains); and the
+    pod template carries the ``llm-d.ai/model`` label the router selects by. A deployment whose
+    pods predate that label, or whose relabelling rollout is still going, is not cut over.
+    """
+    if pods_status != "Ready":
+        return False
+    generation, seen = observed.get("generation"), observed.get("observed_generation")
+    if generation is None or seen is None or seen < generation:
+        return False
+    updated, total = observed.get("updated"), observed.get("total")
+    if updated is None or updated != observed.get("desired") or total != updated:
+        return False
+    return (observed.get("template_labels") or {}).get(LABEL_LLMD_MODEL) == model_label(dep.model_name)
+
+
+async def _cutover_router(db: AsyncSession, dep: CustomModelDeployment, pods_status: str, observed: dict) -> None:
+    """Move a converted deployment's traffic from its model Ingress to its llm-d router's.
+
+    ``pods_status`` and ``observed`` are this pass's classification and read of the model
+    Deployment. Acts only while the cutover is pending, no router error is on the row, the router
+    reaches every model pod (``_router_reaches_pods``) and the router's Application is Synced and
+    Healthy; the router is read only for such a deployment. The model Ingress is deleted first (an
+    ingress controller may refuse a second Ingress for the same host and path), then the router's
+    Ingress, which has the same host and path, is created. When that fails the model Ingress is put
+    back and the error stays on the row: the cutover waits until ``/router/retry`` clears it.
+
+    The pass calls this last, so no later step of the pass can roll a swap back.
+    """
+    if not getattr(dep, "router_cutover_pending", False) or getattr(dep, "router_apply_error", None):
+        return
+    if not _router_reaches_pods(dep, pods_status, observed):
+        return
+    stack = await db.get(CustomLlmdStack, dep.router_stack_id) if dep.router_stack_id else None
+    if stack is None:
+        return
+    live = await llmd_stacks.live_status(db, stack)
+    if live.get("sync_status") != "Synced" or live.get("health_status") != "Healthy":
+        return
+    # Hold the row while the Ingresses change: an edit, a retry or a delete waits for this pass,
+    # so none of them applies the model's Ingress again or misses the router's. The row and its
+    # stack are read again under the lock (the pass's own changes are written first).
+    await db.flush()
+    await db.refresh(dep, with_for_update=True)
+    if not dep.router_cutover_pending or dep.router_apply_error or not aggregated_router.enabled(dep):
+        return
+    stack = (
+        await db.get(CustomLlmdStack, dep.router_stack_id, populate_existing=True) if dep.router_stack_id else None
+    )
+    if stack is None:
+        return
+    model_ingress = build_ingress(dep, owner_of(observed))  # the owner label the live objects were created with
+    k8s = await k8s_for_cluster(db, dep.cluster_id)
+    try:
+        await k8s.delete(dep.namespace, {"ingress": model_ingress["metadata"]["name"]})
+        await k8s.create_or_patch(stack.namespace, [llmd_stacks.ingress_for(stack)])
+    except Exception as exc:  # noqa: BLE001 — recorded on the row, retried after /router/retry
+        logger.exception("Router Ingress cutover failed for %s", dep.model_name)
+        error = f"Router Ingress cutover failed: {llmd_stacks.k8s_error_message(exc)}"
+        try:
+            await k8s.create_or_patch(dep.namespace, [model_ingress])
+        except Exception as restore_exc:  # noqa: BLE001
+            logger.exception("Restoring the model Ingress of %s failed", dep.model_name)
+            error += f"; restoring the model Ingress also failed: {llmd_stacks.k8s_error_message(restore_exc)}"
+        dep.router_apply_error = error
+        event = await _record_event(db, dep, "RouterCutoverFailed", "error", None, None, error)
+        await _maybe_alert(db, event, dep)
+        return
+    dep.router_cutover_pending = False
+    await _record_event(
+        db, dep, "RouterCutover", "info", None, None, f"Traffic moved to the llm-d router '{stack.name}'"
+    )
 
 
 async def _record_event(
@@ -400,8 +487,10 @@ async def _reconcile_aggregated(
     registered = 0
     desired = _live_count(observed, dep.replicas)
     new_status, message = classify(observed, desired)
+    pods_status = new_status
     router_base = None
-    if aggregated_router.enabled(dep) and new_status == "Ready":
+    # While a cutover is pending the model's Ingress serves: status and registration follow its pods.
+    if aggregated_router.enabled(dep) and not getattr(dep, "router_cutover_pending", False) and new_status == "Ready":
         router_base, reason = await _router_target(db, dep)
         if reason:
             new_status, message = "Updating", reason
@@ -461,6 +550,10 @@ async def _reconcile_aggregated(
     await _sync_live_changes(db, dep, {live_changes.MAIN: observed})
     if changed:
         dep.last_synced_at = datetime.now(UTC)
+    # Last: nothing after an Ingress swap can fail this deployment's savepoint and undo its record.
+    # The router gate above applies from the next pass.
+    if aggregated_router.enabled(dep):
+        await _cutover_router(db, dep, pods_status, observed)
     return transitions, registered
 
 

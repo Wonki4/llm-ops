@@ -82,7 +82,7 @@ def _patches(k8s):
     )
 
 
-async def test_create_stores_litellm_name_blank_means_default(client_for_user, super_user, mock_db):
+async def test_create_stores_litellm_name_blank_means_default(client_for_user, super_user, mock_db, llmd_router_env):
     mock_db.execute = AsyncMock(return_value=_result(None))
     mock_db.refresh = AsyncMock(side_effect=_refresh)
     a, b, c = _patches(_k8s())
@@ -95,6 +95,7 @@ async def test_create_stores_litellm_name_blank_means_default(client_for_user, s
     assert blank.json()["litellm_model_name"] is None
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_rename_drops_the_old_litellm_entry(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id", status="Ready")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -111,6 +112,7 @@ async def test_rename_drops_the_old_litellm_entry(client_for_user, super_user, m
     assert data["litellm_model_id"] is None and data["status"] == "Updating"
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_an_edit_that_drops_the_entry_asks_for_it_again(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id", status="Ready")  # no flag: registered by an old worker
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -124,6 +126,7 @@ async def test_an_edit_that_drops_the_entry_asks_for_it_again(client_for_user, s
     assert resp.json()["registration_state"] == "requested" and row.litellm_wanted is True
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_served_name_change_also_re_registers(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -139,6 +142,7 @@ async def test_served_name_change_also_re_registers(client_for_user, super_user,
     mock_litellm.delete_model.assert_awaited_once_with("old-id")
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_that_keeps_the_registration_keeps_the_entry(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id", litellm_model_name="meta/Llama-3")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -155,6 +159,7 @@ async def test_update_that_keeps_the_registration_keeps_the_entry(client_for_use
     assert resp.json()["litellm_model_id"] == "old-id"
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_failed_apply_keeps_the_litellm_entry(client_for_user, super_user, mock_db, mock_litellm):
     row = _agg(litellm_model_id="old-id")
     mock_db.execute = AsyncMock(return_value=_result(row))
@@ -240,6 +245,7 @@ def test_litellm_names_may_be_shared():
     assert not col.unique and col.nullable
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_unrenderable_previous_state_leaves_litellm_alone(client_for_user, super_user, mock_db, mock_litellm):
     """A row whose old state can't be rendered gives no baseline: keep the entry rather than guess."""
     row = _dep_row(litellm_model_id="old-id")  # storage snapshot without a type: does not render
@@ -278,7 +284,9 @@ async def test_detail_shows_what_litellm_sends(client_for_user, super_user, mock
         ("/", "https://gateway.example/custom", "https://gateway.example/custom"),
     ],
 )
-async def test_preview_matches_persisted_registration(client_for_user, super_user, mock_db, path, override, expected):
+async def test_preview_matches_persisted_registration(
+    client_for_user, super_user, mock_db, llmd_router_env, path, override, expected
+):
     body = {
         **DEPLOY,
         "ingress_path": path,
@@ -297,11 +305,14 @@ async def test_preview_matches_persisted_registration(client_for_user, super_use
             mock_db.add.assert_not_called()
             created = await client.post("/api/model-deployments", json=body)
     assert created.status_code == 201, created.text
-    assert preview.json() == {"model_name": "public", "litellm_model": "hosted_vllm/upstream", "api_base": expected}
-    assert registration(mock_db.add.call_args.args[0]) == {**preview.json(), "api_key": "secret"}
+    previewed = {k: v for k, v in preview.json().items() if k not in ("ingress", "routing")}
+    assert previewed == {"model_name": "public", "litellm_model": "hosted_vllm/upstream", "api_base": expected}
+    assert preview.json()["routing"]["mode"] == "llm-d"  # every aggregated deployment has its own router
+    dep = mock_db.add.call_args_list[0].args[0]  # the deployment; its router stack is added after it
+    assert registration(dep) == {**previewed, "api_key": "secret"}
 
 
-async def test_pd_preview_uses_linked_router_and_decode(client_for_user, super_user, mock_db):
+async def test_pd_preview_uses_linked_router_and_decode(client_for_user, super_user, mock_db, llmd_router_env):
     from types import SimpleNamespace
 
     mock_db.execute = AsyncMock(return_value=_result(SimpleNamespace(ingress_host="linked.example")))

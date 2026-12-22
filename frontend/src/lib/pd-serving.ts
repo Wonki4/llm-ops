@@ -25,18 +25,11 @@ export const DEFAULT_PD_FRAMEWORK: PdFramework = "llm-d";
 export const DEFAULT_PD_SECURITY_CONTEXT: PdSecurityContext = { run_as_user: 0, capabilities: ["IPC_LOCK", "SYS_RESOURCE"] };
 
 /**
- * What a pool's "P/D settings" start with when a recipe switches to P/D: the
- * plumbing the portal used to inject (--port, --kv-transfer-config, the role
- * label, the NIXL side channel) plus a label grouping both pools and the RDMA resource.
- * Only seeded in the form; a pool without settings keeps the portal-injected
- * plumbing, so existing P/D deployments render unchanged.
+ * What the decode pool's sidecar settings start with. Image and args are left out: the llm-d
+ * release decides both, and args written here replace the release's.
  */
-/** The routing sidecar's default args (mirrors backend pd_serving.SIDECAR_ARGS). */
-export const DEFAULT_SIDECAR_ARGS = ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"];
-
-/** What the decode pool's sidecar settings start with; the image stays blank (portal default) unless the recipe set one. */
-export function defaultSidecar(pd: PdConfig): SidecarSpec {
-  return { image: pd.sidecar_image ?? null, args: [...DEFAULT_SIDECAR_ARGS], env: {}, requests: {}, limits: {} };
+export function defaultSidecar(): SidecarSpec {
+  return { args: null, env: {}, requests: {}, limits: {} };
 }
 
 const KV_FLAG = "--kv-transfer-config";
@@ -100,6 +93,13 @@ export function retargetPdExtras(ex: PdExtras, role: PdRole): PdExtras {
   return { ...ex, env, args, labels: { ...(ex.labels ?? {}), "llm-d.ai/role": role } };
 }
 
+/**
+ * What a pool's "P/D settings" start with when a recipe switches to P/D: the
+ * plumbing the portal used to inject (--port, --kv-transfer-config, the role
+ * label, the NIXL side channel) plus a label grouping both pools and the RDMA resource.
+ * Only seeded in the form; a pool without settings keeps the portal-injected
+ * plumbing, so existing P/D deployments render unchanged.
+ */
 export function defaultPdExtras(role: PdRole, pd: PdConfig): PdExtras {
   const kv = {
     kv_connector: "NixlConnector",

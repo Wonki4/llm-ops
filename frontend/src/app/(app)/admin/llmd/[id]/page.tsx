@@ -15,6 +15,7 @@ import {
   useLlmdStackApplied,
   useK8sClusters,
   useLlmdChartDefaults,
+  useLlmdReleases,
 } from "@/hooks/use-api";
 import type { LlmdAppliedResource } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -22,12 +23,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { LlmdReleasePicker } from "@/components/llmd-release-picker";
 
 type EditState = {
   namespace: string;
   values_yaml: string;
-  chart_repo: string; chart_name: string; chart_version: string;
-  epp_registry: string; epp_repository: string; epp_tag: string;
+  llmd_release_id: string | null;
   ingress_host: string; ingress_class: string;
   direct_route_enabled: boolean; direct_ingress_host: string;
 };
@@ -84,6 +85,8 @@ export default function LlmdDetailPage() {
   const { data: applied, isLoading: appliedLoading } = useLlmdStackApplied(id);
   const { data: clusters } = useK8sClusters();
   const { data: chartDefaults } = useLlmdChartDefaults();
+  const { data: releases } = useLlmdReleases();
+  const releaseName = stack?.llmd_release_id ? releases?.find((r) => r.id === stack.llmd_release_id)?.name : undefined;
   const updateMut = useUpdateLlmdStack();
   const deleteMut = useDeleteLlmdStack();
 
@@ -95,12 +98,7 @@ export default function LlmdDetailPage() {
     setForm({
       namespace: stack.namespace,
       values_yaml: stack.values_yaml,
-      chart_repo: stack.chart_overrides.chart_repo ?? "",
-      chart_name: stack.chart_overrides.chart_name ?? "",
-      chart_version: stack.chart_overrides.chart_version ?? "",
-      epp_registry: stack.chart_overrides.epp_registry ?? "",
-      epp_repository: stack.chart_overrides.epp_repository ?? "",
-      epp_tag: stack.chart_overrides.epp_tag ?? "",
+      llmd_release_id: stack.llmd_release_id,
       ingress_host: stack.ingress_overrides.ingress_host ?? "",
       ingress_class: stack.ingress_overrides.ingress_class ?? "",
       direct_route_enabled: stack.direct_route_enabled,
@@ -119,12 +117,10 @@ export default function LlmdDetailPage() {
         body: {
           namespace: form.namespace,
           values_yaml: form.values_yaml,
-          chart_repo: overrideOrNull(form.chart_repo, chartDefaults?.chart_repo),
-          chart_name: overrideOrNull(form.chart_name, chartDefaults?.chart_name),
-          chart_version: overrideOrNull(form.chart_version, chartDefaults?.chart_version),
-          epp_registry: overrideOrNull(form.epp_registry, chartDefaults?.epp_registry),
-          epp_repository: overrideOrNull(form.epp_repository, chartDefaults?.epp_repository),
-          epp_tag: overrideOrNull(form.epp_tag, chartDefaults?.epp_tag),
+          // Only a release the admin picked is sent; a legacy stack saved untouched keeps its chart and EPP.
+          ...(form.llmd_release_id && form.llmd_release_id !== stack.llmd_release_id
+            ? { llmd_release_id: form.llmd_release_id }
+            : {}),
           ingress_host: form.ingress_host.trim() || null,
           ingress_class: overrideOrNull(form.ingress_class, chartDefaults?.ingress_class),
           direct_route_enabled: form.direct_route_enabled,
@@ -214,6 +210,7 @@ export default function LlmdDetailPage() {
             <Field label={t("targetModel")} mono>{stack.target_model_name}</Field>
             <Field label={t("clusterLabel")}>{clusterName}</Field>
             <Field label={t("argoAppName")} mono>{stack.argo_app_name}</Field>
+            <Field label={t("releases.release")}>{releaseName ?? t("releases.none")}</Field>
             <Field label={t("chart")} mono>{stack.chart_name} {stack.chart_version}</Field>
             <Field label={t("eppImage")} mono>{stack.epp_image}</Field>
             <Field label={t("chartRepo")} mono>{stack.chart_repo}</Field>
@@ -259,42 +256,21 @@ export default function LlmdDetailPage() {
                 />
                 <p className="text-xs text-muted-foreground">{t("valuesYamlHint")}</p>
               </div>
-              <details className="rounded-md border p-3">
-                <summary className="cursor-pointer text-sm font-medium">{t("chartSourceTitle")}</summary>
-                <p className="text-xs text-muted-foreground mt-1">{t("chartSourceHint")}</p>
-                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div>
-                    <Label htmlFor="llmd-chart-repo">{t("chartRepoUrl")}</Label>
-                    <Input id="llmd-chart-repo" value={form.chart_repo} placeholder={chartDefaults?.chart_repo}
-                      onChange={(e) => setForm({ ...form, chart_repo: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label htmlFor="llmd-chart-name">{t("chartName")}</Label>
-                    <Input id="llmd-chart-name" value={form.chart_name} placeholder={chartDefaults?.chart_name}
-                      onChange={(e) => setForm({ ...form, chart_name: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label htmlFor="llmd-chart-version">{t("chartVersion")}</Label>
-                    <Input id="llmd-chart-version" value={form.chart_version} placeholder={chartDefaults?.chart_version}
-                      onChange={(e) => setForm({ ...form, chart_version: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label htmlFor="llmd-epp-registry">{t("eppRegistry")}</Label>
-                    <Input id="llmd-epp-registry" value={form.epp_registry} placeholder={chartDefaults?.epp_registry}
-                      onChange={(e) => setForm({ ...form, epp_registry: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label htmlFor="llmd-epp-repository">{t("eppRepository")}</Label>
-                    <Input id="llmd-epp-repository" value={form.epp_repository} placeholder={chartDefaults?.epp_repository}
-                      onChange={(e) => setForm({ ...form, epp_repository: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label htmlFor="llmd-epp-tag">{t("eppTag")}</Label>
-                    <Input id="llmd-epp-tag" value={form.epp_tag} placeholder={chartDefaults?.epp_tag}
-                      onChange={(e) => setForm({ ...form, epp_tag: e.target.value })} />
-                  </div>
-                </div>
-              </details>
+              <div className="space-y-2">
+                {!stack.llmd_release_id && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("releases.picker.legacy", { chart: `${stack.chart_name} ${stack.chart_version}`, epp: stack.epp_image })}
+                  </p>
+                )}
+                <LlmdReleasePicker
+                  value={form.llmd_release_id}
+                  onChange={(id) => setForm((f) => (f ? { ...f, llmd_release_id: id } : f))}
+                  tags={{}}
+                  onTagsChange={() => {}}
+                  showSidecar={false}
+                  autoSelectDefault={false}
+                />
+              </div>
               <details className="rounded-md border p-3">
                 <summary className="cursor-pointer text-sm font-medium">{t("ingressOverrideTitle")}</summary>
                 <p className="text-xs text-muted-foreground mt-1">{t("ingressOverrideHint")}</p>

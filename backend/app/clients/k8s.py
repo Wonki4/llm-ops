@@ -73,6 +73,12 @@ def _applied_engine(deployment) -> dict:
     }
 
 
+def _template_labels(deployment) -> dict[str, str]:
+    """The labels of the pod template: what the Deployment's next pods carry."""
+    template_meta = deployment.spec.template.metadata
+    return dict((template_meta.labels if template_meta is not None else None) or {})
+
+
 class K8sClient:
     """Thin wrapper that opens a fresh ApiClient per call.
 
@@ -317,7 +323,9 @@ class K8sClient:
         """Return {'ready', 'desired', 'available', 'updated', 'total', 'generation',
         'observed_generation', 'conditions'} — the rollout fields let ``classify``
         report Updating until every pod runs the current template — plus the engine
-        containers and the applied-engine record, for the live-change check.
+        containers and the applied-engine record, for the live-change check, and the
+        Deployment's ``labels`` and its pod template's (``template_labels``), for the
+        llm-d router cutover.
 
         Raises ApiException(404) when the deployment doesn't exist.
         """
@@ -337,6 +345,8 @@ class K8sClient:
                 "conditions": [{"type": c.type, "status": c.status, "reason": c.reason, "message": c.message} for c in (dep.status.conditions or [])],
                 **_applied_engine(dep),
                 "engine_records": _engine_records(dep),
+                "labels": dict(dep.metadata.labels or {}),
+                "template_labels": _template_labels(dep),
             }
         finally:
             await api_client.close()
@@ -376,6 +386,7 @@ class K8sClient:
                 "name": dep.metadata.name,
                 "namespace": dep.metadata.namespace,
                 "labels": dict(dep.metadata.labels or {}),
+                "template_labels": _template_labels(dep),  # the llm-d router selects pods by one
                 "replicas": int(dep.spec.replicas or 0),
                 # For the live-change check: every regular container, the record of what the
                 # portal applied, and the version an apply decided on this read must carry.

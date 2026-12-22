@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     # llm-d stack (ArgoCD-deployed). Air-gap: internal chart repo + image registry.
     # Isolation: every Application is scoped to a dedicated AppProject so it can
     # never affect other projects' apps.
+    # NOTE on llmd_chart_*, llmd_epp_image_* and llmd_sidecar_image_*: migration
+    # 073 reads these (from the environment, with its own copy of the defaults)
+    # only to seed the first llmd_releases rows. Later versions are managed in the
+    # admin llm-d page's Releases tab. Remaining runtime readers, as fallbacks for
+    # rows that carry no release: llmd_chart_* and llmd_epp_image_* in
+    # app/services/llmd_stacks.py (chart_source/epp_image) and app/api/llmd.py
+    # (chart-defaults, default values). llmd_sidecar_image_* has no runtime
+    # reader; only migrations 073/074 use it.
     # llm-d-router "standalone" chart = the EPP router (Envoy sidecar + cache-aware
     # scorers), using the router.* values schema. Air-gap: mirror the chart + EPP
     # image to an internal registry and override these. The repoURL's oci:// scheme
@@ -129,10 +137,6 @@ class Settings(BaseSettings):
     debug: bool = False
 
     model_config = {"env_prefix": "APP_", "env_file": ".env", "extra": "ignore"}
-
-    @property
-    def llmd_sidecar_image(self) -> str:
-        return f"{self.llmd_sidecar_image_registry}/{self.llmd_sidecar_image_repository}:{self.llmd_sidecar_image_tag}"
 
     @property
     def keycloak_issuer(self) -> str:

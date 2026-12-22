@@ -40,6 +40,9 @@ class CustomLlmdStack(CustomBase):
     values_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
     # Air-gap overrides: chart source + EPP image. NULL = use the global
     # settings default (resolved at render time in the API layer).
+    llmd_release_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("custom_llmd_release.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     chart_repo: Mapped[str | None] = mapped_column(String(512), nullable=True)
     chart_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
     chart_version: Mapped[str | None] = mapped_column(String(128), nullable=True)

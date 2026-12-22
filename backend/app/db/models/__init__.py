@@ -4,6 +4,7 @@ from app.db.models.custom_model_metadata import CustomModelMetadata  # noqa: F40
 from app.db.models.custom_external_serving import CustomExternalServing
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
 from app.db.models.custom_gpu_profile import CustomGpuProfile  # noqa: F401
+from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_catalog import CustomModelCatalog
 from app.db.models.custom_model_cost_schedule import CustomAppliedCostSchedule
@@ -29,6 +30,7 @@ __all__ = [
     "CustomTrustedSystem",
     "CustomK8sCluster",
     "CustomLlmdStack",
+    "CustomLlmdRelease",
     "CustomExternalServing",
     "CustomServingRecipe",
     "CustomServingGrant",

@@ -59,6 +59,7 @@ DECODE_VLLM_PORT = 8200  # the sidecar owns 8000 on decode pods
 SIDECAR_PORT = SERVING_PORT
 DEFAULT_NIXL_PORT = 5600
 KV_CONNECTOR = "NixlConnector"
+# The sidecar comes from the deployment's llm-d release; these render only for rows that record none.
 DEFAULT_SIDECAR_IMAGE = "ghcr.io/llm-d/llm-d-router-disagg-sidecar:main"
 SIDECAR_ARGS = ["--port=8000", "--kv-connector=nixlv2", "--zap-log-level=1", "--secure-proxy=false"]
 
@@ -239,25 +240,19 @@ class PdExtras(BaseModel):
 
 
 class SidecarSpec(BaseModel):
-    """The decode pool's routing sidecar (native-sidecar initContainer). A blank image
-    uses the recipe's/portal's sidecar image; env values accept ``fieldRef:<path>``."""
+    """The decode pool's routing sidecar (native-sidecar initContainer). Its image and args
+    come from the llm-d release; ``args`` set here replace the release's. Env values accept
+    ``fieldRef:<path>``."""
 
-    image: str | None = None
-    args: list[str] = list(SIDECAR_ARGS)
+    args: list[str] | None = None  # None: the release's args
     env: dict[str, str] = {}
     requests: dict[str, str] = {}
     limits: dict[str, str] = {}
 
-    @field_validator("image")
-    @classmethod
-    def _blank_is_none(cls, v):
-        v = (v or "").strip()
-        return v or None
-
     @field_validator("args")
     @classmethod
     def _port(cls, v):
-        if flag_value(v, "--port") != str(SIDECAR_PORT):
+        if v is not None and flag_value(v, "--port") != str(SIDECAR_PORT):
             raise ValueError(f"routing sidecar needs --port={SIDECAR_PORT} (the router targets decode pods on it)")
         return v
 
@@ -369,42 +364,18 @@ class RoleOverride(BaseModel):
 
 
 class PdRouter(BaseModel):
-    """The llm-d router the deployment creates: EPP scheduler tuning plus the
-    stack-level knobs the operator would otherwise set on the llm-d form.
+    """What a P/D recipe still says about the router stack itself. The router's
+    features, EPP and images live in the recipe's ``router`` column."""
 
-    ``values_yaml`` (when set) is the router chart's values.yaml as written —
-    used verbatim, so a chart upgrade needs no portal change — and supersedes
-    the structured EPP/scheduler fields. ``chart_*`` pin the chart per recipe
-    (blank = the portal default). See ``pd_router``.
-    """
+    model_config = ConfigDict(extra="forbid")
 
-    peak_prefill_throughput: int = Field(DEFAULT_PEAK_PREFILL_THROUGHPUT, ge=1)
-    prefix_tokens_to_match: int = Field(DEFAULT_PREFIX_TOKENS_TO_MATCH, ge=1)
-    epp_registry: str | None = None
-    epp_repository: str | None = None
-    epp_tag: str | None = None
-    epp_replicas: int | None = Field(None, ge=1)
     ingress_class: str | None = None
-    values_yaml: str | None = None
-    chart_repo: str | None = None
-    chart_name: str | None = None
-    chart_version: str | None = None
 
-    @field_validator(
-        "epp_registry", "epp_repository", "epp_tag", "ingress_class", "chart_repo", "chart_name", "chart_version"
-    )
+    @field_validator("ingress_class")
     @classmethod
     def _blank_is_none(cls, v):
         v = (v or "").strip() if isinstance(v, str) else v
         return v or None
-
-    @field_validator("values_yaml")
-    @classmethod
-    def _values_yaml(cls, v):
-        if v is None or not v.strip():
-            return None
-        parse_router_values(v, "model")  # syntax + mapping check; placeholders filled with a dummy
-        return v
 
 
 class PdConfig(BaseModel):
@@ -413,14 +384,7 @@ class PdConfig(BaseModel):
     decode: RoleOverride = RoleOverride()
     nixl_port: int = Field(DEFAULT_NIXL_PORT, ge=1024, le=65535)
     kv_transfer_extra: dict[str, Any] = {}
-    sidecar_image: str | None = None
     router: PdRouter = PdRouter()
-
-    @field_validator("sidecar_image")
-    @classmethod
-    def _strip(cls, v):
-        v = (v or "").strip()
-        return v or None
 
     @model_validator(mode="after")
     def _pool_extras(self):
@@ -726,18 +690,22 @@ def role_env(spec: RoleSpec) -> list[dict]:
     return items
 
 
-def sidecar_container(image: str, spec: dict | None = None) -> dict:
+def sidecar_container(image: str, spec: dict | None = None, default_args: list[str] | None = None) -> dict:
     """llm-d routing sidecar as a native sidecar (init container that keeps running).
 
-    ``spec`` is the decode pool's sidecar settings (image/args/env/resources); without
-    it the portal defaults render, as for rows from before the settings existed.
+    ``spec`` is the decode pool's sidecar settings (image/args/env/resources). Args set there
+    win; without them the release's ``default_args`` render, and without those the portal's
+    ``SIDECAR_ARGS``, as for rows from before releases existed.
     """
     spec = spec or {}
+    args = spec.get("args")
+    if args is None:
+        args = default_args if default_args is not None else SIDECAR_ARGS
     container: dict = {
         "name": "routing-proxy",
         "image": (spec.get("image") or "").strip() or image,
         "imagePullPolicy": "Always",
-        "args": list(spec["args"]) if spec.get("args") else list(SIDECAR_ARGS),
+        "args": list(args),
         "ports": [{"containerPort": SIDECAR_PORT, "name": "sidecar", "protocol": "TCP"}],
         "resources": {},
         "restartPolicy": "Always",
@@ -753,10 +721,6 @@ def sidecar_container(image: str, spec: dict | None = None) -> dict:
 
 def decode_sidecar_spec(dep) -> dict | None:
     return (pd_config_of(dep).get("decode") or {}).get("sidecar")
-
-
-def sidecar_image_for(dep, default: str | None) -> str:
-    return pd_config_of(dep).get("sidecar_image") or default or DEFAULT_SIDECAR_IMAGE
 
 
 def is_pd(dep) -> bool:

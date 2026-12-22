@@ -20,6 +20,7 @@ from app.db.models.custom_recipe_validation import (
     CustomValidationCandidate,
 )
 from app.db.session import async_session_factory
+from app.services import llmd_releases
 from app.services import validation_runtime as runtime
 from app.services import validation_search as search
 from app.services.recipe_validations import TERMINAL, save_search_winner, unpack
@@ -433,7 +434,11 @@ async def tick(db, job, *, current=None):
             active.state = {
                 **active.state,
                 "effective_manifests": runtime.scrub(
-                    runtime.manifests(dep, limits, assets=active.state.get("assets")), unpack(candidate)
+                    runtime.manifests(
+                        dep, limits, assets=active.state.get("assets"),
+                        sidecar=await llmd_releases.sidecar_for(db, dep),
+                    ),
+                    unpack(candidate),
                 ),
             }
         stage(active, "cleaning", current)

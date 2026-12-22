@@ -67,10 +67,18 @@ def k8s_resource_names(dep: CustomModelDeployment, *, legacy: bool | None = None
     if pd_serving.is_pd(dep):
         return pd_serving.role_resource_names(dep, legacy=legacy)
     kinds = ["deployment", "service"]
-    if getattr(dep, "aggregated_router", None) is None:
+    if _model_ingress(dep):
         kinds.append("ingress")
     name = legacy_resource_name if legacy else resource_name
     return {kind: name(dep.model_name, kind) for kind in kinds}
+
+
+def _model_ingress(dep) -> bool:
+    """A single-pool deployment keeps its own Ingress until its llm-d router has taken over."""
+    # Imported here: aggregated_router reaches this module through llmd_stacks at load time.
+    from app.services import aggregated_router
+
+    return not aggregated_router.enabled(dep) or bool(getattr(dep, "router_cutover_pending", False))
 
 
 def _labels(dep: CustomModelDeployment, owner: str = OWNER) -> dict[str, str]:
@@ -312,13 +320,19 @@ def build_deployment(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
 
 
 def build_pd_deployments(
-    dep: CustomModelDeployment, *, sidecar_image: str | None = None, owner: str = OWNER
+    dep: CustomModelDeployment,
+    *,
+    sidecar_image: str | None = None,
+    sidecar_args: list[str] | None = None,
+    owner: str = OWNER,
 ) -> list[dict]:
     """Prefill + decode Deployments for ``serving_mode == "pd"``.
 
     Each pool is rendered from its own deployment-like row (``pd_serving.pool_row``:
     image, model path, resources, storage, probes, runtime, placement), so the two
     Deployments can differ in anything but namespace, name and the KV plumbing.
+    ``sidecar_image`` and ``sidecar_args`` are the release's (``llmd_releases.sidecar_for``);
+    a row that records no release gets the portal's defaults.
     """
     pd_serving.engine_guard(dep)
     names = k8s_resource_names(dep)
@@ -364,7 +378,9 @@ def build_pd_deployments(
         if role == "decode":
             init = [
                 pd_serving.sidecar_container(
-                    pd_serving.sidecar_image_for(dep, sidecar_image), pd_serving.decode_sidecar_spec(dep)
+                    sidecar_image or pd_serving.DEFAULT_SIDECAR_IMAGE,
+                    pd_serving.decode_sidecar_spec(dep),
+                    sidecar_args,
                 )
             ]
         out.append(
@@ -446,13 +462,22 @@ def build_ingress(dep: CustomModelDeployment, owner: str = OWNER) -> dict:
     }
 
 
-def build_all(dep: CustomModelDeployment, *, sidecar_image: str | None = None, owner: str = OWNER) -> list[dict]:
+def build_all(
+    dep: CustomModelDeployment,
+    *,
+    sidecar_image: str | None = None,
+    sidecar_args: list[str] | None = None,
+    owner: str = OWNER,
+) -> list[dict]:
     """All manifests for ``dep``. ``owner`` is the managed-by value its selector carries:
-    OWNER for a new deployment, whatever the live Deployment has on update (``owner_of``)."""
+    OWNER for a new deployment, whatever the live Deployment has on update (``owner_of``).
+    A single-pool deployment with an llm-d router gets no Ingress of its own: the router's
+    is the entry, except while a cutover to the router is pending."""
     if pd_serving.is_pd(dep):
-        return [*build_pd_deployments(dep, sidecar_image=sidecar_image, owner=owner), *build_pd_services(dep, owner)]
+        pools = build_pd_deployments(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args, owner=owner)
+        return [*pools, *build_pd_services(dep, owner)]
     resources = [build_deployment(dep, owner), build_service(dep, owner)]
-    if getattr(dep, "aggregated_router", None) is None:
+    if _model_ingress(dep):
         resources.append(build_ingress(dep, owner))
     return resources
 

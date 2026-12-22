@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import { LlmdReleasePicker } from "@/components/llmd-release-picker";
 
 export default function NewValidationPage() { return <Suspense><Load /></Suspense>; }
 function Load() {
@@ -49,6 +50,7 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
   const [metric, setMetric] = useState("output_throughput"), [ttft, setTtft] = useState(""), [throughput, setThroughput] = useState("");
   const [limits, setLimits] = useState({ assets: 3600, scheduling: 1800, startup: 7200, measurement: 3600, total: 86400 });
   const [requestKey] = useState(createRequestKey);
+  const [releaseId, setReleaseId] = useState<string | null>(null);
   const preview = useValidationPreview(), create = useCreateValidation();
   const selected = ids.map(id => recipes.data?.find(r => r.id === id)).filter(r => r !== undefined);
   const storageIds = automatic ? [] : [...new Set(selected.flatMap(recipeStorageIds))];
@@ -63,7 +65,7 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
     max_ttft_p99_ms: ttft ? Number(ttft) : null, min_output_throughput: throughput ? Number(throughput) : null, selection_metric: metric,
   };
   const body: ValidationCreate = { request_key: requestKey, name, model_name: alias, cluster_id: cluster || null,
-    namespace: namespace.trim() || defaultNs, candidates: automatic ? [] : ids.map(recipe_id => ({ recipe_id })), conditions };
+    namespace: namespace.trim() || defaultNs, candidates: automatic ? [] : ids.map(recipe_id => ({ recipe_id })), conditions, llmd_release_id: releaseId };
   function move(index: number, direction: number) { const next = [...ids]; [next[index], next[index + direction]] = [next[index + direction], next[index]]; setIds(next); }
   async function next(e: React.FormEvent) {
     e.preventDefault();
@@ -99,6 +101,8 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
         <DeploymentScopeFields clusterId={cluster} namespace={namespace} onClusterChange={setCluster} onNamespaceChange={setNamespace} />
         <div className="grid gap-4 sm:grid-cols-2"><Field label={t("gpuLimit")}><Input type="number" min={1} max={1024} value={gpuLimit} onChange={e => setGpuLimit(Number(e.target.value))} required /></Field>
           <Field label={t("gpuType")}><FormSelect aria-label={t("gpuType")} placeholder={t("recipeGpu")} className="w-full" value={gpuType} onValueChange={selectedValue => setGpuType(selectedValue)}><FormSelectItem value="">{t("recipeGpu")}</FormSelectItem>{gpu.data?.profiles.filter(p => p.enabled).map(p => <FormSelectItem value={p.name} key={p.name}>{p.name}</FormSelectItem>)}</FormSelect></Field></div>
+        <LlmdReleasePicker value={releaseId} onChange={setReleaseId} tags={{}} onTagsChange={() => {}} showSidecar={false} showTags={false} />
+        <p className="text-xs text-muted-foreground">{t("releaseHint")}</p>
         <StorageResolutionPreview storageIds={storageIds} clusterId={cluster || null} namespace={body.namespace} onBlockedChange={setStorageBlocked} />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={airgap} onChange={e => setAirgap(e.target.checked)} />{t("airgap")}</label>
         <p className="text-xs text-muted-foreground">{t("assetsHint")}</p>

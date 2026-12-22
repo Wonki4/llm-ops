@@ -170,6 +170,7 @@ def _stack(**kw):
         ingress_class=None,
         direct_route_enabled=False,
         direct_ingress_host=None,
+        llmd_release_id=None,
         created_by=None,
         created_at=None,
         updated_at=None,
@@ -424,3 +425,167 @@ def test_serialize_reports_direct_fields():
     assert over["direct_route_enabled"] is True
     assert over["direct_ingress_host"] == "sticky.corp"
     assert over["direct_overrides"] == {"ingress_host": "sticky.corp"}
+
+
+# ─── release selection for standalone stacks ───────────────────────────────
+
+import contextlib  # noqa: E402
+
+import pytest  # noqa: E402
+
+from app.db.models.custom_llmd_release import CustomLlmdRelease  # noqa: E402
+
+STACK = {"name": "demo", "target_model_name": "qwen", "namespace": "team-a", "values_yaml": ""}
+
+
+@contextlib.contextmanager
+def _argo_ok():
+    fake_k8s = MagicMock()
+    fake_k8s.apply_application = AsyncMock()
+    fake_k8s.get_application = AsyncMock(return_value=None)
+    fake_target = MagicMock()
+    fake_target.create_or_patch = AsyncMock()
+    fake_target.delete = AsyncMock()
+    placement = AsyncMock(return_value=(fake_k8s, "argocd", "https://kubernetes.default.svc"))
+    with (
+        patch("app.services.llmd_stacks.argocd_placement_for", placement),
+        patch("app.api.llmd.argocd_placement_for", placement),
+        patch("app.services.llmd_stacks.k8s_for_cluster", AsyncMock(return_value=fake_target)),
+        patch("app.api.llmd.k8s_for_cluster", AsyncMock(return_value=fake_target)),
+    ):
+        yield fake_k8s
+
+
+@pytest.fixture
+def release_v11(default_release_v11):
+    return default_release_v11
+
+
+@pytest.fixture
+def archived_release(db_rows):
+    rel = CustomLlmdRelease(
+        id=uuid.uuid4(), name="old", chart_repo="oci://mirror/charts", chart_name="llm-d-router",
+        chart_version="v0.9.0", feature_set="router-v0.9", epp_registry="mirror", epp_repository="epp",
+        epp_tag="v0.9.0", envoy_repository=None, envoy_tag=None, sidecar_repository="mirror/sidecar",
+        sidecar_tag="v0.9.0", sidecar_args=[], is_default=False, archived=True,
+    )
+    db_rows[(CustomLlmdRelease, rel.id)] = rel
+    return rel
+
+
+async def test_standalone_stack_takes_chart_from_release(admin_client, mock_db, release_v11):
+    mock_db.execute = AsyncMock(return_value=_none_result())
+    with _argo_ok():
+        r = await admin_client.post("/api/admin/llmd-stacks", json={**STACK, "llmd_release_id": str(release_v11.id)})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["chart_version"] == "v1.1.0" and body["llmd_release_id"] == str(release_v11.id)
+    assert body["chart_name"] == "llm-d-router-standalone"
+    assert body["epp_image"] == "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0"
+    assert body["features"] == []
+
+
+async def test_standalone_stack_refuses_archived_release(admin_client, mock_db, archived_release):
+    mock_db.execute = AsyncMock(return_value=_none_result())
+    with _argo_ok():
+        r = await admin_client.post("/api/admin/llmd-stacks", json={**STACK, "llmd_release_id": str(archived_release.id)})
+    assert r.status_code == 400
+    assert "archived" in r.json()["detail"]
+
+
+async def test_chart_field_that_differs_from_release_is_400(admin_client, mock_db, release_v11):
+    mock_db.execute = AsyncMock(return_value=_none_result())
+    with _argo_ok():
+        bad = await admin_client.post(
+            "/api/admin/llmd-stacks", json={**STACK, "llmd_release_id": str(release_v11.id), "epp_tag": "v9"}
+        )
+        same = await admin_client.post(
+            "/api/admin/llmd-stacks",
+            json={**STACK, "llmd_release_id": str(release_v11.id), "chart_version": "v1.1.0", "epp_tag": "v1.1.0"},
+        )
+    assert bad.status_code == 400
+    assert same.status_code == 201
+
+
+async def test_stack_without_release_keeps_free_fields(admin_client, mock_db):
+    mock_db.execute = AsyncMock(return_value=_none_result())
+    with _argo_ok():
+        r = await admin_client.post("/api/admin/llmd-stacks", json={**STACK, "chart_version": "9.9.9"})
+    assert r.status_code == 201
+    assert r.json()["chart_version"] == "9.9.9" and r.json()["llmd_release_id"] is None
+
+
+async def test_update_keeps_stored_archived_release_but_refuses_switching_to_one(
+    admin_client, mock_db, archived_release, release_v11
+):
+    stack = _stack(name="demo", llmd_release_id=archived_release.id)
+    mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=None)
+    with _argo_ok():
+        same = await admin_client.put(
+            f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(archived_release.id)}
+        )
+        other = await admin_client.put(f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(release_v11.id)})
+    assert same.status_code == 200, same.text
+    assert same.json()["chart_version"] == "v0.9.0"
+    assert other.status_code == 200, other.text
+    assert other.json()["llmd_release_id"] == str(release_v11.id) and other.json()["chart_version"] == "v1.1.0"
+
+
+async def test_update_onto_archived_release_is_400(admin_client, mock_db, archived_release, release_v11):
+    stack = _stack(name="demo", llmd_release_id=release_v11.id)
+    mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=None)
+    with _argo_ok():
+        r = await admin_client.put(f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(archived_release.id)})
+    assert r.status_code == 400
+
+
+async def test_update_release_with_different_chart_field_is_400(admin_client, mock_db, release_v11):
+    stack = _stack(name="demo")
+    mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=None)
+    with _argo_ok():
+        r = await admin_client.put(
+            f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(release_v11.id), "chart_repo": "oci://x"}
+        )
+    assert r.status_code == 400
+
+
+async def test_list_features_come_from_one_deployment_query(admin_client, mock_db):
+    linked = _stack(name="a", argo_app_name="llmd-a")
+    standalone = _stack(name="b", argo_app_name="llmd-b")
+    orphan = _stack(name="c", argo_app_name="llmd-c")
+    queries: list[str] = []
+
+    def _execute(stmt, *a, **k):
+        text = str(stmt)
+        queries.append(text)
+        res = MagicMock()
+        if "custom_model_deployment" in text:
+            res.all.return_value = [(linked.id, {"features": {"prefix_cache": {}, "load_balance": {}}})]
+        else:
+            res.scalars.return_value.all.return_value = [linked, standalone, orphan]
+        return res
+
+    mock_db.execute = AsyncMock(side_effect=_execute)
+    with patch("app.services.llmd_stacks.argocd_placement_for", AsyncMock(side_effect=RuntimeError("no cluster"))):
+        r = await admin_client.get("/api/admin/llmd-stacks")
+    assert r.status_code == 200
+    by_name = {s["name"]: s for s in r.json()["stacks"]}
+    assert by_name["a"]["features"] == ["load_balance", "prefix_cache"]
+    assert by_name["b"]["features"] == [] and by_name["c"]["features"] == []
+    assert sum("custom_model_deployment" in q for q in queries) == 1
+
+
+async def test_update_refuses_release_change_on_a_deployments_stack(admin_client, mock_db, release_v11, archived_release):
+    stack = _stack(name="demo", llmd_release_id=archived_release.id)
+    mock_db.execute = AsyncMock(return_value=_result_with(stack))
+    mock_db.scalar = AsyncMock(return_value=uuid.uuid4())
+    with _argo_ok():
+        changed = await admin_client.put(f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(release_v11.id)})
+        unchanged = await admin_client.put(
+            f"/api/admin/llmd-stacks/{stack.id}", json={"llmd_release_id": str(archived_release.id)}
+        )
+    assert changed.status_code == 409
+    assert unchanged.status_code == 200

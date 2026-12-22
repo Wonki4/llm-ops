@@ -27,6 +27,7 @@ from app.api.serving_recipes import RecipeBody
 from app.db.base import CustomBase
 from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
+from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_recipe_validation import (
     CustomValidationAttempt,
@@ -37,6 +38,7 @@ from app.db.models.custom_user import CustomUser, GlobalRole
 from app.jobs.reconcile_recipe_validations import measurement_plan, tick
 from app.services import recipe_validations as service
 from app.services import validation_runtime as runtime
+from app.services.pd_serving import SIDECAR_ARGS
 from app.services.validation_protocol import (
     CandidateAdd,
     ValidationConditions,
@@ -111,6 +113,7 @@ async def db():
         "custom_benchmark_run",
         "custom_serving_recipe",
         "custom_llmd_stack",
+        "custom_llmd_release",
         "custom_k8s_cluster",
         "custom_gpu_profile",
         "custom_portal_settings",
@@ -121,6 +124,16 @@ async def db():
         engine, tables=[t for name, t in CustomBase.metadata.tables.items() if name in names]
     )
     with Session(engine, expire_on_commit=False) as session:
+        # Every deployment records an llm-d release: the default one, as the portal env used to render it.
+        session.add(CustomLlmdRelease(
+            name="llm-d-v0.9.0", chart_repo="oci://ghcr.io/llm-d/charts", chart_name="llm-d-router-standalone",
+            chart_version="v0.9.0", feature_set="router-v0.9", epp_registry="ghcr.io",
+            epp_repository="llm-d/llm-d-router-endpoint-picker", epp_tag="v0.9.0",
+            envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.33.2",
+            sidecar_repository="ghcr.io/llm-d/llm-d-router-disagg-sidecar", sidecar_tag="main",
+            sidecar_args=list(SIDECAR_ARGS), is_default=True,
+        ))
+        session.commit()
         yield TestSession(session)
     engine.dispose()
 
@@ -137,7 +150,7 @@ def protocol():
     ).model_dump(mode="json")
 
 
-async def create_job(db, user, protocol, *, count=2):
+async def create_job(db, user, protocol, *, count=2, llmd_release_id=None):
     cluster = CustomK8sCluster(
         id=uuid4(), name="non-default", context="test", namespace="serving-b", kubeconfig_encrypted="unused"
     )
@@ -166,9 +179,34 @@ async def create_job(db, user, protocol, *, count=2):
         cluster_id=str(cluster.id),
         candidates=[{"recipe_id": str(r.id)} for r in recipes],
         conditions=protocol,
+        llmd_release_id=llmd_release_id,
     )
     result = await api.create_validation(body, user, db)
     return await service.get_job(db, result["id"]), body, recipes
+
+
+async def test_a_validated_draft_runs_with_its_own_router_not_the_saved_recipes(db, user, protocol):
+    """A validation draft is the recipe being validated: its router is what the candidate
+    deploys with (and what a search saves back), not the saved recipe's."""
+    from app.services import llmd_features
+
+    saved = llmd_features.default_router("aggregated", "router-v0.9")
+    draft_router = {**saved, "features": {k: v for k, v in saved["features"].items() if k != "prefix_cache"}}
+    assert draft_router["features"] != saved["features"]
+    fields = dict(
+        name="recipe-router", hf_repo_id="example/model", image="registry/engine:v1", model_path="/models/model",
+        gpu_count=2, engine_args={"tensor-parallel-size": 2},
+    )
+    recipe = CustomServingRecipe(id=uuid4(), **RecipeBody(**fields, router=saved).model_dump())
+    db.add(recipe)
+    await db.flush()
+    conditions = ValidationConditions.model_validate(protocol)
+    draft = RecipeBody(**fields, router=draft_router).model_dump(mode="json")
+    snap = await service.snapshot(db, str(recipe.id), conditions, None, None, user, recipe=draft)
+    assert snap["deployment"]["router"]["features"] == draft_router["features"]
+    assert snap["deployment"]["llmd_release_id"]
+    unchanged = await service.snapshot(db, str(recipe.id), conditions, None, None, user)
+    assert unchanged["deployment"]["router"]["features"] == saved["features"]
 
 
 def run_result(protocol, throughput=100, quality=None):
@@ -1376,7 +1414,7 @@ async def test_a_recipe_is_marked_validated_only_while_it_is_the_measured_config
         await db.scalars(select(CustomValidationCandidate).order_by(CustomValidationCandidate.position))
     ).all()
     first.status, second.status = "selected", "passed"
-    mark = {"id": str(job.id), "name": "Validation"}
+    mark = {"id": str(job.id), "name": "Validation", "llmd_release_id": str(job.llmd_release_id)}
     assert await recipe_marks(db, *recipes) == {
         recipes[0].id: {**mark, "outcome": "selected"},
         recipes[1].id: {**mark, "outcome": "passed"},
@@ -1449,7 +1487,12 @@ async def test_the_recipe_a_search_saved_is_validated_until_its_settings_change(
     recipe = await db.get(CustomServingRecipe, UUID(job.search_state["saved_recipe_id"]))
     assert recipe.image == pinned  # saved with the image the measurement ran on, not the tag the draft named
     assert await recipe_marks(db, recipe) == {
-        recipe.id: {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+        recipe.id: {
+            "id": str(job.id),
+            "name": "Validation",
+            "outcome": "selected",
+            "llmd_release_id": str(job.llmd_release_id),
+        }
     }
     recipe.name = "tuned for production"  # the generated name carries the job id; renaming it is expected
     assert list(await recipe_marks(db, recipe)) == [recipe.id]
@@ -1463,7 +1506,12 @@ async def test_the_recipe_api_reports_the_validation_mark(db, user, protocol):
     job, _, recipes = await create_job(db, user, protocol)
     first = await db.scalar(select(CustomValidationCandidate).where(CustomValidationCandidate.position == 0))
     first.status = "selected"
-    mark = {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    mark = {
+        "id": str(job.id),
+        "name": "Validation",
+        "outcome": "selected",
+        "llmd_release_id": str(job.llmd_release_id),
+    }
     listed = {r["id"]: r["validation"] for r in (await serving_recipes.list_recipes(user, db))["recipes"]}
     assert listed == {str(recipes[0].id): mark, str(recipes[1].id): None}
     assert (await serving_recipes.get_recipe(str(recipes[0].id), user, db))["validation"] == mark
@@ -1479,7 +1527,12 @@ async def test_the_team_recipe_list_reports_the_validation_mark(db, user, protoc
     recipes[1].pd_config = {"prefill": {"replicas": 2}, "decode": {}}
     scopes = [{"cluster_id": None, "namespace": "team-dev", "role": "operator"}]
     listed = {r["id"]: r for r in (await serving_access.team_recipes("team-dev", None, scopes, db))["recipes"]}
-    assert listed[recipes[0].id]["validation"] == {"id": str(job.id), "name": "Validation", "outcome": "selected"}
+    assert listed[recipes[0].id]["validation"] == {
+        "id": str(job.id),
+        "name": "Validation",
+        "outcome": "selected",
+        "llmd_release_id": str(job.llmd_release_id),
+    }
     assert listed[recipes[1].id] == {
         "id": recipes[1].id,
         "name": recipes[1].name,
@@ -1490,3 +1543,32 @@ async def test_the_team_recipe_list_reports_the_validation_mark(db, user, protoc
         "decode_replicas": None,
         "validation": None,
     }
+
+
+async def legacy_candidate(db, user, protocol):
+    """A candidate whose snapshot was planned before llm-d releases (it carries `aggregated_router`)."""
+    from app.services import crypto
+
+    job, _, _ = await create_job(db, user, protocol, count=1)
+    candidate = (await db.scalars(select(CustomValidationCandidate))).first()
+    snap = service.unpack(candidate)
+    snap["deployment"].pop("llmd_release_id", None)
+    snap["deployment"].pop("router", None)
+    snap["deployment"]["aggregated_router"] = None
+    candidate.snapshot_encrypted = crypto.encrypt(json.dumps(snap))
+    return job, candidate
+
+
+async def test_prepare_fails_at_once_on_a_snapshot_planned_before_llmd_releases(db, user, protocol):
+    job, candidate = await legacy_candidate(db, user, protocol)
+    with pytest.raises(ValueError, match="planned before llm-d releases"):
+        await runtime.prepare(db, job, candidate, SimpleNamespace(id=uuid4()))
+    assert not (await db.scalars(select(CustomModelDeployment))).all()
+
+
+async def test_saving_a_winner_refuses_a_snapshot_planned_before_llmd_releases(db, user, protocol):
+    job, candidate = await legacy_candidate(db, user, protocol)
+    with pytest.raises(ValueError, match="planned before llm-d releases"):
+        await service.save_search_winner(db, job, candidate, SimpleNamespace(image="x"))
+    saved = await db.scalars(select(CustomServingRecipe).where(CustomServingRecipe.name.like("%" + str(job.id))))
+    assert not saved.all()

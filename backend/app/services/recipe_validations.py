@@ -16,7 +16,7 @@ from app.db.models.custom_recipe_validation import (
     CustomValidationCandidate,
 )
 from app.db.models.custom_serving_recipe import CustomServingRecipe
-from app.services import aggregated_router, crypto, pd_router, pd_serving
+from app.services import crypto, llmd_releases, pd_serving
 from app.services.benchmark_credentials import public_snapshot
 from app.services.clusters import default_namespace
 from app.services.model_deployment_manifests import build_all
@@ -25,11 +25,26 @@ from app.services.validation_protocol import UNPUBLISHED_HOST, digest, effective
 
 TERMINAL = {"succeeded", "cancelled", "failed"}
 # The fields a search copies from the measured deployment into the recipe it saves: they carry the pins.
-SAVED_FROM_DEPLOYMENT = ("image", "engine_args", "vllm_extra_args", "pd_config", "env", "aggregated_router")
+SAVED_FROM_DEPLOYMENT = ("image", "engine_args", "vllm_extra_args", "pd_config", "env", "router")
 
 
 def unpack(candidate):
     return json.loads(crypto.decrypt(candidate.snapshot_encrypted))
+
+
+LEGACY_SNAPSHOT_MESSAGE = "This validation was planned before llm-d releases; start it again"
+
+
+def current_deployment_fields(snapshot):
+    """The deployment part of a snapshot, refused when it predates llm-d releases.
+
+    Before releases, a snapshot copied the removed `aggregated_router` column. Such a candidate would
+    have no release and no router, so it cannot be run or saved; the planner must start it again.
+    """
+    fields = snapshot["deployment"]
+    if "aggregated_router" in fields:
+        raise ValueError(LEGACY_SNAPSHOT_MESSAGE)
+    return fields
 
 
 def merge_patch(source, patch):
@@ -64,7 +79,8 @@ async def scope(db, cluster_id, namespace):
     return cid, namespace or await default_namespace(db, cid)
 
 
-async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, recipe=None):
+async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, recipe=None, llmd_release_id=None):
+    """``llmd_release_id`` is the validation's release; None (an older validation) means the default."""
     from app.api import model_deployments, serving_recipes
     from app.api.recipe_deployment import DeployTarget, deploy_body
 
@@ -94,11 +110,16 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         gpu_type=conditions.gpu_type,
         replicas=1 if recipe["serving_mode"] != "pd" else None,
     )
+    request = deploy_body({**recipe, "id": str(source.id) if source else None}, target)
+    if llmd_release_id is not None:
+        request.llmd_release_id = str(llmd_release_id)  # the validation's release, not today's default
     dep = await model_deployments.prepare_deployment(
         db,
-        deploy_body({**recipe, "id": str(source.id) if source else None}, target),
+        request,
         user,
         persist=False,
+        recipe_draft=True,  # the draft's router is measured, not the saved recipe's
+        existing_release=llmd_release_id is not None,  # a validation keeps its release even once archived
     )
     pools = [pd_serving.pool_row(dep, role) for role in pd_serving.ROLES] if pd_serving.is_pd(dep) else [dep]
     gpu_count = sum(pool.gpu_count * pool.replicas for pool in pools)
@@ -151,29 +172,13 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
         "validation_state",
         "service_cluster_ip",
         "ready_replicas",
+        "router_cutover_pending",  # a candidate's router is applied with it, never cut over to
     }
+    # The router pins are columns of the deployment, so they are copied with the rest: ``router``
+    # (its features), ``llmd_release_id`` (the release it resolved) and ``llmd_image_tags`` (every
+    # tag), and the candidate renders the same chart and images however the default release moves.
     fields = {c.name: getattr(dep, c.name) for c in dep.__table__.columns if c.name not in excluded}
     fields = json.loads(json.dumps(fields, default=str))
-    if pd_serving.is_pd(dep):
-        repo, chart, version = pd_router.router_chart(dep)
-        router = fields["pd_config"].setdefault("router", {})
-        router.update(chart_repo=repo, chart_name=chart, chart_version=version)
-        image = pd_router.epp_image(router)
-        router.update(epp_registry=image["registry"], epp_repository=image["repository"], epp_tag=image["tag"])
-    if aggregated_router.enabled(dep):
-        import yaml
-
-        from app.services.llmd_manifests import deep_merge
-
-        cfg = fields["aggregated_router"]
-        repo, chart, version = aggregated_router.chart_source(cfg)
-        values = deep_merge(aggregated_router.defaults(), yaml.safe_load(cfg.get("values_yaml") or "{}"))
-        fields["aggregated_router"] = {
-            "chart_repo": repo,
-            "chart_name": chart,
-            "chart_version": version,
-            "values_yaml": yaml.safe_dump(values),
-        }
     if conditions.airgap:
         fields["env"] = {
             **(fields.get("env") or {}),
@@ -191,12 +196,13 @@ async def snapshot(db, recipe_id, conditions, cluster_id, namespace, user, *, re
                     "HF_DATASETS_OFFLINE": "1",
                 }
                 fields["pd_config"][role] = pool
-    if fields.get("pd_config"):
-        from app.config import settings
-
-        fields["pd_config"]["sidecar_image"] = fields["pd_config"].get("sidecar_image") or settings.llmd_sidecar_image
-    # Nothing is exposed without publication, so the plan shows no Ingress either.
-    manifests = [m for m in build_all(dep) if conditions.publish or m["kind"] != "Ingress"]
+    # Nothing is exposed without publication, so the plan shows no Ingress either. The decode
+    # sidecar is the release's, as the validation runtime applies it.
+    sidecar_image, sidecar_args = await llmd_releases.sidecar_for(db, dep)
+    manifests = [
+        m for m in build_all(dep, sidecar_image=sidecar_image, sidecar_args=sidecar_args)
+        if conditions.publish or m["kind"] != "Ingress"
+    ]
     # This is a static plan; actual files/images are checked by CPU-only preflight Jobs.
     checks = [
         {"kind": "placement", "status": "ready", "message": f"{namespace}: {gpu_count} GPUs, sequential candidates"},
@@ -251,7 +257,9 @@ async def save_search_winner(db, job, candidate, deployment):
 
     recipe_id = uuid.uuid5(job.id, "validated-recipe")
     if not await db.get(CustomServingRecipe, recipe_id):
-        recipe = deepcopy(unpack(candidate)["recipe"])
+        snapshot = unpack(candidate)
+        current_deployment_fields(snapshot)
+        recipe = deepcopy(snapshot["recipe"])
         # Runtime restored these image/revision pins from the measured asset snapshot.
         for field in SAVED_FROM_DEPLOYMENT:
             recipe[field] = getattr(deployment, field)

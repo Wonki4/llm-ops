@@ -239,6 +239,7 @@ def test_create_request_rejects_the_conflict():
         )
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_update_rejects_the_conflict(client_for_user, super_user, mock_db):
     row = _dep_row(storages=[], runtime={"kv_events": dict(KV)})
     mock_db.execute = AsyncMock(return_value=_result(row))

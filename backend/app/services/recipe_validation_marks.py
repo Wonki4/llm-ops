@@ -50,22 +50,27 @@ async def validation_marks(db, recipes) -> dict[uuid.UUID, dict]:
         return {}
     evidence: dict[uuid.UUID, list] = {}
     rows = await db.execute(
-        select(Candidate, Job.id, Job.name)
+        select(Candidate, Job.id, Job.name, Job.llmd_release_id)
         .join(Job, Job.id == Candidate.validation_id)
         .where(Candidate.recipe_id.in_(ids), Candidate.status.in_(PASSED))
         .order_by(Candidate.created_at.desc())
     )
-    for candidate, job_id, job_name in rows.all():
+    releases: dict[uuid.UUID, uuid.UUID | None] = {}
+    for candidate, job_id, job_name, release_id in rows.all():
+        releases[job_id] = release_id
         evidence.setdefault(candidate.recipe_id, []).append((candidate, job_id, job_name, False))
     # A recipe a search saved is linked from its job, not from the winning candidate.
     saved = {}
     jobs = await db.execute(
-        select(Job.id, Job.name, Job.selected_candidate_id, Job.search_state).where(Job.status == "succeeded")
+        select(Job.id, Job.name, Job.selected_candidate_id, Job.search_state, Job.llmd_release_id).where(
+            Job.status == "succeeded"
+        )
     )
-    for job_id, job_name, winner_id, state in jobs.all():
+    for job_id, job_name, winner_id, state, release_id in jobs.all():
         recipe_id = (state or {}).get("saved_recipe_id")
         if winner_id and recipe_id and uuid.UUID(recipe_id) in ids:
             saved[winner_id] = (uuid.UUID(recipe_id), job_id, job_name)
+            releases[job_id] = release_id
     if saved:
         winners = await db.scalars(select(Candidate).where(Candidate.id.in_(saved), Candidate.status.in_(PASSED)))
         for candidate in winners.all():
@@ -85,6 +90,12 @@ async def validation_marks(db, recipes) -> dict[uuid.UUID, dict]:
                 measured = await _as_saved(db, candidate, measured)
             if measured is not None and _settings(measured) == current:
                 outcome = "selected" if candidate.status == "selected" else "passed"
-                marks[recipe.id] = {"id": str(job_id), "name": job_name, "outcome": outcome}
+                release_id = releases.get(job_id)
+                marks[recipe.id] = {
+                    "id": str(job_id),
+                    "name": job_name,
+                    "outcome": outcome,
+                    "llmd_release_id": str(release_id) if release_id else None,
+                }
                 break
     return marks

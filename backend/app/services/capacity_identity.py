@@ -33,7 +33,8 @@ _FIELDS = (
     "storages",
     "probes",
     "pd_config",
-    "aggregated_router",
+    "router",
+    "llmd_release_id",
     "router_stack_id",
     "common_labels",
     "common_annotations",
@@ -52,4 +53,7 @@ def deployment_identity(dep, replicas: int | None = None) -> str:
     secret = (settings.encryption_key or settings.session_secret_key).encode()
     # The input can include secret-backed configuration; a published hash must
     # not allow guessing credentials offline. Key rotation invalidates evidence.
-    return hmac.digest(secret, b"llmops-capacity-deployment-v1\0" + payload, "sha256").hex()
+    # v2: the router moved from aggregated_router to the router and llmd_release_id fields,
+    # and every aggregated deployment became routed. v1 evidence measured a different serving
+    # path and cannot be recomputed once migration 074 drops the old column, so it resets.
+    return hmac.digest(secret, b"llmops-capacity-deployment-v2\0" + payload, "sha256").hex()

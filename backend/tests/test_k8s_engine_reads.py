@@ -73,6 +73,21 @@ async def test_a_deployment_the_portal_never_recorded_reads_as_none():
     assert read["applied_engine"] is None and read["applied_engine_hash"] is None
 
 
+async def test_reads_return_the_pod_template_labels():
+    """The llm-d router selects pods by a template label: the convert button and the cutover read it."""
+    labelled = _deployment()
+    labelled.spec.template.metadata = client.V1ObjectMeta(labels={"llm-d.ai/model": "llama"})
+    apps = MagicMock()
+    apps.read_namespaced_deployment = AsyncMock(return_value=labelled)
+    apps.read_namespaced_deployment_status = AsyncMock(return_value=labelled)
+    full = await _call(apps, "read_deployment", "ns", "d")
+    status = await _call(apps, "read_deployment_status", "ns", "d")
+    assert full["template_labels"] == status["template_labels"] == {"llm-d.ai/model": "llama"}
+    assert status["labels"] == {er.LABEL: "0123456789abcdef"}
+    apps.read_namespaced_deployment_status = AsyncMock(return_value=_deployment())  # a template without metadata
+    assert (await _call(apps, "read_deployment_status", "ns", "d"))["template_labels"] == {}
+
+
 async def test_metadata_patch_carries_the_resource_version():
     apps = MagicMock()
     apps.patch_namespaced_deployment = AsyncMock()

@@ -14,7 +14,6 @@ from functools import partial
 
 from fastapi import HTTPException
 
-from app.config import settings
 from app.services import engine_record as er
 from app.services import pd_serving
 from app.services.model_deployment_manifests import build_all, k8s_resource_names
@@ -54,7 +53,8 @@ def _user_keys(dep, pool: str) -> set[str]:
 def rendered_records(dep) -> dict[str, dict]:
     """Each pool's engine record as the portal renders it now; empty when the row cannot render."""
     try:
-        manifests = {m["metadata"]["name"]: m for m in build_all(dep, sidecar_image=settings.llmd_sidecar_image)}
+        # The engine record covers the engine container only, so the decode sidecar image is not needed.
+        manifests = {m["metadata"]["name"]: m for m in build_all(dep)}
         return {
             pool: er.parse_record(manifests[name]["metadata"]["annotations"][er.ANNOTATION])
             for pool, name in pool_deployments(dep).items()

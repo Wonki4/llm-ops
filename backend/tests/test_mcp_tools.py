@@ -22,6 +22,7 @@ from app.api import gpu_profiles, k8s_clusters, model_deployments, serving_overv
 from app.auth.jwt import TokenPayload
 from app.clients.k8s import K8sNotConfigured
 from app.db.models.custom_serving_recipe import CustomServingRecipe
+from app.services import llmd_features
 from app.db.models.custom_user import GlobalRole
 from app.mcp import serving, tools
 from app.services.user_provisioning import IdentityMismatchError
@@ -73,11 +74,19 @@ ALL_CALLS = [w[0] for w in WIRING] + [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving a recipe reads the default llm-d release."""
+
+
 def _result(scalar=None, all_rows=None):
     r = MagicMock()
     r.scalar_one_or_none.return_value = scalar
     r.scalars.return_value.all.return_value = all_rows or []
     return r
+
+
+ROUTER = llmd_features.default_router("aggregated", "router-v1")
 
 
 def _recipe(**kw):
@@ -153,7 +162,7 @@ async def test_list_recipes_equals_rest_route_output(as_caller, mock_db, super_u
 
 async def test_update_standalone_recipe_merges_only_requested_fields(as_caller, mock_db, super_user):
     as_caller(super_user)
-    recipe = _recipe(engine_args={"max-model-len": 4096, "seed": 7}, aggregated_router={})
+    recipe = _recipe(engine_args={"max-model-len": 4096, "seed": 7}, router=ROUTER)
     mock_db.get.return_value = recipe
     mock_db.execute.return_value = _result(scalar=recipe)
     saved = await tools.update_recipe(str(recipe.id), {
@@ -164,7 +173,7 @@ async def test_update_standalone_recipe_merges_only_requested_fields(as_caller, 
     mock_db.get.assert_awaited_once_with(CustomServingRecipe, recipe.id, with_for_update=True)
     assert saved["engine_args"] == {"max-model-len": 8192, "seed": 7}
     assert saved["env"] == {"LOG_LEVEL": "info"} and saved["vllm_extra_args"] == ["--enforce-eager"]
-    assert saved["name"] == recipe.name and saved["aggregated_router"] == {}
+    assert saved["name"] == recipe.name and saved["router"] == ROUTER
     assert saved["updated_by"] == super_user.user_id and "warnings" in saved
     mock_db.commit.assert_awaited_once()
 

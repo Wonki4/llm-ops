@@ -1,28 +1,22 @@
-"""The llm-d router a P/D serving deploys with: its Helm values and chart.
+"""The llm-d router a P/D serving deploys with: its stack name and Helm values.
 
-A recipe either carries the router chart's ``values.yaml`` as written
-(``pd_config.router.values_yaml``, used verbatim so a chart upgrade needs no
-portal change) or, for rows from before, the structured EPP/scheduler fields
-that ``default_llmd_values`` turns into values. Either way the portal fills
-``router.modelServers.matchLabels`` only when the values leave it empty; the
-EPP image falls back to the portal default at apply time (``build_llmd_values``).
+The values come from ``llmd_render.router_values``: the deployment's llm-d release, the
+router features it copied from its recipe and the image tags it chose. The portal owns
+``router.modelServers``, so the router picks only this deployment's pods.
 """
 
 from __future__ import annotations
 
+import copy
+
 import yaml
 
-from app.config import settings
-from app.services.common_labels import label_value
-from app.services.llmd_manifests import LABEL_LLMD_MODEL, deep_merge, default_llmd_values
-from app.services.pd_serving import (
-    DEFAULT_PEAK_PREFILL_THROUGHPUT,
-    DEFAULT_PREFIX_TOKENS_TO_MATCH,
-    parse_router_values,
-    pd_config_of,
-    serving_name,
-)
-from app.services.serving_names import fit_name, model_label
+from app.db.models.custom_llmd_release import CustomLlmdRelease
+from app.db.models.custom_llmd_stack import CustomLlmdStack
+from app.services import llmd_releases, llmd_render
+from app.services.litellm_registration import served_model_name
+from app.services.pd_serving import SIDECAR_PORT
+from app.services.serving_names import fit_name
 
 
 def stack_name(dep) -> str:
@@ -30,57 +24,42 @@ def stack_name(dep) -> str:
     return f"{fit_name(dep.model_name, 121, dep.model_name)}-router"
 
 
-def _router_cfg(dep) -> dict:
-    return dict(pd_config_of(dep).get("router") or {})
+async def stack_values(db, dep) -> tuple[dict, CustomLlmdRelease]:
+    """The Helm values the serving's router stack is created with, and the release they come from.
 
-
-def epp_image(router: dict | None = None) -> dict:
-    router = router or {}
-    return {
-        "registry": router.get("epp_registry") or settings.llmd_epp_image_registry,
-        "repository": router.get("epp_repository") or settings.llmd_epp_image_repository,
-        "tag": router.get("epp_tag") or settings.llmd_epp_image_tag,
-    }
-
-
-def router_values(dep) -> dict:
-    """The Helm values the serving's router stack is created with (stored as the stack's helm_values)."""
-    router = _router_cfg(dep)
-    if router.get("values_yaml"):
-        values = parse_router_values(router["values_yaml"], serving_name(dep))
-    else:
-        image = epp_image(router)
-        values = default_llmd_values(
-            dep.model_name,
-            epp_registry=image["registry"],
-            epp_repository=image["repository"],
-            epp_tag=image["tag"],
-            serving_mode="pd",
-            pd_router=router,
-        )
-    ms = values.setdefault("router", {}).setdefault("modelServers", {})
-    # Always narrowed to this deployment's pods: every deployment made from a recipe shares
-    # its values.yaml, so a selector of its own alone would reach their pods too.
-    labels = {k: label_value(str(v)) for k, v in (ms.get("matchLabels") or {}).items()}
-    ms["matchLabels"] = {**labels, LABEL_LLMD_MODEL: model_label(dep.model_name)}
-    return values
-
-
-def rendered_router_values(dep) -> dict:
-    """What ArgoCD receives: ``router_values`` over the portal's EPP image default
-    (the user's values win), mirroring ``build_llmd_values`` for a stack without
-    per-stack EPP overrides."""
-    return deep_merge({"router": {"epp": {"image": epp_image(_router_cfg(dep))}}}, router_values(dep))
-
-
-def router_chart(dep) -> tuple[str, str, str]:
-    """(repo, name, version) the router stack uses: the recipe's pins, else the portal's."""
-    router = _router_cfg(dep)
-    return (
-        router.get("chart_repo") or settings.llmd_chart_repo,
-        router.get("chart_name") or settings.llmd_chart_name,
-        router.get("chart_version") or settings.llmd_chart_version,
+    Prefill listens on the target port and the decode pods expose the routing sidecar on it.
+    ValueError when the deployment's router does not render for its release.
+    """
+    release = await llmd_releases.resolve(db, dep.llmd_release_id, for_new=False)
+    tags = dep.llmd_image_tags or llmd_releases.image_tags(release, None, pd=True)
+    values = llmd_render.router_values(
+        router=dep.router, mode="pd", release=release, tags=tags, model_name=dep.model_name,
+        engine=dep.engine or "vllm", port=SIDECAR_PORT, served_model=served_model_name(dep),
     )
+    return values, release
+
+
+async def rerender(db, dep) -> CustomLlmdStack | None:
+    """Replace the values, chart and EPP columns of the router stack this serving created with
+    a new render from its release, tags and router; the caller applies it. None when the
+    serving has no stack of its own (an existing router it linked is not edited here).
+    ValueError when the router does not render for the release."""
+    if not dep.router_stack_id or not dep.router_stack_created:
+        return None
+    stack = await db.get(CustomLlmdStack, dep.router_stack_id)
+    if stack is None:
+        return None
+    values, release = await stack_values(db, dep)
+    epp = llmd_releases.images(release, dep.llmd_image_tags or {})["epp"]
+    stack.helm_values = values
+    stack.values_snapshot = copy.deepcopy(values)
+    stack.llmd_release_id = release.id
+    stack.chart_repo, stack.chart_name = release.chart_repo, release.chart_name
+    stack.chart_version = release.chart_version
+    stack.epp_registry, stack.epp_repository, stack.epp_tag = epp["registry"], epp["repository"], epp["tag"]
+    stack.updated_by = dep.updated_by
+    await db.flush()
+    return stack
 
 
 class _LiteralDumper(yaml.SafeDumper):
@@ -101,34 +80,3 @@ _LiteralDumper.add_representer(str, _str)
 
 def dump_values(values: dict) -> str:
     return yaml.dump(values, Dumper=_LiteralDumper, sort_keys=False, default_flow_style=False)
-
-
-VALUES_HEADER = """\
-# llm-d router chart values, used as written. {{model_name}} = the model name entered at deploy.
-# Left out, router.epp.image is the portal default. router.modelServers.matchLabels always
-# gets llm-d.ai/model: <model name> from the portal, so the router picks only its own pods.
-"""
-
-
-def default_values_yaml(router: dict | None = None) -> str:
-    """The starter values.yaml for a recipe's router editor: what the portal renders today
-    for ``router`` (the recipe's structured fields; none = defaults), minus the parts it
-    fills itself — matchLabels always, the EPP image unless the recipe overrides it."""
-    router = dict(router or {})
-    image = epp_image(router)
-    values = default_llmd_values(
-        "",
-        epp_registry=image["registry"],
-        epp_repository=image["repository"],
-        epp_tag=image["tag"],
-        serving_mode="pd",
-        pd_router={
-            "peak_prefill_throughput": router.get("peak_prefill_throughput") or DEFAULT_PEAK_PREFILL_THROUGHPUT,
-            "prefix_tokens_to_match": router.get("prefix_tokens_to_match") or DEFAULT_PREFIX_TOKENS_TO_MATCH,
-            "epp_replicas": router.get("epp_replicas"),
-        },
-    )
-    values["router"]["modelServers"].pop("matchLabels", None)
-    if not any(router.get(k) for k in ("epp_registry", "epp_repository", "epp_tag")):
-        values["router"]["epp"].pop("image", None)
-    return VALUES_HEADER + dump_values(values)

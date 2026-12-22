@@ -10,6 +10,11 @@ from app.api.serving_recipes import _serialize
 
 
 @pytest.fixture(autouse=True)
+def _default_release(default_release_v11):
+    """Saving or previewing a router reads the default llm-d release."""
+
+
+@pytest.fixture(autouse=True)
 def without_validation_marks(monkeypatch):
     """These tests script every query of a request. The validation mark has tests of its own."""
     monkeypatch.setattr("app.api.serving_recipes.validation_marks", AsyncMock(return_value={}))

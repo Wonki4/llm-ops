@@ -56,6 +56,7 @@ async def test_put_is_refused_while_the_cluster_has_changes(client_for_user, sup
     assert dep.image == "vllm/vllm-openai:v0.9" and dep.status == "Ready"  # refused before the row was touched
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_put_with_discard_replaces(client_for_user, super_user, mock_db):
     dep = _row(live_changes=STORED)
     _serving(mock_db, dep)
@@ -68,6 +69,7 @@ async def test_put_with_discard_replaces(client_for_user, super_user, mock_db):
     assert resp.json()["live_changes"] is None and "discard_live_changes" not in vars(dep)
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_an_apply_clears_a_stored_change_the_cluster_no_longer_has(client_for_user, super_user, mock_db):
     dep = _row(live_changes=STORED)
     _serving(mock_db, dep)
@@ -134,6 +136,7 @@ async def test_a_cluster_that_cannot_be_read_is_never_overwritten(client_for_use
     k8s.create_or_patch.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_an_edit_made_after_the_check_is_refused_by_the_api_server(client_for_user, super_user, mock_db):
     """The replace carries the version the check read, so Kubernetes answers 409 to a later edit."""
     dep = _row()
@@ -148,6 +151,7 @@ async def test_an_edit_made_after_the_check_is_refused_by_the_api_server(client_
 # ─── replica counts ───────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_replace_keeps_the_cluster_replica_count(client_for_user, super_user, mock_db):
     dep = _row(replicas=2)
     _serving(mock_db, dep)
@@ -158,6 +162,7 @@ async def test_replace_keeps_the_cluster_replica_count(client_for_user, super_us
     assert k8s.create_or_patch.await_args.kwargs["resource_versions"] == {k8s_resource_names(dep)["deployment"]: "41"}
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_explicit_replicas_win(client_for_user, super_user, mock_db):
     dep = _row(replicas=2)
     _serving(mock_db, dep)
@@ -167,6 +172,7 @@ async def test_explicit_replicas_win(client_for_user, super_user, mock_db):
     assert _sent(k8s)["spec"]["replicas"] == 4 and resp.json()["replicas"] == 4
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_the_rollout_guard_judges_the_cluster_count(client_for_user, super_user, mock_db):
     """Scaled to one pod in the cluster: a replace rollout would take the only pod down."""
     dep = _row(replicas=2, runtime={"rollout": "replace"})
@@ -245,6 +251,7 @@ async def test_discard_with_a_hash_the_admin_did_not_see_is_refused(client_for_u
         event.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_llmd_conversion")
 async def test_a_put_that_discards_is_recorded_too(client_for_user, super_user, mock_db):
     dep = _row()
     _serving(mock_db, dep)

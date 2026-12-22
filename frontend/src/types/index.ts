@@ -880,7 +880,6 @@ export interface ModelDeployment {
   /** GPU type profile name; resolved per cluster at deploy time. */
   gpu_type: string | null;
   serving_mode: ServingMode;
-  aggregated_router?: AggregatedRouterConfig | null;
   pd_config: PdConfig | null;
   runtime: RuntimeOptions | null;
   /** P/D: per-role observed status from the reconciler. */
@@ -890,6 +889,11 @@ export interface ModelDeployment {
   router_stack_id: string | null;
   router_stack_created: boolean;
   router_apply_error?: string | null;
+  router: RecipeRouter | null;
+  llmd_release_id: string | null;
+  llmd_image_tags: LlmdImageTags | null;
+  /** The router stack is applied and the Ingress waits to move to it. */
+  router_cutover_pending: boolean;
   /** Detail endpoint: the linked router with live ArgoCD state. */
   router_stack?: RouterStackSummary | null;
   ingress_host: string;
@@ -967,6 +971,8 @@ export interface RecipeDiff {
   rollout: { mode: RolloutMode; extra_gpus: number; gpu_resource_key: string; blocked: string | null };
   /** LiteLLM would be told something else (served name / key): unregister now, re-register on Ready. */
   reregister: boolean;
+  /** Conversion or serving-change notes for the re-apply. */
+  warnings?: string[];
 }
 
 /** Registered K8s cluster — masked (never includes the kubeconfig). */
@@ -1014,6 +1020,10 @@ export interface LlmdStackSummary {
   chart_name: string;
   chart_version: string;
   epp_image: string;
+  /** The release the stack takes its chart and EPP image from; null for a legacy stack. */
+  llmd_release_id: string | null;
+  /** Sorted keys of the router features the owning deployment enabled; empty for a standalone stack. */
+  features: string[];
   chart_overrides: {
     chart_repo: string | null;
     chart_name: string | null;
@@ -1072,13 +1082,6 @@ export type ServingEngine = "vllm" | "sglang";
 export type EngineArgs = Record<string, string | number | boolean>;
 
 // ─── Prefill/decode disaggregation ───────────────────────────
-export interface AggregatedRouterConfig {
-  chart_repo?: string;
-  chart_name?: string;
-  chart_version?: string;
-  values_yaml?: string;
-}
-
 export type ServingMode = "aggregated" | "pd";
 
 /**
@@ -1124,10 +1127,10 @@ export interface PdSecurityContext {
   capabilities?: string[];
 }
 
-/** The decode pool's routing sidecar (initContainer); a blank image uses the portal's sidecar image. */
+/** The decode pool's routing sidecar (initContainer); the image comes from the llm-d release, and args set here replace the release's. */
 export interface SidecarSpec {
-  image?: string | null;
-  args?: string[];
+  /** null = the release's args. */
+  args?: string[] | null;
   env?: Record<string, string>;
   requests?: Record<string, string>;
   limits?: Record<string, string>;
@@ -1139,28 +1142,133 @@ export interface PdRoleOverride extends Partial<PoolConfig> {
   sidecar?: SidecarSpec | null;
 }
 
-/** The llm-d router a P/D deployment creates: EPP tuning + stack-level overrides. */
+/** P/D stack-level router override; features, chart and images live in `router` and the release. */
 export interface PdRouterConfig {
-  peak_prefill_throughput?: number;
-  prefix_tokens_to_match?: number;
-  epp_registry?: string | null;
-  epp_repository?: string | null;
-  epp_tag?: string | null;
-  epp_replicas?: number | null;
   ingress_class?: string | null;
-  /** The router chart's values.yaml as written; supersedes the structured EPP/scheduler fields. */
-  values_yaml?: string | null;
-  chart_repo?: string | null;
-  chart_name?: string | null;
-  chart_version?: string | null;
 }
 
-/** POST /api/admin/serving-recipes/router-defaults */
-export interface RouterDefaults {
-  values_yaml: string;
+// ─── llm-d releases and router features ──────────────────────
+
+export type LlmdRouterMode = "aggregated" | "pd";
+
+/** GET /api/admin/llmd/releases item. */
+export interface LlmdRelease {
+  id: string;
+  name: string;
   chart_repo: string;
   chart_name: string;
   chart_version: string;
+  feature_set: string;
+  epp_registry: string;
+  epp_repository: string;
+  epp_tag: string;
+  envoy_repository: string | null;
+  envoy_tag: string | null;
+  sidecar_repository: string;
+  sidecar_tag: string;
+  sidecar_args: string[];
+  is_default: boolean;
+  archived: boolean;
+  description: string | null;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  /** Deployments using the release; chart and images are locked while above 0. */
+  used_by: number;
+  /** Which image tags move (`epp`, `envoy`, `sidecar` with main or latest). */
+  warnings: string[];
+}
+
+/** POST/PUT body for a release; `sidecar_args` defaults from the feature set on the server. */
+export interface LlmdReleaseInput {
+  name: string;
+  chart_repo: string;
+  chart_name: string;
+  chart_version: string;
+  feature_set: string;
+  epp_registry: string;
+  epp_repository: string;
+  epp_tag: string;
+  envoy_repository?: string | null;
+  envoy_tag?: string | null;
+  sidecar_repository: string;
+  sidecar_tag: string;
+  sidecar_args?: string[] | null;
+  description?: string | null;
+}
+
+export interface LlmdInputField {
+  name: string;
+  kind: "int" | "float" | "bool" | "choice";
+  default: number | boolean | string | null;
+  minimum: number | null;
+  maximum: number | null;
+  choices: string[];
+  required: boolean;
+  min_chart_version: string | null;
+}
+
+export interface LlmdFeature {
+  key: string;
+  label_key: string;
+  modes: LlmdRouterMode[];
+  fields: LlmdInputField[];
+  /** Needs at least one of these enabled. */
+  requires_any: string[];
+  conflicts: string[];
+  single_epp: boolean;
+  /** Changes the serving pods (for example KV events), so saving it can roll them. */
+  serving_change: boolean;
+  /** Cannot be turned off in these modes. */
+  mandatory_in: LlmdRouterMode[];
+}
+
+/** GET /api/admin/llmd/feature-sets item. */
+export interface LlmdFeatureSet {
+  name: string;
+  api_version: string;
+  default_sidecar_args: string[];
+  mode_defaults: Partial<Record<LlmdRouterMode, Record<string, Record<string, number | boolean | string>>>>;
+  features: LlmdFeature[];
+}
+
+export type RouterFeatureValues = Record<string, number | boolean | string>;
+
+/** The recipe or deployment `router`: chosen features with their inputs, plus overrides. */
+export interface RecipeRouter {
+  features: Record<string, RouterFeatureValues>;
+  epp: { replicas?: number; resources?: Record<string, unknown> };
+  proxy: { resources?: Record<string, unknown> };
+  extra_values: string | null;
+  /** Hand-written EPP config; locks the feature picker. */
+  advanced: { feature_set: string; epp_config: string } | null;
+}
+
+/** POST /api/admin/serving-recipes/router-render body. */
+export interface RouterRenderBody {
+  serving_mode: LlmdRouterMode;
+  engine: ServingEngine;
+  router: RecipeRouter | null;
+  llmd_release_id?: string | null;
+}
+
+/** POST /api/admin/serving-recipes/router-render; chart and image versions come from the release. */
+export interface RouterRenderResult {
+  values_yaml: string;
+  epp_config_yaml: string;
+  feature_set: string;
+  release_id: string;
+  warnings: string[];
+}
+
+/** Per-image tag overrides; blank or missing = the release's tag. */
+export type LlmdImageTags = Partial<Record<"epp" | "envoy" | "sidecar", string>>;
+
+/** POST /api/model-deployments/{id}/router/convert body. */
+export interface ConvertRouterBody {
+  llmd_release_id?: string | null;
+  llmd_image_tags?: LlmdImageTags | null;
 }
 
 /** Who orchestrates a P/D pair (router + KV plumbing); only llm-d today. */
@@ -1172,7 +1280,6 @@ export interface PdConfig {
   decode?: PdRoleOverride;
   nixl_port?: number;
   kv_transfer_extra?: Record<string, unknown>;
-  sidecar_image?: string | null;
   router?: PdRouterConfig;
 }
 
@@ -1239,6 +1346,8 @@ export interface RecipeValidationMark {
   id: string;
   name: string;
   outcome: "selected" | "passed";
+  /** The llm-d release the validation measured on; null for validations before releases existed. */
+  llmd_release_id?: string | null;
 }
 
 export interface ServingRecipe {
@@ -1269,7 +1378,8 @@ export interface ServingRecipe {
   /** GPU type profile name; resolved per cluster at deploy time. */
   gpu_type: string | null;
   serving_mode: ServingMode;
-  aggregated_router?: AggregatedRouterConfig | null;
+  /** The llm-d router features and overrides; null = no router (single-pool) or the mode default. */
+  router?: RecipeRouter | null;
   pd_config: PdConfig | null;
   runtime: RuntimeOptions | null;
   created_by: string | null;
@@ -1525,11 +1635,14 @@ export interface CreateDeploymentBody {
   ingress_path: string;
   ingress_class: string;
   serving_mode?: ServingMode;
-  aggregated_router?: AggregatedRouterConfig | null;
   pd_config?: PdConfig | null;
   runtime?: RuntimeOptions | null;
   /** P/D: link this llm-d stack instead of auto-creating `<model>-router`. */
   router_stack_id?: string | null;
+  router?: RecipeRouter | null;
+  /** null/unset = the default llm-d release. */
+  llmd_release_id?: string | null;
+  llmd_image_tags?: LlmdImageTags | null;
 }
 
 // ─── Serving home (GET /api/admin/serving/overview) ───────────

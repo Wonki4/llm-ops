@@ -8,8 +8,8 @@ import { ArrowLeft, FileCode2, Loader2, ScrollText } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
-import { useCreateServingRecipe, useGpuTypes, useRouterDefaults, useUpdateServingRecipe } from "@/hooks/use-api";
-import type { PdConfig, PdFramework, PdRoleOverride, PoolConfig, ServingEngine, ServingMode, ServingRecipe, ServingRecipeInput, StorageEntry } from "@/types";
+import { useCreateServingRecipe, useGpuTypes, useUpdateServingRecipe } from "@/hooks/use-api";
+import type { PdConfig, PdFramework, PdRoleOverride, PoolConfig, RecipeRouter, ServingEngine, ServingMode, ServingRecipe, ServingRecipeInput, StorageEntry } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -17,11 +17,13 @@ import { DEFAULT_ACCESS_LOG_EXCLUDE_PATHS, DEFAULT_ENGINE_ARGS, DEFAULT_ENV, DEF
 import { Field } from "@/components/engine-args-fields";
 import { PoolConfigCards } from "@/components/pool-config-cards";
 import { PdRolePanel } from "@/components/pd-role-panel";
-import { PdRouterPanel } from "@/components/pd-router-panel";
+import { PdTransferSettings } from "@/components/pd-transfer-settings";
+import { RecipeRouterTab, useRecipeRouterBasis } from "@/components/recipe-router-tab";
 import { RecipeYamlPanel, RecipeYamlPreview } from "@/components/recipe-yaml-preview";
 import { FormCard, FormSection } from "@/components/form-section";
 import { RecipeRepositoryIcon } from "@/components/recipe-repository-icon";
 import { splitEngineArgs } from "@/lib/recipe-drafts";
+import { defaultRouter, routerInputIssues, switchRouterMode } from "@/lib/llmd-router";
 import { DEFAULT_PD_FRAMEWORK, defaultPdExtras, defaultSidecar, retargetPdExtras, PD_FRAMEWORKS, PD_ROLES, POOL_KEYS, effectiveRole, poolOf, type PdRole } from "@/lib/pd-serving";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
@@ -74,7 +76,7 @@ function withListedArgs(input: ServingRecipeInput): ServingRecipeInput {
 /** A pool entering P/D for the first time starts with the default P/D settings; one that has its own keeps them. */
 function withPdDefaults(pool: PdRoleOverride, role: PdRole, pd: PdConfig): PdRoleOverride {
   const out = pool.pd_extras ? pool : { ...pool, pd_extras: defaultPdExtras(role, pd) };
-  return role === "decode" && !out.sidecar ? { ...out, sidecar: defaultSidecar(pd) } : out;
+  return role === "decode" && !out.sidecar ? { ...out, sidecar: defaultSidecar() } : out;
 }
 
 /** Page chrome shared by the create and edit routes. */
@@ -130,7 +132,7 @@ export function ServingRecipeForm({
   const createMut = useCreateServingRecipe();
   const updateMut = useUpdateServingRecipe();
   const { data: gpuTypes } = useGpuTypes();
-  const { data: routerDefaults } = useRouterDefaults();
+  const { release: defaultRelease, set: featureSet } = useRecipeRouterBasis();
 
   // Drafts from the reverse parser predate some fields; BLANK fills the gaps.
   const seed: ServingRecipeInput = withListedArgs(withFullRoles({ ...BLANK, hf_repo_id: initialRepo ?? null, ...(recipe ? toInput(recipe) : initial ?? {}) }));
@@ -140,6 +142,9 @@ export function ServingRecipeForm({
     return extra && Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "";
   });
   const [pdTab, setPdTab] = useState<PdTab>("prefill");
+  // A mode switch cleared a hand-written EPP config (shown on the router tab until the next edit), and a failed save shows field errors.
+  const [advancedCleared, setAdvancedCleared] = useState(false);
+  const [routerErrorsShown, setRouterErrorsShown] = useState(false);
   // Bumped when a pool's config is replaced wholesale (mode switch, copy) so its cards re-read their text areas.
   const [poolNonce, setPoolNonce] = useState<Record<PdRole | "base", number>>({ prefill: 0, decode: 0, base: 0 });
   // The request body being previewed as YAML (null = closed) and a nonce so each open remounts the dialog.
@@ -148,14 +153,16 @@ export function ServingRecipeForm({
 
   const saving = draftPending || createMut.isPending || updateMut.isPending;
   const isPd = form.serving_mode === "pd";
-  const aggregatedDefaults = useRouterDefaults("aggregated", !isPd && form.aggregated_router != null);
   const pd: PdConfig = form.pd_config ?? {};
   const repositoryId = form.hf_repo_id || (isPd ? pd.prefill?.model_path : form.model_path) || "";
   const repositoryOwner = /^([A-Za-z0-9_][A-Za-z0-9._-]*)\/[A-Za-z0-9_][A-Za-z0-9._-]*$/.exec(repositoryId)?.[1];
   const gpuTypeList = gpuTypes ?? [];
 
-  function setAggregatedRouter(config: ServingRecipeInput["aggregated_router"]) {
-    setForm((f) => ({ ...f, aggregated_router: config }));
+  const routerMode = form.serving_mode;
+  const routerConfig: RecipeRouter | null = form.router ?? (featureSet ? defaultRouter(featureSet, routerMode) : null);
+  function setRouterConfig(next: RecipeRouter) {
+    setAdvancedCleared(false);
+    setForm((f) => ({ ...f, router: next }));
   }
 
   function switchEngine(next: ServingEngine) {
@@ -174,18 +181,22 @@ export function ServingRecipeForm({
 
   /** P/D needs vLLM: switching to it also switches the engine and seeds both pools from the aggregated cards. */
   function switchMode(next: ServingMode) {
+    if (next === form.serving_mode) return;
     if (next === "pd") switchEngine("vllm");
+    // The router's features are per mode: they reset to the new mode's defaults and a hand-written EPP config is cleared.
+    setAdvancedCleared(!!form.router?.advanced);
     setForm((f) => {
-      if (next !== "pd") return { ...f, serving_mode: next };
+      // Without the feature set the router falls back to the new mode's default once it loads.
+      const modeRouter = featureSet ? switchRouterMode(f.router ?? defaultRouter(featureSet, f.serving_mode), featureSet, next) : null;
+      if (next !== "pd") return { ...f, serving_mode: next, router: modeRouter };
       const pdc: PdConfig = f.pd_config ?? {};
       return {
         ...f,
         serving_mode: "pd",
+        router: modeRouter,
         pd_config: {
           ...pdc,
           framework: pdc.framework ?? DEFAULT_PD_FRAMEWORK,
-          // A recipe entering P/D starts with the router's values.yaml (an older P/D recipe keeps its fields).
-          router: pdc.router?.values_yaml != null || !routerDefaults ? pdc.router : { ...(pdc.router ?? {}), values_yaml: routerDefaults.values_yaml },
           prefill: withPdDefaults(effectiveRole(f, pdc.prefill), "prefill", pdc),
           decode: withPdDefaults(effectiveRole(f, pdc.decode), "decode", pdc),
         },
@@ -215,7 +226,14 @@ export function ServingRecipeForm({
   }
 
   // The live side panel renders what the form would send, a moment after typing stops.
-  const draft = useMemo(() => recipeRequestBody(form, kvExtraText), [form, kvExtraText]);
+  const routerIssueCount = useMemo(
+    () => (routerConfig && featureSet && defaultRelease ? routerInputIssues(routerConfig, featureSet, defaultRelease.chart_version).length : 0),
+    [routerConfig, featureSet, defaultRelease],
+  );
+  const draft = useMemo(
+    () => recipeRequestBody(form, kvExtraText, { router: routerConfig, issues: routerIssueCount }),
+    [form, kvExtraText, routerConfig, routerIssueCount],
+  );
   const liveRecipe = useDebounced(draft.ok ? draft.body : null, 600);
 
   /** The request body for the current form, or null after toasting what is missing (the name only matters on save). */
@@ -226,6 +244,7 @@ export function ServingRecipeForm({
     }
     if (draft.ok) return draft.body;
     toast.error(t(DRAFT_ERROR_KEY[draft.error]));
+    if (draft.error === "router_input") setRouterErrorsShown(true);
     if (draft.tab) setPdTab(draft.tab);
     return null;
   }
@@ -358,53 +377,21 @@ export function ServingRecipeForm({
                   />
                 </TabsContent>
               ))}
-              <TabsContent value="router" forceMount className="data-[state=inactive]:hidden">
-                <PdRouterPanel
-                value={pd} onChange={setPd} kvExtraText={kvExtraText} onKvExtraChange={setKvExtraText}
-                poolsHaveSettings={PD_ROLES.every((r) => !!pd[r]?.pd_extras)}
-                decodeHasSidecar={!!pd.decode?.sidecar}
-              />
+              <TabsContent value="router" forceMount className="space-y-4 data-[state=inactive]:hidden">
+                <RecipeRouterTab
+                  value={routerConfig} onChange={setRouterConfig} mode="pd" engine={form.engine}
+                  advancedCleared={advancedCleared} showErrors={routerErrorsShown}
+                />
+                <PdTransferSettings
+                  value={pd} onChange={setPd} kvExtraText={kvExtraText} onKvExtraChange={setKvExtraText}
+                  poolsHaveSettings={PD_ROLES.every((r) => !!pd[r]?.pd_extras)}
+                />
               </TabsContent>
             </Tabs>
           </>
         ) : (
           <FormCard>
             {recipeSection}
-            <div className="space-y-3 px-5 py-4">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={form.aggregated_router != null}
-                  onChange={(e) => setAggregatedRouter(e.target.checked ? {} : null)} />
-                {t("aggregatedRouter")}
-              </label>
-              {form.aggregated_router != null && (
-                <div className="space-y-3">
-                  <div className="grid gap-3 lg:grid-cols-[2fr_2fr_1fr]">
-                    {([
-                      ["chart_repo", "pdChartRepo"], ["chart_name", "pdChartName"], ["chart_version", "pdChartVersion"],
-                    ] as const).map(([key, label]) => (
-                      <Field key={key} id={`aggregated-${key}`} label={t(label)}>
-                        <Input id={`aggregated-${key}`} className="font-mono text-xs"
-                          value={form.aggregated_router?.[key] ?? ""} placeholder={aggregatedDefaults.data?.[key]}
-                          onChange={(e) => setAggregatedRouter({ ...form.aggregated_router, [key]: e.target.value || undefined })} />
-                      </Field>
-                    ))}
-                  </div>
-                  <Field id="aggregated-router-values" label="Helm values.yaml" hint={t("aggregatedRouterHint")}>
-                    <textarea id="aggregated-router-values" rows={18} spellCheck={false}
-                      className="w-full rounded-md border bg-background p-2 font-mono text-xs"
-                      value={form.aggregated_router.values_yaml ?? aggregatedDefaults.data?.values_yaml ?? ""}
-                      onChange={(e) => setAggregatedRouter({ ...form.aggregated_router, values_yaml: e.target.value })} />
-                  </Field>
-                  {form.aggregated_router.values_yaml != null && aggregatedDefaults.data && (
-                    <details className="text-xs">
-                      <summary className="cursor-pointer">{t("routerDefaultValues", { version: aggregatedDefaults.data.chart_version })}</summary>
-                      <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-3">{aggregatedDefaults.data.values_yaml}</pre>
-                    </details>
-                  )}
-                  {aggregatedDefaults.isError && <Button type="button" variant="outline" size="sm" onClick={() => aggregatedDefaults.refetch()}>{tc("retry")}</Button>}
-                </div>
-              )}
-            </div>
             <PoolConfigCards
               key={`base-${poolNonce.base}`}
               idPrefix="recipe"
@@ -414,6 +401,15 @@ export function ServingRecipeForm({
               onChange={({ storages, ...patch }) => setForm((f) => ({ ...f, ...patch, ...(storages !== undefined && { storages: storages ?? [] }) }))}
             />
           </FormCard>
+        )}
+        {!isPd && (
+          <div data-testid="recipe-router-section" className="space-y-2">
+            <h2 className="px-1 text-sm font-semibold">{t("pdTabRouter")}</h2>
+            <RecipeRouterTab
+              value={routerConfig} onChange={setRouterConfig} mode="aggregated" engine={form.engine}
+              advancedCleared={advancedCleared} showErrors={routerErrorsShown}
+            />
+          </div>
         )}
 
         <div className="sticky bottom-0 z-10 -mx-1 flex items-center justify-end gap-2 bg-background/90 px-1 py-3 backdrop-blur">
@@ -450,9 +446,10 @@ export function ServingRecipeForm({
 /** Text inputs and selects one step shorter than the app default, for the dense recipe form. */
 const COMPACT_CONTROLS = "[&_input[data-slot=input]]:h-8 [&_select]:h-8";
 
-type DraftError = "required" | "kv_extra" | "tool_parser";
-const DRAFT_ERROR_KEY: Record<DraftError, "requiredError" | "pdKvExtraInvalid" | "toolParserRequired"> = {
+type DraftError = "required" | "kv_extra" | "tool_parser" | "router_input" | "router_loading";
+const DRAFT_ERROR_KEY: Record<DraftError, "requiredError" | "pdKvExtraInvalid" | "toolParserRequired" | "routerInputInvalid" | "routerLoading"> = {
   required: "requiredError", kv_extra: "pdKvExtraInvalid", tool_parser: "toolParserRequired",
+  router_input: "routerInputInvalid", router_loading: "routerLoading",
 };
 
 type RequestBody =
@@ -464,15 +461,25 @@ type RequestBody =
  * (and which P/D tab holds the problem). Pure: the save path toasts, the live
  * preview just waits.
  */
-function recipeRequestBody(form: ServingRecipeInput, kvExtraText: string): RequestBody {
+function recipeRequestBody(
+  form: ServingRecipeInput,
+  kvExtraText: string,
+  routerState: { router: RecipeRouter | null; issues: number },
+): RequestBody {
   const keepStorages = (list: StorageEntry[] | null | undefined) => (list ?? []).filter((s) => s.storage_id);
-  const body: ServingRecipeInput = { ...form, storages: keepStorages(form.storages), pd_config: null };
+  // A save replaces the whole recipe, so `router` is always sent (the mode's default when none was stored).
+  const { router, issues } = routerState;
+  const body: ServingRecipeInput = { ...form, storages: keepStorages(form.storages), pd_config: null, router };
+  const routerError = (tab?: PdTab): RequestBody | null =>
+    !router ? { ok: false, error: "router_loading", tab } : issues > 0 ? { ok: false, error: "router_input", tab } : null;
   if (form.serving_mode !== "pd") {
     if (!form.image.trim() || !form.model_path.trim()) return { ok: false, error: "required" };
     if (form.engine === "vllm" && missingToolCallParser(form.engine_args, form.vllm_extra_args)) return { ok: false, error: "tool_parser" };
-    return { ok: true, body };
+    return routerError() ?? { ok: true, body };
   }
-  const pd: PdConfig = form.pd_config ?? {};
+  // `sidecar_image` left the backend with the release (rows saved before may still carry it).
+  const { sidecar_image: legacySidecarImage, ...pd }: PdConfig & { sidecar_image?: unknown } = form.pd_config ?? {};
+  void legacySidecarImage;
   const prefill = pd.prefill ?? {};
   const decode = pd.decode ?? {};
   for (const [role, pool] of [["prefill", prefill], ["decode", decode]] as const) {
@@ -489,6 +496,8 @@ function recipeRequestBody(form: ServingRecipeInput, kvExtraText: string): Reque
       return { ok: false, error: "kv_extra", tab: "router" };
     }
   }
+  const pdRouterError = routerError("router");
+  if (pdRouterError) return pdRouterError;
   // The row keeps the prefill pool's values as its representative copy (required
   // columns, list views); each pool's own config is what gets rendered. Except the
   // fields that add up: the loader (effectiveRole) and the backend (role_view) put
@@ -506,13 +515,12 @@ function recipeRequestBody(form: ServingRecipeInput, kvExtraText: string): Reque
     body: {
       ...body,
       ...representative,
-      aggregated_router: null,
       image: prefill.image ?? "",
       model_path: prefill.model_path ?? "",
       gpu_resource_key: prefill.gpu_resource_key ?? "nvidia.com/gpu",
       storages: keepStorages(prefill.storages),
       gpu_count: Math.max(prefill.gpu_count ?? 0, decode.gpu_count ?? 0),
-      pd_config: { ...pd, prefill: withStorages(prefill), decode: withStorages(decode), kv_transfer_extra: kvExtra ?? {}, sidecar_image: pd.sidecar_image?.trim() || null },
+      pd_config: { ...pd, prefill: withStorages(prefill), decode: withStorages(decode), kv_transfer_extra: kvExtra ?? {} },
     },
   };
 }

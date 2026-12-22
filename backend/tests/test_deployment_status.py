@@ -51,7 +51,11 @@ async def test_read_deployment_status_reports_rollout_progress():
     live = types.SimpleNamespace(
         metadata=types.SimpleNamespace(uid="deployment-uid", generation=5, annotations=None, labels=None),
         spec=types.SimpleNamespace(
-            replicas=2, template=types.SimpleNamespace(spec=types.SimpleNamespace(containers=[]))
+            replicas=2,
+            template=types.SimpleNamespace(
+                metadata=types.SimpleNamespace(labels={"llm-d.ai/model": "llama"}),
+                spec=types.SimpleNamespace(containers=[]),
+            ),
         ),
         status=types.SimpleNamespace(
             ready_replicas=1, available_replicas=1, updated_replicas=1, replicas=3,
@@ -70,3 +74,4 @@ async def test_read_deployment_status_reports_rollout_progress():
     assert obs["ready"] == 1 and obs["desired"] == 2 and obs["available"] == 1
     assert obs["updated"] == 1 and obs["total"] == 3
     assert obs["generation"] == 5 and obs["observed_generation"] == 4
+    assert obs["labels"] == {} and obs["template_labels"] == {"llm-d.ai/model": "llama"}

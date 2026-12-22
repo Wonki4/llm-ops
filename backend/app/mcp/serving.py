@@ -46,7 +46,7 @@ async def create_recipe(body, user, db):
 async def preview_deployment(recipe_id, target: DeployTarget, user, db):
     recipe = await recipes.get_recipe(recipe_id, user, db)
     body = deploy_body(recipe, target)
-    return await deployments.preview_deployment_registration(body, include_ingress=True, user=user, db=db)
+    return await deployments.preview_deployment_registration(body, user=user, db=db)
 
 
 async def deploy(recipe_id, target: DeployTarget, user, db):
@@ -82,6 +82,8 @@ async def update_recipe(recipe_id, patch, user, db):
     if body.serving_mode != current["serving_mode"]:
         # RecipeBody initializes or clears the PD settings when switching modes.
         fields.add("pd_config")
+        if "router" not in patch:
+            body.router = None  # the old mode's router features do not carry over
     return await recipes.save_recipe_update(recipe, body, user, db, fields=fields)
 
 
@@ -135,7 +137,7 @@ async def recovery_recipe(deployment_id, patch, user, db, *, preview_id=None):
         for key, value in updates.items():
             setattr(recipe, key, value)
         recipe.updated_by = user.user_id
-    return await deployments.apply_deployment_recipe(db, dep, recipe, get_litellm_client(), user)
+    return await deployments.apply_deployment_recipe(db, dep, recipe, get_litellm_client(), user, convert=True)
 
 
 async def scale(deployment_id, replicas, role, user, db):
