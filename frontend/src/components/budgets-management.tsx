@@ -37,6 +37,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ModelBudgets } from "@/components/model-budgets";
+import { ALL_MODELS } from "@/lib/model-budgets";
 import type { Budget } from "@/types";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
@@ -302,6 +304,13 @@ export function BudgetManagement() {
         <p className="text-muted-foreground mt-1">
           {t("pageDescription")}
         </p>
+      </div>
+
+      <ModelBudgets model={ALL_MODELS} />
+
+      <div className="border-t pt-6">
+        <h2 className="text-lg font-semibold">{t("litellmTitle")}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{t("litellmDescription")}</p>
       </div>
 
       {/* Stats + Orphan cleanup */}

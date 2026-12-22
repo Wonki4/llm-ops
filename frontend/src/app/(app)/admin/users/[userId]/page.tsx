@@ -1,6 +1,7 @@
 "use client";
 
 import { ModelDemandPanel } from "@/components/model-demand";
+import { AppliedBudgets } from "@/components/model-budgets";
 import { AppliedRateLimits } from "@/components/model-rate-limits";
 
 import { Suspense, use, useMemo, useState } from "react";
@@ -238,6 +239,8 @@ function AdminUserDetailPage({
   }
 
   const { user, keys, teams } = data;
+  const teamChoices = teams.map((x) => ({ id: x.team_id, name: x.team_alias || x.team_id }));
+  const keyChoices = keys.map((k) => ({ id: k.token, name: k.key_alias || k.key_name || `${k.token.slice(0, 12)}…` }));
 
   return (
     <div className="space-y-6">
@@ -523,11 +526,8 @@ function AdminUserDetailPage({
         </TabsContent>
       </Tabs>
 
-      <AppliedRateLimits
-        page={{ userId: user.litellm_user_id ?? user.user_id }}
-        teams={teams.map((x) => ({ id: x.team_id, name: x.team_alias || x.team_id }))}
-        keys={keys.map((k) => ({ id: k.token, name: k.key_alias || k.key_name || `${k.token.slice(0, 12)}…` }))}
-      />
+      <AppliedRateLimits page={{ userId: user.litellm_user_id ?? user.user_id }} teams={teamChoices} keys={keyChoices} />
+      <AppliedBudgets page={{ userId: user.litellm_user_id ?? user.user_id }} teams={teamChoices} keys={keyChoices} />
 
       <Dialog
         open={!!editingKey}

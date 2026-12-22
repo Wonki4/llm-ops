@@ -12,6 +12,7 @@ import { ModelStatusHistorySection } from "@/components/model-status-history-sec
 import { ModelCatalogEditor } from "@/components/model-catalog-editor";
 import { ModelConnectionList } from "@/components/model-connection-list";
 import { ModelCostScheduleSection } from "@/components/model-cost-schedule-section";
+import { ModelBudgets } from "@/components/model-budgets";
 import { ModelRateLimitTab } from "@/components/model-rate-limits";
 import { formatModelPrice } from "@/lib/model-pricing";
 import { accessGroupsOf } from "@/lib/access-groups";
@@ -55,7 +56,12 @@ function Detail() {
       </div>
     )}
     {tab === "pricing" && <Pricing name={name} />}
-    {tab === "limits" && <ModelRateLimitTab modelName={name} />}
+    {tab === "limits" && (
+      <div className="space-y-12">
+        <ModelRateLimitTab modelName={name} />
+        <ModelBudgets model={name} />
+      </div>
+    )}
     {tab === "assignments" && <ModelAssignments name={name} groups={accessGroupsOf(model)} />}
   </div>;
 }

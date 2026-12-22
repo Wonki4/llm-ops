@@ -61,7 +61,7 @@ export function changeableSubject(
 }
 
 /** Whether the rule behind a limit is this page's own, so removing it here affects no one else. */
-export function ownsRule(limit: AppliedRateLimit, page: RateLimitPage): boolean {
+export function ownsRule(limit: Pick<AppliedRateLimit, "scope" | "source" | keyof RateLimitSubject>, page: RateLimitPage): boolean {
   if (!changeableSubject(limit, page) || limit.source === "default") return false;
   return limit.source === "exception" || page.teamId !== undefined;
 }
