@@ -614,10 +614,14 @@ export function AppliedRateLimits({
 
 // ─── The signed-in user's keys ────────────────────────────────
 
-type KeyLimits = ReturnType<typeof limitsOfKey>;
+interface KeyLimits {
+  /** The key's own limit over all models together. */
+  total: Rate | null;
+  models: ReturnType<typeof limitsOfKey>;
+}
 
-/** For each of the signed-in user's keys: how much of each model it can use. Leaves out models it cannot call. */
-export function useKeyLimits(): (key: ApiKey) => KeyLimits {
+/** What each of the signed-in user's keys can use, or null without a limit. Leaves out models it cannot call. */
+export function useKeyLimits(): (key: ApiKey) => KeyLimits | null {
   const limits = useMyRateLimits().data;
   const models = useModels().data;
   const teams = useMyTeams().data;
@@ -626,41 +630,47 @@ export function useKeyLimits(): (key: ApiKey) => KeyLimits {
   const byName = useMemo(() => new Map(models?.map((m) => [m.model_name, m])), [models]);
   return (key) => {
     const owner = key.team_id ? teams?.find((x) => x.team_id === key.team_id) : me?.models && { models: me.models };
-    return limitsOfKey(limits ?? [], key).filter((x) => mayCall(x.model, key.models, owner, index, byName));
+    const ofModels = limitsOfKey(limits ?? [], key).filter((x) => mayCall(x.model, key.models, owner, index, byName));
+    const total = key.rpm_limit != null || key.tpm_limit != null ? { rpm: key.rpm_limit, tpm: key.tpm_limit } : null;
+    return total || ofModels.length > 0 ? { total, models: ofModels } : null;
   };
-}
-
-/** A key's limit over all models. Where only single models have one, "-" would read as no limit at all. */
-export function KeyLimitCell({ total, limits }: { total: number | null; limits: KeyLimits }) {
-  const t = useTranslations("modelRateLimits");
-  return <>{total?.toLocaleString() ?? (limits.length > 0 ? t("perModel") : "-")}</>;
 }
 
 const FEW = 5;
 
-/** The row under a key: how much of each model the key can use in a minute. */
-export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits; colSpan: number }) {
+/** The row under a key: how much the key can use in a minute, in all and of each model. */
+export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; colSpan: number }) {
   const t = useTranslations("modelRateLimits");
   const [all, setAll] = useState(false);
-  if (limits.length === 0) return null;
+  if (!limits) return null;
+  const { total, models } = limits;
+  // Without a total the models below still have theirs, so the total is not "unlimited".
+  const rates = (rate: Rate, none: React.ReactNode) =>
+    (["tpm", "rpm"] as const).map((kind) => (
+      <span key={kind} className="flex justify-between gap-2 tabular-nums">
+        <span className="text-muted-foreground">{kind.toUpperCase()}</span>
+        {rate[kind]?.toLocaleString() ?? <span className="text-muted-foreground">{none}</span>}
+      </span>
+    ));
   return (
     <TableRow data-testid="key-model-limits" className="hover:bg-transparent">
       <TableCell colSpan={colSpan} className="pt-0 pb-3">
         <div className="inline-grid grid-cols-[auto_auto_auto] gap-x-6 gap-y-1 rounded-md bg-muted/50 px-3 py-2 text-xs">
-          {(all ? limits : limits.slice(0, FEW)).map((x) => (
+          {total && (
+            <>
+              <span className="font-medium">{t("allModels")}</span>
+              {rates(total, t("noneOfItsOwn"))}
+            </>
+          )}
+          {(all ? models : models.slice(0, FEW)).map((x) => (
             <Fragment key={x.model}>
               <span className="font-mono font-medium">{x.model}</span>
-              {(["tpm", "rpm"] as const).map((kind) => (
-                <span key={kind} className="flex justify-between gap-2 tabular-nums">
-                  <span className="text-muted-foreground">{kind.toUpperCase()}</span>
-                  {shown(x[kind], t)}
-                </span>
-              ))}
+              {rates(x, t("unlimited"))}
             </Fragment>
           ))}
-          {limits.length > FEW && (
+          {models.length > FEW && (
             <button type="button" className="col-span-3 text-left text-primary hover:underline" onClick={() => setAll(!all)}>
-              {all ? t("fewerModels") : t("moreModels", { count: limits.length - FEW })}
+              {all ? t("fewerModels") : t("moreModels", { count: models.length - FEW })}
             </button>
           )}
         </div>

@@ -5,7 +5,7 @@ import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
-import { KeyLimitCell, KeyLimitsRow, useKeyLimits } from "@/components/model-rate-limits";
+import { KeyLimitsRow, useKeyLimits } from "@/components/model-rate-limits";
 import {
   Card,
   CardContent,
@@ -239,8 +239,6 @@ export default function AllKeysPage() {
                 <TableHead>{t("colAlias")}</TableHead>
                 <TableHead>{t("colKey")}</TableHead>
                 <TableHead>{t("colTeam")}</TableHead>
-                <TableHead className="hidden lg:table-cell">TPM</TableHead>
-                <TableHead className="hidden lg:table-cell">RPM</TableHead>
                 <TableHead>{t("colCreatedAt")}</TableHead>
                 <TableHead className="w-12" />
               </TableRow>
@@ -248,7 +246,7 @@ export default function AllKeysPage() {
             <TableBody>
               {rows.map(({ key, limits }) => (
                 <Fragment key={key.token}>
-                  <TableRow className={limits.length > 0 ? "border-0 hover:bg-transparent" : undefined}>
+                  <TableRow className={limits ? "border-0 hover:bg-transparent" : undefined}>
                     <TableCell className="font-medium">
                       {key.key_alias || "-"}
                     </TableCell>
@@ -276,12 +274,6 @@ export default function AllKeysPage() {
                         <span className="text-xs text-muted-foreground">-</span>
                       )}
                     </TableCell>
-                    <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                      <KeyLimitCell total={key.tpm_limit} limits={limits} />
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                      <KeyLimitCell total={key.rpm_limit} limits={limits} />
-                    </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {formatDate(key.created_at, localeTag)}
                     </TableCell>
@@ -293,7 +285,7 @@ export default function AllKeysPage() {
                       />
                     </TableCell>
                   </TableRow>
-                  <KeyLimitsRow limits={limits} colSpan={7} />
+                  <KeyLimitsRow limits={limits} colSpan={5} />
                 </Fragment>
               ))}
             </TableBody>
@@ -301,7 +293,7 @@ export default function AllKeysPage() {
         </div>
       )}
 
-      {rows.some((x) => x.limits.length > 0) && <p className="text-xs text-muted-foreground">{t("modelLimitsHint")}</p>}
+      {rows.some((x) => x.limits) && <p className="text-xs text-muted-foreground">{t("modelLimitsHint")}</p>}
     </div>
   );
 }

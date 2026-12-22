@@ -15,7 +15,7 @@ import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import { ModelIcon } from "@/components/model-icon";
-import { KeyLimitCell, KeyLimitsRow, TeamRateLimits, useKeyLimits } from "@/components/model-rate-limits";
+import { KeyLimitsRow, TeamRateLimits, useKeyLimits } from "@/components/model-rate-limits";
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
@@ -1963,8 +1963,6 @@ export default function TeamDetailPage({
                   <TableRow>
                     <TableHead>{t("colAlias")}</TableHead>
                     <TableHead>{t("colKey")}</TableHead>
-                    <TableHead className="hidden lg:table-cell">TPM</TableHead>
-                    <TableHead className="hidden lg:table-cell">RPM</TableHead>
                     <TableHead className="hidden md:table-cell">{t("colExpiry")}</TableHead>
                     <TableHead>{t("colModels")}</TableHead>
                     <TableHead className="hidden md:table-cell">{t("colCreatedAt")}</TableHead>
@@ -1976,7 +1974,7 @@ export default function TeamDetailPage({
                     const limits = limitsOf(key);
                     return (
                       <Fragment key={key.token}>
-                        <TableRow className={limits.length > 0 ? "border-0 hover:bg-transparent" : undefined}>
+                        <TableRow className={limits ? "border-0 hover:bg-transparent" : undefined}>
                           <TableCell className="font-medium">
                             {key.key_alias || "-"}
                           </TableCell>
@@ -2008,12 +2006,6 @@ export default function TeamDetailPage({
                               </Button>
                             </div>
                           </TableCell>
-                          <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                            <KeyLimitCell total={key.tpm_limit} limits={limits} />
-                          </TableCell>
-                          <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                            <KeyLimitCell total={key.rpm_limit} limits={limits} />
-                          </TableCell>
                           <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
                             {key.expires ? formatDate(key.expires, localeTag) : "-"}
                           </TableCell>
@@ -2038,7 +2030,7 @@ export default function TeamDetailPage({
                             />
                           </TableCell>
                         </TableRow>
-                        <KeyLimitsRow limits={limits} colSpan={8} />
+                        <KeyLimitsRow limits={limits} colSpan={6} />
                       </Fragment>
                     );
                   })}
