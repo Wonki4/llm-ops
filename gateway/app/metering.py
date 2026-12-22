@@ -40,6 +40,12 @@ _PER = {"user": "user (personal keys)", "team_user": "team member", "key": "key"
 _background: set[asyncio.Task] = set()
 
 
+async def finish(seconds: float = 3) -> None:
+    """Let the last responses be counted before the gateway stops."""
+    if _background:
+        await asyncio.wait(_background, timeout=seconds)
+
+
 class Meter:
     """The reserved tokens of one admitted request."""
 

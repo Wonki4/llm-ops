@@ -151,13 +151,25 @@ def _subjects(key_hash: str, user: str, team: str) -> Iterator[tuple[str, str, l
 _ask_again_at = 0.0
 
 
-async def ask_backend(method: str, path: str, read: Callable[[dict], Any], **request: Any) -> Any:
-    """What ``read`` makes of the answer. None when there is none."""
+async def ask_backend(
+    method: str,
+    path: str,
+    read: Callable[[dict], Any],
+    *,
+    timeout: httpx.Timeout = _TIMEOUT,
+    apart: bool = False,
+    **request: Any,
+) -> Any:
+    """What ``read`` makes of the answer. None when there is none.
+
+    ``apart`` is for work beside the requests. When that fails the backend may still know keys
+    and rules, so it neither starts the pause nor waits for its end.
+    """
     global _ask_again_at
-    if monotonic() < _ask_again_at:
+    if monotonic() < _ask_again_at and not apart:
         return None
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_context) as client:
+        async with httpx.AsyncClient(timeout=timeout, verify=settings.ssl_context) as client:
             resp = await client.request(
                 method,
                 f"{settings.backend_base_url.rstrip('/')}/api/external/{path}",
@@ -167,10 +179,12 @@ async def ask_backend(method: str, path: str, read: Callable[[dict], Any], **req
         resp.raise_for_status()
         answer = read(resp.json())
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
-        _ask_again_at = monotonic() + _ASK_AGAIN
+        if not apart:
+            _ask_again_at = monotonic() + _ASK_AGAIN
         logger.warning("The backend did not answer about %s, going on with what is known: %r", path, e)
         return None
-    _ask_again_at = 0.0
+    if not apart:
+        _ask_again_at = 0.0
     return answer
 
 

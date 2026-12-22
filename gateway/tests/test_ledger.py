@@ -1,0 +1,194 @@
+"""Writing what was spent to the portal: once a minute, once per cost, whoever stops in between."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from app import ledger, limit_rules, rate_limit, spend
+from app.cost import Cost, Tokens
+from app.limit_rules import hash_key, rules_for
+from app.main import app
+from app.spend import PARTS, list_key
+
+MONTH = "2026-12"
+KEY = hash_key("sk-hong")
+PART = int(KEY[:4], 16) % PARTS
+ROW = [MONTH, KEY, "HONG", "", "A", "a1", 5, 1, 10, 20, 30, 40]
+
+
+async def use(key_hash=KEY, nanos=5):
+    await spend.charge(key_hash, ("HONG", ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), MONTH)
+
+
+async def left(redis):
+    return sorted(k for k in await redis.keys("gwspend:*") if ":turn:" not in k)
+
+
+async def older(redis, seconds):
+    for name in await redis.zrange("gwspend:claimed", 0, -1):
+        await redis.zincrby("gwspend:claimed", -seconds, name)
+
+
+async def test_a_list_is_written_and_goes_away(backend, redis):
+    await use()
+    await ledger.hand_over((PART + 1) % PARTS)
+    assert backend.written == {}
+    await ledger.hand_over(PART)
+    [(number, rows)] = backend.written.items()
+    assert rows == [ROW] and len(number) == 32
+    assert await left(redis) == []
+
+
+async def test_an_empty_list_costs_no_question(backend, redis):
+    await ledger.hand_over(PART)
+    assert backend.written == {}
+
+
+async def test_two_gateways_write_a_list_once(backend, redis):
+    await use()
+    await asyncio.gather(*(ledger.hand_over(PART) for _ in range(5)))
+    assert list(backend.written.values()) == [[ROW]]
+
+
+async def test_a_list_has_its_turn_once_a_minute(backend, redis):
+    await use()
+    await ledger.hand_over(PART)
+    await use(nanos=7)
+    await ledger.hand_over(PART)
+    assert len(backend.written) == 1
+    assert 45 < await redis.ttl(f"gwspend:turn:{PART}") <= 50
+
+
+async def test_a_lost_answer_repeats_the_same_number(backend, redis):
+    await use()
+    backend.hangs = True  # writes it down, and does not say so
+    await ledger.hand_over(PART)
+    assert len(backend.written) == 1
+    backend.hangs = False
+    await older(redis, 31)
+    await ledger.hand_over(PART)
+    assert list(backend.written.values()) == [[ROW]]
+    assert backend.asked_to_write == 2
+    assert await left(redis) == []
+
+
+async def test_a_gateway_that_died_is_taken_over_after_30_seconds(backend, redis):
+    await use()
+    backend.failing = {"spend"}
+    await ledger.hand_over(PART)
+    backend.failing = set()
+    await older(redis, 28)
+    await ledger.hand_over(0)
+    assert backend.written == {}
+    await older(redis, 3)
+    await ledger.hand_over(0)
+    assert list(backend.written.values()) == [[ROW]]
+
+
+async def test_costs_that_arrive_meanwhile_are_kept(backend, redis, monkeypatch):
+    await use()
+    answer = backend.answer
+
+    def more_is_spent(request):
+        if request.url.path.endswith("/spend"):
+            asyncio.get_running_loop().create_task(use(nanos=7))
+        return answer(request)
+
+    monkeypatch.setattr(backend, "answer", more_is_spent)
+    await ledger.hand_over(PART)
+    await spend.close()
+    assert list(backend.written.values()) == [[ROW]]
+    [open_list] = await left(redis)
+    assert [v.split()[0] for v in (await redis.hgetall(open_list)).values()] == ["7"]
+
+
+async def test_no_more_than_64_lists_wait(backend, redis):
+    backend.failing = {"spend"}
+    field = json.dumps(ROW[:6])
+    for part in [*range(PARTS), *range(6)]:
+        await redis.hset(list_key(part), field, "5 1 10 20 30 40")
+        await redis.delete(f"gwspend:turn:{part}")
+        await ledger.hand_over(part)
+    assert await redis.zcard("gwspend:claimed") == 64
+    assert {list_key(part) for part in range(6)} <= set(await left(redis))
+    backend.failing = set()
+    await older(redis, 60)
+    await ledger.hand_over(0)
+    assert len(backend.written) == 65, "all that waited, and the list whose turn it is"
+
+
+async def test_a_failing_ledger_leaves_the_limits_on(backend, redis):
+    await use()
+    backend.failing = {"spend"}
+    await ledger.hand_over(PART)
+    assert [limit.rpm for limit in await rules_for("sk-new", "A")] == [100]
+    # The other way around, too: what is spent is written although other questions fail.
+    backend.failing = {"key-owners"}
+    assert await rules_for("sk-newer", "A") == []
+    await older(redis, 31)
+    await ledger.hand_over(PART)
+    assert len(backend.written) == 1
+
+
+async def test_a_big_list_has_time_to_be_written(backend, redis, monkeypatch):
+    seen = []
+    client = limit_rules.httpx.AsyncClient
+    monkeypatch.setattr(limit_rules.httpx, "AsyncClient", lambda **kw: seen.append(kw["timeout"]) or client(**kw))
+    await use()
+    await ledger.hand_over(PART)
+    assert seen == [httpx.Timeout(30.0, connect=1.0)]
+
+
+async def test_the_loop_goes_on_after_any_error(backend, redis, monkeypatch, caplog):
+    tried = []
+
+    async def hand_over(part):
+        tried.append(part)
+        if len(tried) < 4:
+            raise [RuntimeError("odd"), OSError("no network"), KeyError("odd")][len(tried) - 1]
+
+    monkeypatch.setattr(ledger, "hand_over", hand_over)
+    monkeypatch.setattr(ledger, "_TURN", 0.01)
+    running = asyncio.create_task(ledger.run())
+    await asyncio.sleep(0.1)
+    running.cancel()
+    assert len(tried) >= 5
+    assert [(b - a) % PARTS for a, b in zip(tried, tried[1:], strict=False)] == [1] * (len(tried) - 1)
+
+
+async def test_a_slow_gateway_leaves_no_list_out(backend, redis, monkeypatch):
+    tried = []
+
+    async def hand_over(part):
+        tried.append(part)
+        await asyncio.sleep(0.03)  # three turns
+
+    monkeypatch.setattr(ledger, "hand_over", hand_over)
+    monkeypatch.setattr(ledger, "_TURN", 0.01)
+    running = asyncio.create_task(ledger.run())
+    await asyncio.sleep(0.25)
+    running.cancel()
+    assert [(b - a) % PARTS for a, b in zip(tried, tried[1:], strict=False)] == [1] * (len(tried) - 1)
+
+
+async def test_the_application_writes_while_it_runs_and_sends_the_rest_when_it_stops(backend, redis, monkeypatch):
+    monkeypatch.setattr(ledger, "_TURN", 0.001)
+    async with app.router.lifespan_context(app):
+        await use()
+        for _ in range(200):
+            if backend.written:
+                break
+            await asyncio.sleep(0.01)
+        assert list(backend.written.values()) == [[ROW]]
+        spend.charge(hash_key("sk-last"), None, Cost("A", "", 1, Tokens(1, 0, 0, 0)), MONTH)
+    found = [*await left(redis), *(r for rows in list(backend.written.values())[1:] for r in rows)]
+    assert found, "it is in Redis, or already with the portal"
+
+
+async def test_without_redis_nothing_runs(monkeypatch):
+    monkeypatch.setattr(rate_limit, "is_enabled", lambda: False)
+    monkeypatch.setattr(ledger, "run", lambda: pytest.fail("it must not start"))
+    async with app.router.lifespan_context(app):
+        pass

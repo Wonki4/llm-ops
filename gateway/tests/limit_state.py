@@ -37,6 +37,7 @@ class PlayedBackend:
         self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model
         self.asked_totals: list[list[tuple[str, ...]]] = []
         self.written: dict[str, list[list]] = {}  # rows by batch number
+        self.asked_to_write = 0
         self.status = 200
         self.failing: set[str] = set()  # paths that answer 500
         self.hangs = False
@@ -73,6 +74,7 @@ class PlayedBackend:
             answer = {"nanos": [self.totals.get(t, 0) for t in totals]}
         elif (request.method, path) == ("POST", "spend"):
             batch = json.loads(request.content)
+            self.asked_to_write += 1
             answer = {"added": batch["id"] not in self.written}
             self.written.setdefault(batch["id"], batch["rows"])
         if self.hangs:
