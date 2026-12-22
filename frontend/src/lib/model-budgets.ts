@@ -76,15 +76,6 @@ export function hasBudget(subject?: BudgetSubject): boolean {
   return !!subject?.models.some((x) => x.budget !== null);
 }
 
-/** The budgets of a team and of the user in it side by side, if there are any. */
-export function budgetsInTeam(subjects: BudgetSubject[]): { model: string; team?: BudgetRow; team_user?: BudgetRow }[] {
-  if (!subjects.some(hasBudget)) return [];
-  const row = (scope: RateLimitScope, model: string) => subjects.find((x) => x.scope === scope)?.models.find((x) => x.model === model);
-  return [...new Set(subjects.flatMap((x) => x.models.map((y) => y.model)))]
-    .sort((a, b) => Number(b === ALL_MODELS) - Number(a === ALL_MODELS) || a.localeCompare(b))
-    .map((model) => ({ model, team: row("team", model), team_user: row("team_user", model) }));
-}
-
 /** How LiteLLM's own budget is shown: as ever, as the old one beside a new one, or not at all, since "unlimited" beside a budget would confuse. */
 export function oldBudget(max: number | null, subject?: BudgetSubject): "only" | "beside" | "hidden" {
   if (!hasBudget(subject)) return "only";

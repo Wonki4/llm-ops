@@ -106,18 +106,22 @@ interface KeyWithLimits {
   model_tpm_inherited: boolean;
 }
 
-/** The limits of one key itself, per model. The gateway and LiteLLM both apply theirs, so the smaller one counts. */
+/** The gateway and LiteLLM both apply their limits, so the smaller one counts. */
+function withLitellm(models: string[], rule: (model: string) => Rate | undefined, own: { rpm?: PerModel; tpm?: PerModel }): ({ model: string } & Rate)[] {
+  return [...new Set([...models, ...Object.keys(own.rpm ?? {}), ...Object.keys(own.tpm ?? {})])]
+    .sort((a, b) => a.localeCompare(b))
+    .map((model) => ({ model, rpm: smaller(rule(model)?.rpm, own.rpm?.[model]), tpm: smaller(rule(model)?.tpm, own.tpm?.[model]) }))
+    .filter(isLimit);
+}
+
+/** The limits of one key itself, per model. */
 export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): ({ model: string } & Rate)[] {
   const ofKeys = limits.filter((x) => x.scope === "key");
-  const own = { rpm: key.model_rpm_inherited ? null : key.model_rpm_limit, tpm: key.model_tpm_inherited ? null : key.model_tpm_limit };
-  const models = new Set([...ofKeys.map((x) => x.model), ...Object.keys(own.rpm ?? {}), ...Object.keys(own.tpm ?? {})]);
-  return [...models]
-    .sort((a, b) => a.localeCompare(b))
-    .map((model) => {
-      const rule = replaced(ofKeys, { model, scope: "key", team_id: "", user_id: "", key_hash: key.token });
-      return { model, rpm: smaller(rule?.rpm, own.rpm?.[model]), tpm: smaller(rule?.tpm, own.tpm?.[model]) };
-    })
-    .filter(isLimit);
+  return withLitellm(
+    ofKeys.map((x) => x.model),
+    (model) => replaced(ofKeys, { model, scope: "key", team_id: "", user_id: "", key_hash: key.token }),
+    { rpm: key.model_rpm_inherited ? null : key.model_rpm_limit, tpm: key.model_tpm_inherited ? null : key.model_tpm_limit },
+  );
 }
 
 /** What is added up over the user's personal keys, per model. */
@@ -125,23 +129,17 @@ export function limitsOfUser(limits: AppliedRateLimit[]): ({ model: string } & R
   return byModel(limits.filter((x) => x.scope === "user" && isLimit(x))).map(([model, [{ rpm, tpm }]]) => ({ model, rpm, tpm }));
 }
 
-/** What is added up inside one team, per model: over the whole team, and over the user's own keys there. */
+/** What is added up inside one team, per model: over the whole team, or over the user's own keys there. */
 export function limitsInTeam(
   limits: AppliedRateLimit[],
   team: { team_id: string; model_rpm_limit?: PerModel; model_tpm_limit?: PerModel },
-): { model: string; team: Rate; team_user: Rate }[] {
-  const here = limits.filter((x) => x.team_id === team.team_id);
-  const models = new Set([...here.map((x) => x.model), ...Object.keys(team.model_rpm_limit ?? {}), ...Object.keys(team.model_tpm_limit ?? {})]);
-  return [...models]
-    .sort((a, b) => a.localeCompare(b))
-    .map((model) => {
-      const rule = (scope: RateLimitScope) => here.find((x) => x.model === model && x.scope === scope);
-      const [whole, mine] = [rule("team"), rule("team_user")];
-      return {
-        model,
-        team: { rpm: smaller(whole?.rpm, team.model_rpm_limit?.[model]), tpm: smaller(whole?.tpm, team.model_tpm_limit?.[model]) },
-        team_user: { rpm: mine?.rpm ?? null, tpm: mine?.tpm ?? null },
-      };
-    })
-    .filter((x) => isLimit(x.team) || isLimit(x.team_user));
+  scope: "team" | "team_user",
+): ({ model: string } & Rate)[] {
+  const rules = limits.filter((x) => x.team_id === team.team_id && x.scope === scope);
+  return withLitellm(
+    rules.map((x) => x.model),
+    (model) => rules.find((x) => x.model === model),
+    // LiteLLM has limits per model for a team, not for a person in it.
+    scope === "team" ? { rpm: team.model_rpm_limit, tpm: team.model_tpm_limit } : {},
+  );
 }

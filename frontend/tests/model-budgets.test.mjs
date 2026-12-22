@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-budgets.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { budgetsInTeam, hasBudget, isUsedUp, money, oldBudget, parseMoney, rulesOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { hasBudget, isUsedUp, money, oldBudget, parseMoney, rulesOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 test("an amount is dollars with at most two decimals, empty means unlimited", () => {
   assert.equal(parseMoney(""), null);
@@ -51,22 +51,6 @@ test("a subject with only unlimited rules has no budget to show", () => {
   assert.equal(hasBudget(undefined), false);
   assert.equal(hasBudget(subject("user", [row({ model: "*", rule_id: "r", source: "exception" }), row({ spent: 3 })])), false);
   assert.equal(hasBudget(subject("user", [row({ spent: 3 }), row({ model: "B", budget: 0 })])), true);
-});
-
-test("a team and the user in it stand side by side, all models together first", () => {
-  const team = subject("team", [row({ model: "*", budget: 1000, spent: 700 }), row({ model: "b", spent: 700 })]);
-  const mine = subject("team_user", [row({ model: "a", budget: 80 }), row({ model: "b", spent: 4 })]);
-  assert.deepEqual(budgetsInTeam([mine, team]), [
-    { model: "*", team: team.models[0], team_user: undefined },
-    { model: "a", team: undefined, team_user: mine.models[0] },
-    { model: "b", team: team.models[1], team_user: mine.models[1] },
-  ]);
-  assert.deepEqual(budgetsInTeam([mine]).map((x) => x.model), ["a", "b"]);
-});
-
-test("a team in which nothing is limited shows no budgets", () => {
-  assert.deepEqual(budgetsInTeam([subject("team", [row({ model: "*", rule_id: "r", source: "exception" })])]), []);
-  assert.deepEqual(budgetsInTeam([]), []);
 });
 
 test('LiteLLM\'s "unlimited" is not shown beside a new budget, and its budget is called the old one', () => {

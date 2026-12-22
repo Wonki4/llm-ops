@@ -95,17 +95,12 @@ test("the personal page lists what is added up over the user's personal keys, pe
   assert.deepEqual(limitsOfUser([]), []);
 });
 
-test("a team's page lists what is added up in the team, per model", () => {
-  const free = { rpm: null, tpm: null };
-  assert.deepEqual(limitsInTeam(mine, { team_id: "x" }), [
-    { model: "A", team: { rpm: 500, tpm: null }, team_user: { rpm: 90, tpm: null } },
-    { model: "C", team: { rpm: 9, tpm: null }, team_user: free },
-  ]);
-  assert.deepEqual(limitsInTeam(mine, { team_id: "z" }), []);
+test("a team's page lists the limits of the team and those of the user in it apart, per model", () => {
+  const team = { team_id: "x", model_rpm_limit: { A: 700, C: 4 }, model_tpm_limit: { D: 800 } };
+  assert.deepEqual(limitsInTeam(mine, { team_id: "x" }, "team"), [{ model: "A", rpm: 500, tpm: null }, { model: "C", rpm: 9, tpm: null }]);
   // LiteLLM's own limits of the team count as well, the smaller one first.
-  assert.deepEqual(limitsInTeam(mine, { team_id: "x", model_rpm_limit: { A: 700, C: 4 }, model_tpm_limit: { D: 800 } }), [
-    { model: "A", team: { rpm: 500, tpm: null }, team_user: { rpm: 90, tpm: null } },
-    { model: "C", team: { rpm: 4, tpm: null }, team_user: free },
-    { model: "D", team: { rpm: null, tpm: 800 }, team_user: free },
-  ]);
+  assert.deepEqual(limitsInTeam(mine, team, "team"), [{ model: "A", rpm: 500, tpm: null }, { model: "C", rpm: 4, tpm: null }, { model: "D", rpm: null, tpm: 800 }]);
+  // They are for the whole team, not for each person.
+  assert.deepEqual(limitsInTeam(mine, team, "team_user"), [{ model: "A", rpm: 90, tpm: null }]);
+  assert.deepEqual(limitsInTeam(mine, { team_id: "z" }, "team_user"), []);
 });
