@@ -5,11 +5,12 @@ import hmac
 import logging
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.keys import require_personal_access
+from app.api.model_rate_limits import limits_for_key
 from app.auth.jwt import verify_token
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
@@ -314,3 +315,19 @@ async def token_auth(
 
     key = await get_or_issue_sso_key(litellm, db, litellm_db, user_id=user_id, team_id=team_id)
     return TokenAuthResponse(litellm_key=key, user_id=user_id, team_id=team_id, expires_at=token.exp)
+
+
+class RateLimitsRequest(BaseModel):
+    key_hash: str = Field(pattern="^[0-9a-f]{64}$")  # SHA-256 of the key, as LiteLLM stores it
+    model: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/rate-limits")
+async def rate_limits(
+    body: RateLimitsRequest,
+    _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    """The per-model limits the inference gateway counts a call against. Empty when there are none."""
+    return {"limits": await limits_for_key(db, litellm_db, body.key_hash, body.model)}

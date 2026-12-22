@@ -29,6 +29,7 @@ from app.api import (
     model_connections,
     model_demand,
     model_deployments,
+    model_rate_limits,
     models_catalog,
     portal_settings,
     recipe_validations,
@@ -79,6 +80,7 @@ app.include_router(team_requests.router)
 app.include_router(models_catalog.router)
 app.include_router(model_connections.router)
 app.include_router(model_demand.router)
+app.include_router(model_rate_limits.router)
 app.include_router(budgets.router)
 app.include_router(portal_settings.router)
 app.include_router(external.router)
