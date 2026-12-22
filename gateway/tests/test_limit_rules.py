@@ -4,36 +4,12 @@ import asyncio
 
 import httpx
 import pytest
-from limit_state import PlayedBackend, budget, forget, rule
+from limit_state import budget, forget, rule
 
 from app import limit_rules
-from app.config import settings
 from app.limit_rules import Limit, budgets_for, hash_key, known, owner_of, rules_for, subjects_of
 
-_RealAsyncClient = httpx.AsyncClient
 KEY = hash_key("sk-hong")
-
-
-@pytest.fixture
-def backend(monkeypatch):
-    played = PlayedBackend(rule("user", 100))
-    played.now = 1000.0
-    monkeypatch.setattr(settings, "backend_base_url", "http://backend:8000")
-    monkeypatch.setattr(settings, "backend_api_key", "shared")
-
-    async def handler(request):
-        await asyncio.sleep(0)
-        return played.answer(request)
-
-    transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(
-        limit_rules.httpx, "AsyncClient", lambda **kw: _RealAsyncClient(**kw | {"transport": transport})
-    )
-    monkeypatch.setattr(limit_rules, "monotonic", lambda: played.now)
-    monkeypatch.setattr(limit_rules, "_GATHER_AGING", 0)
-    forget()
-    yield played
-    forget()
 
 
 async def applying(key="sk-hong", model="A"):

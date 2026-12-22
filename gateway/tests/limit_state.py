@@ -4,7 +4,12 @@ import json
 
 import httpx
 
-from app import limit_rules, rate_limit
+from app import limit_rules, rate_limit, spend
+from app.main import app
+
+RealAsyncClient = httpx.AsyncClient
+USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+CHAT = {"model": "A", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 50}
 
 
 def rule(scope, rpm=None, tpm=None, model="A", team_id="", user_id="", key_hash=""):
@@ -78,3 +83,28 @@ class PlayedBackend:
 def forget() -> None:
     limit_rules.forget()
     rate_limit.forget()
+    spend.forget()
+
+
+class Upstreams:
+    """Plays the backend, which knows the rules, and LiteLLM."""
+
+    def __init__(self):
+        self.backend = PlayedBackend(rule("user", 2))
+        self.sent: list[httpx.Request] = []
+        self.answer = lambda request: httpx.Response(200, json={"choices": [], "usage": USAGE})
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if answer := self.backend.answer(request):
+            return answer
+        self.sent.append(request)
+        return self.answer(request)
+
+    def limit_tokens(self, tpm):
+        self.backend.rules = [rule("user", tpm=tpm)]
+
+
+async def call(path="/v1/chat/completions", body=CHAT, headers=None, **more):
+    async with RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
+        more = more or {"json": body}
+        return await client.post(path, headers=headers or {"Authorization": "Bearer sk-hong"}, **more)

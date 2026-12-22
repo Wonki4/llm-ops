@@ -2,83 +2,19 @@
 
 import asyncio
 import json
-import os
 
 import httpx
 import pytest
-from limit_state import PlayedBackend, forget, rule
-from redis.asyncio import Redis
+from limit_state import CHAT, USAGE, RealAsyncClient, call, rule
 
-import app.proxy as proxy
 from app import metering
 from app.config import settings
 from app.limit_rules import hash_key
 from app.main import app
 
-_RealAsyncClient = httpx.AsyncClient
-USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
-CHAT = {"model": "A", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 50}
-
-
-class Upstreams:
-    """Plays the backend, which knows the rules, and LiteLLM."""
-
-    def __init__(self):
-        self.backend = PlayedBackend(rule("user", 2))
-        self.sent: list[httpx.Request] = []
-        self.answer = lambda request: httpx.Response(200, json={"choices": [], "usage": USAGE})
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if answer := self.backend.answer(request):
-            return answer
-        self.sent.append(request)
-        return self.answer(request)
-
-    def limit_tokens(self, tpm):
-        self.backend.rules = [rule("user", tpm=tpm)]
-
-
-@pytest.fixture
-def upstreams(monkeypatch):
-    up = Upstreams()
-
-    def factory(*args, **kwargs):
-        kwargs.setdefault("transport", httpx.MockTransport(up.handler))
-        return _RealAsyncClient(*args, **kwargs)
-
-    monkeypatch.setattr(proxy.httpx, "AsyncClient", factory)
-    monkeypatch.setattr(proxy, "_LITELLM_BASE", "http://litellm:4000")
-    monkeypatch.setattr(settings, "backend_base_url", "http://backend:8000")
-    monkeypatch.setattr(settings, "backend_api_key", "shared")
-    monkeypatch.setattr(settings, "redis_url", "")
-    forget()
-    yield up
-    forget()
-
-
-@pytest.fixture
-async def redis(upstreams, monkeypatch):
-    url = os.environ.get("RATE_LIMIT_TEST_REDIS_URL")
-    if not url:
-        pytest.skip("Set RATE_LIMIT_TEST_REDIS_URL to a throwaway Redis to exercise the limits")
-    monkeypatch.setattr(settings, "redis_url", url)
-    client = Redis.from_url(url, decode_responses=True)
-    await client.flushdb()
-    seconds, _ = await client.time()
-    if seconds % 60 > 55:
-        await asyncio.sleep(60 - seconds % 60)
-    yield client
-    await client.aclose()
-
 
 async def counted(redis, field):
     return sum([int(await redis.hget(k, field) or 0) for k in await redis.keys("*")])
-
-
-async def call(path="/v1/chat/completions", body=CHAT, headers=None, **more):
-    async with _RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
-        more = more or {"json": body}
-        return await client.post(path, headers=headers or {"Authorization": "Bearer sk-hong"}, **more)
 
 
 # ─── Off ──────────────────────────────────────────────────────
@@ -130,7 +66,7 @@ async def test_models_without_rules_and_other_requests_are_not_counted(upstreams
         assert (await call(body=CHAT | {"model": "free"})).status_code == 200
         assert (await call("/v1/responses/cancel", body={})).status_code == 200
         assert (await call(content=b"not json")).status_code == 200
-    async with _RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
+    async with RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
         assert (await client.get("/v1/models", headers={"Authorization": "Bearer sk-hong"})).status_code == 200
     assert await redis.keys("*") == []
 

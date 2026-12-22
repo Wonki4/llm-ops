@@ -151,7 +151,7 @@ def _subjects(key_hash: str, user: str, team: str) -> Iterator[tuple[str, str, l
 _ask_again_at = 0.0
 
 
-async def _ask_backend(method: str, path: str, read: Callable[[dict], Any], **request: Any) -> Any:
+async def ask_backend(method: str, path: str, read: Callable[[dict], Any], **request: Any) -> Any:
     """What ``read`` makes of the answer. None when there is none."""
     global _ask_again_at
     if monotonic() < _ask_again_at:
@@ -267,7 +267,7 @@ async def _read_rules() -> None:
         return Rules(dict(of_model), dict(budgets), *known, prices, months, asked_at)
 
     try:
-        _rules = await _ask_backend("GET", "rate-limits", read) or _rules
+        _rules = await ask_backend("GET", "rate-limits", read) or _rules
     finally:
         _reading = None
 
@@ -297,7 +297,7 @@ async def _read_owners(key_hashes: list[str]) -> list[tuple[str, str] | None]:
         found = answer["owners"]
         return {h: (found[h][0], intern(found[h][1])) if h in found else None for h in asked}
 
-    owners = await _ask_backend("POST", "key-owners", read, json={"key_hashes": asked})
+    owners = await ask_backend("POST", "key-owners", read, json={"key_hashes": asked})
     if owners is None:
         return [None] * len(key_hashes)
     for key_hash, owner in owners.items():

@@ -1,40 +1,18 @@
 """Counting requests and tokens per model against a real Redis."""
 
 import asyncio
-import os
 
 import pytest
 from limit_state import forget
-from redis.asyncio import Redis
 
 from app import rate_limit
 from app.config import settings
-from app.limit_rules import Limit
-from app.rate_limit import Refusal
+from app.limit_rules import Budget, Limit
+from app.rate_limit import Missing, Refusal, Reservation, Spent
 
 
 def limit(scope, subject, rpm=None, tpm=None, model="A"):
     return Limit(scope=scope, subject=subject, model=model, rpm=rpm, tpm=tpm)
-
-
-@pytest.fixture
-async def redis(monkeypatch):
-    url = os.environ.get("RATE_LIMIT_TEST_REDIS_URL")
-    if not url:
-        pytest.skip("Set RATE_LIMIT_TEST_REDIS_URL to a throwaway Redis to exercise counting")
-    monkeypatch.setattr(settings, "redis_url", url)
-    monkeypatch.setattr(settings, "backend_base_url", "http://backend:8000")
-    monkeypatch.setattr(settings, "backend_api_key", "shared")
-    forget()
-    client = Redis.from_url(url, decode_responses=True)
-    await client.flushdb()
-    # A test must not straddle two minutes.
-    seconds, _ = await client.time()
-    if seconds % 60 > 55:
-        await asyncio.sleep(60 - seconds % 60)
-    yield client
-    await client.aclose()
-    forget()
 
 
 async def counted(redis) -> dict[str, dict[str, int]]:
@@ -199,3 +177,75 @@ def test_the_feature_is_off_unless_everything_is_set(monkeypatch, missing):
     for name in ("redis_url", "backend_base_url", "backend_api_key"):
         monkeypatch.setattr(settings, name, "" if name == missing else "set")
     assert not rate_limit.is_enabled()
+
+
+# ─── Budgets ──────────────────────────────────────────────────
+
+MONTH = "2026-12"
+
+
+def budget(nanos, subject="HONG", model="A"):
+    return Budget("user", subject, model, nanos, ("", subject, ""))
+
+
+async def spent(redis, amount, *budgets):
+    for x in budgets:
+        await redis.set(rate_limit.total_key(MONTH, x.scope, x.subject, x.model), amount)
+
+
+@pytest.mark.parametrize(
+    ("amount", "allowed", "passes"), [(49, 50, True), (50, 50, False), (51, 50, False), (0, 0, False)]
+)
+async def test_a_budget_blocks_when_it_is_reached(redis, amount, allowed, passes):
+    held = budget(allowed)
+    await spent(redis, amount, held)
+    answer = await rate_limit.acquire({}, [held], MONTH)
+    assert isinstance(answer, Reservation) if passes else answer == Spent(held)
+
+
+async def test_large_amounts_are_compared_exactly(redis):
+    held = budget(1_000_000_000 * 10**9)
+    await spent(redis, held.nanos - 1000, held)
+    assert isinstance(await rate_limit.acquire({}, [held], MONTH), Reservation)
+    await spent(redis, held.nanos, held)
+    assert await rate_limit.acquire({}, [held], MONTH) == Spent(held)
+
+
+async def test_the_budget_that_is_reached_is_named(redis):
+    held = [budget(50), budget(80, model="*"), budget(90, subject="KIM")]
+    await spent(redis, 80, *held)
+    assert await rate_limit.acquire({}, held[1:], MONTH) == Spent(held[1])
+
+
+async def test_a_refused_call_counts_for_no_limit(redis):
+    held = budget(50)
+    await spent(redis, 50, held)
+    assert await rate_limit.acquire({limit("user", "HONG", 5, 100): (1, 10)}, [held], MONTH) == Spent(held)
+    assert await redis.keys("gwlimit:*") == []
+
+
+async def test_limits_count_as_before_beside_a_budget(redis):
+    held, once = budget(50), limit("user", "HONG", rpm=1, tpm=100)
+    await spent(redis, 0, held)
+    answer = await rate_limit.acquire({once: (1, 30)}, [held], MONTH)
+    assert answer.reserved == {once: 30}
+    refused = await rate_limit.acquire({once: (1, 30)}, [held], MONTH)
+    assert (refused.limit, refused.dimension) == (once, "rpm")
+
+
+async def test_missing_totals_are_named_before_anything_is_counted(redis):
+    held = [budget(50), budget(80, model="*"), budget(90, subject="KIM")]
+    await spent(redis, 0, held[1])
+    answer = await rate_limit.acquire({limit("user", "HONG", rpm=5): (1, 0)}, held, MONTH)
+    assert answer == Missing([held[0], held[2]])
+    assert await redis.keys("gwlimit:*") == []
+
+
+async def test_a_total_that_cannot_be_loaded_lets_the_call_through(redis):
+    held = [budget(50), budget(80, model="*")]
+    counted_too = limit("user", "HONG", rpm=5)
+    answer = await rate_limit.acquire({counted_too: (1, 0)}, held, MONTH, skip_missing=True)
+    assert isinstance(answer, Reservation)
+    assert await counted(redis) == {"user:HONG:A": {"r": 1}}
+    await spent(redis, 80, held[1])
+    assert await rate_limit.acquire({}, held, MONTH, skip_missing=True) == Spent(held[1])
