@@ -88,41 +88,53 @@ export function byModel<T extends { model: string; scope: RateLimitScope }>(limi
 
 export type Rate = Pick<RateLimitRule, "rpm" | "tpm">;
 
-/** One model as one key sees it. null means the limit cannot apply: a personal key has no team. */
-export interface KeyRateLimits {
-  model: string;
-  key: Rate;
-  team_user: Rate | null;
-  user: Rate;
-  team: Rate | null;
-}
-
 interface KeyWithLimits {
   token: string;
   team_id: string | null;
-  /** Per model limits LiteLLM applies to the key itself. */
+  /** Limits LiteLLM applies to the key itself, over all models and per model. */
+  rpm_limit: number | null;
+  tpm_limit: number | null;
   model_rpm_limit: Record<string, number> | null;
   model_tpm_limit: Record<string, number> | null;
 }
 
-/** Every limit a call with this key counts against, per model. ``limits`` are those of the key's owner. */
-export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): KeyRateLimits[] {
-  const { model_rpm_limit: rpms, model_tpm_limit: tpms, team_id, token } = key;
-  const rate = (limit?: Rate): Rate => ({ rpm: limit?.rpm ?? null, tpm: limit?.tpm ?? null });
-  const smaller = (a: number | null, b: number | undefined) => (a === null ? (b ?? null) : Math.min(a, b ?? a));
-  const models = new Set([...limits.map((x) => x.model), ...Object.keys(rpms ?? {}), ...Object.keys(tpms ?? {})]);
+/**
+ * How much of each limited model one key can use in a minute: the smallest limit a call with it counts
+ * against. ``limits`` are those of the key's owner. Models without a limit of their own are left out.
+ */
+export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): ({ model: string } & Rate)[] {
+  const { token, team_id } = key;
+  const models = new Set([
+    ...limits.map((x) => x.model),
+    ...Object.keys(key.model_rpm_limit ?? {}),
+    ...Object.keys(key.model_tpm_limit ?? {}),
+  ]);
   return [...models]
     .sort((a, b) => a.localeCompare(b))
-    .map((model) => {
-      const own = rate(replaced(limits, { model, scope: "key", team_id: "", user_id: "", key_hash: token }));
-      const find = (scope: RateLimitScope, team = "") =>
-        rate(limits.find((x) => x.model === model && x.scope === scope && x.team_id === team));
-      return {
-        model,
-        key: { rpm: smaller(own.rpm, rpms?.[model]), tpm: smaller(own.tpm, tpms?.[model]) },
-        team_user: team_id ? find("team_user", team_id) : null,
-        user: find("user"),
-        team: team_id ? find("team", team_id) : null,
+    .flatMap((model) => {
+      const own = replaced(limits, { model, scope: "key", team_id: "", user_id: "", key_hash: token });
+      const added = limits.filter(
+        (x) => x.model === model && (x.scope === "user" || (x.scope !== "key" && !!team_id && x.team_id === team_id)),
+      );
+      const smallest = (...values: (number | null | undefined)[]) => {
+        const set = values.filter((v) => v !== null && v !== undefined);
+        return set.length ? Math.min(...set) : null;
       };
+      const rpm = smallest(own?.rpm, key.model_rpm_limit?.[model], ...added.map((x) => x.rpm));
+      const tpm = smallest(own?.tpm, key.model_tpm_limit?.[model], ...added.map((x) => x.tpm));
+      if (rpm === null && tpm === null) return [];
+      return [{ model, rpm: smallest(rpm, key.rpm_limit), tpm: smallest(tpm, key.tpm_limit) }];
     });
+}
+
+/** What is added up inside one team, per model: over the user's own keys there, and over the whole team. */
+export function limitsInTeam(limits: AppliedRateLimit[], teamId: string): { model: string; team_user: Rate; team: Rate }[] {
+  return byModel(limits.filter((x) => x.team_id === teamId)).flatMap(([model, list]) => {
+    const rate = (scope: RateLimitScope): Rate => {
+      const found = list.find((x) => x.scope === scope);
+      return { rpm: found?.rpm ?? null, tpm: found?.tpm ?? null };
+    };
+    const row = { model, team_user: rate("team_user"), team: rate("team") };
+    return [row.team_user, row.team].some((x) => x.rpm !== null || x.tpm !== null) ? [row] : [];
+  });
 }

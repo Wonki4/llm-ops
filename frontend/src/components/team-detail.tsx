@@ -15,7 +15,7 @@ import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import { ModelIcon } from "@/components/model-icon";
-import { KeyLimitCell, MyRateLimits } from "@/components/model-rate-limits";
+import { KeyLimitCell, KeyLimitsRow, TeamRateLimits, useKeyLimits } from "@/components/model-rate-limits";
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
@@ -1819,6 +1819,7 @@ export default function TeamDetailPage({
   const allModels = catalog.data?.models;
   const deleteKeyMutation = useDeleteKey();
   const revealKeyMutation = useRevealKey();
+  const limitsOf = useKeyLimits();
   const modelsByName = useMemo(
     () => new Map(allModels?.map((m) => [m.model_name, m]) ?? []),
     [allModels],
@@ -1972,76 +1973,80 @@ export default function TeamDetailPage({
                 </TableHeader>
                 <TableBody>
                   {my_keys.map((key) => {
+                    const limits = limitsOf(key);
                     return (
-                      <TableRow key={key.token}>
-                        <TableCell className="font-medium">
-                          {key.key_alias || "-"}
-                        </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          <div className="flex items-center gap-1">
-                            <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              title={t("copyKey")}
-                              disabled={revealKeyMutation.isPending}
-                              onClick={() => {
-                                revealKeyMutation.mutate(key.token, {
-                                  onSuccess: async (res) => {
-                                    // Copied after the reveal round trip, which the browser may refuse; report it honestly.
-                                    if (!(await copyText(res.key))) {
-                                      toast.error(t("keyCopyFail"));
-                                      return;
-                                    }
-                                    setCopiedKeyId(key.token);
-                                    toast.success(t("keyCopied"));
-                                    setTimeout(() => setCopiedKeyId(null), 2000);
-                                  },
-                                  onError: (err) => toast.error(err instanceof Error ? err.message : t("keyCopyFail")),
-                                });
-                              }}
-                            >
-                              {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
-                            </Button>
-                          </div>
-                        </TableCell>
-                        <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                          <KeyLimitCell item={key} kind="tpm" />
-                        </TableCell>
-                        <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                          <KeyLimitCell item={key} kind="rpm" />
-                        </TableCell>
-                        <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                          {key.expires ? formatDate(key.expires, localeTag) : "-"}
-                        </TableCell>
-                        <TableCell>
-                          {key.models.length > 0 ? (
-                            <Badge variant="secondary" className="gap-1">
-                              <Boxes className="size-3" />
-                              {key.models.includes("all-proxy-models") ? t("allModels") : t("modelCount", { count: key.models.length })}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">{t("allModels")}</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                          {formatDate(key.created_at, localeTag)}
-                        </TableCell>
-                        <TableCell>
-                          <DeleteKeyDialog
-                            keyItem={key}
-                            onDelete={handleDeleteKey}
-                            isDeleting={deletingKeyId === key.token}
-                          />
-                        </TableCell>
-                      </TableRow>
+                      <Fragment key={key.token}>
+                        <TableRow className={limits.length > 0 ? "border-0 hover:bg-transparent" : undefined}>
+                          <TableCell className="font-medium">
+                            {key.key_alias || "-"}
+                          </TableCell>
+                          <TableCell className="hidden md:table-cell">
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                title={t("copyKey")}
+                                disabled={revealKeyMutation.isPending}
+                                onClick={() => {
+                                  revealKeyMutation.mutate(key.token, {
+                                    onSuccess: async (res) => {
+                                      // Copied after the reveal round trip, which the browser may refuse; report it honestly.
+                                      if (!(await copyText(res.key))) {
+                                        toast.error(t("keyCopyFail"));
+                                        return;
+                                      }
+                                      setCopiedKeyId(key.token);
+                                      toast.success(t("keyCopied"));
+                                      setTimeout(() => setCopiedKeyId(null), 2000);
+                                    },
+                                    onError: (err) => toast.error(err instanceof Error ? err.message : t("keyCopyFail")),
+                                  });
+                                }}
+                              >
+                                {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+                              </Button>
+                            </div>
+                          </TableCell>
+                          <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
+                            <KeyLimitCell total={key.tpm_limit} limits={limits} />
+                          </TableCell>
+                          <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
+                            <KeyLimitCell total={key.rpm_limit} limits={limits} />
+                          </TableCell>
+                          <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                            {key.expires ? formatDate(key.expires, localeTag) : "-"}
+                          </TableCell>
+                          <TableCell>
+                            {key.models.length > 0 ? (
+                              <Badge variant="secondary" className="gap-1">
+                                <Boxes className="size-3" />
+                                {key.models.includes("all-proxy-models") ? t("allModels") : t("modelCount", { count: key.models.length })}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">{t("allModels")}</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                            {formatDate(key.created_at, localeTag)}
+                          </TableCell>
+                          <TableCell>
+                            <DeleteKeyDialog
+                              keyItem={key}
+                              onDelete={handleDeleteKey}
+                              isDeleting={deletingKeyId === key.token}
+                            />
+                          </TableCell>
+                        </TableRow>
+                        <KeyLimitsRow limits={limits} colSpan={8} />
+                      </Fragment>
                     );
                   })}
                 </TableBody>
               </Table>
             </div>
           )}
-          <MyRateLimits keys={my_keys} teamNames={new Map([[teamId, team.team_alias]])} />
+          <TeamRateLimits teamId={teamId} />
         </TabsContent>
 
         <TabsContent value="models" className="mt-6 space-y-4">

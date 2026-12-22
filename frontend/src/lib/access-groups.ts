@@ -2,6 +2,7 @@ import type { ModelWithCatalog, Team } from "@/types";
 
 export const NO_DEFAULT_MODELS = "no-default-models";
 export const ALL_PROXY_MODELS = "all-proxy-models";
+export const ALL_TEAM_MODELS = "all-team-models";
 
 /** LiteLLM also grants unrestricted access to legacy teams with a literal empty list. */
 export function hasAllTeamModels(team: Pick<Team, "models" | "unified_access_groups">): boolean {
@@ -112,4 +113,25 @@ export function expandTeamModels(
   modelsByName: Map<string, ModelWithCatalog>,
 ): ExpandedGrant[] {
   return teamModelScope(team, index, modelsByName).rows;
+}
+
+/**
+ * Whether a key can call a model, from the key's own ``models`` and those of its team (or, for a personal
+ * key, of its user). A grant that cannot be resolved here, such as a wildcard, counts as a yes.
+ */
+export function mayCall(
+  model: string,
+  keyModels: string[],
+  owner: Pick<Team, "models" | "unified_access_groups"> | undefined,
+  index: AccessGroupIndex,
+  modelsByName: Map<string, ModelWithCatalog>,
+): boolean {
+  const covers = (grants: string[]) =>
+    grantEntries(grants).some(
+      (g) => g === model || (index.get(g)?.some((m) => m.model_name === model) ?? !modelsByName.has(g)),
+    );
+  const byOwner =
+    !owner || hasAllTeamModels(owner) || covers(owner.models) || !!owner.unified_access_groups?.some((g) => covers(g.models));
+  const narrowed = keyModels.length > 0 && !keyModels.some((m) => m === ALL_PROXY_MODELS || m === ALL_TEAM_MODELS);
+  return byOwner && (!narrowed || covers(keyModels));
 }

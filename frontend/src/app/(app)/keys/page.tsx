@@ -1,11 +1,11 @@
 "use client";
 
 
-import { useState, useMemo } from "react";
+import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
-import { KeyLimitCell, MyRateLimits } from "@/components/model-rate-limits";
+import { KeyLimitCell, KeyLimitsRow, useKeyLimits } from "@/components/model-rate-limits";
 import {
   Card,
   CardContent,
@@ -57,6 +57,7 @@ export default function AllKeysPage() {
   const { data: keys, isLoading, isError, error, refetch } = useMyKeys();
   const { data: teams } = useMyTeams();
   const deleteKeyMutation = useDeleteKey();
+  const limitsOf = useKeyLimits();
   const [deletingKeyId, setDeletingKeyId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [teamFilter, setTeamFilter] = useState<string>("all");
@@ -137,6 +138,7 @@ export default function AllKeysPage() {
   }
 
   const allKeys = keys ?? [];
+  const rows = filteredKeys.map((key) => ({ key, limits: limitsOf(key) }));
 
   return (
     <div className="space-y-6">
@@ -244,59 +246,62 @@ export default function AllKeysPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredKeys.map((key) => (
-                <TableRow key={key.token}>
-                  <TableCell className="font-medium">
-                    {key.key_alias || "-"}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
-                      <CopyKeyButton token={key.token} />
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    {key.team_id ? (
-                      <Link
-                        href={`/teams/${key.team_id}`}
-                        className="text-sm text-primary hover:underline"
-                      >
-                        {teamNameMap.get(key.team_id) || key.team_id.slice(0, 12) + "..."}
-                      </Link>
-                    ) : key.personal ? (
-                      <Link href="/personal?tab=keys" data-testid="personal-key-badge">
-                        <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
-                          {t("personalBadge")}
-                        </Badge>
-                      </Link>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">-</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                    <KeyLimitCell item={key} kind="tpm" />
-                  </TableCell>
-                  <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                    <KeyLimitCell item={key} kind="rpm" />
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {formatDate(key.created_at, localeTag)}
-                  </TableCell>
-                  <TableCell>
-                    <DeleteKeyDialog
-                      keyItem={key}
-                      onDelete={handleDeleteKey}
-                      isDeleting={deletingKeyId === key.token}
-                    />
-                  </TableCell>
-                </TableRow>
+              {rows.map(({ key, limits }) => (
+                <Fragment key={key.token}>
+                  <TableRow className={limits.length > 0 ? "border-0 hover:bg-transparent" : undefined}>
+                    <TableCell className="font-medium">
+                      {key.key_alias || "-"}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
+                        <CopyKeyButton token={key.token} />
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {key.team_id ? (
+                        <Link
+                          href={`/teams/${key.team_id}`}
+                          className="text-sm text-primary hover:underline"
+                        >
+                          {teamNameMap.get(key.team_id) || key.team_id.slice(0, 12) + "..."}
+                        </Link>
+                      ) : key.personal ? (
+                        <Link href="/personal?tab=keys" data-testid="personal-key-badge">
+                          <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
+                            {t("personalBadge")}
+                          </Badge>
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">-</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
+                      <KeyLimitCell total={key.tpm_limit} limits={limits} />
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
+                      <KeyLimitCell total={key.rpm_limit} limits={limits} />
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {formatDate(key.created_at, localeTag)}
+                    </TableCell>
+                    <TableCell>
+                      <DeleteKeyDialog
+                        keyItem={key}
+                        onDelete={handleDeleteKey}
+                        isDeleting={deletingKeyId === key.token}
+                      />
+                    </TableCell>
+                  </TableRow>
+                  <KeyLimitsRow limits={limits} colSpan={7} />
+                </Fragment>
               ))}
             </TableBody>
           </Table>
         </div>
       )}
 
-      <MyRateLimits keys={filteredKeys} teamNames={teamNameMap} />
+      {rows.some((x) => x.limits.length > 0) && <p className="text-xs text-muted-foreground">{t("modelLimitsHint")}</p>}
     </div>
   );
 }

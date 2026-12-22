@@ -412,6 +412,7 @@
     "modelCount": "{count} models"
   },
   "keys": {
+    "modelLimitsHint": "The numbers under a key are the most it can use of each model in a minute. A model that is not listed has no limit of its own. Using the same model with other keys too can use it up sooner.",
     "title": "My API Keys",
     "subtitle": "View all API keys created across all your teams.",
     "loadError": "Failed to load key list:",
@@ -3618,16 +3619,13 @@
     "onTeamPage": "Change on the team page",
     "litellmLimits": "LiteLLM limits",
     "litellmLimitsHint": "Key and team limits LiteLLM applies itself, in addition to the limits above.",
-    "myHint": "Requests and tokens you can send per minute. A call has to stay within every limit in its row, and once one is used up, calls are refused until the next minute starts. A cell without tokens has no token limit of its own.",
-    "col_key": "This key",
     "col_team_user": "My keys in this team",
-    "col_user": "All my keys",
     "col_team": "Whole team",
-    "requests": "{count} requests",
-    "tokens": "{count} tokens",
-    "notApplicable": "Does not apply",
-    "personalKey": "Personal key",
     "noneOfItsOwn": "None of its own",
-    "seePerModel": "Limits per model"
+    "perModel": "Per model",
+    "moreModels": "Show {count} more models",
+    "fewerModels": "Show fewer",
+    "teamTitle": "The team's limits per model and minute",
+    "teamHint": "These limits add up the keys of this team. Once one is used up, calls are refused until the next minute starts."
   }
 }
