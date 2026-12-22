@@ -108,7 +108,7 @@ def test_a_subject_has_to_fit_its_scope(scope, subject, ok):
 async def test_the_names_of_models_are_kept_and_a_failed_read_is_repeated_soon(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(service, "monotonic", lambda: now[0])
-    monkeypatch.setattr(service, "_names", service.Names())
+    monkeypatch.setattr(service, "_names", None)
     monkeypatch.setattr(service, "_read_again_at", float("-inf"))
     rows = [
         {"model_name": "B", "model_info": {"id": "id-of-b"}, "litellm_params": {"model": "hosted_vllm/a"}},
@@ -117,7 +117,7 @@ async def test_the_names_of_models_are_kept_and_a_failed_read_is_repeated_soon(m
     ]
     known = service.Names(["A", "B"], {"id-of-a": "A", "id-of-b": "B"}, {"hosted_vllm/a": ["A", "B"]})
     litellm = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
-    assert await model_names(litellm) == service.Names()
+    assert await model_names(litellm) is None
     await model_names(litellm)
     assert litellm.get_model_info.await_count == 1
     now[0] += 6

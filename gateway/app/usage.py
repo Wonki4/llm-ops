@@ -16,6 +16,7 @@ _OUTPUT_LIMITS = {
 }
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
+_LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
 _CHARS_PER_TOKEN = 4
 _MAX_RESERVED_OUTPUT = 1000
 
@@ -60,15 +61,19 @@ def called_models(in_query: list[str], payload: Any) -> list[str]:
     return models + [n for n in dict.fromkeys(others) if n not in already]
 
 
+def _is_data_url(field: str, value: Any) -> bool:
+    return field in _LINK_FIELDS and isinstance(value, str) and value.startswith("data:")
+
+
 def _text_tokens(value: Any) -> int:
     chars = numbers = 0
     todo = [value]
     while todo:
         item = todo.pop()
         if isinstance(item, str):
-            chars += 0 if item.startswith("data:") else len(item)
+            chars += len(item)
         elif isinstance(item, dict):
-            todo += [v for k, v in item.items() if k not in _BINARY_FIELDS]
+            todo += [v for k, v in item.items() if k not in _BINARY_FIELDS and not _is_data_url(k, v)]
         elif isinstance(item, list):
             todo += item
         elif isinstance(item, int) and not isinstance(item, bool):

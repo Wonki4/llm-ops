@@ -190,10 +190,13 @@ async def _read_rules() -> None:
         of_model = defaultdict(dict)
         for r in answer["rules"]:
             of_model[r["model"]][r["scope"], r["team_id"], r["user_id"], r["key_hash"]] = (r["rpm"], r["tpm"])
-        names = answer["names"]
-        return _Rules(
-            dict(of_model), frozenset(names["models"]), names["by_deployment_id"], names["by_target"], asked_at
-        )
+        if (names := answer["names"]) is not None:
+            known = frozenset(names["models"]), names["by_deployment_id"], names["by_target"]
+        elif _rules:  # a backend that has just started and cannot reach LiteLLM
+            known = _rules.models, _rules.by_deployment_id, _rules.by_target
+        else:
+            known = frozenset(), {}, {}
+        return _Rules(dict(of_model), *known, asked_at)
 
     try:
         _rules = await _ask_backend("GET", "rate-limits", read) or _rules

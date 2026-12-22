@@ -315,7 +315,8 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
     rules = await db.execute(
         select(Rule.model, Rule.scope, Rule.team_id, Rule.user_id, Rule.key_hash, Rule.rpm, Rule.tpm)
     )
-    return {"rules": [dict(r._mapping) for r in rules], "names": asdict(await model_names(litellm))}
+    names = await model_names(litellm)
+    return {"rules": [dict(r._mapping) for r in rules], "names": asdict(names) if names else None}
 
 
 async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, tuple[str, str]]:

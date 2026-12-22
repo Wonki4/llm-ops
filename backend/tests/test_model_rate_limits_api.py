@@ -227,7 +227,7 @@ async def test_a_user_sees_their_own_limits_only(client, db):
 @pytest.fixture
 def gateway(client, monkeypatch):
     monkeypatch.setattr(settings, "external_api_key", "shared")
-    monkeypatch.setattr(rate_limit_service, "_names", rate_limit_service.Names())
+    monkeypatch.setattr(rate_limit_service, "_names", None)
     monkeypatch.setattr(rate_limit_service, "_read_again_at", float("-inf"))
     client.headers["X-Api-Key"] = "shared"
     return client
@@ -263,7 +263,7 @@ async def test_the_rules_still_come_when_litellm_cannot_list_its_models(gateway,
     await put(gateway, scope="user", rpm=100)
     answer = (await gateway.get("/api/external/rate-limits")).json()
     assert [r["rpm"] for r in answer["rules"]] == [100]
-    assert answer["names"] == {"models": [], "by_deployment_id": {}, "by_target": {}}
+    assert answer["names"] is None
 
 
 async def test_the_gateway_gets_the_owners_of_many_keys_at_once(gateway, db):

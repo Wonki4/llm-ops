@@ -80,7 +80,7 @@ class Names:
 
 _NAMES_TTL = 20
 _NAMES_RETRY = 5
-_names = Names()
+_names: Names | None = None
 _read_again_at = float("-inf")
 
 
@@ -94,7 +94,8 @@ def _read(rows: list[dict]) -> Names:
     return Names(sorted({r["model_name"] for r in rows}), by_id, {t: sorted(m) for t, m in by_target.items()})
 
 
-async def model_names(litellm: LiteLLMClient) -> Names:
+async def model_names(litellm: LiteLLMClient) -> Names | None:
+    """None until LiteLLM has answered once, so that nobody takes that for an empty list."""
     global _names, _read_again_at
     if monotonic() >= _read_again_at:
         ttl = _NAMES_TTL

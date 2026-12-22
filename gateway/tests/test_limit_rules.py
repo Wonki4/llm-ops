@@ -159,6 +159,20 @@ async def test_the_models_a_name_may_mean(backend, name, models):
     assert [limit.model for limit in await rules_for("sk-hong", name)] == models
 
 
+async def test_the_names_stay_when_a_restarted_backend_does_not_know_them_yet(backend):
+    backend.names["by_deployment_id"] = {"id-of-a": "A"}
+    backend.rules = [rule("user", 100)]
+    assert [x.rpm for x in await rules_for("sk-hong", "id-of-a")] == [100]
+    backend.names, backend.rules = None, [rule("user", 50)]
+    backend.now += 31
+    assert [x.rpm for x in await rules_for("sk-hong", "id-of-a")] == [50]
+
+
+async def test_a_new_gateway_starts_without_the_names(backend):
+    backend.names, backend.rules = None, [rule("user", 100)]
+    assert [x.rpm for x in await rules_for("sk-hong", "A")] == [100]
+
+
 async def test_rules_for_someone_else_do_not_hide_those_of_the_other_model(backend):
     backend.names["by_target"] = {"vllm/a": ["A", "B"]}
     backend.rules = [rule("user", 5, model="A", user_id="SOMEONE"), rule("user", 100, model="B")]

@@ -77,6 +77,14 @@ def test_images_and_audio_do_not_count_as_text():
     assert estimate("chat/completions", {"messages": [{"role": "", "content": parts}], "max_tokens": 1}) == 101
 
 
+def test_text_that_looks_like_a_data_url_counts():
+    said = {"role": "", "content": "data:" + "A" * 395}
+    assert estimate("chat/completions", {"messages": [said], "max_tokens": 1}) == 101
+    assert estimate("responses", {"input": "data:" + "A" * 395, "max_output_tokens": 1}) == 101
+    picture = {"type": "", "image_url": "data:image/png;base64," + "A" * 100_000}
+    assert estimate("responses", {"input": [{"content": [picture]}], "max_output_tokens": 1}) == 1
+
+
 # ─── Usage in a whole response ────────────────────────────────
 
 CHAT = {"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}
