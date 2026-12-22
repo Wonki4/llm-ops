@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from app import rate_limit
 from app.limit_rules import Limit, rules_for
 from app.rate_limit import Refusal, Reservation
-from app.usage import StreamUsage, called_models, estimate, tokens_per_call, with_stream_usage
+from app.usage import StreamUsage, called_models, expected, tokens_per_call, with_stream_usage
 
 # Headers LiteLLM takes a key from, in its order (``get_api_key`` in user_api_key_auth.py).
 KEY_ORDER = (
@@ -171,7 +171,7 @@ async def admit(
     names = list(dict.fromkeys(models))
     rules = dict(zip(names, await asyncio.gather(*(rules_for(key, n) for n in names)), strict=True))
     per_call = [rules[name] for name in models]
-    tokens = estimate(path, payload)
+    tokens = expected(path, payload).reserved
     claims: dict[Limit, tuple[int, int]] = {}
     for limits in per_call:
         for limit in limits:

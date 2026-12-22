@@ -5,7 +5,41 @@ import time
 
 import pytest
 
-from app.usage import StreamUsage, called_models, estimate, tokens_per_call, with_stream_usage
+from app.usage import StreamUsage, called_models, expected, tokens_per_call, with_stream_usage
+
+DATA = "data:image/png;base64," + "A" * 40_000
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        {"type": "image_url", "image_url": {"url": DATA}},
+        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+        {"type": "input_image", "image_url": DATA},
+        {"type": "input_file", "file_id": "file-1"},
+        {"type": "input_file", "filename": "a.pdf", "file_data": DATA},
+        {"type": "file", "file": {"file_data": DATA}},
+        {"type": "input_audio", "input_audio": {"data": "A" * 40_000, "format": "wav"}},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 40_000}},
+        {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}},
+        {"type": "document", "source": {"type": "file", "file_id": "file-1"}},
+    ],
+)
+def test_an_image_or_a_file_is_expected_to_be_1000_tokens(part):
+    asked = {"messages": [{"role": "user", "content": [part, {"type": "text", "text": "x" * 400}]}], "max_tokens": 5}
+    found = expected("chat/completions", asked)
+    assert found.files == 1 and found.output == 5
+    assert found.input - 1000 == found.reserved - 5 < 200
+
+
+def test_a_link_in_a_text_is_no_file():
+    said = [{"role": "user", "content": "see data:x and https://example.com"}, {"url": "https://example.com"}]
+    assert expected("chat/completions", {"messages": said}).files == 0
+
+
+def reserved(path, payload):
+    return expected(path, payload).reserved
+
 
 # ─── Which models a request calls ─────────────────────────────
 
@@ -62,8 +96,8 @@ TEXT = "x" * 400  # 100 tokens
         ("audio/transcriptions", {"model": "whisper"}, 0),
     ],
 )
-def test_estimate(path, payload, tokens):
-    assert estimate(path, payload) == tokens
+def test_the_tokens_a_request_reserves(path, payload, tokens):
+    assert reserved(path, payload) == tokens
 
 
 def test_images_and_audio_do_not_count_as_text():
@@ -74,15 +108,15 @@ def test_images_and_audio_do_not_count_as_text():
         {"type": "", "file": {"file_data": "A" * 100_000}},
         {"type": "", "encrypted_content": "A" * 100_000},
     ]
-    assert estimate("chat/completions", {"messages": [{"role": "", "content": parts}], "max_tokens": 1}) == 101
+    assert reserved("chat/completions", {"messages": [{"role": "", "content": parts}], "max_tokens": 1}) == 101
 
 
 def test_text_that_looks_like_a_data_url_counts():
     said = {"role": "", "content": "data:" + "A" * 395}
-    assert estimate("chat/completions", {"messages": [said], "max_tokens": 1}) == 101
-    assert estimate("responses", {"input": "data:" + "A" * 395, "max_output_tokens": 1}) == 101
+    assert reserved("chat/completions", {"messages": [said], "max_tokens": 1}) == 101
+    assert reserved("responses", {"input": "data:" + "A" * 395, "max_output_tokens": 1}) == 101
     picture = {"type": "", "image_url": "data:image/png;base64," + "A" * 100_000}
-    assert estimate("responses", {"input": [{"content": [picture]}], "max_output_tokens": 1}) == 1
+    assert reserved("responses", {"input": [{"content": [picture]}], "max_output_tokens": 1}) == 1
 
 
 # ─── Usage in a whole response ────────────────────────────────
@@ -191,6 +225,37 @@ def test_other_streams_pass_untouched(body, tokens, size):
     stream = StreamUsage(strip=False)
     assert relay(stream, body, size) == body
     assert stream.tokens == tokens
+
+
+@pytest.mark.parametrize("size", [1, 7, 10_000])
+@pytest.mark.parametrize(
+    ("events", "answered"),
+    [
+        ([HELLO], False),
+        ([HELLO, STOP], True),
+        ([chat_chunk({"content": "it says \"finish_reason\": \"stop\""}, None)], False),
+        ([HELLO, {"choices": [{"index": 0, "text": "", "finish_reason": "length"}]}], True),
+    ],
+)
+def test_a_stream_says_when_its_answer_is_over(events, answered, size):
+    stream = StreamUsage(strip=True)
+    relay(stream, sse(*events), size)
+    assert (stream.answered, stream.complete) == (answered, False)
+
+
+@pytest.mark.parametrize(("body", "pieces"), [(sse(*[HELLO] * 40), 40), (ANTHROPIC, 2), (RESPONSES_STREAM, 1)])
+def test_the_pieces_of_an_answer_are_counted(body, pieces):
+    stream = StreamUsage(strip=False)
+    stream.feed(body)
+    assert pieces <= stream.pieces <= pieces + 2, "the first and the last event may be empty"
+
+
+def test_what_a_stream_used_is_there_before_it_is_complete():
+    stream = StreamUsage(strip=False)
+    stream.feed(sse({"type": "message_start", "message": {"usage": {"input_tokens": 500, "output_tokens": 1}}}))
+    assert (stream.counts, stream.complete) == ({"input_tokens": 500, "output_tokens": 1}, False)
+    stream.feed(sse({"type": "message_delta", "usage": {"output_tokens": 40}}))
+    assert (stream.counts, stream.complete) == ({"input_tokens": 500, "output_tokens": 40}, True)
 
 
 def test_chunks_are_not_held_back_unless_an_event_may_have_to_go():

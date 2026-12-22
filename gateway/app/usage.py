@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 # LiteLLM takes models to fall back to from the request as well.
 _FALLBACK_FIELDS = ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
@@ -17,6 +17,10 @@ _OUTPUT_LIMITS = {
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
+# An image, a sound or a file has one of these fields, or one of these types where Anthropic's formats hold it.
+_FILE_FIELDS = {"image_url", "video_url", "audio_url", "input_audio", "file_data", "file_id", "file_url"}
+_FILE_TYPES = ("base64", "url")
+_TOKENS_PER_FILE = 1000
 _CHARS_PER_TOKEN = 4
 _MAX_RESERVED_OUTPUT = 1000
 
@@ -65,8 +69,9 @@ def _is_data_url(field: str, value: Any) -> bool:
     return field in _LINK_FIELDS and isinstance(value, str) and value.startswith("data:")
 
 
-def _text_tokens(value: Any) -> int:
-    chars = numbers = 0
+def _content(value: Any) -> tuple[int, int]:
+    """Tokens of the text by its length, and how many images, sounds and files come with it."""
+    chars = numbers = files = 0
     todo = [value]
     while todo:
         item = todo.pop()
@@ -74,22 +79,39 @@ def _text_tokens(value: Any) -> int:
             chars += len(item)
         elif isinstance(item, dict):
             todo += [v for k, v in item.items() if k not in _BINARY_FIELDS and not _is_data_url(k, v)]
+            files += not _FILE_FIELDS.isdisjoint(item) or item.get("type") in _FILE_TYPES
         elif isinstance(item, list):
             todo += item
         elif isinstance(item, int) and not isinstance(item, bool):
             numbers += 1  # input that is tokens already
-    return chars // _CHARS_PER_TOKEN + numbers
+    return chars // _CHARS_PER_TOKEN + numbers, files
 
 
-def estimate(path: str, payload: Any) -> int:
-    """Tokens to reserve: the input by its length, and the output up to 1,000."""
+class Expected(NamedTuple):
+    """What a request looks like it will use."""
+
+    text: int
+    files: int
+    output: int  # as much as it allows, up to 1,000
+
+    @property
+    def reserved(self) -> int:
+        """Tokens to hold against the limits until the answer says how many there were."""
+        return self.text + self.output
+
+    @property
+    def input(self) -> int:
+        """Input to charge when the answer never says. Files count roughly, as their size tells nothing."""
+        return self.text + self.files * _TOKENS_PER_FILE
+
+
+def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
-        return 0
-    tokens = _text_tokens([payload.get(f) for f in _INPUT_FIELDS])
-    if fields := _OUTPUT_LIMITS.get(path):
-        asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
-        tokens += min([*asked, _MAX_RESERVED_OUTPUT])
-    return tokens
+        return Expected(0, 0, 0)
+    text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
+    fields = _OUTPUT_LIMITS.get(path, ())
+    asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
+    return Expected(text, files, min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0)
 
 
 def with_stream_usage(path: str, payload: Any) -> dict | None:
@@ -105,6 +127,8 @@ def with_stream_usage(path: str, payload: Any) -> dict | None:
 
 
 # ─── Responses ────────────────────────────────────────────────
+
+_INPUT_DETAILS = ("prompt_tokens_details", "input_tokens_details")  # tell how much of the input was cached
 
 
 def _total(usage: dict[str, int]) -> int:
@@ -123,20 +147,28 @@ def _total(usage: dict[str, int]) -> int:
 
 
 def _counts(usage: Any) -> dict[str, int]:
+    """The numbers of a usage block, with those of OpenAI's input details beside the rest."""
     if not isinstance(usage, dict):
         return {}
-    return {k: v for k, v in usage.items() if isinstance(v, int) and not isinstance(v, bool)}
+    found = [usage, *(d for name in _INPUT_DETAILS if isinstance(d := usage.get(name), dict))]
+    return {k: v for part in found for k, v in part.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+
+def usage_per_answer(payload: Any) -> list[dict[str, int]]:
+    """What each answer says it used. LiteLLM sends a list when the request named several models."""
+    answers = payload if isinstance(payload, list) else [payload]
+    return [_counts(a.get("usage")) if isinstance(a, dict) else {} for a in answers]
 
 
 def tokens_per_call(payload: Any, calls: int) -> list[int]:
     """Tokens used by each of the called models. 0 where the format reports none."""
-    answers = payload if isinstance(payload, list) else [payload]
-    tokens = [_total(_counts(a.get("usage"))) if isinstance(a, dict) else 0 for a in answers]
+    tokens = [_total(counts) for counts in usage_per_answer(payload)]
     # Without one answer per model there is no telling which model answered.
     return tokens if len(tokens) == calls else [sum(tokens)] * calls
 
 
 _EVENT_END = re.compile(rb"\r?\n\r?\n")
+_FINISHED = re.compile(rb'"finish_reason"\s*:\s*"')
 
 
 class StreamUsage:
@@ -150,13 +182,15 @@ class StreamUsage:
         self._strip = strip
         self._pending = b""
         self._searched = 0  # how far the pending bytes hold no end of an event
-        self._usage: dict[str, int] = {}
-        self._final = False
+        self.counts: dict[str, int] = {}  # what it said so far
+        self.complete = False  # it said what the whole answer used
+        self.answered = False  # a chat answer is over. Only its usage is still to come
+        self.pieces = 0  # events with a part of the answer, about one token each
 
     @property
     def tokens(self) -> int | None:
         """Tokens of the whole response, or None when it has not said."""
-        return _total(self._usage) if self._final else None
+        return _total(self.counts) if self.complete else None
 
     def feed(self, chunk: bytes) -> bytes:
         self._pending += chunk
@@ -177,7 +211,10 @@ class StreamUsage:
         return rest if self._strip else b""
 
     def _read(self, event: bytes) -> bool:
-        """Take the usage from an event. True when the event carries nothing else."""
+        """Take what an event tells. True when it carries the usage and nothing else."""
+        self.pieces += b'delta"' in event or b'"text"' in event
+        if b'"finish_reason"' in event and _FINISHED.search(event):
+            self.answered = True
         if b'"usage"' not in event:
             return False
         data = b"\n".join(line[5:] for line in event.splitlines() if line.startswith(b"data:"))
@@ -195,9 +232,9 @@ class StreamUsage:
         if not counts:
             return False
         for name, count in counts.items():
-            self._usage[name] = max(count, self._usage.get(name, 0))
+            self.counts[name] = max(count, self.counts.get(name, 0))
         if "message" not in payload:
-            self._final = True
+            self.complete = True
         choices = payload.get("choices")
         return isinstance(choices, list) and not any(
             c.get("delta") or c.get("text") or c.get("finish_reason") for c in choices if isinstance(c, dict)
