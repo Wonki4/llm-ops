@@ -47,6 +47,7 @@
     "ratioChanged": "The prefill to decode ratio differs from the measurement. Calculated at {factor}× for {pool}, the pool with the smaller multiple. Real throughput may be higher.",
     "discounted": "Includes a {percent, number}% discount on the growth because prefix routing is off.",
     "scenario": "Conversation scenario {id}",
+    "fullOutput": "Ignores EOS, every answer runs to the full length",
     "objectives": "Service objectives",
     "slo_ttft_ms": "first token within {value, number} ms",
     "slo_tpot_ms": "{value, number} ms per output token",
@@ -71,7 +72,7 @@
     "viewValidation": "View validation",
     "startValidation": "Validate this recipe",
     "estimateTitle": "Estimates",
-    "estimateNote": "Calculated for reference. A recorded measurement under the same conditions is used where there is one."
+    "estimateNote": "Calculated for reference. KV capacity uses a recorded engine start under the same deployment conditions where there is one."
   },
   "recipeThroughput": {
     "title": "Estimated throughput",

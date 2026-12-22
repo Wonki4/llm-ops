@@ -49,6 +49,7 @@ function Measurement({ entry, defaultRelease }: { entry: RecipeMeasurement; defa
       <BenchmarkWorkloadSummary run={{ kind: "performance", params: entry.workload, result: null }} />
       {entry.workload.scenario_id && <span className="text-xs text-muted-foreground">
         {t("scenario", { id: entry.workload.scenario_id })}</span>}
+      {entry.workload.ignore_eos && <span className="text-xs text-muted-foreground">{t("fullOutput")}</span>}
     </div>
     <dl className="grid gap-2 sm:grid-cols-3">
       {(["rpm", "input_tpm", "output_tpm"] as const).map(key => <div className="rounded-md bg-muted/50 px-3 py-2" key={key}>

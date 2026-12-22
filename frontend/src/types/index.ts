@@ -1528,6 +1528,8 @@ export interface RecipeMeasurement {
     random_output_len: number | null;
     max_concurrency: number | null;
     cache_ratio: number;
+    /** Every answer ran to the full output length. */
+    ignore_eos: boolean;
     scenario_id: string | null;
   };
   slo: Partial<ServiceObjectives>;

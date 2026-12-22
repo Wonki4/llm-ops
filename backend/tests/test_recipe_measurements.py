@@ -129,7 +129,8 @@ async def test_a_tag_image_on_a_pvc_shows_what_its_validation_measured(db, user,
         "may_be_higher": False,
         "workload": {
             "workload_type": "synthetic", "input_length_mode": "tokenizer", "random_input_len": 4096,
-            "random_output_len": 512, "max_concurrency": 32, "cache_ratio": 90, "scenario_id": None,
+            "random_output_len": 512, "max_concurrency": 32, "cache_ratio": 90, "ignore_eos": False,
+            "scenario_id": None,
         },
         "slo": WORKLOAD["slo"],
         "pools": [{"role": "aggregated", "gpu_type": None, "gpu_count": 2, "replicas": 1, "gpu_differs": False}],
@@ -205,6 +206,13 @@ async def test_every_different_condition_gets_its_own_entry(db, user, protocol):
         (4096, 2000, "search_documents"), (4096, 5000, None), (4096, 2000, None), (1024, 2000, None),
     ]
     assert "turns" not in json.dumps(entries, default=str)
+
+
+async def test_answers_forced_to_full_length_are_another_condition(db, user, protocol):  # noqa: F811
+    recipe, job, candidate = await validated(db, user, protocol)
+    await measure(db, job, candidate, workload={"ignore_eos": True})
+    await measure(db, job, candidate, days=1)
+    assert [entry["workload"]["ignore_eos"] for entry in await shown(db, recipe)] == [False, True]
 
 
 async def test_another_gpu_than_the_recipe_names_is_pointed_out(db, user, protocol):  # noqa: F811

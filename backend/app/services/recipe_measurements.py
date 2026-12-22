@@ -120,6 +120,7 @@ def _entry(run, evidence, search, pools, scaling) -> dict:
             "input_length_mode": params.get("input_length_mode", "tokenizer"),
             **{key: params.get(key) for key in ("random_input_len", "random_output_len", "max_concurrency")},
             "cache_ratio": params.get("cache_ratio", 0),
+            "ignore_eos": bool(params.get("ignore_eos")),
             "scenario_id": (params.get("scenario") or {}).get("id"),
         },
         "slo": {key: value for key, value in (params.get("slo") or {}).items() if key in OBJECTIVES},
