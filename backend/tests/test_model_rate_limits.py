@@ -1,9 +1,12 @@
 """Which per-model rate limit applies to a call."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
-from app.services.model_rate_limits import Caller, counted_as, pick, subject_error
+from app.services import model_rate_limits as service
+from app.services.model_rate_limits import Caller, called_model, counted_as, pick, subject_error
 
 KEY = "k" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
@@ -97,3 +100,23 @@ def test_what_each_limit_is_counted_under():
 )
 def test_a_subject_has_to_fit_its_scope(scope, subject, ok):
     assert (subject_error(scope, *subject) is None) is ok
+
+
+async def test_a_failed_read_of_deployment_ids_is_repeated_soon(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(service, "monotonic", lambda: now[0])
+    monkeypatch.setattr(service, "_names_by_id", ({}, float("-inf")))
+    rows = [{"model_name": "A", "model_info": {"id": "id-of-a"}}]
+    litellm = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
+    assert await called_model(litellm, "id-of-a") == "id-of-a"
+    await called_model(litellm, "id-of-a")
+    assert litellm.get_model_info.await_count == 1
+    now[0] += 6
+    litellm.get_model_info = AsyncMock(return_value=rows)
+    assert await called_model(litellm, "id-of-a") == "A"
+    now[0] += 59
+    litellm.get_model_info = AsyncMock(side_effect=RuntimeError("down"))
+    assert await called_model(litellm, "id-of-a") == "A"
+    now[0] += 2  # the last known ids stay in use
+    assert await called_model(litellm, "id-of-a") == "A"
+    litellm.get_model_info.assert_awaited_once()
