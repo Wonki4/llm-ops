@@ -412,7 +412,7 @@
     "modelCount": "{count} models"
   },
   "keys": {
-    "modelLimitsHint": "The numbers under a key are the limits per minute set for that key. A personal key also has your personal limits, and a team key the team's. The Personal page and the team's overview show them.",
+    "modelLimitsHint": "The numbers under a key are set for that key. TPM and RPM are limits per minute. A personal key also has your personal limits and budgets, and a team key the team's. The Personal page and the team's overview show them.",
     "title": "My API Keys",
     "subtitle": "View all API keys created across all your teams.",
     "loadError": "Failed to load key list:",
@@ -3664,6 +3664,14 @@
     "source_exception": "Exception",
     "startsAgain": "It starts again from $0 on {date}.",
     "late": "What was spent can appear about a minute late.",
+    "mineHint": "Adds up what your personal keys spend.",
+    "teamHint": "Adds up what all keys of the team, and your own keys in it, spend.",
+    "keyHint": "A budget shows what was spent this month and the budget per month.",
+    "loadError": "The budgets could not be loaded.",
+    "old": "Previous budget",
+    "oldTeam": "Previous team budget",
+    "oldMine": "My previous budget",
+    "oldHint": "The previous budget is counted apart from the one above. Requests are blocked once either is used up.",
     "badAmount": "Enter an amount of 0 or more with at most two decimals, or leave it empty.",
     "saved": "Budget saved.",
     "changeOf": "Change the budget of {name}",

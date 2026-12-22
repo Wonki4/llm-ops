@@ -6,11 +6,13 @@ import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { AlertCircle, ArrowRight, Boxes, DollarSign, Gauge, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useDeleteKey, useMe, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
+import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import { grantEntries } from "@/lib/access-groups";
+import { oldBudget } from "@/lib/model-budgets";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
-import { KeyLimitsRow, MyRateLimits, useKeyLimits } from "@/components/model-rate-limits";
+import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
 import { UsageRangeFilter, UsageTotals, useUsageRange } from "@/components/usage-range";
 import { Badge } from "@/components/ui/badge";
@@ -77,7 +79,9 @@ function Bar({ percent, alert }: { percent: number; alert?: boolean }) {
 
 function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
   const t = useTranslations("personal");
+  const tb = useTranslations("modelBudgets");
   const budget = personalBudget(me);
+  const old = oldBudget(budget.maxBudget, useMyBudgets().data?.subjects.find((x) => x.scope === "user"));
   const reset = spendWindow(me);
   const limit = budget.maxBudget === null ? t("unlimited") : money(budget.maxBudget);
   const grant = grantEntries(me.models ?? []);
@@ -90,20 +94,22 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card data-testid="personal-budget-card">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardBudget")}</CardTitle>
-            <DollarSign className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="text-2xl font-bold tabular-nums">
-              {money(budget.spend)} / {limit}
-            </div>
-            <p className="text-xs text-muted-foreground">{t("includesTeamKeys")}</p>
-            <Bar percent={budget.percent} alert={budget.exceeded} />
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-4 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+        {old !== "hidden" && (
+          <Card data-testid="personal-budget-card">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{old === "beside" ? tb("old") : t("cardBudget")}</CardTitle>
+              <DollarSign className="size-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <div className="text-2xl font-bold tabular-nums">
+                {money(budget.spend)} / {limit}
+              </div>
+              <p className="text-xs text-muted-foreground">{t("includesTeamKeys")}</p>
+              <Bar percent={budget.percent} alert={budget.exceeded} />
+            </CardContent>
+          </Card>
+        )}
         <Card data-testid="personal-key-spend-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">{t("cardKeySpend")}</CardTitle>
@@ -141,47 +147,53 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
         </Card>
       </div>
 
-      <Card data-testid="personal-budget-detail">
-        <CardHeader>
-          <CardTitle className="text-base">{t("budgetDetail")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {budget.exceeded && (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <p>{t(reset.kind === "cycle" ? "exceededUntilReset" : "exceeded")}</p>
+      <MyBudgets />
+
+      {old !== "hidden" && (
+        <Card data-testid="personal-budget-detail">
+          <CardHeader>
+            <CardTitle className="text-base">{old === "beside" ? tb("old") : t("budgetDetail")}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {budget.exceeded && (
+              <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <p>{t(reset.kind === "cycle" ? "exceededUntilReset" : "exceeded")}</p>
+              </div>
+            )}
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-sm text-muted-foreground">{t("budgetUsage")}</p>
+                <p className="text-2xl font-bold tabular-nums">
+                  {money(budget.spend)} / {limit}
+                </p>
+              </div>
+              {budget.maxBudget !== null && (
+                <p className="text-sm font-medium text-muted-foreground">{budget.percent.toFixed(1)}%</p>
+              )}
             </div>
-          )}
-          <div className="flex items-end justify-between gap-3">
-            <div>
-              <p className="text-sm text-muted-foreground">{t("budgetUsage")}</p>
-              <p className="text-2xl font-bold tabular-nums">
-                {money(budget.spend)} / {limit}
+            {budget.maxBudget !== null && <Bar percent={budget.percent} alert={budget.exceeded} />}
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              {budget.remaining !== null && (
+                <>
+                  <dt className="text-muted-foreground">{t("remaining")}</dt>
+                  <dd className="tabular-nums">{money(budget.remaining)}</dd>
+                </>
+              )}
+              <dt className="text-muted-foreground">{t("reset")}</dt>
+              <dd>
+                <ResetLabel reset={reset} />
+              </dd>
+            </dl>
+            <div className="flex items-start gap-2 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
+              <Info className="mt-0.5 size-3.5 shrink-0" />
+              <p>
+                {t("budgetExplained")} {old === "beside" && tb("oldHint")}
               </p>
             </div>
-            {budget.maxBudget !== null && (
-              <p className="text-sm font-medium text-muted-foreground">{budget.percent.toFixed(1)}%</p>
-            )}
-          </div>
-          {budget.maxBudget !== null && <Bar percent={budget.percent} alert={budget.exceeded} />}
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            {budget.remaining !== null && (
-              <>
-                <dt className="text-muted-foreground">{t("remaining")}</dt>
-                <dd className="tabular-nums">{money(budget.remaining)}</dd>
-              </>
-            )}
-            <dt className="text-muted-foreground">{t("reset")}</dt>
-            <dd>
-              <ResetLabel reset={reset} />
-            </dd>
-          </dl>
-          <div className="flex items-start gap-2 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
-            <Info className="mt-0.5 size-3.5 shrink-0" />
-            <p>{t("budgetExplained")}</p>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
 
       <MyRateLimits />
     </div>
@@ -190,11 +202,14 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
 
 function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   const t = useTranslations("personal");
-  const tk = useTranslations("keys");
+  const tb = useTranslations("modelBudgets");
   const localeTag = useLocaleTag();
   const deleteKey = useDeleteKey();
   const limitsOf = useKeyLimits();
-  const rows = keys.map((key) => ({ key, limits: limitsOf(key) }));
+  const rows = keys.map((key) => {
+    const limits = limitsOf(key);
+    return { key, limits, old: oldBudget(key.max_budget, limits?.budgets) };
+  });
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const remove = (token: string) => {
@@ -237,7 +252,7 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map(({ key, limits }) => (
+              {rows.map(({ key, limits, old }) => (
                 <Fragment key={key.token}>
                   <TableRow data-testid="personal-key-row" className={limits ? "border-0 hover:bg-transparent" : undefined}>
                     <TableCell className="font-medium">{key.key_alias || "-"}</TableCell>
@@ -249,10 +264,13 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {money(key.spend)}
-                      <span className="text-muted-foreground">
-                        {" / "}
-                        {key.max_budget === null ? t("unlimited") : money(key.max_budget)}
-                      </span>
+                      {old !== "hidden" && (
+                        <span className="text-muted-foreground">
+                          {" / "}
+                          {key.max_budget === null ? t("unlimited") : money(key.max_budget)}
+                        </span>
+                      )}
+                      {old === "beside" && <div className="text-xs text-muted-foreground">{tb("old")}</div>}
                     </TableCell>
                     <TableCell className="text-sm">
                       <ResetLabel reset={spendWindow(key)} />
@@ -277,7 +295,7 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
           </Table>
         </div>
       )}
-      {rows.some((x) => x.limits) && <p className="text-xs text-muted-foreground">{tk("modelLimitsHint")}</p>}
+      <KeyLimitsHint limits={rows.map((x) => x.limits)} />
     </div>
   );
 }

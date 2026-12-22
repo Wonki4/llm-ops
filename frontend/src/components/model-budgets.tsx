@@ -21,7 +21,7 @@ import { useLocaleTag } from "@/lib/locale";
 import { ALL_MODELS, isUsedUp, money, parseMoney, rulesOf, type BudgetRow, type BudgetSubject, type ModelBudget } from "@/lib/model-budgets";
 import { changeableSubject, ownsRule, RATE_LIMIT_SCOPES, replaced, type RateLimitPage, type RateLimitScope } from "@/lib/model-rate-limits";
 
-type Texts = ReturnType<typeof useTranslations<"modelBudgets">>;
+export type Texts = ReturnType<typeof useTranslations<"modelBudgets">>;
 
 const asText = (value: number | null) => (value === null ? "" : String(value));
 
@@ -34,7 +34,7 @@ function ModelName({ model, t }: { model: string; t: Texts }) {
 }
 
 /** "January 1", from the date the backend sends. */
-function useStartsAgain() {
+export function useStartsAgain() {
   const tag = useLocaleTag();
   return (date: string) => new Date(date).toLocaleDateString(tag, { month: "long", day: "numeric", timeZone: "UTC" });
 }
@@ -303,7 +303,7 @@ export function ModelBudgets({ model }: { model: string }) {
 // ─── A user's or a team's page ────────────────────────────────
 
 /** What was spent, in red once the gateway blocks. */
-function Spent({ row, t }: { row: BudgetRow; t: Texts }) {
+export function Spent({ row, t }: { row: BudgetRow; t: Texts }) {
   if (row.spent === null) return <span className="text-muted-foreground">-</span>;
   if (!isUsedUp(row)) return money(row.spent);
   return (

@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import { useTeamDetail, useTeamMembers, useTeamUsage, useDeleteKey, useRevealKey, useTeamModelCatalog, useChangeMemberRole, useChangeMemberBudget, useSetMemberExpiry, useRemoveTeamMember, useCreateBudgetRequest, useUpdateTeamSettings, useUpdateMemberKeyLimits, usePortalSettings, useCreateBudgetBoost, useCancelBudgetBoost } from "@/hooks/use-api";
+import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
 import { InputTokens } from "@/components/input-tokens";
@@ -15,10 +16,11 @@ import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import { ModelIcon } from "@/components/model-icon";
-import { KeyLimitsRow, TeamRateLimits, useKeyLimits } from "@/components/model-rate-limits";
+import { KeyLimitsHint, KeyLimitsRow, TeamBudgets, TeamRateLimits, useKeyLimits } from "@/components/my-limits";
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
+import { oldBudget } from "@/lib/model-budgets";
 import { TeamBoostHistory } from "@/components/team-boost-history";
 import { TeamServingInventory } from "@/components/team-serving";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -340,6 +342,7 @@ function OverviewTab({
   onSelectModel: (model: ModelWithCatalog) => void;
 }) {
   const t = useTranslations("teamDetail");
+  const tb = useTranslations("modelBudgets");
   const localeTag = useLocaleTag();
   const unitLabels: Record<string, string> = {
     d: t("unitDay"),
@@ -354,6 +357,9 @@ function OverviewTab({
   const mySpend = myMembership.spend;
   const myMaxBudget = myMembership.max_budget;
   const myPct = budgetPercent(mySpend, myMaxBudget);
+  const budgets = useMyBudgets(team.team_id).data?.subjects;
+  const oldTeam = oldBudget(team.max_budget, budgets?.find((x) => x.scope === "team"));
+  const oldMine = oldBudget(myMaxBudget, budgets?.find((x) => x.scope === "team_user"));
   const topKeys = [...myKeys].sort((a, b) => b.spend - a.spend).slice(0, 3);
   const hasAllProxyModels = hasAllTeamModels(team);
   const scopedModels = modelRows.slice(0, 5);
@@ -363,39 +369,43 @@ function OverviewTab({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardTeamBudget")}</CardTitle>
-            <DollarSign className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="text-2xl font-bold">{formatBudget(team.spend, team.max_budget, t("unlimited"))}</div>
-            <p className="text-xs text-muted-foreground">{t("teamTotalUsage")}</p>
-            <div className="h-2 w-full rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-primary transition-all"
-                style={{ width: `${team.max_budget === null ? 0 : pct}%` }}
-              />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardMyUsage")}</CardTitle>
-            <DollarSign className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="text-2xl font-bold">{formatBudget(mySpend, myMaxBudget, t("unlimited"))}</div>
-            <p className="text-xs text-muted-foreground">{t("myBudgetInTeam")}</p>
-            <div className="h-2 w-full rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-blue-500 transition-all"
-                style={{ width: `${myMaxBudget === null ? 0 : myPct}%` }}
-              />
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-4 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+        {oldTeam !== "hidden" && (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{oldTeam === "beside" ? tb("oldTeam") : t("cardTeamBudget")}</CardTitle>
+              <DollarSign className="size-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <div className="text-2xl font-bold">{formatBudget(team.spend, team.max_budget, t("unlimited"))}</div>
+              <p className="text-xs text-muted-foreground">{t("teamTotalUsage")}</p>
+              <div className="h-2 w-full rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${team.max_budget === null ? 0 : pct}%` }}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
+        {oldMine !== "hidden" && (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{oldMine === "beside" ? tb("oldMine") : t("cardMyUsage")}</CardTitle>
+              <DollarSign className="size-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <div className="text-2xl font-bold">{formatBudget(mySpend, myMaxBudget, t("unlimited"))}</div>
+              <p className="text-xs text-muted-foreground">{t("myBudgetInTeam")}</p>
+              <div className="h-2 w-full rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-blue-500 transition-all"
+                  style={{ width: `${myMaxBudget === null ? 0 : myPct}%` }}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">{t("cardMyKeys")}</CardTitle>
@@ -420,58 +430,71 @@ function OverviewTab({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t("teamBudgetDetail")}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <p className="text-sm text-muted-foreground">{t("teamTotalUsage")}</p>
-                  <p className="text-2xl font-bold">{formatBudget(team.spend, team.max_budget, t("unlimited"))}</p>
-                </div>
-                <p className="text-sm font-medium text-muted-foreground">
-                  {team.max_budget === null ? t("unlimited") : `${pct.toFixed(1)}%`}
-                </p>
-              </div>
-              <div className="h-2 w-full rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{ width: `${team.max_budget === null ? 0 : pct}%` }}
-                />
-              </div>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <p>{t("budgetCycle")}: {team.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(team.budget_duration, unitLabels) }) : "-"}</p>
-                <p>{t("budgetReset")}: {team.budget_reset_at ? formatResetDate(team.budget_reset_at, localeTag) : "-"}</p>
-              </div>
-              <Separator />
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <p className="text-sm text-muted-foreground">{t("cardMyUsage")}</p>
-                  <p className="text-2xl font-bold">{formatBudget(mySpend, myMaxBudget, t("unlimited"))}</p>
-                </div>
-                <p className="text-sm font-medium text-muted-foreground">
-                  {myMaxBudget === null ? t("unlimited") : `${myPct.toFixed(1)}%`}
-                </p>
-              </div>
-              <div className="h-2 w-full rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-blue-500 transition-all"
-                  style={{ width: `${myMaxBudget === null ? 0 : myPct}%` }}
-                />
-              </div>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <p>{t("budgetCycle")}: {myMembership.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(myMembership.budget_duration, unitLabels) }) : "-"}</p>
-                <p>{t("budgetReset")}: {myMembership.budget_reset_at ? formatResetDate(myMembership.budget_reset_at, localeTag) : "-"}</p>
-              </div>
-              <BudgetRequestDialog
-                teamId={team.team_id}
-                currentBudget={myMaxBudget}
-                maxAmount={budgetRequestMaxAmount}
-                allowedDays={budgetRequestAllowedDays}
-              />
-            </CardContent>
-          </Card>
+          <TeamBudgets teamId={team.team_id} />
+
+          {(oldTeam !== "hidden" || oldMine !== "hidden") && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{oldTeam === "beside" || oldMine === "beside" ? tb("old") : t("teamBudgetDetail")}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {oldTeam !== "hidden" && (
+                  <>
+                    <div className="flex items-end justify-between gap-3">
+                      <div>
+                        <p className="text-sm text-muted-foreground">{t("teamTotalUsage")}</p>
+                        <p className="text-2xl font-bold">{formatBudget(team.spend, team.max_budget, t("unlimited"))}</p>
+                      </div>
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {team.max_budget === null ? t("unlimited") : `${pct.toFixed(1)}%`}
+                      </p>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${team.max_budget === null ? 0 : pct}%` }}
+                      />
+                    </div>
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      <p>{t("budgetCycle")}: {team.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(team.budget_duration, unitLabels) }) : "-"}</p>
+                      <p>{t("budgetReset")}: {team.budget_reset_at ? formatResetDate(team.budget_reset_at, localeTag) : "-"}</p>
+                    </div>
+                  </>
+                )}
+                {oldTeam !== "hidden" && oldMine !== "hidden" && <Separator />}
+                {oldMine !== "hidden" && (
+                  <>
+                    <div className="flex items-end justify-between gap-3">
+                      <div>
+                        <p className="text-sm text-muted-foreground">{t("cardMyUsage")}</p>
+                        <p className="text-2xl font-bold">{formatBudget(mySpend, myMaxBudget, t("unlimited"))}</p>
+                      </div>
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {myMaxBudget === null ? t("unlimited") : `${myPct.toFixed(1)}%`}
+                      </p>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-blue-500 transition-all"
+                        style={{ width: `${myMaxBudget === null ? 0 : myPct}%` }}
+                      />
+                    </div>
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      <p>{t("budgetCycle")}: {myMembership.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(myMembership.budget_duration, unitLabels) }) : "-"}</p>
+                      <p>{t("budgetReset")}: {myMembership.budget_reset_at ? formatResetDate(myMembership.budget_reset_at, localeTag) : "-"}</p>
+                    </div>
+                    <BudgetRequestDialog
+                      teamId={team.team_id}
+                      currentBudget={myMaxBudget}
+                      maxAmount={budgetRequestMaxAmount}
+                      allowedDays={budgetRequestAllowedDays}
+                    />
+                  </>
+                )}
+                {(oldTeam === "beside" || oldMine === "beside") && <p className="text-xs text-muted-foreground">{tb("oldHint")}</p>}
+              </CardContent>
+            </Card>
+          )}
 
           <TeamRateLimits team={team} member={myMembership} />
 
@@ -1821,7 +1844,6 @@ export default function TeamDetailPage({
   const deleteKeyMutation = useDeleteKey();
   const revealKeyMutation = useRevealKey();
   const limitsOf = useKeyLimits();
-  const tk = useTranslations("keys");
   const modelsByName = useMemo(
     () => new Map(allModels?.map((m) => [m.model_name, m]) ?? []),
     [allModels],
@@ -2040,7 +2062,7 @@ export default function TeamDetailPage({
               </Table>
             </div>
           )}
-          {my_keys.some(limitsOf) && <p className="text-xs text-muted-foreground">{tk("modelLimitsHint")}</p>}
+          <KeyLimitsHint limits={my_keys.map(limitsOf)} />
         </TabsContent>
 
         <TabsContent value="models" className="mt-6 space-y-4">

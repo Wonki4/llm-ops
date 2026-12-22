@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Loader2, Plus } from "lucide-react";
@@ -14,23 +14,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useMe, useModels, useMyTeams } from "@/hooks/use-api";
 import {
   useAppliedRateLimits,
   useDeleteRateLimit,
   useModelRateLimits,
-  useMyRateLimits,
   useSaveRateLimit,
   type LitellmModelLimit,
   type RateLimitInput,
 } from "@/hooks/use-model-rate-limits";
-import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
 import {
   byModel,
   changeableSubject,
-  limitsInTeam,
-  limitsOfKey,
-  limitsOfUser,
   ownsRule,
   parseLimit,
   RATE_LIMIT_SCOPES,
@@ -41,7 +35,6 @@ import {
   type RateLimitRule,
   type RateLimitScope,
 } from "@/lib/model-rate-limits";
-import type { ApiKey, Team, TeamMembership } from "@/types";
 
 const asText = (value: number | null) => (value === null ? "" : String(value));
 
@@ -456,186 +449,5 @@ export function AppliedRateLimits({
       </CardContent>
       {dialog && <ExceptionDialog {...dialog} choices={{ fixed, scopes, teams, keys, limits: query.data ?? [] }} onClose={() => setDialog(null)} />}
     </Card>
-  );
-}
-
-// ─── The signed-in user's own limits ─────────────────────────
-// Each screen shows what is set for its own subject: a key, the user, or a team and the user in it.
-
-const totalOf = (x?: { rpm_limit?: number | null; tpm_limit?: number | null }): Rate => ({ rpm: x?.rpm_limit ?? null, tpm: x?.tpm_limit ?? null });
-
-function Limit({ value, t }: { value: number | null; t: Texts }) {
-  return value?.toLocaleString() ?? <span className="font-normal text-muted-foreground">{t("noLimit")}</span>;
-}
-
-interface KeyLimits {
-  /** The key's own limit over all models together. */
-  total: Rate | null;
-  models: ReturnType<typeof limitsOfKey>;
-}
-
-/** The limits of each of the signed-in user's keys, or null without any. Leaves out models it cannot call. */
-export function useKeyLimits(): (key: ApiKey) => KeyLimits | null {
-  const limits = useMyRateLimits().data;
-  const models = useModels().data;
-  const teams = useMyTeams().data;
-  const me = useMe().data;
-  const index = useMemo(() => buildAccessGroupIndex(models), [models]);
-  const byName = useMemo(() => new Map(models?.map((m) => [m.model_name, m])), [models]);
-  return (key) => {
-    const owner = key.team_id ? teams?.find((x) => x.team_id === key.team_id) : me?.models && { models: me.models };
-    const ofModels = limitsOfKey(limits ?? [], key).filter((x) => mayCall(x.model, key.models, owner, index, byName));
-    const total = key.rpm_limit != null || key.tpm_limit != null ? totalOf(key) : null;
-    return total || ofModels.length > 0 ? { total, models: ofModels } : null;
-  };
-}
-
-const FEW = 5;
-
-/** The row under a key: the key's limits, over all models together and per model. */
-export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; colSpan: number }) {
-  const t = useTranslations("modelRateLimits");
-  const [all, setAll] = useState(false);
-  if (!limits) return null;
-  const { total, models } = limits;
-  const rates = (rate: Rate) =>
-    (["tpm", "rpm"] as const).map((kind) => (
-      <span key={kind} className="flex justify-between gap-2 tabular-nums">
-        <span className="font-normal text-muted-foreground">{kind.toUpperCase()}</span>
-        <Limit value={rate[kind]} t={t} />
-      </span>
-    ));
-  return (
-    <TableRow data-testid="key-model-limits" className="hover:bg-transparent">
-      <TableCell colSpan={colSpan} className="pt-0 pb-3">
-        <div className="inline-grid grid-cols-[auto_auto_auto] gap-x-6 gap-y-1 rounded-md bg-muted/50 px-3 py-2 text-xs">
-          {total && (
-            <div className="col-span-3 grid grid-cols-subgrid font-bold not-last:mb-1 not-last:border-b not-last:pb-1.5">
-              <span>{t("allModels")}</span>
-              {rates(total)}
-            </div>
-          )}
-          {(all ? models : models.slice(0, FEW)).map((x) => (
-            <Fragment key={x.model}>
-              <span className="font-mono">{x.model}</span>
-              {rates(x)}
-            </Fragment>
-          ))}
-          {models.length > FEW && (
-            <button type="button" className="col-span-3 text-left text-primary hover:underline" onClick={() => setAll(!all)}>
-              {all ? t("fewerModels") : t("moreModels", { count: models.length - FEW })}
-            </button>
-          )}
-        </div>
-      </TableCell>
-    </TableRow>
-  );
-}
-
-/** Limits over all models together, if any are given, then per model. */
-function LimitsCard<T>({
-  title,
-  hint,
-  columns,
-  total,
-  models,
-  cells,
-}: {
-  title: string;
-  hint: string;
-  columns: string[];
-  total?: T;
-  models: (T & { model: string })[];
-  cells: (row: T) => React.ReactNode;
-}) {
-  const t = useTranslations("modelRateLimits");
-  if (!total && models.length === 0) return null;
-  return (
-    <Card data-testid="rate-limits">
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-        <p className="text-sm text-muted-foreground">{hint}</p>
-      </CardHeader>
-      <CardContent>
-        <div className="rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {[t("model"), ...columns].map((name) => (
-                  <TableHead key={name}>{name}</TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="tabular-nums [&_td]:align-top">
-              {total && (
-                <TableRow className="font-bold">
-                  <TableCell>{t("allModels")}</TableCell>
-                  {cells(total)}
-                </TableRow>
-              )}
-              {models.map((x) => (
-                <TableRow key={x.model}>
-                  <TableCell className="font-mono text-xs leading-5">{x.model}</TableCell>
-                  {cells(x)}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function RateCell({ rate, t }: { rate: Rate; t: Texts }) {
-  return (
-    <TableCell>
-      {rate.tpm === null && rate.rpm === null && <Limit value={null} t={t} />}
-      {rate.tpm !== null && <div>TPM {rate.tpm.toLocaleString()}</div>}
-      {rate.rpm !== null && <div>RPM {rate.rpm.toLocaleString()}</div>}
-    </TableCell>
-  );
-}
-
-/** The limits of one team and of the signed-in user in it. */
-export function TeamRateLimits({ team, member }: { team: Team; member: TeamMembership }) {
-  const t = useTranslations("modelRateLimits");
-  return (
-    <LimitsCard
-      title={t("teamTitle")}
-      hint={t("teamHint")}
-      columns={[t("col_team"), t("col_team_user")]}
-      total={{ team: totalOf(team), team_user: totalOf(member) }}
-      models={limitsInTeam(useMyRateLimits().data ?? [], team)}
-      cells={(x) => (
-        <>
-          <RateCell rate={x.team} t={t} />
-          <RateCell rate={x.team_user} t={t} />
-        </>
-      )}
-    />
-  );
-}
-
-/** The limits of the signed-in user's personal keys. LiteLLM's TPM and RPM of the user also count team keys, so they are not in here. */
-export function MyRateLimits() {
-  const t = useTranslations("modelRateLimits");
-  return (
-    <LimitsCard<Rate>
-      title={t("mineTitle")}
-      hint={t("mineHint")}
-      columns={["TPM", "RPM"]}
-      models={limitsOfUser(useMyRateLimits().data ?? [])}
-      cells={(x) => (
-        <>
-          <TableCell>
-            <Limit value={x.tpm} t={t} />
-          </TableCell>
-          <TableCell>
-            <Limit value={x.rpm} t={t} />
-          </TableCell>
-        </>
-      )}
-    />
   );
 }

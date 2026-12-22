@@ -5,7 +5,7 @@ import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
-import { KeyLimitsRow, useKeyLimits } from "@/components/model-rate-limits";
+import { KeyLimitsHint, KeyLimitsRow, useKeyLimits } from "@/components/my-limits";
 import {
   Card,
   CardContent,
@@ -293,7 +293,7 @@ export default function AllKeysPage() {
         </div>
       )}
 
-      {rows.some((x) => x.limits) && <p className="text-xs text-muted-foreground">{t("modelLimitsHint")}</p>}
+      <KeyLimitsHint limits={rows.map((x) => x.limits)} />
     </div>
   );
 }
