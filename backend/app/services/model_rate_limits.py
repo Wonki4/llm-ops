@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 SCOPES = ("user", "team_user", "key", "team")
 
-_KEY_HASH = re.compile(r"[0-9a-z]{64}")
+_KEY_HASH = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)

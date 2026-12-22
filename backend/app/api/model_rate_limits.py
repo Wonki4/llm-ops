@@ -8,7 +8,7 @@ import uuid
 from collections import defaultdict
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
@@ -186,14 +186,15 @@ async def save_rule(
     return _serialize(rule, teams, await _keys(litellm_db, {rule.key_hash} - {""}))
 
 
-@router.delete("/api/admin/model-rate-limits/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/api/admin/model-rate-limits/{rule_id}")
 async def delete_rule(
     rule_id: uuid.UUID, user: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)
-) -> None:
+) -> dict:
     deleted = await db.scalar(delete(Rule).where(Rule.id == rule_id).returning(Rule.id))
     await db.commit()
     if deleted is None:
         raise HTTPException(status_code=404, detail="Rate limit not found")
+    return {"deleted": True, "id": str(rule_id)}
 
 
 # ─── What applies to one user or team ─────────────────────────

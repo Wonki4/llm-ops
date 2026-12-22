@@ -140,7 +140,7 @@ async def test_an_empty_default_is_no_rule_and_an_empty_exception_is_unlimited(c
 async def test_deleting_an_exception(client, db):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     made = await put(client, user_id="HONG")
-    assert (await client.delete(f"{ADMIN}/{made['id']}")).status_code == 204
+    assert (await client.delete(f"{ADMIN}/{made['id']}")).json() == {"deleted": True, "id": made["id"]}
     assert (await client.delete(f"{ADMIN}/{made['id']}")).status_code == 404
 
 

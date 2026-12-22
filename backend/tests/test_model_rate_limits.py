@@ -8,7 +8,7 @@ from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.services import model_rate_limits as service
 from app.services.model_rate_limits import Caller, called_model, counted_as, pick, subject_error
 
-KEY = "k" * 64
+KEY = "a" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
 
 
@@ -56,7 +56,7 @@ def test_other_subjects_do_not_apply():
     rules = [
         rule("user", 1, user_id="KIM"),
         rule("team", 1, team_id="team-y"),
-        rule("key", 1, key_hash="z" * 64),
+        rule("key", 1, key_hash="f" * 64),
         rule("team_user", 1, team_id="team-y", user_id="HONG"),
         rule("team_user", 1, team_id="team-x", user_id="KIM"),
     ]
