@@ -1,0 +1,236 @@
+"""Reading models and token usage. The payloads are what LiteLLM 1.102.0 sent in front of a vLLM server."""
+
+import json
+
+import pytest
+
+from app.usage import StreamUsage, called_models, estimate, tokens_per_call, with_stream_usage
+
+# ─── Which models a request calls ─────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("in_query", "payload", "models"),
+    [
+        ([], {"model": "A"}, ["A"]),
+        ([], {"model": "A, B,A"}, ["A", "B", "A"]),
+        ([], {"model": ["A", "B"]}, ["A", "B"]),
+        # LiteLLM's chat route calls the model in the query instead of the one in the body.
+        (["B"], {"model": "A"}, ["A", "B"]),
+        (["A"], {"model": "A"}, ["A"]),
+        ([], {"model": "A", "fallbacks": ["B", {"model": "C", "fallbacks": ["D"]}]}, ["A", "B", "C", "D"]),
+        ([], {"model": "A", "context_window_fallbacks": [{"A": ["B"]}]}, ["A", "B"]),
+        ([], {"model": "A", "router_settings_override": {"fallbacks": [{"A": ["B"]}]}}, ["A", "B"]),
+        ([], {"model": "A", "fallbacks": ["A"]}, ["A"]),
+        ([], {"model": None}, []),
+        ([], {"model": 5, "fallbacks": "B"}, []),
+        ([], [], []),
+        ([], None, []),
+    ],
+)
+def test_every_model_a_request_may_call_is_found(in_query, payload, models):
+    assert called_models(in_query, payload) == models
+
+
+def test_deeply_nested_fallbacks_do_not_break_the_reader():
+    nested = ["B"]
+    for _ in range(5000):
+        nested = [{"x": nested}]
+    assert called_models([], {"model": "A", "fallbacks": nested}) == ["A", "B"]
+
+
+# ─── Estimate ─────────────────────────────────────────────────
+
+TEXT = "x" * 400  # 100 tokens
+
+
+@pytest.mark.parametrize(
+    ("path", "payload", "tokens"),
+    [
+        ("chat/completions", {"messages": [{"role": "", "content": TEXT}], "max_tokens": 50}, 150),
+        ("chat/completions", {"messages": [{"role": "", "content": TEXT}], "max_completion_tokens": 9000}, 1100),
+        ("chat/completions", {"messages": [{"role": "", "content": TEXT}]}, 1100),
+        ("completions", {"prompt": TEXT, "max_tokens": 7}, 107),
+        ("messages", {"system": TEXT, "messages": [{"role": "", "content": TEXT}], "max_tokens": 10}, 210),
+        ("responses", {"instructions": TEXT, "input": TEXT, "max_output_tokens": 10}, 210),
+        ("embeddings", {"input": [TEXT, TEXT]}, 200),
+        ("embeddings", {"input": [[1, 2, 3], [4, 5]]}, 5),
+        ("audio/transcriptions", {"model": "whisper"}, 0),
+    ],
+)
+def test_estimate(path, payload, tokens):
+    assert estimate(path, payload) == tokens
+
+
+def test_images_and_audio_do_not_count_as_text():
+    parts = [
+        {"type": "", "text": TEXT},
+        {"type": "", "image_url": {"url": "data:image/png;base64," + "A" * 100_000}},
+        {"type": "", "source": {"type": "", "media_type": "", "data": "A" * 100_000}},
+    ]
+    assert estimate("chat/completions", {"messages": [{"role": "", "content": parts}], "max_tokens": 1}) == 101
+
+
+# ─── Usage in a whole response ────────────────────────────────
+
+CHAT = {"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}
+MESSAGES = {
+    "type": "message",
+    "usage": {
+        "input_tokens": 11,
+        "output_tokens": 7,
+        "cache_creation_input_tokens": 100,
+        "cache_read_input_tokens": 1000,
+    },
+}
+RESPONSES = {
+    "object": "response",
+    "usage": {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18, "input_tokens_details": {"cached_tokens": 4}},
+}
+
+
+@pytest.mark.parametrize(
+    ("payload", "calls", "tokens"),
+    [
+        (CHAT, 1, [18]),
+        ({"usage": {"prompt_tokens": 11, "completion_tokens": 7}}, 1, [18]),
+        ({"data": [], "usage": {"prompt_tokens": 11, "total_tokens": 11}}, 1, [11]),
+        (MESSAGES, 1, [1118]),
+        (RESPONSES, 1, [18]),
+        ({"text": "transcribed"}, 1, [0]),
+        ({"usage": None}, 1, [0]),
+        ("text", 1, [0]),
+        # One answer per model of a comma list, in the order asked.
+        ([CHAT, {"usage": {"total_tokens": 5}}], 2, [18, 5]),
+        # Which of the named models answered is not known, so each is counted.
+        (CHAT, 2, [18, 18]),
+        ([CHAT, CHAT], 3, [36, 36, 36]),
+    ],
+)
+def test_tokens_of_a_whole_response(payload, calls, tokens):
+    assert tokens_per_call(payload, calls) == tokens
+
+
+# ─── Usage in a stream ────────────────────────────────────────
+
+
+def sse(*events, eol="\n"):
+    out = []
+    for e in events:
+        name = f"event: {e['type']}{eol}" if isinstance(e, dict) and "type" in e else ""
+        out.append(f"{name}data: {e if isinstance(e, str) else json.dumps(e)}{eol}{eol}")
+    return "".join(out).encode()
+
+
+def chat_chunk(delta, finish=None, **more):
+    return {
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+    } | more
+
+
+HELLO = chat_chunk({"role": "assistant", "content": "안녕"})
+STOP = chat_chunk({}, "stop")
+USAGE = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+LITELLM_USAGE = {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}}], "usage": USAGE}
+VLLM_USAGE = {"object": "chat.completion.chunk", "choices": [], "usage": USAGE}
+ANTHROPIC = sse(
+    {"type": "message_start", "message": {"usage": {"input_tokens": 0, "output_tokens": 0}}},
+    {"type": "content_block_delta", "delta": {"type": "text_delta", "text": 'he said "usage"'}},
+    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 11, "output_tokens": 7}},
+    {"type": "message_stop"},
+)
+RESPONSES_STREAM = sse(
+    {"type": "response.created", "response": {"usage": None}},
+    {"type": "response.output_text.delta", "delta": "hi"},
+    {"type": "response.completed", "response": RESPONSES},
+)
+
+
+def relay(stream, body, size):
+    out = b"".join(stream.feed(body[i : i + size]) for i in range(0, len(body), size))
+    return out + stream.flush()
+
+
+@pytest.mark.parametrize("size", [1, 2, 7, 10_000])
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+@pytest.mark.parametrize("usage", [LITELLM_USAGE, VLLM_USAGE])
+def test_usage_nobody_asked_for_is_taken_out_of_the_stream(usage, eol, size):
+    stream = StreamUsage(strip=True)
+    asked = sse(HELLO, STOP, usage, "[DONE]", eol=eol)
+    assert relay(stream, asked, size) == sse(HELLO, STOP, "[DONE]", eol=eol)
+    assert stream.tokens == 18
+
+
+@pytest.mark.parametrize("size", [1, 7, 10_000])
+@pytest.mark.parametrize(
+    ("body", "tokens"),
+    [
+        (sse(HELLO, STOP, LITELLM_USAGE, "[DONE]"), 18),
+        (ANTHROPIC, 18),
+        (RESPONSES_STREAM, 18),
+        (sse(HELLO, STOP, "[DONE]"), None),
+        (b': keep-alive\n\ndata: not json with "usage"\n\n', None),
+    ],
+)
+def test_other_streams_pass_untouched(body, tokens, size):
+    stream = StreamUsage(strip=False)
+    assert relay(stream, body, size) == body
+    assert stream.tokens == tokens
+
+
+def test_chunks_are_not_held_back_unless_an_event_may_have_to_go():
+    half = sse(HELLO)[:20]
+    assert StreamUsage(strip=False).feed(half) == half
+    assert StreamUsage(strip=True).feed(half) == b""
+
+
+def test_only_a_chunk_that_carries_nothing_else_is_taken_out():
+    last = chat_chunk({"content": "!"}, "stop", usage=USAGE)
+    stream = StreamUsage(strip=True)
+    assert relay(stream, sse(last), 10_000) == sse(last)
+    assert stream.tokens == 18
+
+
+def test_a_stream_cut_in_the_middle_of_an_event_is_passed_on_as_it_is():
+    cut = sse(HELLO) + sse(STOP)[:-9]
+    stream = StreamUsage(strip=True)
+    assert relay(stream, cut, 5) == cut
+    assert stream.tokens is None
+
+
+def test_the_start_of_a_message_is_not_its_final_usage():
+    stream = StreamUsage(strip=False)
+    start = {"type": "message_start", "message": {"usage": {"input_tokens": 500, "output_tokens": 1}}}
+    stream.feed(sse(start))
+    assert stream.tokens is None
+    # Anthropic itself leaves the input out of the last event.
+    stream.feed(sse({"type": "message_delta", "usage": {"output_tokens": 40}}))
+    assert stream.tokens == 540
+
+
+# ─── Asking for usage ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("path", "payload", "options"),
+    [
+        ("chat/completions", {"stream": True}, {"include_usage": True}),
+        ("completions", {"stream": True, "stream_options": None}, {"include_usage": True}),
+        (
+            "chat/completions",
+            {"stream": True, "stream_options": {"include_usage": False, "x": 1}},
+            {"include_usage": True, "x": 1},
+        ),
+        ("chat/completions", {"stream": True, "stream_options": {"include_usage": True}}, None),
+        ("chat/completions", {"stream": False}, None),
+        ("chat/completions", {}, None),
+        ("messages", {"stream": True}, None),
+        ("responses", {"stream": True}, None),
+    ],
+)
+def test_usage_is_asked_for_only_where_it_would_be_missing(path, payload, options):
+    before = json.dumps(payload)
+    asked = with_stream_usage(path, payload)
+    assert (asked and asked["stream_options"]) == options
+    assert json.dumps(payload) == before

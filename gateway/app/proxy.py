@@ -11,7 +11,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
 
-from app import sso
+from app import metering, rate_limit, sso
 from app.config import settings
 from app.trusted_system import resolve_system_key
 
@@ -135,6 +135,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
     * Detects ``text/event-stream`` responses and relays SSE chunks in
       real time via :class:`StreamingResponse`.
     * Non-streaming responses are read in full and returned directly.
+    * Refuses requests over a per-model rate limit when Redis is configured.
     """
 
     # ── Build target URL ─────────────────────────────────────────
@@ -181,6 +182,15 @@ async def proxy_inference(request: Request, path: str) -> Response:
 
     body = await request.body()
 
+    # ── Per-model rate limits ────────────────────────────────────
+    # Off without a Redis address. Counts the request under the final key.
+    meter: metering.Meter | None = None
+    if rate_limit.is_enabled() and request.method == "POST":
+        admitted = await metering.admit(request, _LITELLM_BASE, httpx.URL(target_url), fwd_headers, body)
+        if isinstance(admitted, Response):
+            return admitted
+        meter, body = admitted
+
     # ── Upstream request (always stream so we can inspect headers) ─
     client = httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_verify)
     try:
@@ -195,6 +205,8 @@ async def proxy_inference(request: Request, path: str) -> Response:
         )
     except httpx.ConnectError:
         await client.aclose()
+        if meter:
+            await meter.settle()
         return Response(
             content=b'{"error":{"message":"LiteLLM proxy is unreachable","type":"proxy_error"}}',
             status_code=502,
@@ -202,6 +214,8 @@ async def proxy_inference(request: Request, path: str) -> Response:
         )
     except httpx.TimeoutException:
         await client.aclose()
+        if meter:
+            await meter.settle()
         return Response(
             content=b'{"error":{"message":"LiteLLM proxy timed out","type":"proxy_error"}}',
             status_code=504,
@@ -215,10 +229,17 @@ async def proxy_inference(request: Request, path: str) -> Response:
     if "text/event-stream" in content_type:
 
         async def _relay() -> bytes:  # type: ignore[override]
+            usage = meter.stream() if meter else None
+            complete = False
             try:
                 async for chunk in upstream.aiter_bytes():
-                    yield chunk  # type: ignore[misc]
+                    yield usage.feed(chunk) if usage else chunk  # type: ignore[misc]
+                complete = True
+                if usage:
+                    yield usage.flush()  # type: ignore[misc]
             finally:
+                if meter:
+                    meter.stream_ended(usage, complete)
                 await upstream.aclose()
                 await client.aclose()
 
@@ -233,6 +254,8 @@ async def proxy_inference(request: Request, path: str) -> Response:
     content = await upstream.aread()
     await upstream.aclose()
     await client.aclose()
+    if meter:
+        await meter.settle(content if upstream.is_success else None)
 
     return Response(
         content=content,
