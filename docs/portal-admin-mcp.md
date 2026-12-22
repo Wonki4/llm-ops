@@ -122,7 +122,23 @@ claude mcp add --transport http --client-id portal-mcp --callback-port 8765 \
 | `get_deployment_diagnostics` | `aggregated`, `prefill`, `decode`, `router` 중 하나를 지정해 Pod 상태와 이벤트, 컨테이너 현재·직전 로그를 읽습니다. 클러스터 자격 증명에 Pod·로그 조회와 core Event 목록 권한이 필요합니다. |
 | `preview_deployment_recipe_patch` | 배포 ID와 JSON Merge Patch를 받아 공유 레시피에서 수정될 필드, 해당 배포에서 달라지는 YAML과 `preview_id`를 반환합니다. 배열은 교체하고 `null`은 키를 지웁니다. |
 | `apply_deployment_recipe_patch` | 같은 배포 ID, 패치, `preview_id`로 적용합니다. 적용 시점에 대상과 변경 내용을 다시 확인하고, 연결된 공유 레시피를 갱신하고 지정한 배포 하나에만 재적용합니다. 다른 배포의 미리보기이거나 변경 내용이 달라졌으면 409를 반환합니다. |
+| `scale_deployment(deployment_id, replicas, role)` | 실행 중인 배포의 replica 수를 바꿉니다. 화면의 replica "적용" 버튼과 같은 동작이며, 레시피는 바꾸지 않습니다. PD 배포는 `role`에 `prefill` 또는 `decode`를 지정해 그 풀만 바꾸고, 일반 배포는 `role`을 비웁니다. `0`이면 Pod만 내리고 배포는 남습니다. 이전 개수와 새 개수를 반환합니다. 검증 작업이 만든 배포와, `replace` 롤아웃에서 1개로 줄이는 경우는 거부합니다. 바꾼 뒤에는 `rollout` 없이 `get_rollout_status`로 준비 상태를 봅니다. |
+| `delete_deployment(deployment_id, confirm_model_name)` | 배포를 삭제합니다. Kubernetes 객체, 이 배포가 만든 llm-d 라우터, LiteLLM 항목, 포털 행이 모두 지워지며 되돌릴 수 없습니다. 잘못된 id로 지우는 일을 막기 위해 `get_deployment`에서 읽은 배포의 `model_name`을 그대로 `confirm_model_name`에 넣어야 합니다. 검증 작업이 만든 배포는 거부합니다. |
+| `preview_model_registration(deployment_id, model_name)` | LiteLLM에 등록하면 보낼 내용을 보여 줍니다. 호출 이름, provider 모델, 주소, 준비 여부, 같은 이름의 다른 연결 수, 저장된 가격이 들어 있습니다. `api_base_candidates`에는 기본 주소(저장된 주소가 없으면 https)와 같은 주소의 다른 scheme이 들어 있습니다. 아무 곳에도 요청을 보내지 않습니다. |
+| `test_model_connection(deployment_id, api_base, allow_plain_http)` | Ready인 배포에 LiteLLM이 자기 네트워크에서 https와 http로 각각 짧은 chat 요청을 보내 성공 여부나 오류를 알려 줍니다. 등록은 하지 않습니다. 서빙 API 키는 배포 자신의 호스트(인그레스, 라우터, 저장된 주소)에만 보내고, 다른 호스트는 키 없이 시험합니다. 키가 있는 서빙의 http 후보는 `allow_plain_http=true`일 때만 시험합니다(사용자 동의 필요). 요청을 보내므로 읽기 전용 도구로 표시하지 않았습니다. |
+| `register_model(deployment_id, input_cost_per_million_tokens, output_cost_per_million_tokens, cache_read_cost_per_million_tokens, model_name, api_base)` | 배포를 LiteLLM에 등록합니다. 가격 세 개(USD / 1M 토큰: 입력, 출력, 캐시 입력)는 필수입니다. `api_base`는 기본 주소를 바꿀 때만 넣습니다(예: 사내망에서 http를 쓰는 경우). 가격과 주소는 배포에 저장되어 이후 재등록(설정 변경 뒤나 포털 화면에서의 등록)에도 그대로 쓰입니다. 아직 Ready가 아니면 요청만 기록하고, Ready가 되면 등록됩니다. 이미 등록돼 있으면 새 항목을 만든 뒤 이전 항목을 지웁니다. |
+| `unregister_model(deployment_id)` | LiteLLM 항목을 지워 더는 호출되지 않게 하거나, 대기 중인 등록 요청을 취소합니다. 배포는 계속 실행되고 저장된 가격과 주소도 남습니다. |
+| `list_model_prices` | LiteLLM의 모든 모델 항목의 기본 가격(USD / 1M 토큰)과, 포털 배포라면 그 모델 경로·GPU 종류와 개수·서빙 방식을 보여 줍니다. 비슷한 모델을 참고해 가격을 정할 때 씁니다. 자격 증명은 반환하지 않습니다. |
 | `smoke_test_deployment` | 준비된 배포의 고유 LiteLLM 등록 ID로 짧은 chat completion을 수행하고 실제 응답을 처리한 모델 ID까지 확인합니다. |
+| `list_model_access_groups` | Model Access Group(모델의 `model_info.access_groups` 라벨) 목록입니다. 그룹마다 모델과, 개인 권한에 그 그룹을 가진 사용자 수가 나옵니다. 모델마다 그룹에 넣을 수 있는지(LiteLLM DB에 등록된 모델만 가능, config.yaml 모델은 불가)도 나옵니다. |
+| `add_model_to_model_access_group(model_name, group, create_if_missing)` | 모델(호출 이름)을 Model Access Group에 넣습니다. models 목록에 그 그룹 이름을 가진 팀·키·사용자가 이 모델을 호출할 수 있게 됩니다. 그룹이 없으면 거부하고, `create_if_missing=true`일 때만 새로 만듭니다. 관리자 Access Group 화면과 같은 규칙을 씁니다. |
+| `remove_model_from_model_access_group(model_name, group)` | 모델을 Model Access Group에서 뺍니다. 그룹에는 모델이 하나 이상 남아야 하고(비우려면 그룹을 지웁니다), config.yaml 모델은 뺄 수 없습니다. |
+| `list_unified_access_groups` | Access Group(LiteLLM의 `AccessGroupTable`, 팀·키에 id로 붙는 그룹) 목록입니다. 그룹마다 모델과 붙어 있는 팀이 나옵니다. |
+| `add_model_to_unified_access_group(access_group, model_name)` | 모델을 Access Group에 넣습니다. `access_group`은 id나 이름이며, 같은 이름이 여럿이면 id를 달라고 거부합니다. 그 그룹이 붙은 팀은 자기 models 목록에 없는 모델도 호출할 수 있게 됩니다. 그룹의 MCP 서버, 에이전트, 팀, 키는 건드리지 않습니다. |
+| `remove_model_from_unified_access_group(access_group, model_name)` | 모델을 Access Group에서 뺍니다. |
+| `grant_model_to_user(user_id, model_name, allow_pregrant)` | 한 사용자의 개인 권한(LiteLLM 사용자 `models`)에 모델이나 Model Access Group을 더합니다. LiteLLM은 이 권한을 팀이 없는 개인 키에만 적용하고, 팀 키는 팀 권한을 따릅니다. 모든 모델 권한을 가진 사용자는 그대로 둡니다. 포털에 로그인한 적이 없는 사용자는 거부하고, `allow_pregrant=true`일 때만 미리 권한을 줍니다(첫 로그인 때 기본 팀 배치는 그대로 됩니다). |
+| `revoke_model_from_user(user_id, model_name)` | 사용자 개인 권한에서 모델이나 그룹을 뺍니다. 남는 것이 없으면 "개인 권한 없음"이 됩니다(LiteLLM에서 모든 모델을 뜻하는 빈 목록은 쓰지 않습니다). 이미 만든 개인 키는 지우지 않습니다. 모든 모델 권한을 가진 사용자에게서는 한 모델만 뺄 수 없으니 먼저 개인 권한을 직접 선택으로 바꿔야 합니다. |
+| `get_model_access(model_name)` | 누가 이 모델을 호출할 수 있는지 보여 줍니다. 모델의 Model Access Group, 개인 권한으로 닿는 사용자와 그 경로, models 목록으로 닿는 팀, 이 모델이 든 Access Group과 그 팀이 나옵니다. |
 
 예를 들어 `list_recipes`에서 찾은 ID로 `update_recipe`에 `{"engine_args":{"max-model-len":8192}}`를 보내면 해당 인자만 바뀝니다. 새 배포와 명시적으로 레시피를 재적용하는 배포가 수정본을 사용합니다.
 
@@ -132,6 +148,22 @@ diff에서 decode 변경을 확인한 뒤 같은 배포에 적용합니다. 같�
 추가 복구가 필요하면 같은 배포 ID로 다시 미리 보고 적용합니다. 공유 라우터 설정은 복구 도구로 변경할 수 없습니다. 새 풀들이 Ready이고 라우터가 Synced/Healthy가 되면
 `smoke_test_deployment`를 호출합니다. 이 검증은 LiteLLM 등록, chat completions 지원 및 프록시의
 `x-litellm-model-id` 응답 헤더를 사용합니다. 로그에 GPU 할당 대기 등 외부 원인이 보이면 그 상태와 근거를 보고합니다.
+
+모델 등록은 다음 순서로 합니다. `preview_model_registration`으로 보낼 내용을 확인하고 `test_model_connection`으로 주소를 시험합니다.
+기본 주소는 `https://<인그레스 호스트>/v1`(PD는 라우터 주소)입니다. 사내망에서 인그레스에 TLS가 없거나 LiteLLM이 믿지 않는
+인증서를 쓰면 https 후보는 실패합니다. 서빙에 API 키가 있으면 http 후보는 그 키를 평문으로 보내게 되므로, MCP 클라이언트가
+사용자에게 알리고 동의를 받은 뒤 `allow_plain_http=true`로 다시 시험합니다. http가 되면 역시 동의를 받은 뒤에만 그 주소를
+`register_model`의 `api_base`로 넘깁니다. 연결 시험은 백엔드가 아니라 LiteLLM이 직접 보내므로 실제 호출과 같은 경로를 시험합니다.
+
+가격은 사용자에게 받거나, `list_model_prices`에서 비슷한 모델(같은 계열, 비슷한 크기, 같은 GPU 구성)의 가격을 참고해
+제안하고 사용자가 받아들인 값으로 등록합니다. 캐시 입력 가격은 LiteLLM이 `model_info`에서만 읽으므로 세 가격 모두
+`model_info`로 보냅니다.
+
+등록한 모델을 누가 쓸 수 있게 할지는 세 가지 방법이 있고, LiteLLM에서 서로 다른 장치입니다.
+Model Access Group은 모델에 붙는 라벨이고, 팀·키·사용자의 models 목록에 그룹 이름을 넣어 줍니다(포털의 관리자 Access Group 화면이 관리합니다).
+Access Group(unified)은 LiteLLM의 `/v1/access_group`으로 관리하는 별도 그룹으로, 팀·키에 id로 붙고 팀 자신의 models가 거부한 모델을 이 그룹에서 다시 찾습니다(포털은 지금 보여 주기만 합니다).
+개인 권한은 한 사용자의 개인 키에만 적용됩니다. 사용자가 그냥 "Access Group"이라고 하면 MCP 클라이언트가 어느 쪽인지 묻도록 서버 지침에 적었습니다.
+바꾼 뒤에는 `get_model_access`로 결과를 확인합니다.
 
 ## 5. 토큰과 보안
 

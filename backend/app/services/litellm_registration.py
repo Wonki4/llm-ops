@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, HttpUrl
 
-from app.clients.litellm import LiteLLMClient
+from app.clients.litellm import BASE_PRICE_FIELDS, LiteLLMClient
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.services import pd_serving
 from app.services.benchmark_serving import served_and_model_arg, serving_cli
@@ -111,4 +111,16 @@ def registration(dep: CustomModelDeployment, api_base: str | None = None) -> dic
     ``--api-key`` in its structured args, in its free-text args or through the environment."""
     auth_source = pd_serving.role_view(dep, "decode").pool if pd_serving.is_pd(dep) else dep
     flags = [*render_engine_args(getattr(auth_source, "engine_args", None)), *(auth_source.vllm_extra_args or [])]
-    return {**registration_preview(dep, api_base), "api_key": serving_api_key(flags, auth_source.env)}
+    payload = {**registration_preview(dep, api_base), "api_key": serving_api_key(flags, auth_source.env)}
+    prices = registration_prices(dep)
+    if prices:
+        # LiteLLM bills a deployment by its model_info; the cache price is read only from there.
+        payload["model_info"] = prices
+    return payload
+
+
+def registration_prices(dep: CustomModelDeployment) -> dict | None:
+    """The deployment's own USD-per-token prices, None when it has none."""
+    saved = getattr(dep, "litellm_prices", None) or {}
+    prices = {key: saved[key] for key in BASE_PRICE_FIELDS if saved.get(key) is not None}
+    return prices or None

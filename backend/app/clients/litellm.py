@@ -306,6 +306,27 @@ class LiteLLMClient:
             payload["model_info"] = {**(model_info or {}), **({"id": model_id} if model_id else {})}
         return await self._request("POST", "/model/new", json=payload)
 
+    async def list_unified_access_groups(self) -> list[dict]:
+        """``LiteLLM_AccessGroupTable`` rows (granted to teams and keys by id), newest first."""
+        return await self._request("GET", "/v1/access_group")
+
+    async def update_unified_access_group(self, access_group_id: str, *, access_model_names: list[str]) -> dict:
+        """Set a unified access group's models. LiteLLM changes only the fields sent."""
+        return await self._request(
+            "PUT",
+            f"/v1/access_group/{quote(access_group_id, safe='')}",
+            json={"access_model_names": access_model_names},
+        )
+
+    async def test_connection(self, litellm_params: dict, mode: str = "chat") -> dict:
+        """Have LiteLLM call a model with these params from its own network, without adding it.
+
+        Returns ``{"status": "success" | "error", "result": {...}}``; an error carries ``result.error``.
+        """
+        return await self._request(
+            "POST", "/health/test_connection", json={"litellm_params": litellm_params, "mode": mode}
+        )
+
     async def update_model_connection(self, model_id: str, *, params: dict, model_name: str | None = None) -> dict:
         payload: dict[str, Any] = {"litellm_params": params}
         if model_name is not None:
