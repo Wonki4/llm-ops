@@ -115,7 +115,7 @@ configMapGenerator:
       # Gateway Keycloak SSO: empty = off. To enable set it to the realm issuer
       # (https://sso-stg.example.com/realms/litellm) and APP_GATEWAY_SSO_ENABLED=true on the backend.
       - APP_KEYCLOAK_ISSUER=
-      # Per-model rate limits: empty = off. redis://stg-gateway-redis:6379/0 with the component above.
+      # Per-model rate limits and budgets: empty = off. redis://stg-gateway-redis:6379/0 with the component above.
       - APP_REDIS_URL=
 
 secretGenerator:

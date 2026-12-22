@@ -199,12 +199,12 @@ services:
       start_period: 15s
 
   # ═══════════════════════════════════════════
-  # Redis (counters of the gateway's rate limits, nothing on disk)
+  # Redis (the gateway's rate limits and budgets, nothing on disk)
   # ═══════════════════════════════════════════
   redis:
     image: redis:7-alpine
     container_name: litellm_gateway_redis
-    command: ["--save", "", "--appendonly", "no", "--maxmemory", "200mb", "--maxmemory-policy", "volatile-ttl"]
+    command: ["--save", "", "--appendonly", "no", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-ttl"]
     restart: unless-stopped
 
   # ═══════════════════════════════════════════
