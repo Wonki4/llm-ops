@@ -106,12 +106,14 @@ async def test_bad_rules_are_refused(client, changes):
     assert (await client.put(ADMIN, json=body(**changes))).status_code == 422
 
 
-async def test_the_gateway_lookup_needs_the_shared_key(client, monkeypatch):
+@pytest.mark.parametrize(
+    ("method", "path", "asked"), [("GET", "rate-limits", None), ("POST", "key-owners", {"key_hashes": [KEY1]})]
+)
+async def test_the_gateway_needs_the_shared_key(client, monkeypatch, method, path, asked):
     monkeypatch.setattr(settings, "external_api_key", "shared")
     sign_in(person("HONG"))
-    asked = {"key_hash": KEY1, "model": "org/A"}
-    assert (await client.post("/api/external/rate-limits", json=asked)).status_code == 422
-    wrong = await client.post("/api/external/rate-limits", json=asked, headers={"X-Api-Key": "nope"})
+    assert (await client.request(method, f"/api/external/{path}", json=asked)).status_code == 422
+    wrong = await client.request(method, f"/api/external/{path}", json=asked, headers={"X-Api-Key": "nope"})
     assert wrong.status_code == 401
 
 
@@ -223,77 +225,56 @@ async def test_a_user_sees_their_own_limits_only(client, db):
 
 
 @pytest.fixture
-def gateway(client, db, monkeypatch):
+def gateway(client, monkeypatch):
     monkeypatch.setattr(settings, "external_api_key", "shared")
+    monkeypatch.setattr(rate_limit_service, "_names", rate_limit_service.Names())
+    monkeypatch.setattr(rate_limit_service, "_read_again_at", float("-inf"))
+    client.headers["X-Api-Key"] = "shared"
+    return client
 
-    async def ask(key_hash, model="org/A"):
-        response = await client.post(
-            "/api/external/rate-limits",
-            json={"key_hash": key_hash, "model": model},
-            headers={"X-Api-Key": "shared"},
-        )
-        assert response.status_code == 200, response.text
-        return {x["scope"]: (x["subject"], x["rpm"], x["tpm"]) for x in response.json()["limits"]}
 
+async def test_the_gateway_gets_every_rule_and_the_names_of_the_models(gateway, db):
+    sign_in(person("admin", GlobalRole.SUPER_USER), db)
     known = [
-        {"model_name": "a-copy", "litellm_params": {"model": "hosted_vllm/A"}},
-        {"model_name": "org/A", "model_info": {"id": "deployment-of-a"}, "litellm_params": {"model": "hosted_vllm/A"}},
-        {"model_name": "unlisted"},
+        {"model_name": "org/A", "model_info": {"id": "deployment-of-a"}, "litellm_params": {"model": "hosted_vllm/A"}}
     ]
     app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=known))
-    monkeypatch.setattr(rate_limit_service, "_catalog", rate_limit_service.Catalog())
-    monkeypatch.setattr(rate_limit_service, "_read_again_at", float("-inf"))
-    return ask
-
-
-async def test_the_gateway_gets_the_limits_of_a_team_key_and_a_personal_key(client, db, gateway):
-    sign_in(person("admin", GlobalRole.SUPER_USER), db)
-    await seed_example(client)
-    assert await gateway(KEY1) == {
-        "team_user": ("team-x:HONG", 90, None),
-        "key": (KEY1, 30, None),
-        "team": ("team-x", 500, None),
+    await put(gateway, scope="user", rpm=100, tpm=5000)
+    await put(gateway, scope="team_user", team_id="team-x", user_id="HONG", rpm=None)
+    answer = (await gateway.get("/api/external/rate-limits")).json()
+    everyone = {"team_id": "", "user_id": "", "key_hash": ""}
+    assert sorted(answer["rules"], key=lambda r: r["scope"], reverse=True) == [
+        {"model": "org/A", "scope": "user", "rpm": 100, "tpm": 5000} | everyone,
+        {"model": "org/A", "scope": "team_user", "rpm": None, "tpm": None}
+        | everyone
+        | {"team_id": "team-x", "user_id": "HONG"},
+    ]
+    assert answer["names"] == {
+        "models": ["org/A"],
+        "by_deployment_id": {"deployment-of-a": "org/A"},
+        "by_target": {"hosted_vllm/A": ["org/A"]},
     }
-    assert await gateway(KEY2) == {"user": ("HONG", 100, None), "key": (KEY2, 50, None)}
-    assert await gateway(KEY1, "unlisted") == {}
 
 
-async def test_unlimited_exceptions_and_unknown_keys_are_not_sent(client, db, gateway):
+async def test_the_rules_still_come_when_litellm_cannot_list_its_models(gateway, db):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
-    await put(client, scope="user", rpm=100)
-    await put(client, scope="user", user_id="HONG", rpm=None)
-    assert await gateway(KEY2) == {}
-    assert await gateway("9" * 64) == {}
-
-
-@pytest.mark.parametrize("name", ["deployment-of-a", "org/A[1m]", "claude-router-" + b"org/A".hex(), "hosted_vllm/A"])
-async def test_other_names_litellm_takes_count_as_the_model(client, db, gateway, name):
-    """None of them may dodge the model's limits."""
-    sign_in(person("admin", GlobalRole.SUPER_USER), db)
-    await put(client, scope="user", rpm=100)
-    assert await gateway(KEY2, name) == {"user": ("HONG", 100, None)}
-    asked = {"json": {"key_hash": KEY2, "model": name}, "headers": {"X-Api-Key": "shared"}}
-    limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
-    assert [x["model"] for x in limits] == ["org/A"]
-
-
-async def test_a_name_for_two_models_stays_within_the_limits_of_both(client, db, gateway):
-    """LiteLLM may pick either. Rules of the first that are not for this caller must not hide the second's."""
-    sign_in(person("admin", GlobalRole.SUPER_USER), db)
-    await put(client, model="a-copy", scope="user", user_id="SOMEONE", rpm=5)
-    await put(client, scope="user", rpm=100)
-    asked = {"json": {"key_hash": KEY2, "model": "hosted_vllm/A"}, "headers": {"X-Api-Key": "shared"}}
-    limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
-    assert [(x["model"], x["rpm"]) for x in limits] == [("org/A", 100)]
-    await put(client, model="a-copy", scope="user", rpm=7)
-    limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
-    assert [(x["model"], x["rpm"]) for x in limits] == [("a-copy", 7), ("org/A", 100)]
-
-
-async def test_limits_still_work_when_litellm_cannot_list_its_models(client, db, gateway):
-    sign_in(person("admin", GlobalRole.SUPER_USER), db)
-    await put(client, scope="user", rpm=100)
     down = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
     app.dependency_overrides[get_litellm_client] = lambda: down
-    assert await gateway(KEY2) == {"user": ("HONG", 100, None)}
-    assert await gateway(KEY2, "something-else") == {}
+    await put(gateway, scope="user", rpm=100)
+    answer = (await gateway.get("/api/external/rate-limits")).json()
+    assert [r["rpm"] for r in answer["rules"]] == [100]
+    assert answer["names"] == {"models": [], "by_deployment_id": {}, "by_target": {}}
+
+
+async def test_the_gateway_gets_the_owners_of_many_keys_at_once(gateway, db):
+    sign_in(person("nobody"), db)
+    asked = {"key_hashes": [KEY1, KEY2, KEY3, "9" * 64]}
+    answer = await gateway.post("/api/external/key-owners", json=asked)
+    assert answer.json()["owners"] == {KEY1: ["HONG", "team-x"], KEY2: ["HONG", ""], KEY3: ["KIM", "team-x"]}
+
+
+@pytest.mark.parametrize("key_hashes", [["sk-a-raw-key"], [KEY1] * 1001])
+async def test_owners_are_asked_by_hash_and_a_thousand_at_most(gateway, key_hashes):
+    sign_in(person("nobody"))
+    answer = await gateway.post("/api/external/key-owners", json={"key_hashes": key_hashes})
+    assert answer.status_code == 422

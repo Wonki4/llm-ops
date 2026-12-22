@@ -6,12 +6,13 @@ import os
 
 import httpx
 import pytest
-from limit_state import forget
+from limit_state import PlayedBackend, forget, rule
 from redis.asyncio import Redis
 
 import app.proxy as proxy
-from app import metering, rate_limit
+from app import metering
 from app.config import settings
+from app.limit_rules import hash_key
 from app.main import app
 
 _RealAsyncClient = httpx.AsyncClient
@@ -23,22 +24,18 @@ class Upstreams:
     """Plays the backend, which knows the rules, and LiteLLM."""
 
     def __init__(self):
-        self.rules = {"A": [{"scope": "user", "subject": "HONG", "rpm": 2, "tpm": None}]}
-        self.asked: list[dict] = []
+        self.backend = PlayedBackend(rule("user", 2))
         self.sent: list[httpx.Request] = []
         self.answer = lambda request: httpx.Response(200, json={"choices": [], "usage": USAGE})
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/external/rate-limits":
-            asked = json.loads(request.content)
-            self.asked.append(asked)
-            limits = [{"model": asked["model"]} | rule for rule in self.rules.get(asked["model"], [])]
-            return httpx.Response(200, json={"limits": limits})
+        if answer := self.backend.answer(request):
+            return answer
         self.sent.append(request)
         return self.answer(request)
 
     def limit_tokens(self, tpm):
-        self.rules = {"A": [{"scope": "user", "subject": "HONG", "rpm": None, "tpm": tpm}]}
+        self.backend.rules = [rule("user", tpm=tpm)]
 
 
 @pytest.fixture
@@ -92,7 +89,7 @@ async def test_without_redis_nothing_changes(upstreams):
     headers = {"Authorization": "Bearer sk-hong", "x-api-key": "sk-other", "content-type": "application/json"}
     for _ in range(5):
         assert (await call(content=raw, headers=headers)).status_code == 200
-    assert upstreams.asked == []
+    assert upstreams.backend.asked == 0
     assert upstreams.sent[0].content == raw
     assert upstreams.sent[0].headers["x-api-key"] == "sk-other"
 
@@ -117,7 +114,8 @@ async def test_the_limit_is_enforced_and_explained(upstreams, redis):
 
 
 async def test_anthropic_clients_get_their_own_error_shape(upstreams, redis):
-    upstreams.rules = {"A": [{"scope": "team_user", "subject": "X:HONG", "rpm": None, "tpm": 1000}]}
+    upstreams.backend.rules = [rule("team_user", tpm=1000)]
+    upstreams.backend.owners = {hash_key("sk-hong"): ["HONG", "X"]}
     await call("/v1/messages")
     await redis.hset((await redis.keys("*"))[0], "t", 1000)
     refused = await call("/v1/messages")
@@ -175,7 +173,7 @@ async def test_the_key_litellm_would_use_is_counted_and_the_others_are_dropped(
     upstreams, redis, headers, counted_key, kept
 ):
     await call(headers=headers)
-    assert upstreams.asked == [{"key_hash": rate_limit.hash_key(counted_key), "model": "A"}]
+    assert upstreams.backend.asked_owners == [[hash_key(counted_key)]]
     sent = [h for h in upstreams.sent[0].headers if h in metering.KEY_ORDER]
     assert sent == [kept]
 
@@ -194,11 +192,8 @@ async def test_naming_a_model_elsewhere_counts_too(upstreams, redis, path, body)
 
 
 async def test_a_name_for_two_models_counts_for_both(upstreams, redis):
-    rule = {"scope": "user", "subject": "HONG", "tpm": None}
-    upstreams.rules = {
-        "A": [rule | {"rpm": 9}],
-        "vllm/a": [rule | {"model": "A", "rpm": 9}, rule | {"model": "B", "rpm": 2}],
-    }
+    upstreams.backend.names["by_target"] = {"vllm/a": ["A", "B"]}
+    upstreams.backend.rules = [rule("user", 9), rule("user", 2, model="B")]
     assert [(await call(body=CHAT | {"model": "vllm/a"})).status_code for _ in range(3)] == [200, 200, 429]
     # Those two calls are in the count of A, too.
     assert [(await call()).status_code for _ in range(8)] == [200] * 7 + [429]
@@ -251,7 +246,7 @@ async def test_a_path_out_of_v1_is_not_forwarded(upstreams, redis):
 async def test_a_request_cannot_name_hundreds_of_models(upstreams, redis):
     refused = await call(body=CHAT | {"fallbacks": [f"m{i}" for i in range(100)]})
     assert refused.status_code == 400
-    assert upstreams.asked == upstreams.sent == []
+    assert (upstreams.backend.asked, upstreams.sent) == (0, [])
 
 
 # ─── Tokens ───────────────────────────────────────────────────
@@ -274,7 +269,7 @@ async def test_used_tokens_replace_the_reservation(upstreams, redis):
 
 @pytest.mark.parametrize("failure", ["status", "unreachable", "timeout", "dropped", "dropped midway"])
 async def test_a_failed_request_gives_its_tokens_back_but_counts_as_a_request(upstreams, redis, failure):
-    upstreams.rules = {"A": [{"scope": "user", "subject": "HONG", "rpm": 10, "tpm": 1000}]}
+    upstreams.backend.rules = [rule("user", 10, 1000)]
 
     def answer(request):
         if failure == "unreachable":

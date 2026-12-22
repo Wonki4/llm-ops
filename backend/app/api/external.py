@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -10,13 +11,12 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.keys import require_personal_access
-from app.api.model_rate_limits import limits_for_key
+from app.api.model_rate_limits import key_owners, rules_for_gateway
 from app.auth.jwt import verify_token
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
-from app.services.model_rate_limits import MAX_CALLED_NAME
 from app.services.sso_keys import get_or_issue_sso_key
 from app.services.user_provisioning import (
     IdentityMismatchError,
@@ -318,18 +318,26 @@ async def token_auth(
     return TokenAuthResponse(litellm_key=key, user_id=user_id, team_id=team_id, expires_at=token.exp)
 
 
-class RateLimitsRequest(BaseModel):
-    key_hash: str = Field(pattern="^[0-9a-f]{64}$")  # SHA-256 of the key, as LiteLLM stores it
-    model: str = Field(min_length=1, max_length=MAX_CALLED_NAME)
-
-
-@router.post("/rate-limits")
+@router.get("/rate-limits")
 async def rate_limits(
-    body: RateLimitsRequest,
     _key: str = Depends(verify_external_api_key),
     db: AsyncSession = Depends(get_db),
-    litellm_db: AsyncSession = Depends(get_litellm_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
-    """The per-model limits the inference gateway counts a call against. Empty when there are none."""
-    return await limits_for_key(db, litellm_db, litellm, body.key_hash, body.model)
+    """All per-model limits. The inference gateway keeps them and asks again twice a minute."""
+    return await rules_for_gateway(db, litellm)
+
+
+class KeyOwnersRequest(BaseModel):
+    # SHA-256 of each key, as LiteLLM stores it
+    key_hashes: list[Annotated[str, Field(pattern="^[0-9a-f]{64}$")]] = Field(max_length=1000)
+
+
+@router.post("/key-owners")
+async def read_key_owners(
+    body: KeyOwnersRequest,
+    _key: str = Depends(verify_external_api_key),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    """Whose keys these are, for the limits of users and teams."""
+    return {"owners": await key_owners(litellm_db, body.key_hashes)}

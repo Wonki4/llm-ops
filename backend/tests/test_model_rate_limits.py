@@ -6,7 +6,7 @@ import pytest
 
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.services import model_rate_limits as service
-from app.services.model_rate_limits import Caller, called_models, counted_as, pick, subject_error
+from app.services.model_rate_limits import Caller, model_names, pick, subject_error
 
 KEY = "a" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
@@ -84,13 +84,6 @@ def test_a_call_without_a_team_or_a_user_skips_those_limits():
     assert set(rpms(rules, Caller("", "team-x", KEY))) == {"key", "team"}
 
 
-def test_what_each_limit_is_counted_under():
-    assert counted_as("user", HONG) == "HONG"
-    assert counted_as("team_user", HONG) == "team-x:HONG"
-    assert counted_as("key", HONG) == KEY
-    assert counted_as("team", HONG) == "team-x"
-
-
 @pytest.mark.parametrize(
     ("scope", "subject", "ok"),
     [
@@ -112,55 +105,27 @@ def test_a_subject_has_to_fit_its_scope(scope, subject, ok):
     assert (subject_error(scope, *subject) is None) is ok
 
 
-async def test_a_failed_read_of_deployment_ids_is_repeated_soon(monkeypatch):
+async def test_the_names_of_models_are_kept_and_a_failed_read_is_repeated_soon(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(service, "monotonic", lambda: now[0])
-    monkeypatch.setattr(service, "_catalog", service.Catalog())
+    monkeypatch.setattr(service, "_names", service.Names())
     monkeypatch.setattr(service, "_read_again_at", float("-inf"))
-    rows = [{"model_name": "A", "model_info": {"id": "id-of-a"}}]
+    rows = [
+        {"model_name": "B", "model_info": {"id": "id-of-b"}, "litellm_params": {"model": "hosted_vllm/a"}},
+        {"model_name": "A", "model_info": {"id": "id-of-a"}, "litellm_params": {"model": "hosted_vllm/a"}},
+        {"model_name": "A", "model_info": None},
+    ]
+    known = service.Names(["A", "B"], {"id-of-a": "A", "id-of-b": "B"}, {"hosted_vllm/a": ["A", "B"]})
     litellm = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
-    assert await called_models(litellm, "id-of-a") == ["id-of-a"]
-    await called_models(litellm, "id-of-a")
+    assert await model_names(litellm) == service.Names()
+    await model_names(litellm)
     assert litellm.get_model_info.await_count == 1
     now[0] += 6
     litellm.get_model_info = AsyncMock(return_value=rows)
-    assert await called_models(litellm, "id-of-a") == ["A"]
-    now[0] += 59
+    assert await model_names(litellm) == known
+    now[0] += 19
     litellm.get_model_info = AsyncMock(side_effect=RuntimeError("down"))
-    assert await called_models(litellm, "id-of-a") == ["A"]
-    now[0] += 2  # the last known ids stay in use
-    assert await called_models(litellm, "id-of-a") == ["A"]
+    assert await model_names(litellm) == known
+    now[0] += 2
+    assert await model_names(litellm) == known, "the last known names stay in use"
     litellm.get_model_info.assert_awaited_once()
-
-
-PICKER = "claude-router-" + b"A".hex()
-
-
-@pytest.mark.parametrize(
-    ("name", "models"),
-    [
-        ("A", ["A"]),
-        ("id-of-a", ["A"]),
-        # What LiteLLM turns back into a model's name for Claude Code, which it shows models under.
-        ("A[1m]", ["A"]),
-        ("A[1M]", ["A"]),
-        (PICKER, ["A"]),
-        (PICKER + "[1m]", ["A"]),
-        # The model string of a deployment reaches every model that has such a deployment.
-        ("hosted_vllm/a", ["A", "B"]),
-        # A model may really be called that.
-        ("C[1m]", ["C[1m]"]),
-        # An alias is unknown here. Rules may exist for any form of its name.
-        ("alias", ["alias"]),
-        ("alias[1m]", ["alias[1m]", "alias"]),
-        ("claude-router-zz", ["claude-router-zz"]),
-    ],
-)
-async def test_the_models_a_name_may_mean(monkeypatch, name, models):
-    monkeypatch.setattr(service, "_read_again_at", float("-inf"))
-    rows = [
-        {"model_name": "A", "model_info": {"id": "id-of-a"}, "litellm_params": {"model": "hosted_vllm/a"}},
-        {"model_name": "B", "model_info": {"id": "id-of-b"}, "litellm_params": {"model": "hosted_vllm/a"}},
-        {"model_name": "C[1m]"},
-    ]
-    assert await called_models(AsyncMock(get_model_info=AsyncMock(return_value=rows)), name) == models

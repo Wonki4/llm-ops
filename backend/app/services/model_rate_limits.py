@@ -1,6 +1,7 @@
 """Which per-model rate limits apply to a call.
 
-The inference gateway enforces them and the screens show them, both through ``pick``.
+The screens show them through ``pick``. The inference gateway keeps a copy of all rules and
+picks in the same way (``_subjects`` in its ``limit_rules.py``).
 """
 
 import asyncio
@@ -68,81 +69,40 @@ def pick(rules: Iterable[CustomModelRateLimit], caller: Caller) -> dict[str, Cus
     return picked
 
 
-def counted_as(scope: str, caller: Caller) -> str:
-    """What the gateway counts under: one counter per subject, whichever rule set the limit."""
-    return {
-        "user": caller.user_id,
-        "team_user": f"{caller.team_id}:{caller.user_id}",
-        "key": caller.key_hash,
-        "team": caller.team_id,
-    }[scope]
-
-
 @dataclass(frozen=True)
-class Catalog:
-    """What LiteLLM serves, by each of the names it takes for it."""
+class Names:
+    """What LiteLLM serves, by each of the names it takes for it. The gateway finds a call's rules with them."""
 
-    models: frozenset[str] = frozenset()
+    models: list[str] = field(default_factory=list)
     by_deployment_id: dict[str, str] = field(default_factory=dict)
     by_target: dict[str, list[str]] = field(default_factory=dict)  # litellm_params.model
 
 
-_CATALOG_TTL = 60
-_CATALOG_RETRY = 5
-_catalog = Catalog()
+_NAMES_TTL = 20
+_NAMES_RETRY = 5
+_names = Names()
 _read_again_at = float("-inf")
 
-# How LiteLLM lists a model to Claude Code (``proxy/common_utils/model_listing_utils.py``). It turns
-# such a name back before it routes a call.
-_PICKER_PREFIX = "claude-router-"
-_LONG_CONTEXT = "[1m]"
 
-# The longest model name of a rule, up to 4 bytes per character, in hex and with both marks.
-MAX_CALLED_NAME = len(_PICKER_PREFIX) + 256 * 4 * 2 + len(_LONG_CONTEXT)
-
-
-def _read(rows: list[dict]) -> Catalog:
+def _read(rows: list[dict]) -> Names:
     by_id, by_target = {}, defaultdict(set)
     for row in rows:
         if deployment := (row.get("model_info") or {}).get("id"):
             by_id[deployment] = row["model_name"]
         if target := (row.get("litellm_params") or {}).get("model"):
             by_target[target].add(row["model_name"])
-    return Catalog(frozenset(r["model_name"] for r in rows), by_id, {t: sorted(m) for t, m in by_target.items()})
+    return Names(sorted({r["model_name"] for r in rows}), by_id, {t: sorted(m) for t, m in by_target.items()})
 
 
-def _forms(name: str) -> list[str]:
-    """The name as given, and what is left of it without the marks for Claude Code."""
-    plain = name[: -len(_LONG_CONTEXT)] if name.lower().endswith(_LONG_CONTEXT) else name
-    forms = [name, plain]
-    if plain.startswith(_PICKER_PREFIX):
-        try:
-            forms.append(bytes.fromhex(plain.removeprefix(_PICKER_PREFIX)).decode())
-        except ValueError:
-            pass
-    return list(dict.fromkeys(forms))
-
-
-async def called_models(litellm: LiteLLMClient, name: str) -> list[str]:
-    """The models a request may mean by ``name``, most likely first.
-
-    LiteLLM also takes a deployment's id, its model string, and the names it shows to Claude
-    Code. A name it does not list may be an alias, so every form of that may have rules.
-    """
-    global _catalog, _read_again_at
+async def model_names(litellm: LiteLLMClient) -> Names:
+    global _names, _read_again_at
     if monotonic() >= _read_again_at:
-        ttl = _CATALOG_TTL
+        ttl = _NAMES_TTL
         try:
-            # The gateway waits for this answer before it forwards a call.
-            _catalog = _read(await asyncio.wait_for(litellm.get_model_info(), timeout=2))
+            # The gateway may hold calls back until it has this answer.
+            _names = _read(await asyncio.wait_for(litellm.get_model_info(), timeout=2))
         except Exception:
             logger.warning("Could not read the models from LiteLLM, using the last known ones", exc_info=True)
-            ttl = _CATALOG_RETRY
+            ttl = _NAMES_RETRY
         _read_again_at = monotonic() + ttl
-    forms = _forms(name)
-    for form in forms:
-        if form in _catalog.models:
-            return [form]
-        if form in _catalog.by_deployment_id:
-            return [_catalog.by_deployment_id[form]]
-    return _catalog.by_target.get(name) or forms
+    return _names

@@ -1,11 +1,12 @@
 """Per-model rate limits the inference gateway enforces.
 
-Super users set them. A user can read the ones that apply to them. The gateway asks
-through ``/api/external/rate-limits``, which uses ``limits_for_key`` below.
+Super users set them. A user can read the ones that apply to them. The gateway reads all
+rules and the owners of keys through ``/api/external``, with the two functions at the end.
 """
 
 import uuid
 from collections import defaultdict
+from dataclasses import asdict
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,7 +20,7 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_rate_limits import Caller, called_models, counted_as, pick, subject_error
+from app.services.model_rate_limits import Caller, model_names, pick, subject_error
 
 router = APIRouter(tags=["model-rate-limits"])
 
@@ -309,28 +310,18 @@ async def list_mine(
 # ─── The gateway ──────────────────────────────────────────────
 
 
-async def limits_for_key(
-    db: AsyncSession, litellm_db: AsyncSession, litellm: LiteLLMClient, key_hash: str, name: str
-) -> dict:
-    """The limits a call to ``name`` has to stay within with this key, of every model it may reach."""
-    rules = await _by_model(db, Rule.model.in_(await called_models(litellm, name)))
-    return {"limits": await _limits(litellm_db, key_hash, rules)}
+async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
+    """Every rule, and the names a call may use for a model."""
+    rules = await db.execute(
+        select(Rule.model, Rule.scope, Rule.team_id, Rule.user_id, Rule.key_hash, Rule.rpm, Rule.tpm)
+    )
+    return {"rules": [dict(r._mapping) for r in rules], "names": asdict(await model_names(litellm))}
 
 
-async def _limits(litellm_db: AsyncSession, key_hash: str, rules: dict[str, list[Rule]]) -> list[dict]:
-    if not rules:
-        return []
-    key = (
-        await litellm_db.execute(
-            text('SELECT user_id, team_id FROM "LiteLLM_VerificationToken" WHERE token = :token'), {"token": key_hash}
-        )
-    ).first()
-    if key is None:  # LiteLLM refuses the call
-        return []
-    caller = Caller(user_id=key.user_id or "", team_id=key.team_id or "", key_hash=key_hash)
-    return [
-        {"model": model, "scope": scope, "subject": counted_as(scope, caller), "rpm": rule.rpm, "tpm": rule.tpm}
-        for model, of_model in rules.items()
-        for scope, rule in pick(of_model, caller).items()
-        if rule.rpm is not None or rule.tpm is not None
-    ]
+async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, tuple[str, str]]:
+    """The user and the team of each key, an empty string for none. Keys LiteLLM does not know are left out."""
+    rows = await litellm_db.execute(
+        text('SELECT token, user_id, team_id FROM "LiteLLM_VerificationToken" WHERE token = ANY(:tokens)'),
+        {"tokens": key_hashes},
+    )
+    return {r.token: (r.user_id or "", r.team_id or "") for r in rows}

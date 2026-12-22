@@ -15,7 +15,8 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app import rate_limit
-from app.rate_limit import Limit, Refusal, Reservation
+from app.limit_rules import Limit, rules_for
+from app.rate_limit import Refusal, Reservation
 from app.usage import StreamUsage, called_models, estimate, tokens_per_call, with_stream_usage
 
 # Headers LiteLLM takes a key from, in its order (``get_api_key`` in user_api_key_auth.py).
@@ -28,7 +29,7 @@ KEY_ORDER = (
     "ocp-apim-subscription-key",
 )
 
-# Each model costs a lookup of its rules.
+# Each model costs up to three counters.
 _MAX_MODELS = 16
 
 # Routes that name a model without calling it.
@@ -168,7 +169,7 @@ async def admit(
         return None, body
 
     names = list(dict.fromkeys(models))
-    rules = dict(zip(names, await asyncio.gather(*(rate_limit.rules_for(key, n) for n in names)), strict=True))
+    rules = dict(zip(names, await asyncio.gather(*(rules_for(key, n) for n in names)), strict=True))
     per_call = [rules[name] for name in models]
     tokens = estimate(path, payload)
     claims: dict[Limit, tuple[int, int]] = {}

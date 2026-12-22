@@ -1,0 +1,251 @@
+"""Which per-model limits apply to a call.
+
+The backend knows the rules and whose a key is. Asking it about every user and model would
+cost more than the calls themselves, so the gateway keeps both: all rules, read again twice
+a minute, and the owner of every key it has seen. Finding the limits of a call is then a few
+dictionary lookups, however many people call.
+
+The backend cannot block a request: what is known stays in use for a while without it, and
+after that requests go through. The log says so.
+"""
+
+import asyncio
+import hashlib
+import logging
+from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from sys import intern
+from time import monotonic
+from typing import Any
+
+import httpx
+
+from app.batch import Batch
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+_RULES_TTL = 30.0  # seconds a changed rule needs to arrive
+_READ_AHEAD = 10.0  # rules are read this long before that, so that a busy gateway never waits for them
+_RULES_MAX_AGE = 600.0  # how old rules may get while the backend cannot answer
+_OWNER_TTL = 600.0  # a key hardly ever changes hands
+_UNKNOWN_TTL = 30.0  # for keys LiteLLM does not know
+_ASK_AGAIN = 5.0  # pause after the backend failed to answer
+_MAX_OWNERS = 200_000
+_OWNERS_AT_ONCE = 1000  # the most the backend takes
+_GATHER_AGING = 1.0  # owners to check again are collected for this long
+
+_TIMEOUT = httpx.Timeout(3.0, connect=1.0)
+
+_ANYONE = ("", "", "")
+
+# How LiteLLM lists a model to Claude Code (``proxy/common_utils/model_listing_utils.py``). It turns
+# such a name back before it routes a call.
+_PICKER_PREFIX = "claude-router-"
+_LONG_CONTEXT = "[1m]"
+
+# The longest model name of a rule, up to 4 bytes per character, in hex and with both marks.
+_MAX_NAME = len(_PICKER_PREFIX) + 256 * 4 * 2 + len(_LONG_CONTEXT)
+
+
+@dataclass(frozen=True)
+class Limit:
+    scope: str  # user | team_user | key | team
+    subject: str
+    model: str
+    rpm: int | None
+    tpm: int | None
+
+
+def hash_key(key: str) -> str:
+    """The form LiteLLM stores a key in. The key itself never leaves the gateway for the backend."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def rules_for(key: str, name: str) -> list[Limit]:
+    """The limits a call with ``key`` to ``name`` has to stay within, of every model it may reach."""
+    if len(name) > _MAX_NAME:
+        return []
+    rules = await _current_rules()
+    models = [m for m in rules.meant_by(name) if m in rules.of_model] if rules else []
+    if not models:
+        return []
+    key_hash = hash_key(key)
+    owner = await _owner_of(key_hash)
+    if owner is None:
+        return []
+    limits = []
+    for model in models:
+        of_model = rules.of_model[model]
+        for scope, subject, candidates in _subjects(key_hash, *owner):
+            rpm, tpm = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), (None, None))
+            if rpm is not None or tpm is not None:
+                limits.append(Limit(scope, subject, model, rpm, tpm))
+    return limits
+
+
+def _subjects(key_hash: str, user: str, team: str) -> Iterator[tuple[str, str, list[tuple[str, str, str]]]]:
+    """What a call counts for: the scope, the subject its counter belongs to, and whose rule it takes as
+    (team, user, key), most specific first. The backend's ``pick`` does the same for the screens.
+    """
+    if user and not team:  # personal keys only
+        yield "user", user, [("", user, ""), _ANYONE]
+    if user and team:
+        yield "team_user", f"{team}:{user}", [(team, user, ""), (team, "", ""), _ANYONE]
+    yield "key", key_hash, [("", "", key_hash), _ANYONE]
+    if team:
+        yield "team", team, [(team, "", ""), _ANYONE]
+
+
+# ─── Asking the backend ───────────────────────────────────────
+
+# Set while the backend does not answer. Nobody waits for it then, and it is asked again now and then.
+_ask_again_at = 0.0
+
+
+async def _ask_backend(method: str, path: str, read: Callable[[dict], Any], **request: Any) -> Any:
+    """What ``read`` makes of the answer. None when there is none."""
+    global _ask_again_at
+    if monotonic() < _ask_again_at:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_context) as client:
+            resp = await client.request(
+                method,
+                f"{settings.backend_base_url.rstrip('/')}/api/external/{path}",
+                headers={"X-Api-Key": settings.backend_api_key},
+                **request,
+            )
+        resp.raise_for_status()
+        answer = read(resp.json())
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        _ask_again_at = monotonic() + _ASK_AGAIN
+        logger.warning("Could not read the rate limits, going on with what is known: %r", e)
+        return None
+    _ask_again_at = 0.0
+    return answer
+
+
+# ─── The rules ────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _Rules:
+    # By model, then by (scope, team, user, key).
+    of_model: dict[str, dict[tuple[str, str, str, str], tuple[int | None, int | None]]]
+    # What LiteLLM serves, by each of the names it takes for it.
+    models: frozenset[str]
+    by_deployment_id: dict[str, str]
+    by_target: dict[str, list[str]]  # litellm_params.model
+    read_at: float
+
+    def meant_by(self, name: str) -> list[str]:
+        """The models a request may mean by ``name``, most likely first.
+
+        LiteLLM also takes a deployment's id, its model string, and the names it shows to Claude
+        Code. A name it does not list may be an alias, so every form of that may have rules.
+        """
+        forms = _forms(name)
+        for form in forms:
+            if form in self.models:
+                return [form]
+            if form in self.by_deployment_id:
+                return [self.by_deployment_id[form]]
+        return self.by_target.get(name) or forms
+
+
+def _forms(name: str) -> list[str]:
+    """The name as given, and what is left of it without the marks for Claude Code."""
+    plain = name[: -len(_LONG_CONTEXT)] if name.lower().endswith(_LONG_CONTEXT) else name
+    forms = [name, plain]
+    if plain.startswith(_PICKER_PREFIX):
+        try:
+            forms.append(bytes.fromhex(plain.removeprefix(_PICKER_PREFIX)).decode())
+        except ValueError:
+            pass
+    return list(dict.fromkeys(forms))
+
+
+_rules: _Rules | None = None
+_reading: asyncio.Task | None = None
+
+
+async def _current_rules() -> _Rules | None:
+    global _reading
+    now = monotonic()
+    age = now - _rules.read_at if _rules else float("inf")
+    if age >= _RULES_TTL - _READ_AHEAD and _reading is None and now >= _ask_again_at:
+        _reading = asyncio.create_task(_read_rules())
+    if age >= _RULES_TTL and _reading is not None and not _ask_again_at:
+        await asyncio.shield(_reading)
+    return _rules if _rules and monotonic() - _rules.read_at < _RULES_MAX_AGE else None
+
+
+async def _read_rules() -> None:
+    global _rules, _reading
+    asked_at = monotonic()
+
+    def read(answer: dict) -> _Rules:
+        of_model = defaultdict(dict)
+        for r in answer["rules"]:
+            of_model[r["model"]][r["scope"], r["team_id"], r["user_id"], r["key_hash"]] = (r["rpm"], r["tpm"])
+        names = answer["names"]
+        return _Rules(
+            dict(of_model), frozenset(names["models"]), names["by_deployment_id"], names["by_target"], asked_at
+        )
+
+    try:
+        _rules = await _ask_backend("GET", "rate-limits", read) or _rules
+    finally:
+        _reading = None
+
+
+# ─── Whose a key is ───────────────────────────────────────────
+
+# By key hash: the user, the team, and when to check again. None for a key LiteLLM does not know.
+_owners: OrderedDict[str, tuple[tuple[str, str] | None, float]] = OrderedDict()
+
+
+async def _owner_of(key_hash: str) -> tuple[str, str] | None:
+    """The user and the team of a key, an empty string for none. None when the key is unknown."""
+    if key_hash not in _owners:
+        answer = _new_keys.ask(key_hash)
+        return None if _ask_again_at else await answer
+    owner, check_at = _owners[key_hash]
+    if monotonic() >= check_at:
+        _owners[key_hash] = owner, monotonic() + _UNKNOWN_TTL  # asked once, not by every call
+        _aging_keys.ask(key_hash)
+    return owner
+
+
+async def _read_owners(key_hashes: list[str]) -> list[tuple[str, str] | None]:
+    asked = list(dict.fromkeys(key_hashes))
+
+    def read(answer: dict) -> dict[str, tuple[str, str] | None]:
+        found = answer["owners"]
+        return {h: (found[h][0], intern(found[h][1])) if h in found else None for h in asked}
+
+    owners = await _ask_backend("POST", "key-owners", read, json={"key_hashes": asked})
+    if owners is None:
+        return [None] * len(key_hashes)
+    for key_hash, owner in owners.items():
+        _owners[key_hash] = owner, monotonic() + (_OWNER_TTL if owner else _UNKNOWN_TTL)
+        _owners.move_to_end(key_hash)
+    while len(_owners) > _MAX_OWNERS:
+        _owners.popitem(last=False)  # the one checked longest ago
+    return [owners[h] for h in key_hashes]
+
+
+def forget() -> None:
+    """Start over, as in a new process."""
+    global _ask_again_at, _rules, _reading, _new_keys, _aging_keys
+    _ask_again_at, _rules, _reading = 0.0, None, None
+    _owners.clear()
+    _new_keys = Batch(_read_owners, _OWNERS_AT_ONCE)
+    _aging_keys = Batch(_read_owners, _OWNERS_AT_ONCE, gather=_GATHER_AGING)
+
+
+_new_keys: Batch
+_aging_keys: Batch
+forget()
