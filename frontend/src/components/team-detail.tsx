@@ -474,6 +474,8 @@ function OverviewTab({
             </CardContent>
           </Card>
 
+          <TeamRateLimits teamId={team.team_id} />
+
           <Card>
             <CardHeader>
               <CardTitle className="text-base">{t("teamMemberInfo")}</CardTitle>
@@ -1820,6 +1822,7 @@ export default function TeamDetailPage({
   const deleteKeyMutation = useDeleteKey();
   const revealKeyMutation = useRevealKey();
   const limitsOf = useKeyLimits();
+  const tk = useTranslations("keys");
   const modelsByName = useMemo(
     () => new Map(allModels?.map((m) => [m.model_name, m]) ?? []),
     [allModels],
@@ -2038,7 +2041,7 @@ export default function TeamDetailPage({
               </Table>
             </div>
           )}
-          <TeamRateLimits teamId={teamId} />
+          {my_keys.some(limitsOf) && <p className="text-xs text-muted-foreground">{tk("modelLimitsHint")}</p>}
         </TabsContent>
 
         <TabsContent value="models" className="mt-6 space-y-4">
