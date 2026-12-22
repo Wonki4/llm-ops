@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-rate-limits.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { byModel, replaced, changeableSubject, ownsRule, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { byModel, limitsOfKey, replaced, changeableSubject, ownsRule, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const limit = (scope, more = {}) => ({ rule_id: "r", model: "A", scope, team_id: "", user_id: "", key_hash: "", rpm: 1, tpm: null, source: "default", ...more });
 
@@ -61,4 +61,33 @@ test("a new exception starts from the limit it replaces", () => {
   assert.equal(start("key", { key_hash: "k2" }), 30);
   assert.equal(start("key", { key_hash: "k1" }), 50);
   assert.equal(start("team", { team_id: "x" }), undefined);
+});
+
+test("a key's row has every limit a call with it counts against", () => {
+  const limits = [
+    limit("user", { user_id: "HONG", rpm: 100, tpm: 200 }),
+    limit("team_user", { team_id: "x", user_id: "HONG", rpm: 90 }),
+    limit("team_user", { team_id: "y", user_id: "HONG", rpm: 60 }),
+    limit("key", { rpm: 30 }),
+    limit("key", { key_hash: "k1", rpm: 50 }),
+    limit("team", { team_id: "x", rpm: 500 }),
+    limit("user", { model: "B", user_id: "HONG", rpm: 40 }),
+  ];
+  const free = { rpm: null, tpm: null };
+  const key = (token, team_id) => ({ token, team_id, model_rpm_limit: null, model_tpm_limit: null });
+  assert.deepEqual(limitsOfKey(limits, key("k1", "x")), [
+    { model: "A", key: { rpm: 50, tpm: null }, team_user: { rpm: 90, tpm: null }, user: { rpm: 100, tpm: 200 }, team: { rpm: 500, tpm: null } },
+    { model: "B", key: free, team_user: free, user: { rpm: 40, tpm: null }, team: free },
+  ]);
+  const [inOtherTeam] = limitsOfKey(limits, key("k2", "y"));
+  assert.deepEqual([inOtherTeam.key.rpm, inOtherTeam.team_user.rpm, inOtherTeam.team], [30, 60, free]);
+  // A personal key has no team, which is not the same as a team without a limit.
+  const [personal] = limitsOfKey(limits, key("k3", null));
+  assert.deepEqual([personal.key.rpm, personal.team_user, personal.user.rpm, personal.team], [30, null, 100, null]);
+});
+
+test("a key's own limit is the smaller one of the gateway's and LiteLLM's", () => {
+  const key = { token: "k1", team_id: null, model_rpm_limit: { A: 20, C: 5 }, model_tpm_limit: { A: 900 } };
+  const rows = limitsOfKey([limit("key", { rpm: 30, tpm: 700 })], key);
+  assert.deepEqual(rows.map((x) => [x.model, x.key]), [["A", { rpm: 20, tpm: 700 }], ["C", { rpm: 5, tpm: null }]]);
 });

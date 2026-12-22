@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ModelLimitOverrides } from "@/components/model-limit-overrides";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,16 +29,19 @@ import {
 import {
   byModel,
   changeableSubject,
+  limitsOfKey,
   ownsRule,
   parseLimit,
   RATE_LIMIT_SCOPES,
   replaced,
   type AppliedRateLimit,
+  type Rate,
   type RateLimitPage,
   type RateLimitRule,
   type RateLimitScope,
   type RateLimitSubject,
 } from "@/lib/model-rate-limits";
+import type { ApiKey } from "@/types";
 
 const EVERYONE = { team_id: "", user_id: "", key_hash: "" };
 
@@ -497,7 +501,7 @@ export function ModelRateLimitTab({ modelName }: { modelName: string }) {
 
 // ─── A user's or a team's page ────────────────────────────────
 
-function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions?: (limit: AppliedRateLimit) => React.ReactNode }) {
+function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions: (limit: AppliedRateLimit) => React.ReactNode }) {
   const t = useTranslations("modelRateLimits");
   return (
     <div className="rounded-lg border">
@@ -509,14 +513,14 @@ function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions
             <TableHead className="text-right">RPM</TableHead>
             <TableHead className="text-right">TPM</TableHead>
             <TableHead>{t("source")}</TableHead>
-            {actions && <TableHead className="w-20" />}
+            <TableHead className="w-20" />
           </TableRow>
         </TableHeader>
         <TableBody>
           {byModel(limits).map(([model, list]) => (
             <Fragment key={model}>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableCell colSpan={actions ? 6 : 5} className="font-mono text-xs font-medium">
+                <TableCell colSpan={6} className="font-mono text-xs font-medium">
                   {model}
                 </TableCell>
               </TableRow>
@@ -529,7 +533,7 @@ function AppliedTable({ limits, actions }: { limits: AppliedRateLimit[]; actions
                   <TableCell>
                     <Badge variant={x.source === "exception" ? "secondary" : "outline"}>{t(`source_${x.source}`)}</Badge>
                   </TableCell>
-                  {actions && <TableCell>{actions(x)}</TableCell>}
+                  <TableCell>{actions(x)}</TableCell>
                 </TableRow>
               ))}
             </Fragment>
@@ -607,19 +611,102 @@ export function AppliedRateLimits({
   );
 }
 
-/** The signed-in user's own limits. Nothing to show means no card. */
-export function MyRateLimits() {
+// ─── The signed-in user's keys ────────────────────────────────
+
+const MY_LIMITS = "my-model-limits";
+
+/** A key's limit over all models. Where models have their own, "-" would read as no limit at all. */
+export function KeyLimitCell({ item, kind }: { item: ApiKey; kind: "rpm" | "tpm" }) {
   const t = useTranslations("modelRateLimits");
-  const query = useMyRateLimits();
-  if (!query.data?.length) return null;
+  const limits = useMyRateLimits().data ?? [];
+  const total = item[`${kind}_limit`]?.toLocaleString();
+  const perModel =
+    limits.length > 0 &&
+    limitsOfKey(limits, item).some((x) => [x.key, x.team_user, x.user, x.team].some((rate) => rate && rate[kind] !== null));
+  if (perModel)
+    return (
+      <>
+        {total && <div>{total}</div>}
+        <a href={`#${MY_LIMITS}`} className="text-xs text-primary hover:underline">
+          {t("seePerModel")}
+        </a>
+      </>
+    );
   return (
-    <Card>
+    <>
+      {total ?? "-"}
+      <ModelLimitOverrides limits={item[`model_${kind}_limit`]} inherited={item[`model_${kind}_inherited`]} />
+    </>
+  );
+}
+
+/** Not "unlimited": the other limits in the row still apply. */
+function RateCell({ rate, t }: { rate: Rate | null; t: Texts }) {
+  const none = !rate ? t("notApplicable") : rate.rpm === null && rate.tpm === null ? t("noneOfItsOwn") : null;
+  return (
+    <TableCell className="align-top tabular-nums">
+      {none && <span className="text-muted-foreground">{none}</span>}
+      {rate && rate.rpm !== null && <div>{t("requests", { count: rate.rpm.toLocaleString() })}</div>}
+      {rate && rate.tpm !== null && <div>{t("tokens", { count: rate.tpm.toLocaleString() })}</div>}
+    </TableCell>
+  );
+}
+
+/** One row per key, with every limit a call with it counts against. Nothing to show means no card. */
+export function MyRateLimits({ keys, teamNames }: { keys: ApiKey[]; teamNames: Map<string, string> }) {
+  const t = useTranslations("modelRateLimits");
+  const limits = useMyRateLimits().data;
+  if (!limits?.length || !keys.length) return null;
+  const rows = keys.flatMap((item) => limitsOfKey(limits, item).map((rates) => ({ item, ...rates })));
+  const models = [...new Set(rows.map((x) => x.model))].sort((a, b) => a.localeCompare(b));
+  const inTeams = keys.some((k) => k.team_id);
+  return (
+    <Card id={MY_LIMITS} className="scroll-mt-6">
       <CardHeader>
         <CardTitle className="text-base">{t("title")}</CardTitle>
         <p className="text-sm text-muted-foreground">{t("myHint")}</p>
       </CardHeader>
       <CardContent>
-        <AppliedTable limits={query.data} />
+        <div className="rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("scope_key")}</TableHead>
+                <TableHead>{t("col_key")}</TableHead>
+                {inTeams && <TableHead>{t("col_team_user")}</TableHead>}
+                <TableHead>{t("col_user")}</TableHead>
+                {inTeams && <TableHead>{t("col_team")}</TableHead>}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {models.map((model) => (
+                <Fragment key={model}>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableCell colSpan={inTeams ? 5 : 3} className="font-mono text-xs font-medium">
+                      {model}
+                    </TableCell>
+                  </TableRow>
+                  {rows
+                    .filter((x) => x.model === model)
+                    .map((x) => (
+                      <TableRow key={x.item.token}>
+                        <TableCell className="align-top">
+                          <div className="font-medium">{x.item.key_alias || `${x.item.token.slice(0, 12)}…`}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {x.item.team_id ? teamNames.get(x.item.team_id) || x.item.team_id : t("personalKey")}
+                          </div>
+                        </TableCell>
+                        <RateCell rate={x.key} t={t} />
+                        {inTeams && <RateCell rate={x.team_user} t={t} />}
+                        <RateCell rate={x.user} t={t} />
+                        {inTeams && <RateCell rate={x.team} t={t} />}
+                      </TableRow>
+                    ))}
+                </Fragment>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       </CardContent>
     </Card>
   );

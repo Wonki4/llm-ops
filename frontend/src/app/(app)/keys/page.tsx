@@ -5,8 +5,7 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
-import { ModelLimitOverrides } from "@/components/model-limit-overrides";
-import { MyRateLimits } from "@/components/model-rate-limits";
+import { KeyLimitCell, MyRateLimits } from "@/components/model-rate-limits";
 import {
   Card,
   CardContent,
@@ -275,12 +274,10 @@ export default function AllKeysPage() {
                     )}
                   </TableCell>
                   <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                    {key.tpm_limit?.toLocaleString() ?? "-"}
-                    <ModelLimitOverrides limits={key.model_tpm_limit} inherited={key.model_tpm_inherited} />
+                    <KeyLimitCell item={key} kind="tpm" />
                   </TableCell>
                   <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                    {key.rpm_limit?.toLocaleString() ?? "-"}
-                    <ModelLimitOverrides limits={key.model_rpm_limit} inherited={key.model_rpm_inherited} />
+                    <KeyLimitCell item={key} kind="rpm" />
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {formatDate(key.created_at, localeTag)}
@@ -299,7 +296,7 @@ export default function AllKeysPage() {
         </div>
       )}
 
-      <MyRateLimits />
+      <MyRateLimits keys={filteredKeys} teamNames={teamNameMap} />
     </div>
   );
 }

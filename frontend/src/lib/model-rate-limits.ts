@@ -85,3 +85,44 @@ export function byModel<T extends { model: string; scope: RateLimitScope }>(limi
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([model, list]) => [model, list.sort((a, b) => order(a) - order(b))]);
 }
+
+export type Rate = Pick<RateLimitRule, "rpm" | "tpm">;
+
+/** One model as one key sees it. null means the limit cannot apply: a personal key has no team. */
+export interface KeyRateLimits {
+  model: string;
+  key: Rate;
+  team_user: Rate | null;
+  user: Rate;
+  team: Rate | null;
+}
+
+interface KeyWithLimits {
+  token: string;
+  team_id: string | null;
+  /** Per model limits LiteLLM applies to the key itself. */
+  model_rpm_limit: Record<string, number> | null;
+  model_tpm_limit: Record<string, number> | null;
+}
+
+/** Every limit a call with this key counts against, per model. ``limits`` are those of the key's owner. */
+export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): KeyRateLimits[] {
+  const { model_rpm_limit: rpms, model_tpm_limit: tpms, team_id, token } = key;
+  const rate = (limit?: Rate): Rate => ({ rpm: limit?.rpm ?? null, tpm: limit?.tpm ?? null });
+  const smaller = (a: number | null, b: number | undefined) => (a === null ? (b ?? null) : Math.min(a, b ?? a));
+  const models = new Set([...limits.map((x) => x.model), ...Object.keys(rpms ?? {}), ...Object.keys(tpms ?? {})]);
+  return [...models]
+    .sort((a, b) => a.localeCompare(b))
+    .map((model) => {
+      const own = rate(replaced(limits, { model, scope: "key", team_id: "", user_id: "", key_hash: token }));
+      const find = (scope: RateLimitScope, team = "") =>
+        rate(limits.find((x) => x.model === model && x.scope === scope && x.team_id === team));
+      return {
+        model,
+        key: { rpm: smaller(own.rpm, rpms?.[model]), tpm: smaller(own.tpm, tpms?.[model]) },
+        team_user: team_id ? find("team_user", team_id) : null,
+        user: find("user"),
+        team: team_id ? find("team", team_id) : null,
+      };
+    });
+}
