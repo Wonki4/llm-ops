@@ -274,7 +274,21 @@ async def test_other_names_litellm_takes_count_as_the_model(client, db, gateway,
     await put(client, scope="user", rpm=100)
     assert await gateway(KEY1, name) == {"user": ("HONG", 100, None)}
     asked = {"json": {"key_hash": KEY1, "model": name}, "headers": {"X-Api-Key": "shared"}}
-    assert (await client.post("/api/external/rate-limits", **asked)).json()["model"] == "org/A"
+    limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
+    assert [x["model"] for x in limits] == ["org/A"]
+
+
+async def test_a_name_for_two_models_stays_within_the_limits_of_both(client, db, gateway):
+    """LiteLLM may pick either. Rules of the first that are not for this caller must not hide the second's."""
+    sign_in(person("admin", GlobalRole.SUPER_USER), db)
+    await put(client, model="a-copy", scope="user", user_id="SOMEONE", rpm=5)
+    await put(client, scope="user", rpm=100)
+    asked = {"json": {"key_hash": KEY1, "model": "hosted_vllm/A"}, "headers": {"X-Api-Key": "shared"}}
+    limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
+    assert [(x["model"], x["rpm"]) for x in limits] == [("org/A", 100)]
+    await put(client, model="a-copy", scope="user", rpm=7)
+    limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
+    assert [(x["model"], x["rpm"]) for x in limits] == [("a-copy", 7), ("org/A", 100)]
 
 
 async def test_limits_still_work_when_litellm_cannot_list_its_models(client, db, gateway):

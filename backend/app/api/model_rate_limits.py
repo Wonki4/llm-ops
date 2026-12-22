@@ -312,14 +312,12 @@ async def list_mine(
 async def limits_for_key(
     db: AsyncSession, litellm_db: AsyncSession, litellm: LiteLLMClient, key_hash: str, name: str
 ) -> dict:
-    """The model a call means by ``name`` and the limits it has to stay within with this key."""
-    models = await called_models(litellm, name)
-    rules = await _by_model(db, Rule.model.in_(models))
-    model = next((m for m in models if m in rules), models[0])
-    return {"model": model, "limits": await _limits(litellm_db, key_hash, rules[model])}
+    """The limits a call to ``name`` has to stay within with this key, of every model it may reach."""
+    rules = await _by_model(db, Rule.model.in_(await called_models(litellm, name)))
+    return {"limits": await _limits(litellm_db, key_hash, rules)}
 
 
-async def _limits(litellm_db: AsyncSession, key_hash: str, rules: list[Rule]) -> list[dict]:
+async def _limits(litellm_db: AsyncSession, key_hash: str, rules: dict[str, list[Rule]]) -> list[dict]:
     if not rules:
         return []
     key = (
@@ -331,7 +329,8 @@ async def _limits(litellm_db: AsyncSession, key_hash: str, rules: list[Rule]) ->
         return []
     caller = Caller(user_id=key.user_id or "", team_id=key.team_id or "", key_hash=key_hash)
     return [
-        {"scope": scope, "subject": counted_as(scope, caller), "rpm": rule.rpm, "tpm": rule.tpm}
-        for scope, rule in pick(rules, caller).items()
+        {"model": model, "scope": scope, "subject": counted_as(scope, caller), "rpm": rule.rpm, "tpm": rule.tpm}
+        for model, of_model in rules.items()
+        for scope, rule in pick(of_model, caller).items()
         if rule.rpm is not None or rule.tpm is not None
     ]

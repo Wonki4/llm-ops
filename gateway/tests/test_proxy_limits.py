@@ -32,7 +32,8 @@ class Upstreams:
         if request.url.path == "/api/external/rate-limits":
             asked = json.loads(request.content)
             self.asked.append(asked)
-            return httpx.Response(200, json={"model": asked["model"], "limits": self.rules.get(asked["model"], [])})
+            limits = [{"model": asked["model"]} | rule for rule in self.rules.get(asked["model"], [])]
+            return httpx.Response(200, json={"limits": limits})
         self.sent.append(request)
         return self.answer(request)
 
@@ -189,6 +190,17 @@ async def test_the_key_litellm_would_use_is_counted_and_the_others_are_dropped(
 )
 async def test_naming_a_model_elsewhere_counts_too(upstreams, redis, path, body):
     assert [(await call(path, body)).status_code for _ in range(3)] == [200, 200, 429]
+
+
+async def test_a_name_for_two_models_counts_for_both(upstreams, redis):
+    rule = {"scope": "user", "subject": "HONG", "tpm": None}
+    upstreams.rules = {
+        "A": [rule | {"rpm": 9}],
+        "vllm/a": [rule | {"model": "A", "rpm": 9}, rule | {"model": "B", "rpm": 2}],
+    }
+    assert [(await call(body=CHAT | {"model": "vllm/a"})).status_code for _ in range(3)] == [200, 200, 429]
+    # Those two calls are in the count of A, too.
+    assert [(await call()).status_code for _ in range(8)] == [200] * 7 + [429]
 
 
 async def test_a_body_only_litellm_could_read_does_not_slip_through(upstreams, redis):

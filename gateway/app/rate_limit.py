@@ -125,8 +125,7 @@ async def _ask(call: tuple[str, str]) -> list[Limit]:
             )
         _backend_hangs = False
         resp.raise_for_status()
-        answer = resp.json()
-        limits = [Limit(model=answer["model"], **limit) for limit in answer["limits"]]
+        limits = [Limit(**limit) for limit in resp.json()["limits"]]
         rules = _Rules(limits, read_at=now, ask_again_at=now + _RULES_TTL)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         if isinstance(e, httpx.TransportError):

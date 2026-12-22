@@ -180,7 +180,7 @@ class Backend:
         if self.hangs:
             raise httpx.ReadTimeout("no answer")
         model = "A" if body["model"] == "id-of-a" else body["model"]
-        return httpx.Response(self.status, json={"model": model, "limits": self.limits})
+        return httpx.Response(self.status, json={"limits": [{"model": model} | x for x in self.limits]})
 
 
 @pytest.fixture
