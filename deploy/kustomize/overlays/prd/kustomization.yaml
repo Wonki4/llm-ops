@@ -8,6 +8,11 @@ namePrefix: prd-
 resources:
   - ../../base
 
+# Redis for the gateway's per-model rate limits. Uncomment to run one here, mirror
+# redis:7-alpine under images, and set APP_REDIS_URL in gateway-config below.
+# components:
+#   - ../../components/gateway-redis
+
 images:
   - name: litellm-portal-backend
     newName: registry.example.com/llm-ops/litellm-portal-backend
@@ -160,6 +165,8 @@ configMapGenerator:
       # Gateway Keycloak SSO: empty = off. To enable set it to the realm issuer
       # (https://sso.example.com/realms/litellm) and APP_GATEWAY_SSO_ENABLED=true on the backend.
       - APP_KEYCLOAK_ISSUER=
+      # Per-model rate limits: empty = off. redis://prd-gateway-redis:6379/0 with the component above.
+      - APP_REDIS_URL=
 
 secretGenerator:
   - name: backend-secrets

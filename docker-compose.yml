@@ -184,15 +184,28 @@ services:
       # Keycloak SSO: tokens with this `iss` are swapped for the user's SSO key.
       # Must equal the backend's issuer (APP_KEYCLOAK_BASE_URL + /realms/<realm>).
       APP_KEYCLOAK_ISSUER: "${APP_GATEWAY_KEYCLOAK_ISSUER:-http://localhost:8082/realms/litellm}"
+      # Per-model rate limits are counted here. Set it to nothing in .env to switch them off.
+      APP_REDIS_URL: "${APP_REDIS_URL-redis://redis:6379/0}"
     depends_on:
       litellm:
         condition: service_healthy
+      redis:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # ═══════════════════════════════════════════
+  # Redis (counters of the gateway's rate limits, nothing on disk)
+  # ═══════════════════════════════════════════
+  redis:
+    image: redis:7-alpine
+    container_name: litellm_gateway_redis
+    command: ["--save", "", "--appendonly", "no", "--maxmemory", "200mb", "--maxmemory-policy", "volatile-ttl"]
+    restart: unless-stopped
 
   # ═══════════════════════════════════════════
   # Budget/Usage MCP (self-service; separate from the backend)
