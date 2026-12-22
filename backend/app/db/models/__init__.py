@@ -8,6 +8,7 @@ from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_catalog import CustomModelCatalog
 from app.db.models.custom_model_cost_schedule import CustomAppliedCostSchedule
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_model_status_history import CustomModelStatusHistory
 from app.db.models.custom_serving_grant import CustomServingGrant, CustomServingGrantEvent
 from app.db.models.custom_serving_recipe import CustomServingRecipe
@@ -26,6 +27,7 @@ __all__ = [
     "CustomTeamJoinRequest",
     "CustomModelCatalog",
     "CustomAppliedCostSchedule",
+    "CustomModelRateLimit",
     "CustomModelStatusHistory",
     "CustomTrustedSystem",
     "CustomK8sCluster",
