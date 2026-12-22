@@ -241,14 +241,51 @@ async def test_a_pd_recipe_reports_both_pools_it_was_measured_with(db, user, pro
     assert [(p["role"], p["gpu_count"], p["replicas"]) for p in entry["pools"]] == [("prefill", 1, 3), ("decode", 2, 2)]
 
 
+async def add_release(db, name, *, is_default=False):  # noqa: F811
+    """Another release with the settings of the one the db fixture has."""
+    known = await db.scalar(select(CustomLlmdRelease))
+    own = ("id", "name", "is_default")
+    fields = {c.name: getattr(known, c.name) for c in known.__table__.columns if c.name not in own}
+    release = CustomLlmdRelease(id=uuid4(), name=name, is_default=is_default, **fields)
+    db.add(release)
+    await db.flush()
+    return release
+
+
+async def test_every_release_keeps_its_own_newest_measurement(db, user, protocol):  # noqa: F811
+    recipe, job, candidate = await validated(db, user, protocol)
+    await measure(db, job, candidate, days=0)
+    newest = await measure(db, job, candidate, days=1)
+    trial = await add_release(db, "llm-d-v1.0.0")
+    _, trial_job, trial_candidate = await validated(db, user, protocol, recipe, name="Trial")
+    trial_job.llmd_release_id = trial.id
+    result = {"capacity_search": search({**RATES, "rpm": 60})}
+    slow = await measure(db, trial_job, trial_candidate, days=2, result=result)
+    _, old_job, old_candidate = await validated(db, user, protocol, recipe, name="Before releases")
+    old_job.llmd_release_id = None
+    unknown = await measure(db, old_job, old_candidate, days=-9)
+    entries = await shown(db, recipe)
+    assert [(e["run_id"], (e["llmd_release"] or {}).get("name")) for e in entries] == [
+        (str(slow.id), "llm-d-v1.0.0"), (str(newest.id), "llm-d-v0.9.0"), (str(unknown.id), None),
+    ]
+
+
+async def test_an_exact_measurement_hides_a_scaled_one_of_its_own_release_only(db, user, protocol):  # noqa: F811
+    recipe, scaled = await pd_measured(db, user, protocol, measured=(2, 1), now=(4, 2))
+    trial = await add_release(db, "llm-d-v1.0.0")
+    _, job, candidate = await validated(db, user, protocol, recipe, name="Trial at 4 and 2")
+    job.llmd_release_id = trial.id
+    exact = await measure(db, job, candidate, days=1)
+    entries = await shown(db, recipe)
+    assert [(e["run_id"], bool(e["scaling"])) for e in entries] == [(str(exact.id), False), (str(scaled.id), True)]
+
+
 async def test_the_release_measured_on_is_compared_with_the_default(db, user, protocol):  # noqa: F811
     recipe, job, candidate = await validated(db, user, protocol)
     await measure(db, job, candidate)
     old = await db.scalar(select(CustomLlmdRelease))
     old.is_default = False
-    fields = {c.name: getattr(old, c.name) for c in old.__table__.columns if c.name not in ("id", "name", "is_default")}
-    db.add(CustomLlmdRelease(id=uuid4(), name="llm-d-v1.0.0", is_default=True, **fields))
-    await db.flush()
+    await add_release(db, "llm-d-v1.0.0", is_default=True)
     answer = await measured_throughput(db, recipe)
     assert answer["default_release"] == "llm-d-v1.0.0"
     assert answer["measurements"][0]["llmd_release"] == {"id": str(old.id), "name": "llm-d-v0.9.0", "is_default": False}

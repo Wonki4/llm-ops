@@ -1546,7 +1546,7 @@ export interface RecipeMeasurement {
   llmd_release: { id: string; name: string; is_default: boolean } | null;
 }
 export interface RecipeMeasuredThroughput {
-  /** One per set of conditions. Those at the current counts come before scaled ones, each newest first. */
+  /** One per set of conditions, the llm-d release included. Those at the current counts come before scaled ones, each newest first. */
   measurements: RecipeMeasurement[];
   /** A validation passed with these settings but searched for no maximum. */
   passed_without_search: { id: string; name: string } | null;

@@ -130,7 +130,7 @@ def _entry(run, evidence, search, pools, scaling) -> dict:
 
 
 async def measured_throughput(db, recipe, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT) -> dict:
-    """One measurement per set of conditions. Reads the database only.
+    """One measurement per set of conditions, the llm-d release included. Reads the database only.
 
     Those at today's counts come before scaled ones and replace them, each newest first.
     """
@@ -157,6 +157,7 @@ async def measured_throughput(db, recipe, discount_percent: float = DEFAULT_NO_A
         conditions = [entry[key] for key in ("workload", "slo", "cluster_id")]
         conditions.append(((run.params or {}).get("scenario") or {}).get("input_hash"))
         conditions.append([(pool["gpu_type"], pool["gpu_count"]) for pool in entry["pools"]])
+        conditions.append(str(evidence.release_id))
         release = releases.get(evidence.release_id)
         entry["llmd_release"] = release and {
             "id": str(release.id), "name": release.name, "is_default": release.is_default,
