@@ -66,6 +66,17 @@ export function ownsRule(limit: AppliedRateLimit, page: RateLimitPage): boolean 
   return limit.source === "exception" || page.teamId !== undefined;
 }
 
+type Target = RateLimitSubject & { model: string; scope: RateLimitScope };
+
+/** The limit that applies to this target until it gets an exception: the most specific one. */
+export function replaced<T extends Target>(limits: T[], target: Target): T | undefined {
+  const fields = ["team_id", "user_id", "key_hash"] as const;
+  const named = (limit: T) => fields.filter((f) => limit[f]).length;
+  return limits
+    .filter((x) => x.model === target.model && x.scope === target.scope && fields.every((f) => !x[f] || x[f] === target[f]))
+    .sort((a, b) => named(b) - named(a))[0];
+}
+
 export function byModel<T extends { model: string; scope: RateLimitScope }>(limits: T[]): [string, T[]][] {
   const models = new Map<string, T[]>();
   for (const limit of limits) models.set(limit.model, [...(models.get(limit.model) ?? []), limit]);

@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-rate-limits.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { byModel, changeableSubject, ownsRule, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { byModel, replaced, changeableSubject, ownsRule, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const limit = (scope, more = {}) => ({ rule_id: "r", model: "A", scope, team_id: "", user_id: "", key_hash: "", rpm: 1, tpm: null, source: "default", ...more });
 
@@ -45,4 +45,20 @@ test("only the page's own rule can be removed there", () => {
 test("limits are listed per model, from the person to the team", () => {
   const listed = byModel([limit("team", { model: "B" }), limit("team"), limit("key"), limit("user"), limit("team_user")]);
   assert.deepEqual(listed.map(([model, limits]) => [model, limits.map((x) => x.scope)]), [["A", ["user", "team_user", "key", "team"]], ["B", ["team"]]]);
+});
+
+test("a new exception starts from the limit it replaces", () => {
+  const rule = (scope, rpm, subject = {}) => ({ model: "A", scope, team_id: "", user_id: "", key_hash: "", rpm, tpm: null, ...subject });
+  const limits = [
+    rule("user", 100), rule("team_user", 60), rule("team_user", 90, { team_id: "x" }), rule("key", 30), rule("key", 50, { key_hash: "k1" }),
+    { ...rule("user", 7), model: "B" },
+  ];
+  const start = (scope, subject = {}, model = "A") => replaced(limits, { model, scope, team_id: "", user_id: "", key_hash: "", ...subject })?.rpm;
+  assert.equal(start("user", { user_id: "hong" }), 100);
+  assert.equal(start("user", { user_id: "hong" }, "B"), 7);
+  assert.equal(start("team_user", { team_id: "y", user_id: "hong" }), 60);
+  assert.equal(start("team_user", { team_id: "x", user_id: "hong" }), 90);
+  assert.equal(start("key", { key_hash: "k2" }), 30);
+  assert.equal(start("key", { key_hash: "k1" }), 50);
+  assert.equal(start("team", { team_id: "x" }), undefined);
 });

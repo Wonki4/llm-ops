@@ -31,13 +31,17 @@ import {
   ownsRule,
   parseLimit,
   RATE_LIMIT_SCOPES,
+  replaced,
   type AppliedRateLimit,
   type RateLimitPage,
   type RateLimitRule,
   type RateLimitScope,
+  type RateLimitSubject,
 } from "@/lib/model-rate-limits";
 
 const EVERYONE = { team_id: "", user_id: "", key_hash: "" };
+
+const asText = (value: number | null) => (value === null ? "" : String(value));
 
 type Texts = ReturnType<typeof useTranslations<"modelRateLimits">>;
 
@@ -120,6 +124,8 @@ interface Choices {
   /** Fields the page already decides. */
   fixed: Partial<Draft>;
   scopes: RateLimitScope[];
+  /** Limits to start a new exception from. */
+  limits: (RateLimitSubject & { model: string; scope: RateLimitScope; rpm: number | null; tpm: number | null })[];
   teams?: { id: string; name: string }[];
   keys?: { id: string; name: string }[];
 }
@@ -159,12 +165,22 @@ function UserPicker({ id, value, onPick, t }: { id: string; value: string; onPic
 function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; editing: string | null; choices: Choices; onClose: () => void }) {
   const t = useTranslations("modelRateLimits");
   const tc = useTranslations("common");
-  const [draft, setDraft] = useState(start);
+  // A new exception starts from the limit it replaces, until a number is typed.
+  const [typed, setTyped] = useState(editing !== null);
+  const filled = (d: Draft): Draft => {
+    const from = replaced(choices.limits, d);
+    return { ...d, rpm: asText(from?.rpm ?? null), tpm: asText(from?.tpm ?? null) };
+  };
+  const [draft, setDraft] = useState(() => (typed ? start : filled(start)));
   const [error, setError] = useState<string | null>(null);
   const save = useSaveRateLimit();
   const allTeams = useDiscoverTeams();
   const models = useModels();
-  const change = (part: Partial<Draft>) => setDraft((d) => ({ ...d, ...part }));
+  const change = (part: Partial<Draft>) => setDraft((d) => (typed ? { ...d, ...part } : filled({ ...d, ...part })));
+  const type = (part: Partial<Draft>) => {
+    setTyped(true);
+    setDraft((d) => ({ ...d, ...part }));
+  };
 
   const { fixed } = choices;
   const teams = choices.teams ?? allTeams.data?.map((x) => ({ id: x.team_id, name: x.team_alias || x.team_id })) ?? [];
@@ -264,7 +280,7 @@ function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; e
             </>
           )}
           <div className="flex gap-4">
-            <LimitInputs id="limit" rpm={draft.rpm} tpm={draft.tpm} onRpm={(rpm) => change({ rpm })} onTpm={(tpm) => change({ tpm })} t={t} />
+            <LimitInputs id="limit" rpm={draft.rpm} tpm={draft.tpm} onRpm={(rpm) => type({ rpm })} onTpm={(tpm) => type({ tpm })} t={t} />
           </div>
           <p className="text-xs text-muted-foreground">{t("replacesDefault")}</p>
           {error && (
@@ -309,8 +325,6 @@ function RowActions({ name, onEdit, ruleId }: { name: string; onEdit?: () => voi
     </div>
   );
 }
-
-const asText = (value: number | null) => (value === null ? "" : String(value));
 
 // ─── A model's page ───────────────────────────────────────────
 
@@ -464,7 +478,7 @@ export function ModelRateLimitTab({ modelName }: { modelName: string }) {
       </section>
       {query.data.litellm.length > 0 && <LitellmLimits limits={query.data.litellm} t={t} />}
       {dialog && (
-        <ExceptionDialog {...dialog} choices={{ fixed: { model: modelName }, scopes: ["user", "team_user", "team"] }} onClose={() => setDialog(null)} />
+        <ExceptionDialog {...dialog} choices={{ fixed: { model: modelName }, scopes: ["user", "team_user", "team"], limits: query.data.rules }} onClose={() => setDialog(null)} />
       )}
     </div>
   );
@@ -577,7 +591,7 @@ export function AppliedRateLimits({
           />
         )}
       </CardContent>
-      {dialog && <ExceptionDialog {...dialog} choices={{ fixed, scopes, teams, keys }} onClose={() => setDialog(null)} />}
+      {dialog && <ExceptionDialog {...dialog} choices={{ fixed, scopes, teams, keys, limits: query.data ?? [] }} onClose={() => setDialog(null)} />}
     </Card>
   );
 }
