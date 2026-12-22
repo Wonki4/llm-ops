@@ -55,6 +55,7 @@ from app.services.deployment_capacity import (
     deployment_capacity_summary,
     deployment_estimate_summary,
 )
+from app.services.deployment_status import in_cluster
 from app.services.external_servings import discover_servings, serialize_registration
 from app.services.gpu_profile_store import UnknownGpuTypeError, cluster_label_key, list_profiles, resolve_gpu_type
 from app.services.gpu_profiles import apply_profile, match_profile, resolve_placement, validate_profile_name
@@ -400,7 +401,8 @@ async def list_deployments(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     result = await db.execute(select(CustomModelDeployment).order_by(CustomModelDeployment.created_at.desc()))
-    deployments = list(result.scalars().all())
+    # A retired validation attempt has no objects left; its validation's page still opens it by id.
+    deployments = [d for d in result.scalars().all() if in_cluster(d)]
     stacks = list((await db.execute(select(CustomLlmdStack))).scalars().all())
     names = await _recipe_names(db, deployments)
     out = []
