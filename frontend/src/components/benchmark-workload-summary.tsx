@@ -11,7 +11,7 @@ function number(value: unknown): number | null {
 }
 
 /** Configured load, not achieved throughput or observed cache hits. */
-export function BenchmarkWorkloadSummary({ run }: { run: BenchmarkRun }) {
+export function BenchmarkWorkloadSummary({ run }: { run: Pick<BenchmarkRun, "kind" | "params" | "result"> }) {
   const t = useTranslations("benchmarkSimple");
   const locale = useLocaleTag();
   if (run.kind !== "performance") return null;
