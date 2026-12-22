@@ -84,6 +84,34 @@ def pick(rules: Iterable[R], caller: Caller) -> dict[str, R]:
     return picked
 
 
+def source_of(rule: Rule) -> str:
+    """Why this rule applies: it is the default, the team's own for its members, or made for this subject."""
+    if rule.scope == "team_user" and rule.team_id and not rule.user_id:
+        return "team"
+    return "exception" if rule.team_id or rule.user_id or rule.key_hash else "default"
+
+
+async def team_names(litellm_db: AsyncSession, team_ids: set[str]) -> dict[str, str | None]:
+    """The alias of each team."""
+    if not team_ids:
+        return {}
+    rows = await litellm_db.execute(
+        text('SELECT team_id, team_alias FROM "LiteLLM_TeamTable" WHERE team_id = ANY(:ids)'), {"ids": list(team_ids)}
+    )
+    return {r.team_id: r.team_alias for r in rows}
+
+
+async def keys_named(litellm_db: AsyncSession, hashes: set[str]) -> dict[str, tuple[str | None, str | None]]:
+    """(alias, owner) by key hash."""
+    if not hashes:
+        return {}
+    rows = await litellm_db.execute(
+        text('SELECT token, key_alias, user_id FROM "LiteLLM_VerificationToken" WHERE token = ANY(:ids)'),
+        {"ids": list(hashes)},
+    )
+    return {r.token: (r.key_alias, r.user_id) for r in rows}
+
+
 async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, tuple[str, str]]:
     """The user and the team of each key, an empty string for none. Keys LiteLLM does not know are left out."""
     rows = await litellm_db.execute(

@@ -22,9 +22,17 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_budgets import months
+from app.services.model_budgets import ALL_MODELS, months
 from app.services.model_prices import current_prices
-from app.services.model_rate_limits import Caller, pick, served_models, subject_error
+from app.services.model_rate_limits import (
+    Caller,
+    keys_named,
+    pick,
+    served_models,
+    source_of,
+    subject_error,
+    team_names,
+)
 
 router = APIRouter(tags=["model-rate-limits"])
 
@@ -32,26 +40,26 @@ router = APIRouter(tags=["model-rate-limits"])
 _LITELLM_ROWS = 200
 
 
-class RuleBody(BaseModel):
+class RuleSubject(BaseModel):
+    """The model a limit or a budget is for, and whom it holds."""
+
     model: str = Field(max_length=256)
     scope: Literal["user", "team_user", "key", "team"]
     team_id: str = Field("", max_length=256)
     user_id: str = Field("", max_length=256)
     key_hash: str = Field("", max_length=64)
-    rpm: int | None = Field(None, ge=1, le=10**12)
-    tpm: int | None = Field(None, ge=1, le=10**12)
 
     @field_validator("model")
     @classmethod
     def _one_model(cls, value: str) -> str:
         value = value.strip()
-        # "*" is kept for limits over all models. A comma separates models in a request.
-        if not value or value == "*" or "," in value:
+        # A comma separates models in a request.
+        if not value or "," in value or "\x00" in value:
             raise ValueError("name one model")
         return value
 
     @model_validator(mode="after")
-    def _subject_fits(self) -> "RuleBody":
+    def _subject_fits(self) -> "RuleSubject":
         if error := subject_error(self.scope, self.team_id, self.user_id, self.key_hash):
             raise ValueError(error)
         return self
@@ -60,25 +68,22 @@ class RuleBody(BaseModel):
     def is_default(self) -> bool:
         return not (self.team_id or self.user_id or self.key_hash)
 
-
-async def _team_names(litellm_db: AsyncSession, team_ids: set[str]) -> dict[str, str | None]:
-    if not team_ids:
-        return {}
-    rows = await litellm_db.execute(
-        text('SELECT team_id, team_alias FROM "LiteLLM_TeamTable" WHERE team_id = ANY(:ids)'), {"ids": list(team_ids)}
-    )
-    return {r.team_id: r.team_alias for r in rows}
+    @property
+    def subject(self) -> dict:
+        """The columns that name one rule."""
+        return self.model_dump(include={"model", "scope", "team_id", "user_id", "key_hash"})
 
 
-async def _keys(litellm_db: AsyncSession, hashes: set[str]) -> dict[str, tuple[str | None, str | None]]:
-    """(alias, owner) by key hash."""
-    if not hashes:
-        return {}
-    rows = await litellm_db.execute(
-        text('SELECT token, key_alias, user_id FROM "LiteLLM_VerificationToken" WHERE token = ANY(:ids)'),
-        {"ids": list(hashes)},
-    )
-    return {r.token: (r.key_alias, r.user_id) for r in rows}
+class RuleBody(RuleSubject):
+    rpm: int | None = Field(None, ge=1, le=10**12)
+    tpm: int | None = Field(None, ge=1, le=10**12)
+
+    @field_validator("model")
+    @classmethod
+    def _not_all_models(cls, value: str) -> str:
+        if value == ALL_MODELS:
+            raise ValueError("limits over all models stay in LiteLLM")
+        return value
 
 
 # ─── Rules of one model ───────────────────────────────────────
@@ -153,8 +158,8 @@ async def list_rules(
     rules = (
         await db.scalars(select(Rule).where(Rule.model == model).order_by(Rule.scope, Rule.team_id, Rule.user_id))
     ).all()
-    teams = await _team_names(litellm_db, {r.team_id for r in rules if r.team_id})
-    keys = await _keys(litellm_db, {r.key_hash for r in rules if r.key_hash})
+    teams = await team_names(litellm_db, {r.team_id for r in rules if r.team_id})
+    keys = await keys_named(litellm_db, {r.key_hash for r in rules if r.key_hash})
     return {
         "rules": [_serialize(r, teams, keys) for r in rules],
         "litellm": await _limits_in_litellm(litellm_db, model),
@@ -169,7 +174,7 @@ async def save_rule(
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict | None:
     """Create or replace the rule for this model and subject. An empty default is no rule."""
-    subject = body.model_dump(include={"model", "scope", "team_id", "user_id", "key_hash"})
+    subject = body.subject
     if body.is_default and body.rpm is None and body.tpm is None:
         await db.execute(delete(Rule).filter_by(**subject))
         await db.commit()
@@ -187,8 +192,8 @@ async def save_rule(
         )
     ).one()
     await db.commit()
-    teams = await _team_names(litellm_db, {rule.team_id} - {""})
-    return _serialize(rule, teams, await _keys(litellm_db, {rule.key_hash} - {""}))
+    teams = await team_names(litellm_db, {rule.team_id} - {""})
+    return _serialize(rule, teams, await keys_named(litellm_db, {rule.key_hash} - {""}))
 
 
 @router.delete("/api/admin/model-rate-limits/{rule_id}")
@@ -205,12 +210,6 @@ async def delete_rule(
 # ─── What applies to one user or team ─────────────────────────
 
 
-def _source(rule: Rule) -> str:
-    if rule.scope == "team_user" and rule.team_id and not rule.user_id:
-        return "team"
-    return "exception" if rule.team_id or rule.user_id or rule.key_hash else "default"
-
-
 def _applied(rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None) -> dict:
     return {
         "rule_id": str(rule.id),
@@ -223,7 +222,7 @@ def _applied(rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None,
         "key_alias": key_alias,
         "rpm": rule.rpm,
         "tpm": rule.tpm,
-        "source": _source(rule),
+        "source": source_of(rule),
     }
 
 
@@ -246,7 +245,7 @@ async def applied_to_user(db: AsyncSession, litellm_db: AsyncSession, user_id: s
         text('SELECT team_id FROM "LiteLLM_TeamMembership" WHERE user_id = :user_id'), {"user_id": user_id}
     )
     teams = sorted({r.team_id for r in memberships} | {k.team_id for k in keys if k.team_id})
-    names = await _team_names(litellm_db, set(teams))
+    names = await team_names(litellm_db, set(teams))
     aliases = {k.token: k.key_alias for k in keys}
     rules = await _by_model(
         db,
@@ -273,7 +272,7 @@ async def applied_to_user(db: AsyncSession, litellm_db: AsyncSession, user_id: s
 
 async def applied_to_team(db: AsyncSession, litellm_db: AsyncSession, team_id: str) -> list[dict]:
     """The team's own limit, the limit per member, and the members who have their own."""
-    alias = (await _team_names(litellm_db, {team_id})).get(team_id)
+    alias = (await team_names(litellm_db, {team_id})).get(team_id)
     rows = []
     for of_model in (
         await _by_model(db, Rule.team_id.in_(["", team_id]), Rule.scope.in_(["team", "team_user"]))
