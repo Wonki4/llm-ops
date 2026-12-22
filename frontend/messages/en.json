@@ -3608,6 +3608,7 @@
     "needsModel": "Enter a model.",
     "needsTeam": "Choose a team.",
     "needsUser": "Choose a user.",
+    "needsPick": "Choose a user from the results. Clear the search to apply the limit to every member.",
     "needsKey": "Choose a key.",
     "saved": "Limit saved.",
     "removed": "Exception removed.",

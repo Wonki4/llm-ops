@@ -130,8 +130,16 @@ interface Choices {
   keys?: { id: string; name: string }[];
 }
 
-function UserPicker({ id, value, onPick, t }: { id: string; value: string; onPick: (id: string) => void; t: Texts }) {
-  const [search, setSearch] = useState("");
+interface UserPickerProps {
+  id: string;
+  value: string;
+  onPick: (id: string) => void;
+  search: string;
+  onSearch: (text: string) => void;
+  t: Texts;
+}
+
+function UserPicker({ id, value, onPick, search, onSearch, t }: UserPickerProps) {
   const settled = useDebounced(search.trim(), 300);
   const users = useAdminUsers(1, 8, settled, "");
   if (value)
@@ -145,7 +153,7 @@ function UserPicker({ id, value, onPick, t }: { id: string; value: string; onPic
     );
   return (
     <div className="space-y-1">
-      <Input id={id} value={search} placeholder={t("searchUser")} onChange={(e) => setSearch(e.target.value)} />
+      <Input id={id} value={search} placeholder={t("searchUser")} onChange={(e) => onSearch(e.target.value)} />
       {settled && (
         <ul className="max-h-44 overflow-y-auto rounded-md border text-sm">
           {users.data?.users.map((u) => (
@@ -172,6 +180,7 @@ function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; e
     return { ...d, rpm: asText(from?.rpm ?? null), tpm: asText(from?.tpm ?? null) };
   };
   const [draft, setDraft] = useState(() => (typed ? start : filled(start)));
+  const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const save = useSaveRateLimit();
   const allTeams = useDiscoverTeams();
@@ -197,6 +206,8 @@ function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; e
     if (!draft.model.trim()) return setError(t("needsModel"));
     if (wantsTeam && !draft.team_id) return setError(t("needsTeam"));
     if (wantsUser && !draft.user_id && !memberOptional) return setError(t("needsUser"));
+    // Saved like this, a limit meant for one person would be everyone's in the team.
+    if (wantsUser && !draft.user_id && search.trim()) return setError(t("needsPick"));
     if (draft.scope === "key" && !draft.key_hash) return setError(t("needsKey"));
     const body: RateLimitInput = {
       model: draft.model.trim(),
@@ -261,7 +272,7 @@ function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; e
               {wantsUser && fixed.user_id === undefined && (
                 <div className="space-y-1">
                   <Label htmlFor="limit-user">{t("scope_user")}</Label>
-                  <UserPicker id="limit-user" value={draft.user_id} onPick={(user_id) => change({ user_id })} t={t} />
+                  <UserPicker id="limit-user" value={draft.user_id} onPick={(user_id) => change({ user_id })} search={search} onSearch={setSearch} t={t} />
                   {memberOptional && <p className="text-xs text-muted-foreground">{t("memberOptional")}</p>}
                 </div>
               )}
