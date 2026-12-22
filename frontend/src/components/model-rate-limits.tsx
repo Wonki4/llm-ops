@@ -648,8 +648,8 @@ export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; co
   const rates = (rate: Rate, none: React.ReactNode) =>
     (["tpm", "rpm"] as const).map((kind) => (
       <span key={kind} className="flex justify-between gap-2 tabular-nums">
-        <span className="text-muted-foreground">{kind.toUpperCase()}</span>
-        {rate[kind]?.toLocaleString() ?? <span className="text-muted-foreground">{none}</span>}
+        <span className="font-normal text-muted-foreground">{kind.toUpperCase()}</span>
+        {rate[kind]?.toLocaleString() ?? <span className="font-normal text-muted-foreground">{none}</span>}
       </span>
     ));
   return (
@@ -657,14 +657,14 @@ export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; co
       <TableCell colSpan={colSpan} className="pt-0 pb-3">
         <div className="inline-grid grid-cols-[auto_auto_auto] gap-x-6 gap-y-1 rounded-md bg-muted/50 px-3 py-2 text-xs">
           {total && (
-            <>
-              <span className="font-medium">{t("allModels")}</span>
+            <div className="col-span-3 grid grid-cols-subgrid font-bold not-last:mb-1 not-last:border-b not-last:pb-1.5">
+              <span>{t("allModels")}</span>
               {rates(total, t("noneOfItsOwn"))}
-            </>
+            </div>
           )}
           {(all ? models : models.slice(0, FEW)).map((x) => (
             <Fragment key={x.model}>
-              <span className="font-mono font-medium">{x.model}</span>
+              <span className="font-mono">{x.model}</span>
               {rates(x, t("unlimited"))}
             </Fragment>
           ))}
