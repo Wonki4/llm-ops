@@ -32,6 +32,7 @@ from app.services.manifest_diff import PlainDumper
 from app.services.model_deployment_manifests import build_all
 from app.services.pd_serving import ServingMode, check_kv_events, is_pd, validate_pd_config, validate_runtime
 from app.services.recipe_capacity import deployment_estimate
+from app.services.recipe_measurements import measured_throughput
 from app.services.recipe_target import default_target
 from app.services.recipe_throughput_history import matching_recipe_benchmark
 from app.services.recipe_validation_marks import validation_marks
@@ -505,6 +506,19 @@ async def recipe_default_target(
         "namespace": target.namespace,
         "missing_gpu_types": list(target.missing_gpu_types),
     }
+
+
+@router.get("/{recipe_id}/measured-throughput")
+async def recipe_measured_throughput(
+    recipe_id: uuid.UUID,
+    user: CustomUser = Depends(require_super_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """What passed validations measured with the recipe's current settings. Reads stored results only."""
+    recipe = await _by_id(db, str(recipe_id))
+    if not recipe:
+        raise HTTPException(404, "Recipe not found")
+    return await measured_throughput(db, recipe)
 
 
 @router.post("/{recipe_id}/kv-capacity")
