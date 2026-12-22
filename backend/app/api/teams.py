@@ -346,7 +346,7 @@ async def get_team_detail(
     result = await litellm_db.execute(
         text(
             "SELECT team_id, team_alias, max_budget, spend, budget_duration, "
-            "       budget_reset_at, models, members, admins, metadata "
+            "       budget_reset_at, models, members, admins, metadata, tpm_limit, rpm_limit "
             'FROM "LiteLLM_TeamTable" WHERE team_id = :team_id'
         ),
         {"team_id": team_id},
@@ -420,6 +420,11 @@ async def get_team_detail(
             "admins": all_admins[:MEMBER_PREVIEW_LIMIT],
             "member_count": len(all_members),
             "admin_count": len(all_admins),
+            # What LiteLLM applies to all keys of the team together.
+            "tpm_limit": row["tpm_limit"],
+            "rpm_limit": row["rpm_limit"],
+            "model_tpm_limit": team_metadata.get("model_tpm_limit") or None,
+            "model_rpm_limit": team_metadata.get("model_rpm_limit") or None,
         },
         "my_keys": my_keys,
         "default_member_budget": (_dml := await _get_default_member_limits(litellm_db, team_id))["budget"],

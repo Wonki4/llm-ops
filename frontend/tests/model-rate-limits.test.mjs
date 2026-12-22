@@ -73,40 +73,39 @@ const mine = [
   limit("user", { model: "B", user_id: "HONG", rpm: 40 }),
   limit("team", { model: "C", team_id: "x", rpm: 9 }),
 ];
-const key = (token, team_id, more = {}) => ({ token, team_id, rpm_limit: null, tpm_limit: null, model_rpm_limit: null, model_tpm_limit: null, ...more });
+const key = (token, more = {}) => ({ token, model_rpm_limit: null, model_tpm_limit: null, model_rpm_inherited: false, model_tpm_inherited: false, ...more });
 const rows = (limits, of) => limitsOfKey(limits, of).map((x) => [x.model, x.rpm, x.tpm]);
 
-test("a key can use a model up to the smallest limit a call with it counts against", () => {
-  assert.deepEqual(rows(mine, key("k1", "x")), [["A", 50, 200], ["B", 40, null], ["C", 9, null]]);
-  assert.deepEqual(rows(mine, key("k2", "y")), [["A", 20, 200], ["B", 40, null]]);
-  // A personal key has no team, and a model nothing limits is left out.
-  assert.deepEqual(rows(mine, key("k3", null)), [["A", 30, 200], ["B", 40, null]]);
+test("a key shows the limits set for keys, not those of its owner or team", () => {
+  assert.deepEqual(rows(mine, key("k1")), [["A", 50, null]]);
+  assert.deepEqual(rows(mine, key("k2")), [["A", 30, null]]);
+  assert.deepEqual(rows(mine.filter((x) => x.scope !== "key"), key("k1")), []);
+  assert.deepEqual(rows([limit("key", { key_hash: "k1", rpm: null })], key("k1")), [], "an exception without a limit is no limit");
 });
 
-test("the limits LiteLLM applies to the key count as well", () => {
-  const more = { model_rpm_limit: { A: 10, D: 5 }, model_tpm_limit: { A: 900 }, tpm_limit: 150 };
-  assert.deepEqual(rows(mine, key("k1", "x", more)), [["A", 10, 150], ["B", 40, 150], ["C", 9, 150], ["D", 5, 150]]);
-  assert.deepEqual(rows([], key("k1", "x", { rpm_limit: 7 })), [], "a limit over all models is no model's own");
+test("the limits LiteLLM applies to the key count as well, the smaller one first", () => {
+  assert.deepEqual(rows(mine, key("k1", { model_rpm_limit: { A: 10, D: 5 }, model_tpm_limit: { A: 900 } })), [["A", 10, 900], ["D", 5, null]]);
+  // LiteLLM falls back to the team's when the key has none. Those are on the team's page.
+  assert.deepEqual(rows(mine, key("k1", { model_rpm_limit: { A: 10, D: 5 }, model_rpm_inherited: true })), [["A", 50, null]]);
 });
 
-test("a key gets no more of a model than its owner's account may use in all", () => {
-  const account = { rpm_limit: 25, tpm_limit: 120 };
-  const of = (more) => limitsOfKey(mine, key("k3", null, more), account).map((x) => [x.model, x.rpm, x.tpm]);
-  assert.deepEqual(of(), [["A", 25, 120], ["B", 25, 120]]);
-  assert.deepEqual(of({ rpm_limit: 7 }), [["A", 7, 120], ["B", 7, 120]]);
-});
-
-test("the personal page lists what is added up over all of the user's keys, per model", () => {
+test("the personal page lists what is added up over the user's personal keys, per model", () => {
   const more = [...mine, limit("user", { model: "E", rpm: null })];
-  assert.deepEqual(limitsOfUser(more), mine.filter((x) => x.scope === "user").map(({ model, rpm, tpm }) => ({ model, rpm, tpm })));
+  assert.deepEqual(limitsOfUser(more), [{ model: "A", rpm: 100, tpm: 200 }, { model: "B", rpm: 40, tpm: null }]);
   assert.deepEqual(limitsOfUser([]), []);
 });
 
 test("a team's page lists what is added up in the team, per model", () => {
   const free = { rpm: null, tpm: null };
-  assert.deepEqual(limitsInTeam(mine, "x"), [
-    { model: "A", team_user: { rpm: 90, tpm: null }, team: { rpm: 500, tpm: null } },
-    { model: "C", team_user: free, team: { rpm: 9, tpm: null } },
+  assert.deepEqual(limitsInTeam(mine, { team_id: "x" }), [
+    { model: "A", team: { rpm: 500, tpm: null }, team_user: { rpm: 90, tpm: null } },
+    { model: "C", team: { rpm: 9, tpm: null }, team_user: free },
   ]);
-  assert.deepEqual(limitsInTeam(mine, "z"), []);
+  assert.deepEqual(limitsInTeam(mine, { team_id: "z" }), []);
+  // LiteLLM's own limits of the team count as well, the smaller one first.
+  assert.deepEqual(limitsInTeam(mine, { team_id: "x", model_rpm_limit: { A: 700, C: 4 }, model_tpm_limit: { D: 800 } }), [
+    { model: "A", team: { rpm: 500, tpm: null }, team_user: { rpm: 90, tpm: null } },
+    { model: "C", team: { rpm: 4, tpm: null }, team_user: free },
+    { model: "D", team: { rpm: null, tpm: 800 }, team_user: free },
+  ]);
 });

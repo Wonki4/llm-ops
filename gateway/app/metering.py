@@ -34,7 +34,7 @@ _MAX_MODELS = 16
 # Routes that name a model without calling it.
 _NOT_A_CALL = ("messages/count_tokens", "responses/input_tokens")
 
-_PER = {"user": "user", "team_user": "team member", "key": "key", "team": "team"}
+_PER = {"user": "user (personal keys)", "team_user": "team member", "key": "key", "team": "team"}
 
 _background: set[asyncio.Task] = set()
 

@@ -412,7 +412,7 @@
     "modelCount": "{count} models"
   },
   "keys": {
-    "modelLimitsHint": "The numbers under a key are the most it can use in a minute. A model that is not listed has no limit of its own. Using the same model with other keys too can use it up sooner.",
+    "modelLimitsHint": "The numbers under a key are the limits per minute set for that key. A personal key also has your personal limits, and a team key the team's. The Personal page and the team's overview show them.",
     "title": "My API Keys",
     "subtitle": "View all API keys created across all your teams.",
     "loadError": "Failed to load key list:",
@@ -1643,7 +1643,6 @@
     "budgetCycle": "Budget cycle",
     "budgetCycleValue": "every {duration}",
     "budgetReset": "Budget reset",
-    "myRateLimit": "Rate limit (TPM/RPM)",
     "teamMemberInfo": "Team members",
     "memberCountLabel": "{count}",
     "noAdmins": "No admins.",
@@ -3586,11 +3585,11 @@
     "source": "Rule applied",
     "changedBy": "Changed by",
     "unlimited": "Unlimited",
-    "scope_user": "User",
+    "scope_user": "Personal",
     "scope_team_user": "Team member",
     "scope_key": "Key",
     "scope_team": "Team",
-    "scopeHint_user": "Adds up all keys of one person.",
+    "scopeHint_user": "Adds up the personal keys of one person. Team keys do not count.",
     "scopeHint_team_user": "Adds up the keys one person uses in one team.",
     "scopeHint_key": "Counts a single key.",
     "scopeHint_team": "Adds up all keys of the team.",
@@ -3601,6 +3600,7 @@
     "eachKey": "Each key",
     "eachTeam": "Each team",
     "eachMember": "each member",
+    "person": "User",
     "searchUser": "Search by user ID, name or email",
     "pickAnother": "Choose another",
     "noUsers": "No users found.",
@@ -3620,14 +3620,14 @@
     "litellmLimits": "LiteLLM limits",
     "litellmLimitsHint": "Key and team limits LiteLLM applies itself, in addition to the limits above.",
     "col_team_user": "My keys in this team",
-    "col_team": "Whole team",
-    "noneOfItsOwn": "None of its own",
+    "col_team": "All keys of the team",
+    "noLimit": "None set",
     "allModels": "All models together",
     "moreModels": "Show {count} more models",
     "fewerModels": "Show fewer",
     "mineTitle": "Rate limits per model",
-    "mineHint": "Adds up what all of your keys, team keys included, use of a model in a minute. Once a limit is used up, calls are refused until the next minute starts.",
-    "teamTitle": "The team's rate limits per model",
-    "teamHint": "These limits per minute add up the keys of this team. Once one is used up, calls are refused until the next minute starts."
+    "mineHint": "Adds up what your personal keys use each minute. Team keys do not count.",
+    "teamTitle": "Team rate limit details",
+    "teamHint": "Adds up what all keys of the team, and your own keys in it, use each minute."
   }
 }

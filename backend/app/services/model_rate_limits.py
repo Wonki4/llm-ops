@@ -47,8 +47,8 @@ def _candidates(scope: str, caller: Caller) -> list[tuple[str, str, str]]:
     """Subjects as (team_id, user_id, key_hash), most specific first. Empty when the scope has no subject here."""
     team, user, key = caller.team_id, caller.user_id, caller.key_hash
     default = ("", "", "")
-    if scope == "user":
-        return [("", user, ""), default] if user else []
+    if scope == "user":  # Personal keys only. A team key has the limits of its team.
+        return [("", user, ""), default] if user and not team else []
     if scope == "team_user":
         return [(team, user, ""), (team, "", ""), default] if team and user else []
     if scope == "key":

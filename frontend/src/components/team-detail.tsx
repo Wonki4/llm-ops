@@ -463,7 +463,6 @@ function OverviewTab({
               <div className="space-y-1 text-xs text-muted-foreground">
                 <p>{t("budgetCycle")}: {myMembership.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(myMembership.budget_duration, unitLabels) }) : "-"}</p>
                 <p>{t("budgetReset")}: {myMembership.budget_reset_at ? formatResetDate(myMembership.budget_reset_at, localeTag) : "-"}</p>
-                <p>{t("myRateLimit")}: {myMembership.tpm_limit?.toLocaleString() ?? t("unlimited")} / {myMembership.rpm_limit?.toLocaleString() ?? t("unlimited")}</p>
               </div>
               <BudgetRequestDialog
                 teamId={team.team_id}
@@ -474,7 +473,7 @@ function OverviewTab({
             </CardContent>
           </Card>
 
-          <TeamRateLimits teamId={team.team_id} />
+          <TeamRateLimits team={team} member={myMembership} />
 
           <Card>
             <CardHeader>

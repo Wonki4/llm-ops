@@ -246,11 +246,10 @@ def gateway(client, db, monkeypatch):
     return ask
 
 
-async def test_the_gateway_gets_the_limits_of_a_team_key(client, db, gateway):
+async def test_the_gateway_gets_the_limits_of_a_team_key_and_a_personal_key(client, db, gateway):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     await seed_example(client)
     assert await gateway(KEY1) == {
-        "user": ("HONG", 100, None),
         "team_user": ("team-x:HONG", 90, None),
         "key": (KEY1, 30, None),
         "team": ("team-x", 500, None),
@@ -263,7 +262,7 @@ async def test_unlimited_exceptions_and_unknown_keys_are_not_sent(client, db, ga
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     await put(client, scope="user", rpm=100)
     await put(client, scope="user", user_id="HONG", rpm=None)
-    assert await gateway(KEY1) == {}
+    assert await gateway(KEY2) == {}
     assert await gateway("9" * 64) == {}
 
 
@@ -272,8 +271,8 @@ async def test_other_names_litellm_takes_count_as_the_model(client, db, gateway,
     """None of them may dodge the model's limits."""
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     await put(client, scope="user", rpm=100)
-    assert await gateway(KEY1, name) == {"user": ("HONG", 100, None)}
-    asked = {"json": {"key_hash": KEY1, "model": name}, "headers": {"X-Api-Key": "shared"}}
+    assert await gateway(KEY2, name) == {"user": ("HONG", 100, None)}
+    asked = {"json": {"key_hash": KEY2, "model": name}, "headers": {"X-Api-Key": "shared"}}
     limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
     assert [x["model"] for x in limits] == ["org/A"]
 
@@ -283,7 +282,7 @@ async def test_a_name_for_two_models_stays_within_the_limits_of_both(client, db,
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     await put(client, model="a-copy", scope="user", user_id="SOMEONE", rpm=5)
     await put(client, scope="user", rpm=100)
-    asked = {"json": {"key_hash": KEY1, "model": "hosted_vllm/A"}, "headers": {"X-Api-Key": "shared"}}
+    asked = {"json": {"key_hash": KEY2, "model": "hosted_vllm/A"}, "headers": {"X-Api-Key": "shared"}}
     limits = (await client.post("/api/external/rate-limits", **asked)).json()["limits"]
     assert [(x["model"], x["rpm"]) for x in limits] == [("org/A", 100)]
     await put(client, model="a-copy", scope="user", rpm=7)
@@ -296,5 +295,5 @@ async def test_limits_still_work_when_litellm_cannot_list_its_models(client, db,
     await put(client, scope="user", rpm=100)
     down = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
     app.dependency_overrides[get_litellm_client] = lambda: down
-    assert await gateway(KEY1) == {"user": ("HONG", 100, None)}
-    assert await gateway(KEY1, "something-else") == {}
+    assert await gateway(KEY2) == {"user": ("HONG", 100, None)}
+    assert await gateway(KEY2, "something-else") == {}

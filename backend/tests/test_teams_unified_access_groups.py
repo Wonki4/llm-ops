@@ -20,6 +20,8 @@ TEAM_ROW = {
     "models": ["gpt-4o-mini"],
     "members": [],
     "admins": [],
+    "tpm_limit": None,
+    "rpm_limit": None,
     "metadata": {},
 }
 

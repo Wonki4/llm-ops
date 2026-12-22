@@ -107,7 +107,8 @@ async def test_the_limit_is_enforced_and_explained(upstreams, redis):
     wait = int(refused.headers["retry-after"])
     assert 1 <= wait <= 60
     assert refused.json()["error"] == {
-        "message": f"Rate limit reached for model A: 2 requests per minute per user. Try again in {wait} seconds.",
+        "message": "Rate limit reached for model A: 2 requests per minute per user (personal keys). "
+        f"Try again in {wait} seconds.",
         "type": "rate_limit_error",
         "param": None,
         "code": "rate_limit_exceeded",

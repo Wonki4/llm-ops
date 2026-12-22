@@ -3,6 +3,9 @@
 A row with an empty subject is the default for its scope. A row that names a
 subject is an exception and replaces the default as a whole. The subject columns
 are empty strings instead of NULL so that the unique constraint covers defaults.
+
+Scopes: ``user`` is a user's personal keys together, ``team_user`` their keys in
+one team, ``key`` a single key, ``team`` all keys of a team.
 """
 
 import uuid

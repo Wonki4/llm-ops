@@ -52,12 +52,11 @@ async def counted(redis) -> dict[str, dict[str, int]]:
 # ─── Requests per minute ──────────────────────────────────────
 
 
-async def test_user_team_member_and_key_limits_together(redis):
-    """The example in the design: 100 per user, 60 per team member, 30 per key."""
+async def test_personal_team_member_and_key_limits_together(redis):
+    """The example in the design: 100 for personal keys, 60 per team member, 30 per key."""
 
     def through(key, team):
-        limits = [limit("user", "HONG", 100), limit("key", key, 30)]
-        return limits + ([limit("team_user", f"{team}:HONG", 60)] if team else [])
+        return [limit("key", key, 30), limit("team_user", f"{team}:HONG", 60) if team else limit("user", "HONG", 100)]
 
     async def send(key, team, n):
         results = [await rate_limit.acquire({x: (1, 0) for x in through(key, team)}) for _ in range(n)]
@@ -68,9 +67,10 @@ async def test_user_team_member_and_key_limits_together(redis):
     assert await send("k2", "X", 40) == (30, {"key"})
     # Two keys used up the 60 of this person in team X, so a third key gets nothing there.
     assert await send("k3", "X", 5) == (0, {"team_user"})
-    # Team Y counts on its own. The 40 left of the person's 100 are shared by all teams.
+    # Team Y counts on its own, and so do the personal keys: their 100 are all left.
     assert await send("k4", "Y", 40) == (30, {"key"})
-    assert await send("k5", "Y", 40) == (10, {"user"})
+    assert [await send(f"p{i}", None, 40) for i in range(3)] == [(30, {"key"})] * 3
+    assert await send("p3", None, 40) == (10, {"user"})
     assert (await counted(redis))["user:HONG:A"] == {"r": 100}
 
 

@@ -43,7 +43,7 @@ import {
   type RateLimitScope,
   type RateLimitSubject,
 } from "@/lib/model-rate-limits";
-import type { ApiKey } from "@/types";
+import type { ApiKey, Team, TeamMembership } from "@/types";
 
 const EVERYONE = { team_id: "", user_id: "", key_hash: "" };
 
@@ -277,7 +277,7 @@ function ExceptionDialog({ start, editing, choices, onClose }: { start: Draft; e
               )}
               {wantsUser && fixed.user_id === undefined && (
                 <div className="space-y-1">
-                  <Label htmlFor="limit-user">{t("scope_user")}</Label>
+                  <Label htmlFor="limit-user">{t("person")}</Label>
                   <UserPicker id="limit-user" value={draft.user_id} onPick={(user_id) => change({ user_id })} search={search} onSearch={setSearch} t={t} />
                   {memberOptional && <p className="text-xs text-muted-foreground">{t("memberOptional")}</p>}
                 </div>
@@ -613,7 +613,14 @@ export function AppliedRateLimits({
   );
 }
 
-// ─── The signed-in user's keys ────────────────────────────────
+// ─── The signed-in user's own limits ─────────────────────────
+// Each screen shows what is set for its own subject: a key, the user, or a team and the user in it.
+
+const totalOf = (x?: { rpm_limit?: number | null; tpm_limit?: number | null }): Rate => ({ rpm: x?.rpm_limit ?? null, tpm: x?.tpm_limit ?? null });
+
+function Limit({ value, t }: { value: number | null; t: Texts }) {
+  return value?.toLocaleString() ?? <span className="font-normal text-muted-foreground">{t("noLimit")}</span>;
+}
 
 interface KeyLimits {
   /** The key's own limit over all models together. */
@@ -621,7 +628,7 @@ interface KeyLimits {
   models: ReturnType<typeof limitsOfKey>;
 }
 
-/** What each of the signed-in user's keys can use, or null without a limit. Leaves out models it cannot call. */
+/** The limits of each of the signed-in user's keys, or null without any. Leaves out models it cannot call. */
 export function useKeyLimits(): (key: ApiKey) => KeyLimits | null {
   const limits = useMyRateLimits().data;
   const models = useModels().data;
@@ -631,26 +638,25 @@ export function useKeyLimits(): (key: ApiKey) => KeyLimits | null {
   const byName = useMemo(() => new Map(models?.map((m) => [m.model_name, m])), [models]);
   return (key) => {
     const owner = key.team_id ? teams?.find((x) => x.team_id === key.team_id) : me?.models && { models: me.models };
-    const ofModels = limitsOfKey(limits ?? [], key, me).filter((x) => mayCall(x.model, key.models, owner, index, byName));
-    const total = key.rpm_limit != null || key.tpm_limit != null ? { rpm: key.rpm_limit, tpm: key.tpm_limit } : null;
+    const ofModels = limitsOfKey(limits ?? [], key).filter((x) => mayCall(x.model, key.models, owner, index, byName));
+    const total = key.rpm_limit != null || key.tpm_limit != null ? totalOf(key) : null;
     return total || ofModels.length > 0 ? { total, models: ofModels } : null;
   };
 }
 
 const FEW = 5;
 
-/** The row under a key: how much the key can use in a minute, in all and of each model. */
+/** The row under a key: the key's limits, over all models together and per model. */
 export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; colSpan: number }) {
   const t = useTranslations("modelRateLimits");
   const [all, setAll] = useState(false);
   if (!limits) return null;
   const { total, models } = limits;
-  // Without a total the models below still have theirs, so the total is not "unlimited".
-  const rates = (rate: Rate, none: React.ReactNode) =>
+  const rates = (rate: Rate) =>
     (["tpm", "rpm"] as const).map((kind) => (
       <span key={kind} className="flex justify-between gap-2 tabular-nums">
         <span className="font-normal text-muted-foreground">{kind.toUpperCase()}</span>
-        {rate[kind]?.toLocaleString() ?? <span className="font-normal text-muted-foreground">{none}</span>}
+        <Limit value={rate[kind]} t={t} />
       </span>
     ));
   return (
@@ -660,13 +666,13 @@ export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; co
           {total && (
             <div className="col-span-3 grid grid-cols-subgrid font-bold not-last:mb-1 not-last:border-b not-last:pb-1.5">
               <span>{t("allModels")}</span>
-              {rates(total, t("noneOfItsOwn"))}
+              {rates(total)}
             </div>
           )}
           {(all ? models : models.slice(0, FEW)).map((x) => (
             <Fragment key={x.model}>
               <span className="font-mono">{x.model}</span>
-              {rates(x, t("unlimited"))}
+              {rates(x)}
             </Fragment>
           ))}
           {models.length > FEW && (
@@ -680,34 +686,26 @@ export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; co
   );
 }
 
-function RateCell({ rate, t }: { rate: Rate; t: Texts }) {
-  return (
-    <TableCell className="align-top tabular-nums">
-      {rate.rpm === null && rate.tpm === null && <span className="text-muted-foreground">{t("noneOfItsOwn")}</span>}
-      {rate.tpm !== null && <div>TPM {rate.tpm.toLocaleString()}</div>}
-      {rate.rpm !== null && <div>RPM {rate.rpm.toLocaleString()}</div>}
-    </TableCell>
-  );
-}
-
-function LimitsCard<T extends { model: string }>({
+/** Limits over all models together, if any are given, then per model. */
+function LimitsCard<T>({
   title,
   hint,
   columns,
-  rows,
+  total,
+  models,
   cells,
 }: {
   title: string;
   hint: string;
   columns: string[];
-  rows: T[];
+  total?: T;
+  models: (T & { model: string })[];
   cells: (row: T) => React.ReactNode;
 }) {
   const t = useTranslations("modelRateLimits");
-  // Nothing to show means no card.
-  if (rows.length === 0) return null;
+  if (!total && models.length === 0) return null;
   return (
-    <Card>
+    <Card data-testid="rate-limits">
       <CardHeader>
         <CardTitle className="text-base">{title}</CardTitle>
         <p className="text-sm text-muted-foreground">{hint}</p>
@@ -722,10 +720,16 @@ function LimitsCard<T extends { model: string }>({
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {rows.map((x) => (
+            <TableBody className="tabular-nums [&_td]:align-top">
+              {total && (
+                <TableRow className="font-bold">
+                  <TableCell>{t("allModels")}</TableCell>
+                  {cells(total)}
+                </TableRow>
+              )}
+              {models.map((x) => (
                 <TableRow key={x.model}>
-                  <TableCell className="align-top font-mono text-xs font-medium">{x.model}</TableCell>
+                  <TableCell className="font-mono text-xs leading-5">{x.model}</TableCell>
                   {cells(x)}
                 </TableRow>
               ))}
@@ -737,38 +741,53 @@ function LimitsCard<T extends { model: string }>({
   );
 }
 
-/** What is added up in one team, for a member. */
-export function TeamRateLimits({ teamId }: { teamId: string }) {
+function RateCell({ rate, t }: { rate: Rate; t: Texts }) {
+  return (
+    <TableCell>
+      {rate.tpm === null && rate.rpm === null && <Limit value={null} t={t} />}
+      {rate.tpm !== null && <div>TPM {rate.tpm.toLocaleString()}</div>}
+      {rate.rpm !== null && <div>RPM {rate.rpm.toLocaleString()}</div>}
+    </TableCell>
+  );
+}
+
+/** The limits of one team and of the signed-in user in it. */
+export function TeamRateLimits({ team, member }: { team: Team; member: TeamMembership }) {
   const t = useTranslations("modelRateLimits");
   return (
     <LimitsCard
       title={t("teamTitle")}
       hint={t("teamHint")}
-      columns={[t("col_team_user"), t("col_team")]}
-      rows={limitsInTeam(useMyRateLimits().data ?? [], teamId)}
+      columns={[t("col_team"), t("col_team_user")]}
+      total={{ team: totalOf(team), team_user: totalOf(member) }}
+      models={limitsInTeam(useMyRateLimits().data ?? [], team)}
       cells={(x) => (
         <>
-          <RateCell rate={x.team_user} t={t} />
           <RateCell rate={x.team} t={t} />
+          <RateCell rate={x.team_user} t={t} />
         </>
       )}
     />
   );
 }
 
-/** What is added up over all keys of the signed-in user. */
+/** The limits of the signed-in user's personal keys. LiteLLM's TPM and RPM of the user also count team keys, so they are not in here. */
 export function MyRateLimits() {
   const t = useTranslations("modelRateLimits");
   return (
-    <LimitsCard
+    <LimitsCard<Rate>
       title={t("mineTitle")}
       hint={t("mineHint")}
       columns={["TPM", "RPM"]}
-      rows={limitsOfUser(useMyRateLimits().data ?? [])}
+      models={limitsOfUser(useMyRateLimits().data ?? [])}
       cells={(x) => (
         <>
-          <TableCell className="tabular-nums">{shown(x.tpm, t)}</TableCell>
-          <TableCell className="tabular-nums">{shown(x.rpm, t)}</TableCell>
+          <TableCell>
+            <Limit value={x.tpm} t={t} />
+          </TableCell>
+          <TableCell>
+            <Limit value={x.rpm} t={t} />
+          </TableCell>
         </>
       )}
     />

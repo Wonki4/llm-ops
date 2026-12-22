@@ -49,6 +49,11 @@ export interface Team {
   admins: string[];
   member_count?: number;
   admin_count?: number;
+  /** What LiteLLM applies to all keys of the team together. On the team detail only. */
+  tpm_limit?: number | null;
+  rpm_limit?: number | null;
+  model_tpm_limit?: Record<string, number> | null;
+  model_rpm_limit?: Record<string, number> | null;
 }
 
 export interface UnifiedAccessGroup {

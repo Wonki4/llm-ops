@@ -10,6 +10,7 @@ from app.services.model_rate_limits import Caller, called_models, counted_as, pi
 
 KEY = "a" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
+PERSONAL = Caller(user_id="HONG", team_id="", key_hash=KEY)
 
 
 def rule(scope, rpm=None, tpm=None, **subject):
@@ -23,7 +24,14 @@ def rpms(rules, caller):
 
 def test_defaults_apply_to_everyone():
     rules = [rule("user", 100), rule("team_user", 60), rule("key", 30), rule("team", 500)]
-    assert rpms(rules, HONG) == {"user": 100, "team_user": 60, "key": 30, "team": 500}
+    assert rpms(rules, HONG) == {"team_user": 60, "key": 30, "team": 500}
+    assert rpms(rules, PERSONAL) == {"user": 100, "key": 30}
+
+
+def test_a_personal_limit_never_applies_to_a_team_key():
+    rules = [rule("user", 100), rule("user", 7, user_id="HONG")]
+    assert rpms(rules, PERSONAL) == {"user": 7}
+    assert pick(rules, HONG) == {}
 
 
 @pytest.mark.parametrize(
@@ -38,7 +46,8 @@ def test_defaults_apply_to_everyone():
 @pytest.mark.parametrize("default_first", [True, False])
 def test_an_exception_wins_over_the_default(scope, subject, default_first):
     rules = [rule(scope, 10), rule(scope, 99, **subject)]
-    assert rpms(rules if default_first else rules[::-1], HONG) == {scope: 99}
+    caller = PERSONAL if scope == "user" else HONG
+    assert rpms(rules if default_first else rules[::-1], caller) == {scope: 99}
 
 
 def test_a_team_wide_member_limit_sits_between_the_default_and_the_person():
@@ -61,16 +70,17 @@ def test_other_subjects_do_not_apply():
         rule("team_user", 1, team_id="team-x", user_id="KIM"),
     ]
     assert pick(rules, HONG) == {}
+    assert pick(rules, PERSONAL) == {}
 
 
 def test_an_exception_replaces_the_default_as_a_whole():
-    picked = pick([rule("user", 100, 200_000), rule("user", 300, None, user_id="HONG")], HONG)["user"]
+    picked = pick([rule("user", 100, 200_000), rule("user", 300, None, user_id="HONG")], PERSONAL)["user"]
     assert (picked.rpm, picked.tpm) == (300, None)
 
 
 def test_a_call_without_a_team_or_a_user_skips_those_limits():
     rules = [rule("user", 100), rule("team_user", 60), rule("key", 30), rule("team", 500)]
-    assert set(rpms(rules, Caller("HONG", "", KEY))) == {"user", "key"}
+    assert set(rpms(rules, PERSONAL)) == {"user", "key"}
     assert set(rpms(rules, Caller("", "team-x", KEY))) == {"key", "team"}
 
 
