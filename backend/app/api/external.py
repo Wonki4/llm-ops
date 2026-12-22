@@ -3,7 +3,7 @@
 import hashlib
 import hmac
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
+from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spend_of
 from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
 from app.services.user_provisioning import (
@@ -325,13 +326,15 @@ async def rate_limits(
     db: AsyncSession = Depends(get_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
-    """All per-model limits. The inference gateway keeps them and asks again twice a minute."""
+    """All limits and budgets per model. The inference gateway keeps them and asks again twice a minute."""
     return await rules_for_gateway(db, litellm)
 
 
+KeyHash = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]  # SHA-256 of the key, as LiteLLM stores it
+
+
 class KeyOwnersRequest(BaseModel):
-    # SHA-256 of each key, as LiteLLM stores it
-    key_hashes: list[Annotated[str, Field(pattern="^[0-9a-f]{64}$")]] = Field(max_length=1000)
+    key_hashes: list[KeyHash] = Field(max_length=1000)
 
 
 @router.post("/key-owners")
@@ -342,3 +345,44 @@ async def read_key_owners(
 ) -> dict:
     """Whose keys these are, for the limits of users and teams."""
     return {"owners": await key_owners(litellm_db, body.key_hashes)}
+
+
+class SpendBatch(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    rows: list[SpendRow]
+
+
+@router.post("/spend")
+async def add_spend_of_gateway(
+    body: SpendBatch,
+    _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    """Costs a gateway counted. Sending the same batch again adds nothing."""
+    return {"added": await add_spend(db, litellm_db, body.id, body.rows)}
+
+
+class SpendTotal(BaseModel):
+    scope: Literal["user", "team_user", "key", "team"]
+    team_id: str = ""
+    user_id: str = ""
+    key_hash: str = ""
+    model: str
+
+
+class SpendTotalsRequest(BaseModel):
+    month: str
+    totals: list[SpendTotal] = Field(max_length=1000)
+
+
+@router.post("/spend-totals")
+async def read_spend_totals(
+    body: SpendTotalsRequest,
+    _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """What was spent so far, in nano-dollars and in the order asked. A gateway starts its totals in Redis with it."""
+    asked = [(Subject(t.scope, t.team_id, t.user_id, t.key_hash), t.model) for t in body.totals]
+    spent = await spend_of(db, body.month, {subject for subject, _ in asked})
+    return {"nanos": [sum(spent[s].values()) if m == ALL_MODELS else spent[s].get(m, 0) for s, m in asked]}

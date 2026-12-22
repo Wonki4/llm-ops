@@ -102,9 +102,15 @@ class Names:
     by_target: dict[str, list[str]] = field(default_factory=dict)  # litellm_params.model
 
 
-_NAMES_TTL = 20
-_NAMES_RETRY = 5
-_names: Names | None = None
+@dataclass(frozen=True)
+class Served:
+    names: Names
+    deployments: list[dict]  # as LiteLLM's /model/info lists them
+
+
+_SERVED_TTL = 20
+_SERVED_RETRY = 5
+_served: Served | None = None
 _read_again_at = float("-inf")
 
 
@@ -118,16 +124,17 @@ def _read(rows: list[dict]) -> Names:
     return Names(sorted({r["model_name"] for r in rows}), by_id, {t: sorted(m) for t, m in by_target.items()})
 
 
-async def model_names(litellm: LiteLLMClient) -> Names | None:
+async def served_models(litellm: LiteLLMClient) -> Served | None:
     """None until LiteLLM has answered once, so that nobody takes that for an empty list."""
-    global _names, _read_again_at
+    global _served, _read_again_at
     if monotonic() >= _read_again_at:
-        ttl = _NAMES_TTL
+        ttl = _SERVED_TTL
         try:
             # The gateway may hold calls back until it has this answer.
-            _names = _read(await asyncio.wait_for(litellm.get_model_info(), timeout=2))
+            rows = await asyncio.wait_for(litellm.get_model_info(), timeout=2)
+            _served = Served(_read(rows), rows)
         except Exception:
             logger.warning("Could not read the models from LiteLLM, using the last known ones", exc_info=True)
-            ttl = _NAMES_RETRY
+            ttl = _SERVED_RETRY
         _read_again_at = monotonic() + ttl
-    return _names
+    return _served

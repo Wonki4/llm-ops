@@ -7,6 +7,7 @@ rules and the owners of keys through ``/api/external``, with ``rules_for_gateway
 import uuid
 from collections import defaultdict
 from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,10 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user, require_super_user
 from app.clients.litellm import LiteLLMClient
+from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_rate_limits import Caller, model_names, pick, subject_error
+from app.services.model_budgets import months
+from app.services.model_prices import current_prices
+from app.services.model_rate_limits import Caller, pick, served_models, subject_error
 
 router = APIRouter(tags=["model-rate-limits"])
 
@@ -311,9 +315,27 @@ async def list_mine(
 
 
 async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
-    """Every rule, and the names a call may use for a model."""
+    """Every limit and budget, the names a call may use for a model, and what is needed to count money.
+
+    Names and prices are None as long as LiteLLM never answered. The gateway then keeps those it has.
+    """
     rules = await db.execute(
         select(Rule.model, Rule.scope, Rule.team_id, Rule.user_id, Rule.key_hash, Rule.rpm, Rule.tpm)
     )
-    names = await model_names(litellm)
-    return {"rules": [dict(r._mapping) for r in rules], "names": asdict(names) if names else None}
+    budgets = await db.execute(
+        select(Budget.model, Budget.scope, Budget.team_id, Budget.user_id, Budget.key_hash, Budget.nanos)
+    )
+    served = await served_models(litellm)
+    now = datetime.now(UTC)
+    prices = {
+        deployment_id: current_prices(deployment, now)
+        for deployment in (served.deployments if served else [])
+        if (deployment_id := (deployment.get("model_info") or {}).get("id"))
+    }
+    return {
+        "rules": [dict(r._mapping) for r in rules],
+        "budgets": [dict(b._mapping) for b in budgets],
+        "names": asdict(served.names) if served else None,
+        "prices": prices if served else None,
+        "months": months(now),
+    }

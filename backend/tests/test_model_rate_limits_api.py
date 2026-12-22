@@ -1,70 +1,19 @@
 """Reading and changing per-model rate limits, and what the gateway is told."""
 
-import os
-from unittest.mock import AsyncMock
+import time
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.auth.deps import get_current_user
 from app.clients.litellm import get_litellm_client
 from app.config import settings
-from app.db.models.custom_model_rate_limit import CustomModelRateLimit
-from app.db.models.custom_user import CustomUser, GlobalRole
-from app.db.session import get_db, get_litellm_db
+from app.db.models.custom_model_budget import CustomModelBudget
+from app.db.models.custom_user import GlobalRole
 from app.main import app
-from app.services import model_rate_limits as rate_limit_service
+from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
 ADMIN = "/api/admin/model-rate-limits"
-KEY1, KEY2, KEY3 = "1" * 64, "2" * 64, "3" * 64
-
-
-def person(user_id, role=GlobalRole.USER):
-    return CustomUser(user_id=user_id, email=f"{user_id}@example.com", global_role=role)
-
-
-@pytest.fixture
-def client():
-    yield AsyncClient(transport=ASGITransport(app=app), base_url="http://portal")
-    app.dependency_overrides.clear()
-
-
-def sign_in(user, db=None):
-    app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[get_db] = lambda: db or AsyncMock()
-    app.dependency_overrides[get_litellm_db] = lambda: db or AsyncMock()
-
-
-@pytest.fixture
-async def db():
-    url = os.environ.get("RATE_LIMIT_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Set RATE_LIMIT_TEST_DATABASE_URL to a throwaway PostgreSQL to exercise the queries")
-    engine = create_async_engine(url)
-    async with engine.connect() as conn:
-        # Every commit in the code under test lands in this outer transaction, which is rolled back.
-        outer = await conn.begin()
-        await conn.run_sync(CustomModelRateLimit.__table__.create, checkfirst=True)
-        for statement in (
-            'CREATE TEMP TABLE "LiteLLM_VerificationToken"'
-            "(token text, key_alias text, user_id text, team_id text, metadata jsonb)",
-            'CREATE TEMP TABLE "LiteLLM_TeamTable"(team_id text, team_alias text, metadata jsonb)',
-            'CREATE TEMP TABLE "LiteLLM_TeamMembership"(user_id text, team_id text)',
-            """INSERT INTO "LiteLLM_TeamTable" VALUES ('team-x','X','{"model_rpm_limit": {"org/A": 700}}'),
-               ('team-y','Y','{}'), ('team-z','Z',NULL)""",
-            """INSERT INTO "LiteLLM_TeamMembership" VALUES ('HONG','team-x'),('HONG','team-y'),('KIM','team-x')""",
-            f"""INSERT INTO "LiteLLM_VerificationToken" VALUES
-               ('{KEY1}','hong-1','HONG','team-x','{{"model_tpm_limit": {{"org/A": 5000}}}}'),
-               ('{KEY2}','hong-2','HONG',NULL,'{{}}'),
-               ('{KEY3}','kim-1','KIM','team-x','{{"model_rpm_limit": null}}')""",
-        ):
-            await conn.execute(text(statement))
-        async with AsyncSession(bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
-            yield session
-        await outer.rollback()
-    await engine.dispose()
 
 
 def body(**changes):
@@ -107,7 +56,13 @@ async def test_bad_rules_are_refused(client, changes):
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "asked"), [("GET", "rate-limits", None), ("POST", "key-owners", {"key_hashes": [KEY1]})]
+    ("method", "path", "asked"),
+    [
+        ("GET", "rate-limits", None),
+        ("POST", "key-owners", {"key_hashes": [KEY1]}),
+        ("POST", "spend", {"id": "one", "rows": []}),
+        ("POST", "spend-totals", {"month": "2026-12", "totals": []}),
+    ],
 )
 async def test_the_gateway_needs_the_shared_key(client, monkeypatch, method, path, asked):
     monkeypatch.setattr(settings, "external_api_key", "shared")
@@ -224,15 +179,6 @@ async def test_a_user_sees_their_own_limits_only(client, db):
 # ─── What the gateway is told ─────────────────────────────────
 
 
-@pytest.fixture
-def gateway(client, monkeypatch):
-    monkeypatch.setattr(settings, "external_api_key", "shared")
-    monkeypatch.setattr(rate_limit_service, "_names", None)
-    monkeypatch.setattr(rate_limit_service, "_read_again_at", float("-inf"))
-    client.headers["X-Api-Key"] = "shared"
-    return client
-
-
 async def test_the_gateway_gets_every_rule_and_the_names_of_the_models(gateway, db):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     known = [
@@ -256,6 +202,45 @@ async def test_the_gateway_gets_every_rule_and_the_names_of_the_models(gateway, 
     }
 
 
+async def test_the_gateway_gets_budgets_prices_and_months(gateway, db):
+    sign_in(person("admin", GlobalRole.SUPER_USER), db)
+    deployments = [
+        {"model_name": "A", "model_info": {"id": "a1", "output_cost_per_token": 5e-6}, "litellm_params": {}},
+        {"model_name": "A", "model_info": {"id": "a2"}, "litellm_params": {"input_cost_per_token": 1e-6}},
+        {"model_name": "A", "model_info": None},
+    ]
+    app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=deployments))
+    db.add(CustomModelBudget(model="*", scope="user", nanos=50 * 10**9))
+    db.add(CustomModelBudget(model="A", scope="user", user_id="HONG", nanos=None))
+    await db.commit()
+    answer = (await gateway.get("/api/external/rate-limits")).json()
+    subject = {"scope": "user", "team_id": "", "key_hash": ""}
+    assert sorted(answer["budgets"], key=lambda b: b["model"]) == [
+        subject | {"model": "*", "user_id": "", "nanos": 50 * 10**9},
+        subject | {"model": "A", "user_id": "HONG", "nanos": None},
+    ]
+    assert answer["prices"] == {"a1": [0.0, 5e-6, 0.0, 0.0], "a2": [1e-6, 0.0, 0.0, 0.0]}
+    assert [len(month) for month in answer["months"]] == [2, 2, 2]
+    now = time.time()
+    assert now < answer["months"][0][1] < now + 32 * 86400
+
+
+async def test_a_price_that_changed_with_the_hour_needs_no_new_answer_of_litellm(gateway, db, monkeypatch):
+    sign_in(person("admin", GlobalRole.SUPER_USER), db)
+    night = {"hours_utc": "01:00-09:00", "input_cost_per_token": 1e-6}
+    deployment = {"model_name": "A", "model_info": {"id": "a", "off_peak_pricing": night, "input_cost_per_token": 2e-6}}
+    litellm = AsyncMock(get_model_info=AsyncMock(return_value=[deployment]))
+    app.dependency_overrides[get_litellm_client] = lambda: litellm
+    clock = MagicMock(wraps=datetime)
+    monkeypatch.setattr("app.api.model_rate_limits.datetime", clock)
+    prices = []
+    for hour in ("00:59:59", "01:00:01"):
+        clock.now.return_value = datetime.fromisoformat(f"2026-12-22T{hour}+00:00")
+        prices.append((await gateway.get("/api/external/rate-limits")).json()["prices"]["a"][0])
+    assert prices == [2e-6, 1e-6]
+    litellm.get_model_info.assert_awaited_once()
+
+
 async def test_the_rules_still_come_when_litellm_cannot_list_its_models(gateway, db):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     down = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
@@ -263,7 +248,8 @@ async def test_the_rules_still_come_when_litellm_cannot_list_its_models(gateway,
     await put(gateway, scope="user", rpm=100)
     answer = (await gateway.get("/api/external/rate-limits")).json()
     assert [r["rpm"] for r in answer["rules"]] == [100]
-    assert answer["names"] is None
+    assert (answer["names"], answer["prices"]) == (None, None)
+    assert (answer["budgets"], len(answer["months"])) == ([], 3)
 
 
 async def test_the_gateway_gets_the_owners_of_many_keys_at_once(gateway, db):

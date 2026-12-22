@@ -6,7 +6,7 @@ import pytest
 
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.services import model_rate_limits as service
-from app.services.model_rate_limits import Caller, model_names, pick, subject_error
+from app.services.model_rate_limits import Caller, pick, served_models, subject_error
 
 KEY = "a" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
@@ -108,24 +108,25 @@ def test_a_subject_has_to_fit_its_scope(scope, subject, ok):
 async def test_the_names_of_models_are_kept_and_a_failed_read_is_repeated_soon(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(service, "monotonic", lambda: now[0])
-    monkeypatch.setattr(service, "_names", None)
+    monkeypatch.setattr(service, "_served", None)
     monkeypatch.setattr(service, "_read_again_at", float("-inf"))
     rows = [
         {"model_name": "B", "model_info": {"id": "id-of-b"}, "litellm_params": {"model": "hosted_vllm/a"}},
         {"model_name": "A", "model_info": {"id": "id-of-a"}, "litellm_params": {"model": "hosted_vllm/a"}},
         {"model_name": "A", "model_info": None},
     ]
-    known = service.Names(["A", "B"], {"id-of-a": "A", "id-of-b": "B"}, {"hosted_vllm/a": ["A", "B"]})
+    names = service.Names(["A", "B"], {"id-of-a": "A", "id-of-b": "B"}, {"hosted_vllm/a": ["A", "B"]})
+    known = service.Served(names, rows)
     litellm = AsyncMock(get_model_info=AsyncMock(side_effect=RuntimeError("down")))
-    assert await model_names(litellm) is None
-    await model_names(litellm)
+    assert await served_models(litellm) is None
+    await served_models(litellm)
     assert litellm.get_model_info.await_count == 1
     now[0] += 6
     litellm.get_model_info = AsyncMock(return_value=rows)
-    assert await model_names(litellm) == known
+    assert await served_models(litellm) == known
     now[0] += 19
     litellm.get_model_info = AsyncMock(side_effect=RuntimeError("down"))
-    assert await model_names(litellm) == known
+    assert await served_models(litellm) == known
     now[0] += 2
-    assert await model_names(litellm) == known, "the last known names stay in use"
+    assert await served_models(litellm) == known, "the last known names stay in use"
     litellm.get_model_info.assert_awaited_once()

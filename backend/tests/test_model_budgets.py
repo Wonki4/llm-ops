@@ -5,13 +5,14 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.db.models.custom_model_spend import CustomModelSpend, CustomSpendBatch
 from app.services.model_budgets import SpendRow, Subject, add_spend, months, spend_of
+from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
-KEY1, KEY2, KEY3, GONE = "1" * 64, "2" * 64, "3" * 64, "9" * 64
+GONE = "9" * 64
 DOLLAR = 10**9
 TABLES = [CustomModelSpend.__table__, CustomSpendBatch.__table__]
 
@@ -28,27 +29,6 @@ async def engine():
     engine = create_async_engine(url)
     yield engine
     await engine.dispose()
-
-
-@pytest.fixture
-async def db(engine):
-    async with engine.connect() as conn:
-        # Every commit in the code under test lands in this outer transaction, which is rolled back.
-        outer = await conn.begin()
-        for table in TABLES:
-            await conn.run_sync(table.create, checkfirst=True)
-        await conn.execute(
-            text('CREATE TEMP TABLE "LiteLLM_VerificationToken"(token text, user_id text, team_id text)')
-        )
-        await conn.execute(
-            text(
-                f"""INSERT INTO "LiteLLM_VerificationToken" VALUES
-                ('{KEY1}', 'HONG', 'team-x'), ('{KEY2}', 'HONG', NULL), ('{KEY3}', 'KIM', 'team-x')"""
-            )
-        )
-        async with AsyncSession(bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
-            yield session
-        await outer.rollback()
 
 
 async def rows(db):
@@ -170,3 +150,43 @@ async def test_only_the_month_the_subject_and_its_models_count(db):
         other: {},
         team: {"glm-5": 11 * DOLLAR, "qwen": 4 * DOLLAR},
     }
+
+
+# ─── The gateway ──────────────────────────────────────────────
+
+
+async def test_a_gateway_writes_its_batch_once(gateway, db):
+    sign_in(person("nobody"), db)
+    batch = {"id": "one", "rows": [spent(KEY2, None, None, 2), spent(KEY1, "HONG", "team-x", 3)]}
+    assert (await gateway.post("/api/external/spend", json=batch)).json() == {"added": True}
+    assert (await gateway.post("/api/external/spend", json=batch)).json() == {"added": False}
+    assert {k: r.nanos for k, r in (await rows(db)).items()} == {
+        (KEY2, "HONG", "", "glm-5"): 2 * DOLLAR,
+        (KEY1, "HONG", "team-x", "glm-5"): 3 * DOLLAR,
+    }
+
+
+async def test_totals_come_in_the_order_they_were_asked(gateway, db):
+    sign_in(person("nobody"), db)
+    await add_spend(db, db, "one", [spent(KEY2, "HONG", "", 55), spent(KEY2, "HONG", "", 5, model="qwen")])
+    hong = {"scope": "user", "team_id": "", "user_id": "HONG", "key_hash": ""}
+    asked = [hong | {"model": m} for m in ("glm-5", "*", "nobody-used-it")]
+    asked.append({"scope": "team", "team_id": "team-x", "user_id": "", "key_hash": "", "model": "*"})
+    answer = await gateway.post("/api/external/spend-totals", json={"month": "2026-12", "totals": asked})
+    assert answer.json() == {"nanos": [55 * DOLLAR, 60 * DOLLAR, 0, 0]}
+    answer = await gateway.post("/api/external/spend-totals", json={"month": "2027-01", "totals": asked[:1]})
+    assert answer.json() == {"nanos": [0]}
+
+
+@pytest.mark.parametrize(
+    ("path", "asked"),
+    [
+        ("spend", {"id": "", "rows": []}),
+        ("spend", {"id": "one", "rows": [["2026-12", KEY1]]}),
+        ("spend-totals", {"month": "2026-12", "totals": [{"scope": "organization", "model": "glm-5"}]}),
+        ("spend-totals", {"month": "2026-12", "totals": [{"scope": "key", "key_hash": KEY1, "model": "a"}] * 1001}),
+    ],
+)
+async def test_requests_that_make_no_sense_are_refused(gateway, path, asked):
+    sign_in(person("nobody"))
+    assert (await gateway.post(f"/api/external/{path}", json=asked)).status_code == 422
