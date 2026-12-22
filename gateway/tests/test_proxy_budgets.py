@@ -8,7 +8,7 @@ import httpx
 import pytest
 from limit_state import CHAT, HELLO, LAST, USAGE, budget, call, events, rule
 
-from app import metering, spend
+from app import limit_rules, metering, spend
 from app.limit_rules import hash_key
 from app.main import app
 
@@ -159,6 +159,30 @@ async def test_a_backend_older_than_the_gateway_limits_as_before(upstreams, redi
     upstreams.backend.prices, upstreams.backend.months = None, []
     assert [(await call()).status_code for _ in range(3)] == [200, 200, 429]
     assert await recorded(redis) == {}
+
+
+async def test_limits_stay_on_while_only_the_totals_cannot_be_read(upstreams, redis):
+    upstreams.backend.rules = [rule("key", 1)]
+    upstreams.backend.budgets = [budget("user", 50 * DOLLAR)]
+    upstreams.backend.failing = {"spend-totals"}
+    for key in ("sk-1", "sk-2"):
+        assert [(await call(headers=bearer(key))).status_code for _ in range(2)] == [200, 429]
+    assert {who[2] for who in await recorded(redis)} == {"HONG"}
+
+
+async def test_what_a_key_spent_before_its_owner_was_known_reaches_the_users_total(upstreams, redis, monkeypatch):
+    monkeypatch.setattr(spend, "_ROUND", 0)
+    upstreams.backend.budgets = [budget("user", ON_A)]
+    upstreams.backend.failing = {"key-owners"}
+    assert (await call()).status_code == 200
+    limit_rules.forget()
+    upstreams.backend.failing = set()
+    await call(headers=bearer("sk-second"), body=CHAT | {"model": "B"})
+    await redis.set(f"gwspent:{MONTH}:user:HONG:A", 0)
+    # The portal finds the owner when it writes the cost down.
+    upstreams.backend.totals = {("user", "", "HONG", "", "A"): ON_A}
+    await spend.catch_up()
+    assert (await call()).status_code == 429
 
 
 async def test_spend_goes_on_after_redis_was_emptied(upstreams, redis):
@@ -398,3 +422,19 @@ async def test_the_budget_holds_for_streams_too(upstreams, redis):
         codes.append((await call(body=STREAM)).status_code)
         await metering.finish()
     assert codes == [200, 200, 429]
+
+
+async def test_a_stream_that_is_cut_off_when_the_gateway_stops_is_counted(upstreams, redis):
+    """The server cancels what is still running and stops the application right after."""
+    stream, upstreams.answer = streaming(HELLO, HELLO, 30.0)
+    async with app.router.lifespan_context(app):
+        never = asyncio.create_task(leave((b"never", 1)))
+        for _ in range(200):
+            if upstreams.sent and never in asyncio.all_tasks() and metering._streams:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        never.cancel()
+    [[model, deployment, nanos, requests, tokens, *_]] = await of_hong(redis)
+    assert (model, deployment, requests) == ("A", "a1", 1) and nanos and tokens
+    assert stream.closed

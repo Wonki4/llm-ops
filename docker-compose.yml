@@ -173,6 +173,7 @@ services:
     build:
       context: ./gateway
     container_name: litellm_gateway
+    stop_grace_period: 60s # Longer than the 45 seconds of the image, so that streams that are cut off are still charged
     ports:
       - "8003:8000"
     environment:

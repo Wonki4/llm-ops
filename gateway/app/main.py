@@ -20,9 +20,10 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     if not rate_limit.is_enabled():
         yield
         return
-    writing = asyncio.create_task(ledger.run())
+    beside = [asyncio.create_task(ledger.run()), asyncio.create_task(spend.keep_up())]
     yield
-    writing.cancel()  # another gateway goes on with what it had in hand
+    for task in beside:
+        task.cancel()  # another gateway goes on with what it had in hand
     await metering.finish()
     await spend.close()
 

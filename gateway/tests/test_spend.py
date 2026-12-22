@@ -8,7 +8,7 @@ import pytest
 from limit_state import PlayedBackend
 from redis.exceptions import TimeoutError as RedisTimeout
 
-from app import rate_limit, spend
+from app import limit_rules, rate_limit, spend
 from app.cost import Cost, Tokens
 from app.limit_rules import Budget, hash_key, rules_for
 
@@ -199,10 +199,164 @@ async def test_many_missing_totals_cost_a_handful_of_questions(asked, redis):
 async def test_nothing_is_loaded_without_the_backend_or_redis(asked, redis, redis_fails):
     asked.status = 500
     await spend.load(MONTH, [budget()])
+    assert await redis.keys("gwspent:*") == []
     asked.status = 200
-    asked.now += 60
+    spend.forget()
     redis_fails(1)
     await spend.load(MONTH, [budget()])
     assert await redis.keys("gwspent:*") == []
     await spend.load(MONTH, [budget()])
     assert await redis.get(total()) == "0"
+
+
+async def test_nobody_waits_long_for_a_slow_backend(asked, redis, monkeypatch):
+    monkeypatch.setattr(limit_rules, "PATIENCE", 0.05)
+    asked.takes, asked.totals = 0.2, {("user", "", "HONG", "", "A"): 30}
+    began = time.perf_counter()
+    await spend.load(MONTH, [budget()])
+    assert time.perf_counter() - began < 0.15
+    assert await redis.get(total()) is None
+    await asyncio.sleep(0.3)
+    assert await redis.get(total()) == "30", "it arrives for the next calls"
+
+
+async def test_the_total_of_a_team_is_asked_for_once(asked, redis):
+    asked.takes = 0.05
+    team = Budget("team", "team-x", "A", 50, ("team-x", "", ""))
+    await asyncio.gather(*(spend.load(MONTH, [team, budget(f"user-{i}")]) for i in range(1500)))
+    assert sum(t[0] == "team" for totals in asked.asked_totals for t in totals) == 1
+    assert len(await redis.keys("gwspent:*")) == 1501
+
+
+async def test_a_caller_that_leaves_does_not_disturb_who_waits_for_the_same_total(asked, redis):
+    asked.takes = 0.05
+    first, second = (asyncio.create_task(spend.load(MONTH, [budget()])) for _ in range(2))
+    await asyncio.sleep(0.01)
+    first.cancel()
+    await second
+    assert await redis.get(total()) == "0"
+
+
+async def test_after_a_failure_nobody_waits_until_the_backend_answers(asked, redis):
+    asked.failing = {"spend-totals"}
+    await spend.load(MONTH, [budget()])
+    asked.failing, asked.takes = set(), 0.1
+    for seconds, questions in ((4, 0), (2, 1)):
+        asked.now += seconds
+        began = time.perf_counter()
+        await spend.load(MONTH, [budget()])
+        assert time.perf_counter() - began < 0.05
+        await asyncio.sleep(0.2)
+        assert len(asked.asked_totals) == questions
+    assert await redis.get(total()) == "0"
+
+
+# ─── Catching up with the ledger ──────────────────────────────
+
+
+@pytest.fixture
+def at_once(monkeypatch):
+    """No pause between two looks at the totals."""
+    monkeypatch.setattr(spend, "_STEP", 0)
+    monkeypatch.setattr(spend, "_ROUND", 0)
+
+
+async def test_what_the_ledger_learns_later_reaches_the_total(asked, redis, at_once):
+    asked.totals = {("user", "", "HONG", "", "A"): 10}
+    await spend.load(MONTH, [budget()])
+    await redis.incrby(total(), 5)
+    asked.totals = {("user", "", "HONG", "", "A"): 40}  # what was spent during an outage was still on its way
+    await spend.catch_up()
+    assert await redis.get(total()) == "40"
+    assert 86_400 < await redis.ttl(total()) <= 87_400
+
+
+async def test_a_total_that_knows_more_than_the_ledger_stays(asked, redis, at_once):
+    asked.totals = {("user", "", "HONG", "", "A"): 10}
+    await spend.load(MONTH, [budget()])
+    await redis.incrby(total(), 5)
+    await spend.catch_up()
+    assert len(asked.asked_totals) == 2 and await redis.get(total()) == "15"
+
+
+async def test_catching_up_starts_no_total(asked, redis, at_once):
+    await spend.load(MONTH, [budget()])
+    asked.takes = 0.05
+    looking = asyncio.create_task(spend.catch_up())
+    await asyncio.sleep(0.02)
+    await redis.delete(total())
+    asked.totals = {("user", "", "HONG", "", "A"): 40}
+    await looking
+    assert len(asked.asked_totals) == 2 and await redis.keys("gwspent:*") == []
+
+
+async def test_every_kind_of_total_is_found_by_its_name(asked, redis, at_once):
+    names = {
+        total(): ("user", "", "HONG", "", "A"),
+        total(model="*"): ("user", "", "HONG", "", "*"),
+        total("team_user", "team-x:HONG", "org/llama:8b"): ("team_user", "team-x", "HONG", "", "org/llama:8b"),
+        total("key", KEY, "llama:8b"): ("key", "", "", KEY, "llama:8b"),
+        total("team", "team-x"): ("team", "team-x", "", "", "A"),
+    }
+    asked.totals = {name: i + 1 for i, name in enumerate(names.values())}
+    await redis.mset(dict.fromkeys(names, 0))
+    await spend.catch_up()
+    assert await redis.mget(names) == ["1", "2", "3", "4", "5"]
+
+
+async def test_two_months_are_asked_for_apart(asked, redis, at_once):
+    await redis.mset({total(): 0, rate_limit.total_key("2027-01", "user", "HONG", "A"): 0})
+    await spend.catch_up()
+    assert [len(totals) for totals in asked.asked_totals] == [1, 1]
+
+
+async def test_many_totals_are_looked_at_bit_by_bit(asked, redis, at_once):
+    await redis.mset({total("user", f"user-{i}"): 0 for i in range(5000)})
+    for _ in range(4):
+        await spend.catch_up()
+    assert sum(map(len, asked.asked_totals)) < 5000, "not all at once"
+    for _ in range(4):
+        await spend.catch_up()
+    assert len({t for totals in asked.asked_totals for t in totals}) == 5000
+    assert max(map(len, asked.asked_totals)) <= 1000
+
+
+async def test_the_gateways_take_turns(asked, redis):
+    await redis.set(total(), 0)
+    await asyncio.gather(*(spend.catch_up() for _ in range(5)))
+    assert len(asked.asked_totals) == 1
+    await asyncio.sleep(1.1)
+    await spend.catch_up()
+    assert len(asked.asked_totals) == 1, "all totals were looked at, so there is time until the next round"
+
+
+async def test_the_next_round_makes_up_for_a_backend_that_failed(asked, redis, at_once):
+    await redis.set(total(), 0)
+    asked.failing = {"spend-totals"}
+    await spend.catch_up()
+    assert [limit.rpm for limit in await rules_for("sk-new", "A")] == [100], "the limits stay on"
+    asked.failing, asked.totals = set(), {("user", "", "HONG", "", "A"): 40}
+    await spend.catch_up()
+    assert await redis.get(total()) == "40"
+
+
+async def test_catching_up_goes_on_after_any_error(asked, redis, redis_fails, at_once, monkeypatch, caplog):
+    monkeypatch.setattr(spend, "_STEP", 0.01)
+    await redis.set(total(), 0)
+    asked.totals = {("user", "", "HONG", "", "A"): 40}
+    really, broken = spend.catch_up, [ValueError("unexpected")]
+
+    async def once_broken():
+        if broken:
+            raise broken.pop()
+        await really()
+
+    monkeypatch.setattr(spend, "catch_up", once_broken)
+    redis_fails(2)
+    running = asyncio.create_task(spend.keep_up())
+    for _ in range(100):
+        if await redis.get(total()) == "40":
+            break
+        await asyncio.sleep(0.02)
+    running.cancel()
+    assert await redis.get(total()) == "40" and "unexpected" in caplog.text

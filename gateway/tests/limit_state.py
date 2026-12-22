@@ -41,6 +41,7 @@ class PlayedBackend:
         self.status = 200
         self.failing: set[str] = set()  # paths that answer 500
         self.hangs = False
+        self.takes = 0.0  # seconds for an answer, with the fixture ``backend``
         self.asked_rules = 0
         self.asked_owners: list[list[str]] = []
 

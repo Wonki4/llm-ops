@@ -32,6 +32,7 @@ _RULES_MAX_AGE = 600.0  # how old rules may get while the backend cannot answer
 _OWNER_TTL = 600.0  # a key hardly ever changes hands
 _UNKNOWN_TTL = 30.0  # for keys LiteLLM does not know
 _ASK_AGAIN = 5.0  # pause after the backend failed to answer
+PATIENCE = 2.0  # seconds a request waits for keys or totals, however many others wait too
 _MAX_OWNERS = 200_000
 _OWNERS_AT_ONCE = 1000  # the most the backend takes
 _GATHER_AGING = 1.0  # owners to check again are collected for this long
@@ -296,7 +297,10 @@ async def _owner_of(key_hash: str) -> tuple[str, str] | None:
     """The user and the team of a key, an empty string for none. None when the key is unknown."""
     if key_hash not in _owners:
         answer = _new_keys.ask(key_hash)
-        return None if _ask_again_at else await answer
+        if _ask_again_at:
+            return None
+        await asyncio.wait({answer}, timeout=PATIENCE)
+        return answer.result() if answer.done() else None
     owner, check_at = _owners[key_hash]
     if monotonic() >= check_at:
         _owners[key_hash] = owner, monotonic() + _UNKNOWN_TTL  # asked once, not by every call

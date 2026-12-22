@@ -9,7 +9,7 @@ from limit_state import PlayedBackend, RealAsyncClient, Upstreams, forget, rule
 from redis.asyncio import Redis
 
 import app.proxy as proxy
-from app import limit_rules
+from app import limit_rules, spend
 from app.config import settings
 
 
@@ -22,7 +22,7 @@ def backend(monkeypatch):
     monkeypatch.setattr(settings, "backend_api_key", "shared")
 
     async def handler(request):
-        await asyncio.sleep(0)
+        await asyncio.sleep(played.takes)
         return played.answer(request)
 
     transport = httpx.MockTransport(handler)
@@ -30,6 +30,7 @@ def backend(monkeypatch):
         limit_rules.httpx, "AsyncClient", lambda **kw: RealAsyncClient(**kw | {"transport": transport})
     )
     monkeypatch.setattr(limit_rules, "monotonic", lambda: played.now)
+    monkeypatch.setattr(spend, "monotonic", lambda: played.now)
     monkeypatch.setattr(limit_rules, "_GATHER_AGING", 0)
     forget()
     yield played

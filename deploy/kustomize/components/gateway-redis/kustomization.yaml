@@ -1,6 +1,7 @@
-# Redis that counts the gateway's per-model rate limits. Counters live for two
-# minutes, so nothing is stored on disk. Skip this component when the cluster has a
-# Redis to share, and only set APP_REDIS_URL. See docs/gateway-model-limits.md.
+# Redis for the gateway's per-model rate limits and budgets. Counters live for a minute, and
+# what was spent this month is in the portal database too, so nothing is stored on disk. Skip
+# this component when the cluster has a Redis to share, and only set APP_REDIS_URL.
+# See docs/gateway-model-limits.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

@@ -61,6 +61,8 @@ def cost_of(rules: Rules, path: str, names: Sequence[str], deployment: str, toke
     if (price := rules.prices.get(deployment)) is None:
         # Any of the named models' deployments may have answered. Rather too much than too little.
         named = {m for models in meant for m in models}
+        if not deployment and not named & rules.models:
+            named = rules.models  # an alias, which may stand for any of them
         possible = [p for d, m in rules.by_deployment_id.items() if m in named and (p := rules.prices.get(d))]
         price = [max(rates) for rates in zip(*possible, strict=True)] if possible else (0, 0, 0, 0)
     dollars = sum(count * rate for count, rate in zip(tokens, price, strict=True))

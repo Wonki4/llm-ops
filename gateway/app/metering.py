@@ -7,6 +7,7 @@ what the answer cost.
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -30,6 +31,8 @@ from app.usage import (
     with_stream_usage,
 )
 
+logger = logging.getLogger(__name__)
+
 # Headers LiteLLM takes a key from, in its order (``get_api_key`` in user_api_key_auth.py).
 KEY_ORDER = (
     "x-litellm-api-key",
@@ -52,13 +55,23 @@ _PER = {"user": "user (personal keys)", "team_user": "team member", "key": "key"
 
 _READ_ON = 2.0  # seconds a finished stream has to say its usage after the client left
 
+_streams = 0  # that are being passed on
 _background: set[asyncio.Task] = set()
 
 
 async def finish(seconds: float = 3) -> None:
-    """Let the last responses be counted before the gateway stops."""
-    if _background:
-        await asyncio.wait(_background, timeout=seconds)
+    """Let the last responses be counted before the gateway stops.
+
+    The server has just cut off the streams that were still running, and they do not know it yet.
+    """
+    try:
+        async with asyncio.timeout(seconds):
+            while _streams:
+                await asyncio.sleep(0.01)
+            if _background:
+                await asyncio.wait(_background)
+    except TimeoutError:
+        logger.error("Some responses did not end. What they cost is lost")
 
 
 class Meter:
@@ -110,10 +123,12 @@ class Meter:
 
     async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
         """Pass a stream on, and count it when it is over or the client has left."""
+        global _streams
         usage = StreamUsage(strip=self._strip_usage)
         chunks = response.aiter_bytes()
         reading: asyncio.Task | None = None
         ended = False
+        _streams += 1
         try:
             while True:
                 if usage.answered and not usage.complete:
@@ -133,6 +148,7 @@ class Meter:
             task = asyncio.create_task(self._stream_ended(response, chunks, reading, usage, ended, close))
             _background.add(task)
             task.add_done_callback(_background.discard)
+            _streams -= 1
 
     async def _stream_ended(
         self,

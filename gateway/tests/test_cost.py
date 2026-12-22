@@ -78,14 +78,18 @@ def test_the_four_kinds_of_tokens(path, usage, tokens):
         (MESSAGES, ["A"], "a1", "A", 1_000_000),
         (CHAT, ["A"], "", "A", 3_000_000),
         (CHAT, ["alias"], "a1", "alias", 1_000_000),
-        (CHAT, ["alias"], "", "alias", 0),
+        (CHAT, ["alias"], "", "alias", 9_000_000),  # any model may stand behind it
+        (CHAT, ["alias"], "added-just-now", "alias", 0),
+        (CHAT, ["free"], "", "free", 0),
+        (CHAT, ["free"], "f", "free", 0),
         (CHAT, ["a2"], "a2", "A", 3_000_000),  # called by the id of a deployment
         (CHAT, ["A"], "b", "A", 9_000_000),  # a fallback of LiteLLM's own settings
         (CHAT, ["A"], "added-just-now", "A", 3_000_000),
     ],
 )
 def test_who_pays_and_how_much(path, names, deployment, model, nanos):
-    known = rules({"a1": flat(1e-6), "a2": flat(3e-6), "b": flat(9e-6)}, {"a1": "A", "a2": "A", "b": "B"})
+    deployments = {"a1": "A", "a2": "A", "b": "B", "f": "free"}
+    known = rules({"a1": flat(1e-6), "a2": flat(3e-6), "b": flat(9e-6)}, deployments, ("A", "B", "free"))
     cost = cost_of(known, path, names, deployment, Tokens(1000, 0, 0, 0))
     assert (cost.model, cost.nanos) == (model, nanos)
     assert cost.deployment == ("" if path == MESSAGES and len(names) > 1 else deployment)

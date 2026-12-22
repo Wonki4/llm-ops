@@ -1,6 +1,7 @@
 """Which limits apply to a call, and how seldom the backend is asked about it."""
 
 import asyncio
+import time
 
 import httpx
 import pytest
@@ -384,3 +385,14 @@ async def test_the_month_turns_without_the_backend(backend):
     months = [known().month(now) for now in (1798729199, 1798729200, 1801407599, 1801407600)]
     assert months == ["2026-12", "2027-01", "2027-01", None]
     assert (known().starts_again("2026-12"), known().starts_again("2026-02")) == ("2027-01-01", "2026-03-01")
+
+
+async def test_nobody_waits_long_for_the_owner_of_a_key(backend, monkeypatch):
+    monkeypatch.setattr(limit_rules, "PATIENCE", 0.05)
+    await rules_for("sk-known", "A")
+    backend.takes = 0.2
+    began = time.perf_counter()
+    assert await rules_for("sk-new", "A") == []
+    assert time.perf_counter() - began < 0.15
+    await asyncio.sleep(0.3)
+    assert [limit.rpm for limit in await rules_for("sk-new", "A")] == [100], "the answer was not lost"

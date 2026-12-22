@@ -14,6 +14,8 @@ spec:
       labels:
         app.kubernetes.io/component: gateway
     spec:
+      # Longer than the 45 seconds of the image, so that streams that are cut off are still charged.
+      terminationGracePeriodSeconds: 60
       containers:
         - name: gateway
           image: litellm-inference-gateway:latest
