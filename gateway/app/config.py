@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     # Prune the in-memory cache beyond this many entries.
     sso_cache_max_entries: int = 10000
 
+    # ── Per-model rate limits ───────────────────────────────────
+    # Redis that counts requests and tokens for every gateway replica, e.g.
+    # redis://redis:6379/0. Empty disables the limits. The rules come from the
+    # backend, so backend_base_url / backend_api_key are required as well.
+    redis_url: str = ""
+
     model_config = {"env_prefix": "APP_", "env_file": ".env", "extra": "ignore"}
 
     @property
