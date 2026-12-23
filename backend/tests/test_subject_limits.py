@@ -142,7 +142,11 @@ async def test_models_that_still_have_a_value_or_spend_come_last(db, litellm):
     found = await rows(db, litellm, TEAM)
     # org/A has a limit of LiteLLM itself.
     assert [(m, r["usable"]) for m, r in found.items()] == [
-        ("*", True), ("qwen", True), ("glm-5", False), ("old", False), ("org/A", False),
+        ("*", True),
+        ("qwen", True),
+        ("glm-5", False),
+        ("old", False),
+        ("org/A", False),
     ]
     assert found["org/A"]["litellm"] == {"tpm": None, "rpm": 700}
 
@@ -300,6 +304,43 @@ async def test_no_limit_for_one_member_against_litellms_common_value(db, litellm
     assert await budgets(db) == {("team_user", "team-x", "HONG", "*"): None}
     row = (await rows(db, litellm, HONG))["*"]
     assert (row["budget"], row["own_budget"], row["other_budget"]) == (None, True, 50)
+
+
+async def test_members_with_a_budget_in_litellm_keep_it_when_each_member_gets_one(db, litellm):
+    await common(db, budget=50)
+    await own(db, "HONG", budget=120)
+    await own(db, "KIM", tpm=5)  # follows the team's budget
+    await save(db, litellm, EACH, {"model": "*", "budget": 30})
+    each, hong = ("team_user", "team-x", "", "*"), ("team_user", "team-x", "HONG", "*")
+    assert await budgets(db) == {each: 30, hong: 120}
+    # From now on the list of rules says who has an own one.
+    await db.execute(text("DELETE FROM custom_model_budget WHERE user_id = 'HONG'"))
+    await save(db, litellm, EACH, {"model": "*", "budget": 20})
+    assert await budgets(db) == {each: 20}
+
+
+@pytest.mark.parametrize(("held", "kept"), [(10**9, None), (0, 0)])
+async def test_no_limit_and_nothing_in_litellm_are_kept_too(db, litellm, held, kept):
+    await own(db, "HONG", budget=held)
+    await save(db, litellm, EACH, {"model": "*", "budget": 30})
+    assert (await budgets(db))["team_user", "team-x", "HONG", "*"] == kept
+
+
+async def test_a_raised_member_keeps_the_budget_from_before_the_raise(db, litellm):
+    await own(db, "HONG", budget=150)
+    await raise_for_a_time(db, 150)
+    await save(db, litellm, EACH, {"model": "*", "budget": 30})
+    assert (await budgets(db))["team_user", "team-x", "HONG", "*"] == 50
+
+
+async def test_an_own_new_budget_counts_more_than_the_one_in_litellm(db, litellm):
+    await own(db, "HONG", budget=120)
+    await own(db, "KIM", budget=130)
+    await budget(db, HONG, "*", 70)
+    await save(db, litellm, EACH, {"model": "*", "budget": 30})
+    found = await budgets(db)
+    assert found["team_user", "team-x", "HONG", "*"] == 70
+    assert found["team_user", "team-x", "KIM", "*"] == 130
 
 
 async def test_a_reset_total_goes_to_litellm_too(db, litellm):

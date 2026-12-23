@@ -31,6 +31,8 @@ from app.services.litellm_totals import (
     Totals,
     keeps_budget,
     limit_or_none,
+    members_totals,
+    members_with_own_values,
     totals_of,
     write_totals,
 )
@@ -333,6 +335,8 @@ async def save_rows(
             await _drop(db, Budget, subject, model)
         elif change.has_budget:
             nanos = None if change.budget is None else int(change.budget * DOLLAR)
+            if model == ALL_MODELS and subject == Subject("team_user", subject.team_id):
+                await _keep_members_budgets(db, litellm_db, subject, by)
             await _put(db, Budget, subject, model, {"nanos": nanos} | stamp)
         if model == ALL_MODELS:
             continue
@@ -357,6 +361,31 @@ async def save_rows(
             await db.rollback()
             raise HTTPException(status_code=502, detail=_reason(error)) from error
     await db.commit()
+
+
+async def _keep_members_budgets(db: AsyncSession, litellm_db: AsyncSession, each: Subject, by: str) -> None:
+    """Members with a budget of their own in LiteLLM keep it when the first new budget for each member comes.
+
+    Until then theirs was the one that applied. The new one would count for them too, unasked.
+    """
+    if (await rules_of(db, Budget, [each], ALL_MODELS))[each].get(ALL_MODELS):
+        return
+    totals = await members_totals(
+        litellm_db, each.team_id, sorted(await members_with_own_values(litellm_db, each.team_id))
+    )
+    members = {Subject("team_user", each.team_id, user_id): now for user_id, now in totals.items()}
+    raised = select(CustomMemberBudgetBoost).where(
+        CustomMemberBudgetBoost.team_id == each.team_id, CustomMemberBudgetBoost.status == "active"
+    )
+    boosts = {boost.user_id: boost for boost in await db.scalars(raised)}
+    rules = await rules_of(db, Budget, members, ALL_MODELS)
+    for member, now in members.items():
+        if rules[member].get(ALL_MODELS, Found()) != Found():
+            continue
+        held = total_budget(member, now, Found(), boosts.get(member.user_id))
+        if held["own_budget"]:
+            nanos = None if held["budget"] is None else round(held["budget"] * DOLLAR)
+            await _put(db, Budget, member, ALL_MODELS, {"nanos": nanos, "updated_by": by})
 
 
 def _for_litellm(subject: Subject, total: Change, row: dict) -> dict:
