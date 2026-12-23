@@ -3551,15 +3551,15 @@
     "rates": "TPM, RPM",
     "ratesPerModel": "TPM, RPM per model",
     "model": "Model",
-    "noLimit": "None set",
     "allModels": "All models together",
     "moreModels": "Show {count} more models",
     "fewerModels": "Show fewer",
     "allMineHint": "Adds up what all of your keys use each minute, team keys included.",
     "title_team": "Budget and limits of the team",
     "title_team_user": "My budget and limits in this team",
-    "hint_team": "Adds up all keys of the team. TPM and RPM are per minute.",
-    "hint_team_user": "Adds up only my keys in this team. TPM and RPM are per minute.",
+    "hint_team": "Adds up all keys of the team.",
+    "hint_team_user": "Adds up only my keys in this team.",
+    "perMinute": "TPM and RPM are per minute.",
     "mineHint": "Adds up what your personal keys use each minute. Team keys do not count."
   },
   "budgetPeriods": {

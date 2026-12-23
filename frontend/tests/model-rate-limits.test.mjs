@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-rate-limits.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { byModel, limitsInTeam, limitsOfKey, limitsOfUser, replaced, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { byModel, kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, replaced, parseLimit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const limit = (scope, more = {}) => ({ rule_id: "r", model: "A", scope, team_id: "", user_id: "", key_hash: "", rpm: 1, tpm: null, source: "default", ...more });
 
@@ -78,4 +78,12 @@ test("a team's page lists the limits of the team and those of the user in it apa
   // They are for the whole team, not for each person.
   assert.deepEqual(limitsInTeam(mine, team, "team_user"), [{ model: "A", rpm: 90, tpm: null }]);
   assert.deepEqual(limitsInTeam(mine, { team_id: "z" }, "team_user"), []);
+});
+
+test("only TPM or RPM that is set somewhere gets a place, TPM first", () => {
+  const rate = (tpm, rpm) => ({ tpm, rpm });
+  assert.deepEqual(kindsSet([]), []);
+  assert.deepEqual(kindsSet([rate(null, null)]), []);
+  assert.deepEqual(kindsSet([rate(null, 3)]), ["rpm"]);
+  assert.deepEqual(kindsSet([rate(null, 3), rate(1000, null)]), ["tpm", "rpm"]);
 });

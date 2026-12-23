@@ -15,18 +15,17 @@ import { useMyRateLimits } from "@/hooks/use-model-rate-limits";
 import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
 import { draftOf } from "@/lib/budget-periods";
 import { ALL_MODELS, hasBudget, isUsedUp, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
-import { limitsInTeam, limitsOfKey, limitsOfUser, type Rate } from "@/lib/model-rate-limits";
+import { kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, type Rate } from "@/lib/model-rate-limits";
+import { cn } from "@/lib/utils";
 import type { ApiKey, Team, User } from "@/types";
 
-type Texts = ReturnType<typeof useTranslations<"modelRateLimits">>;
 type BudgetTexts = ReturnType<typeof useTranslations<"modelBudgets">>;
 
 const totalOf = (x?: { rpm_limit?: number | null; tpm_limit?: number | null }): Rate => ({ rpm: x?.rpm_limit ?? null, tpm: x?.tpm_limit ?? null });
 const NO_RATE: Rate = { rpm: null, tpm: null };
 
-function Limit({ value, t }: { value: number | null; t: Texts }) {
-  return value?.toLocaleString() ?? <span className="font-normal text-muted-foreground">{t("noLimit")}</span>;
-}
+/** Beside rows that have a value. Where no row has one, there is no column. */
+const NOTHING = <span className="font-normal text-muted-foreground">-</span>;
 
 function Spent({ row, t }: { row: BudgetRow; t: BudgetTexts }) {
   const text = usePeriodText();
@@ -39,13 +38,12 @@ function Spent({ row, t }: { row: BudgetRow; t: BudgetTexts }) {
   );
 }
 
-/** "Today $12.00 / $20.00". Without a row nothing is known to be spent, and nothing is limited. */
-function SpentOfBudget({ row, t, tb }: { row?: BudgetRow; t: Texts; tb: BudgetTexts }) {
+/** "Today $12.00 / $20.00". */
+function SpentOfBudget({ row, budget, tb }: { row: BudgetRow; budget: number; tb: BudgetTexts }) {
   const text = usePeriodText();
-  if (!row || row.budget === null) return <Limit value={null} t={t} />;
   return (
     <span>
-      <Spent row={row} t={tb} /> <span className="font-normal text-muted-foreground">/</span> {money(row.budget)}
+      <Spent row={row} t={tb} /> <span className="font-normal text-muted-foreground">/</span> {money(budget)}
       {/* "Since December 20" alone would not say how long. */}
       {draftOf(row.period).choice === "custom" && <span className="font-normal text-muted-foreground"> · {text.period(row.period)}</span>}
     </span>
@@ -92,29 +90,41 @@ export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; co
   const [all, setAll] = useState(false);
   if (!limits) return null;
   const { total, budgets } = limits;
-  const hasRates = total !== null || limits.models.length > 0;
+  const kinds = kindsSet([total ?? NO_RATE, ...limits.models]);
   const rate = new Map(limits.models.map((x) => [x.model, x]));
   const budget = new Map(budgets?.models.map((x) => [x.model, x]));
   const models = [...new Set([...rate.keys(), ...budget.keys()])].filter((x) => x !== ALL_MODELS).sort((a, b) => a.localeCompare(b));
   const cells = (rates: Rate, row?: BudgetRow) => (
     <>
-      {hasRates &&
-        (["tpm", "rpm"] as const).map((kind) => (
-          <span key={kind} className="flex justify-between gap-2 tabular-nums">
-            <span className="font-normal text-muted-foreground">{kind.toUpperCase()}</span>
-            <Limit value={rates[kind]} t={t} />
-          </span>
-        ))}
+      {kinds.map((kind) => (
+        // Without a value the place stays empty, so that the others stay in their column.
+        <span key={kind} className="flex justify-between gap-2 tabular-nums">
+          {rates[kind] !== null && (
+            <>
+              <span className="font-normal text-muted-foreground">{kind.toUpperCase()}</span>
+              {rates[kind].toLocaleString()}
+            </>
+          )}
+        </span>
+      ))}
       {budgets && (
-        <span className="flex justify-between gap-2 tabular-nums max-sm:col-start-2 max-sm:col-end-[-1]">
-          <span className="font-normal text-muted-foreground">{tb("budget")}</span>
-          <SpentOfBudget row={row} t={t} tb={tb} />
+        <span className={cn("flex justify-between gap-2 tabular-nums", kinds.length > 0 && "max-sm:col-start-2 max-sm:col-end-[-1]", (!row || row.budget === null) && "max-sm:hidden")}>
+          {row && row.budget !== null && (
+            <>
+              <span className="font-normal text-muted-foreground">{tb("budget")}</span>
+              <SpentOfBudget row={row} budget={row.budget} tb={tb} />
+            </>
+          )}
         </span>
       )}
     </>
   );
   // On a phone the budget goes below TPM and RPM.
-  const columns = !hasRates ? "grid-cols-[auto_auto]" : budgets ? "grid-cols-[auto_auto_auto] sm:grid-cols-[auto_auto_auto_auto]" : "grid-cols-[auto_auto_auto]";
+  const columns = [
+    "grid-cols-[auto_auto]",
+    budgets ? "grid-cols-[auto_auto] sm:grid-cols-[auto_auto_auto]" : "grid-cols-[auto_auto]",
+    budgets ? "grid-cols-[auto_auto_auto] sm:grid-cols-[auto_auto_auto_auto]" : "grid-cols-[auto_auto_auto]",
+  ][kinds.length];
   return (
     <TableRow data-testid="key-model-limits" className="hover:bg-transparent">
       <TableCell colSpan={colSpan} className="pt-0 pb-3">
@@ -214,7 +224,7 @@ function BudgetTable({ rows }: { rows: BudgetRow[] }) {
             <Spent row={x} t={t} />
           </TableCell>
           <TableCell className="break-keep whitespace-normal">
-            {x.budget === null ? <Limit value={null} t={shared} /> : text.budget(x.budget, x.period)}
+            {x.budget === null ? NOTHING : text.budget(x.budget, x.period)}
             {x.period && <div className="text-xs font-normal text-muted-foreground">{tp("againAt", { when: text.again(x.window) })}</div>}
           </TableCell>
         </TableRow>
@@ -227,39 +237,33 @@ function ModelCell({ name }: { name: string }) {
   return <TableCell className="font-mono text-xs leading-5">{name}</TableCell>;
 }
 
-function TpmRpmCells({ rate }: { rate: Rate }) {
-  const t = useTranslations("modelRateLimits");
-  return (
-    <>
-      <TableCell>
-        <Limit value={rate.tpm} t={t} />
-      </TableCell>
-      <TableCell>
-        <Limit value={rate.rpm} t={t} />
-      </TableCell>
-    </>
-  );
-}
-
-/** TPM and RPM over all models together, then per model if there are any. */
+/** TPM and RPM over all models together, then per model. What is not limited is left out. */
 function RateParts({ total, totalHint, models, modelsHint }: { total: Rate; totalHint?: string; models: ({ model: string } & Rate)[]; modelsHint?: string }) {
   const t = useTranslations("modelRateLimits");
+  const ofTotal = kindsSet([total]);
+  const ofModels = kindsSet(models);
   return (
     <>
-      <Part title={t("rates")} hint={totalHint}>
-        <NumbersTable columns={["TPM", "RPM"]}>
-          <TableRow>
-            <TpmRpmCells rate={total} />
-          </TableRow>
-        </NumbersTable>
-      </Part>
-      {models.length > 0 && (
+      {ofTotal.length > 0 && (
+        <Part title={t("rates")} hint={totalHint}>
+          <NumbersTable columns={ofTotal.map((x) => x.toUpperCase())}>
+            <TableRow>
+              {ofTotal.map((kind) => (
+                <TableCell key={kind}>{total[kind]?.toLocaleString()}</TableCell>
+              ))}
+            </TableRow>
+          </NumbersTable>
+        </Part>
+      )}
+      {ofModels.length > 0 && (
         <Part title={t("ratesPerModel")} hint={modelsHint}>
-          <NumbersTable columns={[t("model"), "TPM", "RPM"]}>
+          <NumbersTable columns={[t("model"), ...ofModels.map((x) => x.toUpperCase())]}>
             {models.map((x) => (
               <TableRow key={x.model}>
                 <ModelCell name={x.model} />
-                <TpmRpmCells rate={x} />
+                {ofModels.map((kind) => (
+                  <TableCell key={kind}>{x[kind]?.toLocaleString() ?? NOTHING}</TableCell>
+                ))}
               </TableRow>
             ))}
           </NumbersTable>
@@ -293,8 +297,11 @@ export function TeamLimits({
   const subject = data?.subjects.find((x) => x.scope === scope);
   // Until the new budgets are known, LiteLLM's would look like the only one.
   const old = query.isPending && !query.failureCount ? "hidden" : oldBudget(litellm, subject);
+  const total = totalOf(litellm);
+  const models = limitsInTeam(useMyRateLimits().data ?? [], team, scope);
+  const hasRates = kindsSet([total, ...models]).length > 0;
   return (
-    <SubjectCard testId={`limits-${scope}`} title={t(`title_${scope}`)} hint={t(`hint_${scope}`)}>
+    <SubjectCard testId={`limits-${scope}`} title={t(`title_${scope}`)} hint={`${t(`hint_${scope}`)}${hasRates ? ` ${t("perMinute")}` : ""}`}>
       {data && subject && old !== "only" && (
         <Part title={tb("title")} hint={tb("late")}>
           <BudgetTable rows={subject.models} />
@@ -307,7 +314,7 @@ export function TeamLimits({
           {old === "only" && budgetRequest}
         </Part>
       )}
-      <RateParts total={totalOf(litellm)} models={limitsInTeam(useMyRateLimits().data ?? [], team, scope)} />
+      <RateParts total={total} models={models} />
     </SubjectCard>
   );
 }
@@ -315,9 +322,12 @@ export function TeamLimits({
 /** The limits of the signed-in user. LiteLLM counts team keys into its TPM and RPM of the user, the gateway counts only personal keys, so each part says what it counts. */
 export function MyRateLimits({ me }: { me: User }) {
   const t = useTranslations("modelRateLimits");
+  const total = totalOf(me);
+  const models = limitsOfUser(useMyRateLimits().data ?? []);
+  if (!kindsSet([total, ...models]).length) return null;
   return (
     <SubjectCard testId="rate-limits" title={t("limits")}>
-      <RateParts total={totalOf(me)} totalHint={t("allMineHint")} models={limitsOfUser(useMyRateLimits().data ?? [])} modelsHint={t("mineHint")} />
+      <RateParts total={total} totalHint={t("allMineHint")} models={models} modelsHint={t("mineHint")} />
     </SubjectCard>
   );
 }

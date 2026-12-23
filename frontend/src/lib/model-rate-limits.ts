@@ -58,6 +58,11 @@ const smaller = (...values: (number | null | undefined)[]) => {
   return set.length ? Math.min(...set) : null;
 };
 
+/** TPM and RPM, as far as one of the rates has them. What is not limited is not shown. */
+export function kindsSet(rates: Rate[]): (keyof Rate)[] {
+  return (["tpm", "rpm"] as const).filter((kind) => rates.some((x) => x[kind] !== null));
+}
+
 const isLimit = (rate: Rate) => rate.rpm !== null || rate.tpm !== null;
 
 interface KeyWithLimits {

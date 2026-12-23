@@ -3551,15 +3551,15 @@
     "rates": "TPM, RPM",
     "ratesPerModel": "모델별 TPM, RPM",
     "model": "모델",
-    "noLimit": "따로 없음",
     "allModels": "모든 모델 합계",
     "moreModels": "모델 {count}개 더 보기",
     "fewerModels": "접기",
     "allMineHint": "팀 키까지 포함한 내 모든 키의 사용량을 합쳐서 1분마다 셉니다.",
     "title_team": "팀의 예산과 한도",
     "title_team_user": "이 팀에서 내 예산과 한도",
-    "hint_team": "팀에 속한 모든 키를 합쳐서 셉니다. TPM과 RPM은 1분 기준입니다.",
-    "hint_team_user": "이 팀에서 쓰는 내 키만 합쳐서 셉니다. TPM과 RPM은 1분 기준입니다.",
+    "hint_team": "팀에 속한 모든 키를 합쳐서 셉니다.",
+    "hint_team_user": "이 팀에서 쓰는 내 키만 합쳐서 셉니다.",
+    "perMinute": "TPM과 RPM은 1분 기준입니다.",
     "mineHint": "내 개인 키의 사용량만 합쳐서 1분마다 셉니다. 팀 키는 세지 않습니다."
   },
   "budgetPeriods": {
