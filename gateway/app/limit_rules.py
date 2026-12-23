@@ -64,6 +64,7 @@ class Window(NamedTuple):
     """The time from one start of a budget to the next. The backend decides when that is."""
 
     id: str
+    starts_at: float
     ends_at: float
     starts_again: str  # a date, or a moment where that is not midnight
 
@@ -283,7 +284,7 @@ async def _read_rules() -> None:
         else:
             prices = _rules.prices if _rules else {}
         windows = {
-            cycle: [Window(name, float(ends_at), says) for name, ends_at, says in found]
+            cycle: [Window(name, float(start), float(end), says) for name, start, end, says in found]
             for cycle, found in answer.get("windows", {}).items()
         }
         return Rules(dict(of_model), dict(budgets), *known, prices, windows, "budgets" in answer, asked_at)

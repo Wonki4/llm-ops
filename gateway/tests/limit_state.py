@@ -36,11 +36,11 @@ class PlayedBackend:
         self.names = {"models": ["A", "B"], "by_deployment_id": {}, "by_target": {}}
         self.budgets: list[dict] = []
         self.prices: dict[str, list[float]] | None = {}
-        # By cycle: the id of each window, when it ends, and how that is said.
+        # By cycle: the id of each window, when it starts and ends, and how the end is said.
         self.windows: dict[str, list[list]] | None = {
-            "1mo": [[MONTH, FOREVER, "2027-01-01"]],
-            "1d": [["1d@2026-12-23T00", FOREVER, "2026-12-24"]],
-            "6h": [["6h@2026-12-23T12", FOREVER, "2026-12-23T18:00:00+09:00"]],
+            "1mo": [[MONTH, 0, FOREVER, "2027-01-01"]],
+            "1d": [["1d@2026-12-23T00", 0, FOREVER, "2026-12-24"]],
+            "6h": [["6h@2026-12-23T12", 0, FOREVER, "2026-12-23T18:00:00+09:00"]],
         }
         self.owners: dict[str, list[str] | None] = {}
         self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model, or with the window first

@@ -111,7 +111,7 @@ async def test_a_cost_without_any_budget_is_written_down(backend, redis):
 
 async def test_a_cost_goes_to_the_period_it_ended_in(backend, redis):
     morning, noon = "6h@2026-12-23T06", "6h@2026-12-23T12"
-    backend.windows |= {"6h": [[morning, AT + 900, ""], [noon, AT + 1800, ""]]}
+    backend.windows |= {"6h": [[morning, AT, AT + 900, ""], [noon, AT + 900, AT + 1800, ""]]}
     backend.budgets = [rule("user", 50, cycle="6h"), rule("user", 50, model="*")]
     limit_rules.forget()
     await rules_for("sk-hong", "A")
@@ -202,7 +202,7 @@ async def test_a_stopping_gateway_does_not_wait_forever(redis, redis_fails, capl
 # ─── Loading totals ───────────────────────────────────────────
 
 
-DECEMBER = Window(MONTH, FOREVER, "2027-01-01")
+DECEMBER = Window(MONTH, 0, FOREVER, "2027-01-01")
 
 
 def ending(seconds):
@@ -231,7 +231,7 @@ async def test_totals_start_from_the_ledger(asked, redis):
 
 
 async def test_totals_of_different_periods_are_loaded_at_once(asked, redis):
-    today = Window("1d@2026-12-23T00", FOREVER, "2026-12-24")
+    today = Window("1d@2026-12-23T00", 0, FOREVER, "2026-12-24")
     one = ("user", "", "HONG", "", "A")
     asked.totals = {(MONTH, *one): 30, (today.id, *one): 4}
     await spend.load([budget(), budget(window=today)])
@@ -250,6 +250,27 @@ async def test_many_missing_totals_cost_a_handful_of_questions(asked, redis):
     await asyncio.gather(*(spend.load([budget(f"user-{i % 1500}")]) for i in range(3000)))
     assert len(await redis.keys("gwspent:*")) == 1500
     assert len(asked.asked_totals) <= 4 and max(map(len, asked.asked_totals)) <= 1000
+
+
+async def test_a_period_that_has_just_begun_starts_at_nothing(asked, redis):
+    """Everybody's starts at the same moment, and the ledger knows of nothing yet."""
+    asked.totals = {("user", "", "HONG", "", "A"): 30, ("user", "", "HONG", "", "B"): 40}
+    today = Window("1d@2026-12-23T00", time.time() - 5, time.time() + 1000, "")
+    await spend.load([budget(window=today), budget(model="B")])
+    assert await redis.mget(total(window=today.id), total(model="B")) == ["0", "40"]
+    assert asked.asked_windows == [{MONTH}]
+    assert 1500 < await redis.ttl(total(window=today.id)) <= 1600
+    began = today._replace(id="1d@2026-12-22T00", starts_at=time.time() - 65)
+    await spend.load([budget(window=began)])
+    assert await redis.get(total(window=began.id)) == "30", "the ledger may know more after a minute"
+
+
+async def test_a_new_period_starts_without_the_backend(asked, redis):
+    asked.status = 500
+    await spend.load([budget()])
+    today = Window("1d@2026-12-23T00", time.time(), FOREVER, "")
+    await spend.load([budget(), budget(window=today)])
+    assert await redis.mget(total(), total(window=today.id)) == [None, "0"]
 
 
 async def test_nothing_is_loaded_without_the_backend_or_redis(asked, redis, redis_fails):

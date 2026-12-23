@@ -268,6 +268,54 @@ async def test_where_litellm_starts_today_so_does_the_new_budget(db, litellm):  
     assert (await team_in_litellm(db))[2] == midnight(today() + timedelta(days=10))
 
 
+@pytest.mark.parametrize("late", [-1, 1])
+async def test_a_date_that_moved_in_litellm_is_put_right(db, litellm, late):  # noqa: F811
+    """It counts from the day it started again, which is another one when it was away over midnight."""
+    like_litellm(litellm, db)
+    await budget(db, TEAM, "*", 5, period="10d", since=STARTED)
+    await team_has(db, max_budget=5, budget_duration="10d", budget_reset_at=midnight(ENDS + timedelta(days=late)))
+    await save(db, litellm, TEAM, {"model": "*", "budget": 6})
+    assert await stored(db, TEAM) == (6, "10d", STARTED)
+    assert await team_in_litellm(db) == (6, "10d", midnight(ENDS))
+
+
+@pytest.mark.parametrize("period", ["1h", "1mo"])
+async def test_what_litellm_was_about_to_start_again_it_still_does(db, litellm, period):  # noqa: F811
+    """For some minutes after a period has ended LiteLLM holds what was spent in it."""
+    like_litellm(litellm, db)
+    await team_has(db, max_budget=5, budget_duration="1d", budget_reset_at=midnight(today()), spend=5)
+    await save(db, litellm, TEAM, {"model": "*", "budget": 6, "period": period})
+    amount, duration, resets_at = await team_in_litellm(db)
+    assert (amount, duration, about_now(resets_at)) == (6, period, True)
+
+
+async def test_the_screen_knows_for_which_periods_litellm_starts_again(db, litellm):  # noqa: F811
+    async def restarts(subject=TEAM):
+        return set((await rows(db, litellm, subject))["*"]["litellm"]["restarts"])
+
+    fixed = {"1mo", "7d", "1d", "1h", "2h", "3h", "4h", "6h", "8h", "12h"}
+    now = datetime.now(UTC)
+    later = {p for p in fixed if window(p, None, now).start > window("7d", None, now).start}
+    await team_has(db, max_budget=5, budget_duration="7d", spend=3)
+    assert await restarts() == later
+    await team_has(db, budget_duration=None)
+    assert await restarts() == fixed, "it has counted since ever"
+    await team_has(db, budget_duration="7d", budget_reset_at=midnight(today()))
+    assert await restarts() == fixed, "it is about to start again"
+    await team_has(db, spend=0)
+    assert await restarts() == set()
+
+
+async def test_the_screen_knows_whether_the_common_period_starts_a_member_again(db, litellm):  # noqa: F811
+    await common(db, budget=5, duration="10d", resets_at=midnight(ENDS))
+    await own(db, budget=80, spend=30)
+    for theirs, again in (("1d", False), (None, True)):
+        await db.execute(
+            text("UPDATE \"LiteLLM_BudgetTable\" SET budget_duration = :d WHERE budget_id = 'own-HONG'"), {"d": theirs}
+        )
+        assert ("10d" in (await rows(db, litellm, HONG))["*"]["litellm"]["restarts"]) is again
+
+
 # ─── Members in LiteLLM ───────────────────────────────────────
 
 
@@ -376,6 +424,15 @@ async def test_a_raise_of_someone_who_follows_the_team(portal, db, litellm):  # 
     assert await budget_row(db, "copy-HONG") == (9, "10d", midnight(ENDS))
 
 
+async def test_a_raise_right_after_a_period_ended_does_not_keep_what_was_spent_in_it(portal, db, litellm):  # noqa: F811
+    like_litellm(litellm, db)
+    await common(db, budget=50, resets_at=midnight(today()))
+    await db.execute(text('UPDATE "LiteLLM_TeamMembership" SET spend = 50'))
+    await start_raise(portal, 80)
+    amount, duration, resets_at = await budget_row(db, "copy-HONG")
+    assert (amount, duration, about_now(resets_at)) == (80, "1mo", True)
+
+
 async def test_the_end_of_a_raise_brings_back_a_daily_budget(portal, db, litellm):  # noqa: F811
     like_litellm(litellm, db)
     await save(db, litellm, HONG, {"model": "*", "budget": 5, "period": "1d"})
@@ -436,6 +493,25 @@ async def test_the_external_api_starts_litellm_again_too(portal, db, litellm):  
     body = {"max_budget": 5, "budget_duration": "1d"}
     assert (await portal.put("/api/external/teams/team-x/budget", json=body)).status_code == 200
     assert about_now((await team_in_litellm(db))[2])
+
+
+async def test_a_script_that_sends_the_period_every_night_does_not_keep_litellm_from_starting_again(
+    portal, db, litellm  # noqa: F811
+):
+    like_litellm(litellm, db)
+    await budget(db, TEAM, "*", 5, period="1d")
+    await team_has(db, max_budget=5, budget_duration="1d", budget_reset_at=midnight(today()), spend=5)
+    body = {"max_budget": 5, "budget_duration": "1d"}
+    assert (await portal.put("/api/external/teams/team-x/budget", json=body)).status_code == 200
+    assert about_now((await team_in_litellm(db))[2])
+
+
+async def test_a_team_made_by_a_script_starts_its_days_with_litellm(portal, db, litellm):  # noqa: F811
+    await budget(db, Subject("team"), "*", 5, period="10d", since=STARTED)
+    litellm.create_team.return_value = {"team_id": "new"}
+    body = {"max_budget": 9, "budget_duration": "10d", "create_if_missing": True}
+    assert (await portal.put("/api/external/teams/by-name/New/budget", json=body)).status_code == 200
+    assert await stored(db, Subject("team", "new")) == (9, "10d", today())
 
 
 async def test_a_duration_alone_makes_no_budget(portal, db):  # noqa: F811

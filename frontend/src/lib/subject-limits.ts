@@ -1,4 +1,4 @@
-import { draftOf, isShorter, MONTH, periodOf, type PeriodDraft, type Window } from "./budget-periods";
+import { countsDays, draftOf, MONTH, periodOf, type PeriodDraft, type Window } from "./budget-periods";
 import { ALL_MODELS, parseMoney } from "./model-budgets";
 import { parseLimit, type RateLimitScope, type RateLimitSubject } from "./model-rate-limits";
 
@@ -38,6 +38,8 @@ export interface LitellmBudget {
   state: "none" | "only" | "same" | "differs";
   /** Whether it is the subject's own, so that giving up the own values removes it. */
   own: boolean;
+  /** The periods for which it forgets within minutes what it holds as spent. A number of days is "1d", as both start today. */
+  restarts: string[];
 }
 
 /** The budgets and limits of one subject. All three ids empty is the default of its kind. */
@@ -184,10 +186,12 @@ export function besideTotal(row: LimitRow): { budget: number; spent: number | nu
 }
 
 /** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there.
- *  Only for a shorter period it starts again, within minutes. A person's budget stays as it is there, and defaults are not kept there. */
+ *  It starts again when the new period began later than its own. A person's budget stays as it is there, and defaults are not kept there. */
 export function blockedUntilReset(row: LimitRow, draft: RowDraft, scope: RateLimitScope): boolean {
   const old = scope === "user" || (draft.reset && scope !== "team_user") ? null : litellmBudget(row);
   const next = draft.reset ? { budget: row.other_budget, period: row.other_period } : typed(row, draft);
   if (!old?.spent || !next.budget || !next.period || old.spent < next.budget) return false;
-  return (next.budget !== row.budget || next.period !== row.period) && !isShorter(next.period, old.period);
+  if (next.budget === row.budget && next.period === row.period) return false;
+  if (draft.reset || !countsDays(next.period)) return !old.restarts.includes(next.period);
+  return next.period === old.period || !old.restarts.includes("1d");
 }

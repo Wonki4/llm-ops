@@ -37,6 +37,7 @@ _ASK_AGAIN = 5.0  # pause after the backend could not say what was spent
 _STEP = 1.0  # seconds between two looks at up to about 1,000 totals, by all gateways together
 _ROUND = 120  # seconds before they start over. The ledger needs up to two minutes
 _LONGER = 600  # seconds a total outlives its period, because clocks differ
+_BEGINNING = 60  # seconds of a period of which the portal knows next to nothing: it is told once a minute
 _QUARTER = 900  # seconds. In every time zone a day starts with one, so the portal can tell the days apart
 
 
@@ -203,35 +204,43 @@ _ask_again_at = 0.0  # set while the backend cannot say what was spent. Nobody w
 async def load(budgets: list[Budget]) -> None:
     """Bring what was spent from the portal to Redis, where it is missing. Without either nothing happens.
 
-    What takes too long arrives for later calls.
+    What takes too long arrives for later calls. The portal is not asked about a period that has just begun.
+    Everybody's begins at the same moment, so all calls would wait for that many questions.
     """
-    if monotonic() < _ask_again_at:
-        return
-    answers = set()
+    now, answers = time.time(), set()
     for b in budgets:
-        key = total_of(b)
+        key, is_new = total_of(b), now - b.window.starts_at < _BEGINNING
+        if not is_new and monotonic() < _ask_again_at:
+            continue
         if key not in _loading:  # everybody in a team needs the same ones
-            _loading[key] = _totals.ask((key, _named(b.window.id, b.scope, b.model, *b.who), b.window.ends_at))
+            if is_new:
+                _loading[key] = _new_totals.ask((key, 0, b.window.ends_at))
+            else:
+                _loading[key] = _totals.ask((key, _named(b.window.id, b.scope, b.model, *b.who), b.window.ends_at))
             _loading[key].add_done_callback(lambda _, key=key: _loading.pop(key, None))
-        answers.add(_loading[key])
-    if not _ask_again_at:
+        if is_new or not _ask_again_at:
+            answers.add(_loading[key])
+    if answers:
         await asyncio.wait(answers, timeout=limit_rules.PATIENCE)
 
 
-async def _start_totals(asked: list[tuple[str, dict, float]]) -> list[None]:
+async def _start_as_told(asked: list[tuple[str, dict, float]]) -> list[None]:
     global _ask_again_at
     nanos = await _ask_portal([total for _, total, _ in asked])
     _ask_again_at = monotonic() + _ASK_AGAIN if nanos is None else 0.0
     if nanos is not None:
-        now = time.time()
-        args = []
-        for spent, (_, _, ends_at) in zip(nanos, asked, strict=True):
-            args += [spent, max(0, int(ends_at - now)) + _LONGER]
-        try:
-            await rate_limit.run([(_START, [key for key, _, _ in asked], args)])
-        except (RedisError, OSError) as e:
-            logger.warning("Redis cannot hold what was spent, letting requests through: %r", e)
+        await _start([(key, spent, ends_at) for spent, (key, _, ends_at) in zip(nanos, asked, strict=True)])
     return [None] * len(asked)
+
+
+async def _start(totals: list[tuple[str, int, float]]) -> list[None]:
+    now = time.time()
+    args = [x for _, spent, ends_at in totals for x in (spent, max(0, int(ends_at - now)) + _LONGER)]
+    try:
+        await rate_limit.run([(_START, [key for key, _, _ in totals], args)])
+    except (RedisError, OSError) as e:
+        logger.warning("Redis cannot hold what was spent, letting requests through: %r", e)
+    return [None] * len(totals)
 
 
 def _named(window: str, scope: str, model: str, team: str = "", user: str = "", key: str = "") -> dict[str, str]:
@@ -294,12 +303,14 @@ def _read_key(key: str) -> dict[str, str]:
 
 def forget() -> None:
     """Start over, as in a new process."""
-    global _sending, _gateway, _number, _redis_is_away, _totals, _ask_again_at
+    global _sending, _gateway, _number, _redis_is_away, _totals, _new_totals, _ask_again_at
     _sending, _gateway, _number, _redis_is_away, _ask_again_at = None, uuid4().hex, 0, False, 0.0
     _unsent.clear()
     _loading.clear()
-    _totals = Batch(_start_totals, _TOTALS_AT_ONCE)
+    _totals = Batch(_start_as_told, _TOTALS_AT_ONCE)
+    _new_totals = Batch(_start, _TOTALS_AT_ONCE)
 
 
 _totals: Batch
+_new_totals: Batch
 forget()

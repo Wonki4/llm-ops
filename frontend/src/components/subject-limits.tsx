@@ -192,7 +192,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
             name={name}
             draft={draft.reset ? draftOf(row.other_budget === null ? MONTH : row.other_period) : draft.period}
             before={row.period}
-            other={periodOfRow(row)}
+            other={draft.reset ? row.other_period : periodOfRow(row)}
             disabled={draft.reset || raised}
             faint={draft.reset || (!row.own_budget && periodOf(draft.period) === row.period) || (row.budget === null && !draft.budget)}
             bad={bad.includes(`${row.model} period`)}

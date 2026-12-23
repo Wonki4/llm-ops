@@ -137,12 +137,13 @@ async def test_the_gateway_gets_budgets_prices_and_periods(gateway, db):
     windows = answer["windows"]
     assert windows.keys() == {"1mo", "1h", f"10d@{ten['since']}"}
     now, day = time.time(), 86400
-    [(name, ends_at, starts_again), *more] = windows["1mo"]
-    assert name.startswith("1mo@") and now < ends_at < now + 32 * day and len(more) == 2
+    [(name, starts_at, ends_at, starts_again), *more] = windows["1mo"]
+    assert name.startswith("1mo@") and starts_at <= now < ends_at < now + 32 * day and len(more) == 2
+    assert more[0][1] == ends_at
     assert starts_again == datetime.fromtimestamp(ends_at, schedule_tz()).date().isoformat()
-    assert windows["1h"][0][2] == datetime.fromtimestamp(windows["1h"][0][1], schedule_tz()).isoformat()
-    assert windows["1h"][-1][1] > now + 2 * day, "a backend that is away does not lift a budget soon"
-    assert windows[f"10d@{ten['since']}"][0][2] == (today() + timedelta(days=7)).isoformat()
+    assert windows["1h"][0][3] == datetime.fromtimestamp(windows["1h"][0][2], schedule_tz()).isoformat()
+    assert windows["1h"][-1][2] > now + 2 * day, "a backend that is away does not lift a budget soon"
+    assert windows[f"10d@{ten['since']}"][0][3] == (today() + timedelta(days=7)).isoformat()
 
 
 async def test_a_price_that_changed_with_the_hour_needs_no_new_answer_of_litellm(gateway, db, monkeypatch):

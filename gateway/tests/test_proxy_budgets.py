@@ -131,7 +131,7 @@ async def test_all_models_together_have_a_budget_too(upstreams, redis):
     ],
 )
 async def test_the_refusal_says_the_period(upstreams, redis, cycle, window, says):
-    upstreams.backend.windows = {cycle: [[window[0], FOREVER, window[1]]]}
+    upstreams.backend.windows = {cycle: [[window[0], 0, FOREVER, window[1]]]}
     upstreams.backend.budgets = [budget("key", 5 * DOLLAR, cycle=cycle)]
     upstreams.backend.totals = {("key", "", "", KEY, "A"): 5 * DOLLAR}
     assert (await call()).json()["error"]["message"] == f"Budget reached for model A: $5.00 {says}"
@@ -305,7 +305,8 @@ async def test_a_background_response_costs_what_was_expected(upstreams, redis):
 
 async def test_an_answer_that_ends_in_the_next_period_counts_there(upstreams, redis):
     january = "1mo@2027-01-01T00"
-    upstreams.backend.windows = {"1mo": [[MONTH, time.time() + 0.2, ""], [january, FOREVER, ""]]}
+    soon = time.time() + 0.2
+    upstreams.backend.windows = {"1mo": [[MONTH, 0, soon, ""], [january, soon, FOREVER, ""]]}
     upstreams.backend.budgets = [budget("user", 50 * DOLLAR)]
     await redis.set(f"gwspent:{january}:user:HONG:A", 0)
 

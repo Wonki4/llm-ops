@@ -162,7 +162,10 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
         "names": asdict(served.names) if served else None,
         "prices": prices if served else None,
         "windows": {
-            name: [(w.id, int(w.end.timestamp()), w.shown()["end"]) for w in _for_two_days(*of_cycle, now)]
+            name: [
+                (w.id, int(w.start.timestamp()), int(w.end.timestamp()), w.shown()["end"])
+                for w in _for_two_days(*of_cycle, now)
+            ]
             for name, of_cycle in cycles.items()
         },
     }

@@ -17,7 +17,7 @@ const row = (model, more) => ({
   litellm: null, ...more,
 });
 const rows = [
-  row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, other_period: "1d", litellm: { budget: 50, spent: 45, period: "1mo", state: "same" } }),
+  row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, other_period: "1d", litellm: { budget: 50, spent: 45, period: "1mo", state: "same", restarts: ["1d", "6h"] } }),
   row("A", { budget: 20, other_budget: 20 }),
   row("B", { tpm: 1200, rpm: null, own_rate: true }),
 ];
@@ -120,14 +120,19 @@ test("an amount LiteLLM has already counted past blocks until its count starts a
   assert.equal(blockedUntilReset(total, draft({ budget: "46" })), false);
   assert.equal(blockedUntilReset(total, draft({ budget: "" })), false);
   assert.equal(blockedUntilReset(total, draft({ budget: "x" })), false);
-  // The common budget is 30 a day. LiteLLM starts again for a shorter period, within minutes.
+  // The common budget is 30 a day. LiteLLM forgets the 45 when what is chosen began later than its own period.
   assert.equal(blockedUntilReset(total, draft({ reset: true })), false);
   assert.equal(blockedUntilReset({ ...total, other_period: "1mo" }, draft({ reset: true })), true);
   assert.equal(blockedUntilReset({ ...total, other_period: "1mo" }, draft({ reset: true }), "team"), false); // no default is kept there
   assert.equal(blockedUntilReset(total, draft({ budget: "40", period: named("1d") })), false);
-  assert.equal(blockedUntilReset(total, draft({ budget: "40", period: custom("60", "d") })), true);
+  assert.equal(blockedUntilReset(total, draft({ budget: "40", period: named("7d") })), true); // Monday was before the first
+  assert.equal(blockedUntilReset(total, draft({ budget: "40", period: custom("60", "d") })), false); // from today
+  const tenDays = { ...total, period: "10d", other_period: "10d", litellm: { ...total.litellm, period: "10d" } };
+  assert.equal(blockedUntilReset(tenDays, { ...draft({ budget: "40" }), period: custom("10", "d") }), true); // they go on
+  assert.equal(blockedUntilReset(tenDays, draft({ reset: true })), true);
+  assert.equal(blockedUntilReset({ ...tenDays, litellm: { ...total.litellm, restarts: ["10d"] } }, draft({ reset: true })), false);
   assert.equal(blockedUntilReset(total, draft({ budget: "40", period: custom("7", "d") })), false); // cannot be saved
-  assert.equal(blockedUntilReset({ ...total, litellm: { ...total.litellm, period: null } }, draft({ budget: "40" })), false);
+  assert.equal(blockedUntilReset({ ...total, litellm: { ...total.litellm, period: null, restarts: ["1mo"] } }, draft({ budget: "40" })), false);
   assert.equal(blockedUntilReset(total, draft({ period: custom("60", "d") })), false); // 45 of 50
   assert.equal(blockedUntilReset(total, draft({})), false); // nothing changes
   assert.equal(blockedUntilReset(total, draft({ budget: "0" })), false); // $0 always blocks

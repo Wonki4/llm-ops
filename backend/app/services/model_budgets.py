@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import DateTime, bindparam, delete, func, select, text
+from sqlalchemy import DateTime, String, bindparam, delete, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,6 +107,8 @@ async def add_spend(db: AsyncSession, litellm_db: AsyncSession, batch_id: str, r
         for table, start in ((CustomModelSpendDay, hour.replace(hour=0)), (CustomModelSpendHour, hour)):
             if r.nanos and start > now - _KEPT[table]:
                 of_time[table][start, r.key_hash, user, team, model] += r.nanos
+                if team:
+                    of_time[table][start, "", "", team, model] += r.nanos
     # In one order, so that two batches never wait for each other's rows.
     if sums:
         await db.execute(_ADD, _columns(_ADD_COLUMNS, [(*who, *numbers) for who, numbers in sorted(sums.items())]))
@@ -200,20 +202,31 @@ async def spend_of(db: AsyncSession, window: Window, subjects: Iterable[Subject]
     for subject in found:
         asked[subject.scope].add(subject)
     for scope, group in asked.items():
-        teams, users, keys = ({s[i] for s in group} for i in (1, 2, 3))
+        teams, users, keys = ([s[i] for s in group] for i in (1, 2, 3))
         by, where = {
             "user": ([table.user_id], [table.team_id == "", table.user_id.in_(users)]),
-            "team_user": ([table.team_id, table.user_id], [table.team_id.in_(teams), table.user_id.in_(users)]),
+            "team_user": ([table.team_id, table.user_id], _are_members(table, teams, users)),
             "key": ([table.key_hash], [table.key_hash.in_(keys)]),
             "team": ([table.team_id], [table.team_id.in_(teams)]),
         }[scope]
-        if scope in ("team_user", "team"):
+        if scope == "team" and table is not Spend:
+            where += [table.key_hash == "", table.user_id == ""]
+        elif scope in ("team_user", "team"):
             where.append(table.team_id != "")  # lets PostgreSQL use the index over teams
         rows = await db.execute(
             select(*by, table.model, func.sum(table.nanos)).where(*in_window, *where).group_by(*by, table.model)
         )
         for *names, model, nanos in rows:
             subject = Subject(scope, **{column.key: name for column, name in zip(by, names, strict=True)})
-            if subject in found:  # a team and a user that were asked for apart may meet here
-                found[subject][model] = int(nanos)
+            found[subject][model] = int(nanos)
     return found
+
+
+def _are_members(table, teams: list[str], users: list[str]) -> list:
+    """That a row is of one of these teams and of the user beside it.
+
+    Two lists of names would have PostgreSQL look for every user in every team, on every day.
+    """
+    names = [bindparam(None, x, ARRAY(String), unique=True) for x in (teams, users)]
+    asked = func.unnest(*names).table_valued("team", "person").render_derived(name="asked")
+    return [table.team_id == asked.c.team, table.user_id == asked.c.person]

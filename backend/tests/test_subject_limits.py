@@ -212,6 +212,7 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     )
     row = (await rows(db, litellm, TEAM))["*"]
     assert (row["budget"], row["own_budget"], row["other_budget"]) == (1000, True, None)
+    del row["litellm"]["restarts"]
     assert row["litellm"] == {"budget": 1000, "spent": 640, "period": "1mo", "state": "only", "own": True}
     await budget(db, TEAM, "*", 1000)
     assert (await rows(db, litellm, TEAM))["*"]["litellm"]["state"] == "same"
@@ -222,7 +223,8 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     assert (row["budget"], row["litellm"]["state"]) == (1000, "differs")
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET max_budget = NULL"""))
     row = (await rows(db, litellm, TEAM))["*"]
-    assert row["litellm"] == {"budget": None, "spent": 0, "period": "1mo", "state": "none", "own": False}
+    nothing = {"budget": None, "spent": 0, "period": "1mo", "state": "none", "own": False}
+    assert row["litellm"] == nothing | {"restarts": []}
 
 
 async def test_the_total_of_a_member(db, litellm):
@@ -242,7 +244,8 @@ async def test_a_persons_old_budget_is_never_the_new_one(db, litellm):
     )
     row = (await rows(db, litellm, PERSON))["*"]
     assert (row["budget"], row["own_budget"], row["tpm"], row["own_rate"]) == (None, False, 9, True)
-    assert row["litellm"] == {"budget": 100, "spent": 40, "period": None, "state": "differs", "own": False}
+    old = {"budget": 100, "spent": 40, "period": None, "state": "differs", "own": False}
+    assert row["litellm"] == old | {"restarts": []}
 
 
 async def test_defaults_have_no_rate_over_all_models(db, litellm):

@@ -394,7 +394,8 @@ async def test_an_older_backend_sends_only_rules(backend):
 
 async def test_a_period_starts_again_without_the_backend(backend):
     assert known() is None
-    backend.windows = {"1mo": [["december", 1798729200, "2027-01-01"], ["january", 1801407600, "2027-02-01"]]}
+    december = ["december", 0, 1798729200, "2027-01-01"]
+    backend.windows = {"1mo": [december, ["january", 1798729200, 1801407600, "2027-02-01"]]}
     backend.budgets = [budget("user", 5)]
     await rules_for("sk-1", "A")
     windows = [known().window("1mo", now) for now in (1798729199, 1798729200, 1801407599, 1801407600)]

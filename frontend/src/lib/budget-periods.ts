@@ -53,13 +53,7 @@ export function fromLitellm(duration: string | null | undefined): string | null 
   return duration ? (SAME[duration] ?? duration) : null;
 }
 
-function hours(period: string): number {
-  if (period === MONTH) return 30 * 24;
-  const [, count, unit] = period.match(/^(\d+)([hd])$/) ?? [];
-  return count ? Number(count) * (unit === "d" ? 24 : 1) : Infinity;
-}
-
-/** Whether a budget starts again sooner than `before`, where null never does. */
-export function isShorter(period: string, before: string | null): boolean {
-  return before === null || hours(period) < hours(before);
+/** Whether it runs from the day it was saved, and not from a fixed day or hour. */
+export function countsDays(period: string): boolean {
+  return period.endsWith("d") && !NAMED.some((x) => x === period);
 }

@@ -23,7 +23,7 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.budget_periods import HOURS, MONTH, MOST_DAYS, Window, counts_days, is_period, window
+from app.services.budget_periods import DAY, HOURS, MONTH, MOST_DAYS, WEEK, Window, counts_days, is_period, window
 from app.services.litellm_totals import (
     NO_BUDGET,
     NO_RATE,
@@ -262,6 +262,18 @@ def total_budget(
     return row | {"litellm": of_litellm}
 
 
+def _restarts(subject: Subject, now: Totals, at: datetime) -> list[str]:
+    """The periods for which LiteLLM forgets what it holds as spent when they are saved.
+
+    A number of days starts today like "1d", unless it is the team's and a member goes back to that.
+    """
+    of_time = [window(period, None, at) for period in (MONTH, WEEK, DAY, *(f"{h}h" for h in HOURS))]
+    teams = now.common and now.common.window(at)
+    if teams and counts_days(teams.period):
+        of_time.append(teams)
+    return [w.period for w in of_time if keeps_budget(subject) and now.starts_again_for(w, at)]
+
+
 def shown_boost(boost: CustomMemberBudgetBoost | None) -> dict | None:
     return boost and {"budget": boost.boost_max_budget, "expires_at": boost.expires_at.isoformat()}
 
@@ -293,7 +305,11 @@ async def _table(
     boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
     nothing = Found()
     total = budgets.get(ALL_MODELS, nothing)
-    total = _budget_of(total, at) | {"litellm": None} if is_default else total_budget(subject, now, total, boost, at)
+    if is_default:
+        total = _budget_of(total, at) | {"litellm": None}
+    else:
+        total = total_budget(subject, now, total, boost, at)
+        total["litellm"]["restarts"] = _restarts(subject, now, at)
 
     month = window(MONTH, None, at)
     counted = not is_default and (subject.scope != "team_user" or subject.user_id)
@@ -348,9 +364,10 @@ async def _table(
 def _next_window(period: str, before: Window, at: datetime, held: Window | None = UNCHANGED) -> Window:
     """What a new amount counts over. Without another period that goes on, or the money spent would be forgotten.
 
-    ``held`` is what LiteLLM counts over, for a budget it keeps too. It can only start a number of days today.
+    ``held`` is what LiteLLM counts over, for a budget it keeps too. It can only start a number of days today,
+    unless it counts that many already: then its date is moved to the one here.
     """
-    goes_on = before.period == period and (held is UNCHANGED or held == before)
+    goes_on = before.period == period and (held is UNCHANGED or (held is not None and held.period == period))
     return before if goes_on else window(period, None, at)
 
 

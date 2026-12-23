@@ -68,13 +68,28 @@ class Totals:
     def applied_budget(self) -> float | None:
         return self.applied.budget
 
+    @property
+    def _row(self) -> "Totals":
+        """Where the period comes from: a member with any value of their own has a row of their own."""
+        return self if self.own or not self.common else self.common
+
     def window(self, now: datetime) -> Window | None:
         """What LiteLLM adds the spend up over. None when that never starts again, or cannot be chosen here."""
-        row = self if self.own or not self.common else self.common
+        row = self._row
         period = known_period(row.duration)
         if period is None or (counts_days(period) and row.resets_at is None):
             return None
         return window_until(period, (row.resets_at or now).replace(tzinfo=UTC), now)
+
+    def starts_again_for(self, window: Window, now: datetime) -> bool:
+        """Whether LiteLLM has to forget what it holds as spent, to count over ``window``.
+
+        That is so when some of it is from before. Once a period has ended all of it is, for the minutes
+        until LiteLLM looks at the date.
+        """
+        ends, held = self._row.resets_at, self.window(now)
+        is_over = ends is not None and ends.replace(tzinfo=UTC) <= now
+        return self.spent != 0 and (is_over or held is None or held.start < window.start)
 
 
 def keeps_budget(subject: Subject) -> bool:
@@ -293,12 +308,6 @@ def new_period(now: Totals, window: Window | None, at: datetime) -> str | None:
     return window.period
 
 
-def _counted_longer(now: Totals, window: Window, at: datetime) -> bool:
-    """Whether LiteLLM's count has spend from before the window."""
-    held = now.window(at)
-    return now.spent != 0 and (held is None or held.start < window.start)
-
-
 async def start_with(
     litellm_db: AsyncSession, subject: Subject, now: Totals, window: Window, at: datetime, raised: Iterable[str] = ()
 ) -> None:
@@ -307,7 +316,7 @@ async def start_with(
     What it counted over a longer time would use up the new amount at once. LiteLLM starts by itself what is
     due, within minutes, so in that case the date is now. ``now`` are the values from before.
     """
-    date = (at if _counted_longer(now, window, at) else window.end).astimezone(UTC).replace(tzinfo=None)
+    date = (at if now.starts_again_for(window, at) else window.end).astimezone(UTC).replace(tzinfo=None)
     who = {"team": subject.team_id, "user": subject.user_id, "key": subject.key_hash}
     if subject.scope == "key":
         change = 'UPDATE "LiteLLM_VerificationToken" SET budget_reset_at = :date WHERE token = :key'
@@ -376,7 +385,7 @@ async def _write_member(
             {"team": subject.team_id, "user": subject.user_id, "known": _KNOWN},
         )
         await litellm_db.commit()
-        if moved.rowcount and now.own and teams and _counted_longer(now, teams, at):
+        if moved.rowcount and now.own and teams and now.starts_again_for(teams, at):
             # The date of the team's row is everybody's, so it cannot start one member again.
             try:
                 await litellm.reset_member_spend(subject.team_id, subject.user_id)

@@ -5,7 +5,7 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.db.models import CustomModelSpend, CustomModelSpendDay, CustomModelSpendHour, CustomSpendBatch
@@ -136,6 +136,25 @@ async def test_what_costs_nothing_is_only_kept_per_month(db):
     assert sorted(await db.scalars(select(CustomModelSpend.model))) == ["glm-5", "qwen"]
     for table in (CustomModelSpendDay, CustomModelSpendHour):
         assert list(await db.scalars(select(table.model))) == ["qwen"]
+
+
+async def test_a_team_has_rows_of_its_own_for_days_and_hours(db):
+    """Weeks of a large team would otherwise be the rows of all its keys, far too many to add up in time."""
+    batch = [
+        spent(KEY1, "HONG", "team-x", 1),
+        spent(KEY3, "KIM", "team-x", 2),
+        spent(KEY1, "HONG", "team-x", 4, model="qwen"),
+        spent(KEY2, "HONG", "", 8),
+    ]
+    await add_spend(db, db, "one", batch)
+    await add_spend(db, db, "two", batch[:1])
+    for table, period in ((CustomModelSpendDay, "1d"), (CustomModelSpendHour, "1h")):
+        rows = await db.execute(select(table.model, table.team_id, table.user_id, table.nanos).filter_by(key_hash=""))
+        assert sorted(rows) == [("glm-5", "team-x", "", 4 * DOLLAR), ("qwen", "team-x", "", 4 * DOLLAR)]
+        await db.execute(delete(table).where(table.key_hash != ""))
+        team, member = Subject("team", "team-x"), Subject("team_user", "team-x", "HONG")
+        found = await spend_of(db, window(period, None, NOW), [team, member])
+        assert list(found.values()) == [{"glm-5": 4 * DOLLAR, "qwen": 4 * DOLLAR}, {}]
 
 
 async def test_old_days_and_hours_go_away_while_new_ones_are_written(db, clock):

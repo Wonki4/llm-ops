@@ -40,6 +40,9 @@ class CustomModelSpend(CustomBase):
 class _SpendOfTime:
     """Without the deployment, and only what cost something.
 
+    A team has a row of its own beside those of its keys, without a key and a user. Adding up weeks of
+    thousands of keys takes longer than a gateway waits.
+
     The time comes first everywhere: what is written now then lies together, however much there is from before.
     """
 

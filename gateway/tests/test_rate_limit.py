@@ -181,8 +181,8 @@ def test_the_feature_is_off_unless_everything_is_set(monkeypatch, missing):
 
 # ─── Budgets ──────────────────────────────────────────────────
 
-DECEMBER = Window("1mo@2026-12-01T00", 4e9, "2027-01-01")
-TODAY = Window("1d@2026-12-23T00", 4e9, "2026-12-24")
+DECEMBER = Window("1mo@2026-12-01T00", 0, 4e9, "2027-01-01")
+TODAY = Window("1d@2026-12-23T00", 0, 4e9, "2026-12-24")
 
 
 def budget(nanos, subject="HONG", model="A", window=DECEMBER):

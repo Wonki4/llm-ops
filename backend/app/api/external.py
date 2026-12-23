@@ -221,7 +221,7 @@ async def update_team_budget_by_name(
         )
         new_team_id = new_team.get("team_id", "")
         if given := _to_follow(update_fields):
-            await follow_litellm(db, Subject("team", new_team_id), "external-api", **given)
+            await follow_litellm(db, Subject("team", new_team_id), "external-api", held=None, **given)
         logger.info(
             "External API: created team %s (%s) via create_if_missing with %s",
             new_team_id,
