@@ -119,7 +119,10 @@ async def test_the_answer_of_a_save_is_the_new_table(portal, db):
     row = next(r for r in saved["rows"] if r["model"] == "glm-5")
     assert (row["budget"], row["own_budget"], row["tpm"], row["rpm"]) == (5, True, 10, None)
     assert (saved["scope"], saved["team_id"], saved["user_id"], saved["editable"]) == (
-        "team_user", "team-x", "HONG", True,
+        "team_user",
+        "team-x",
+        "HONG",
+        True,
     )
     assert await db.scalar(select(Budget.updated_by)) == "LEAD"
 
@@ -210,3 +213,13 @@ async def test_everyone_with_values_of_their_own(portal, db):
     assert [i["user_id"] for i in (await listed(portal, OWN, search="철수"))["items"]] == ["KIM"]
     assert [i["scope"] for i in (await listed(portal, OWN, search="hong"))["items"]] == ["user", "key"]
     assert [i["scope"] for i in (await listed(portal, OWN, page=2, page_size=4))["items"]] == ["key"]
+
+
+async def test_the_old_limits_of_a_key_change_without_its_total(portal, db, litellm):  # noqa: F811
+    sign_in(person("ADMIN", GlobalRole.SUPER_USER), db)
+    path = f"/api/admin/users/HONG/keys/{KEY1}/limits"
+    limits = {"model_tpm_limit": {"glm-5": 5}, "model_rpm_limit": {}}
+    assert (await portal.patch(path, json=limits)).status_code == 200
+    litellm.update_key.assert_awaited_once_with(KEY1, **limits)
+    assert (await portal.patch(path, json={"tpm_limit": None, "rpm_limit": 7})).status_code == 200
+    litellm.update_key.assert_awaited_with(KEY1, tpm_limit=None, rpm_limit=7)

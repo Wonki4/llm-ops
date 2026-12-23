@@ -353,7 +353,7 @@ async def update_user_key_limits(
     litellm: LiteLLMClient = Depends(get_litellm_client),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
-    """Update TPM/RPM (and per-model) limits for a user's key (super user only)."""
+    """Update the TPM/RPM and per-model limits that are sent, for a user's key (super user only)."""
     owner_result = await litellm_db.execute(
         text('SELECT user_id FROM "LiteLLM_VerificationToken" WHERE token = :token'),
         {"token": token},
@@ -367,12 +367,10 @@ async def update_user_key_limits(
             detail="Key does not belong to the specified user",
         )
 
-    update_kwargs: dict = {"tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
-    provided = body.model_dump(exclude_unset=True)
-    if "model_tpm_limit" in provided:
-        update_kwargs["model_tpm_limit"] = body.model_tpm_limit or {}
-    if "model_rpm_limit" in provided:
-        update_kwargs["model_rpm_limit"] = body.model_rpm_limit or {}
+    update_kwargs = body.model_dump(exclude_unset=True)
+    for name in ("model_tpm_limit", "model_rpm_limit"):
+        if name in update_kwargs:
+            update_kwargs[name] = update_kwargs[name] or {}
 
     await litellm.update_key(token, **update_kwargs)
     return {"status": "updated", **update_kwargs}
