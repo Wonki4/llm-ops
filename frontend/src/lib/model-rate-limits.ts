@@ -42,7 +42,7 @@ export function parseLimit(text: string): number | null | undefined {
   const digits = text.replace(/[,\s]/g, "");
   if (!digits) return null;
   const value = Number(digits);
-  return /^\d+$/.test(digits) && value >= 1 && value <= 1e12 ? value : undefined;
+  return /^\d+$/.test(digits) && value >= 1 && value < 1e12 ? value : undefined;
 }
 
 /** Whom a change made on this page is for, or null when it belongs on another page. */

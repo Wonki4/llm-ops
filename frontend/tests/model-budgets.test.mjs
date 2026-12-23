@@ -12,8 +12,8 @@ test("an amount is dollars with at most two decimals, empty means unlimited", ()
   assert.equal(parseMoney("  "), null);
   assert.equal(parseMoney("$1,000.50"), 1000.5);
   assert.equal(parseMoney("0"), 0);
-  assert.equal(parseMoney("1000000000"), 1e9);
-  for (const bad of ["-1", "1.234", "abc", "1e3", "10000000000", "$", "1.", ".5", "1000000000.01"]) assert.equal(parseMoney(bad), undefined, bad);
+  assert.equal(parseMoney("999999999.99"), 999999999.99);
+  for (const bad of ["-1", "1.234", "abc", "1e3", "10000000000", "$", "1.", ".5", "1000000000"]) assert.equal(parseMoney(bad), undefined, bad);
 });
 
 test("a small amount does not look like nothing", () => {

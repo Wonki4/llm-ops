@@ -1,0 +1,117 @@
+import { ALL_MODELS, parseMoney } from "./model-budgets";
+import { parseLimit, type RateLimitScope } from "./model-rate-limits";
+
+/** One model of a subject, or `*` for all of them together. */
+export interface LimitRow {
+  model: string;
+  /** false when the subject may no longer call the model. */
+  usable: boolean;
+  /** Without a price nothing adds up. */
+  priced: boolean;
+  /** null where there is no single spend, as for each member of a team. */
+  spent: number | null;
+  budget: number | null;
+  /** Whether the budget is the subject's own, and what applies without it. */
+  own_budget: boolean;
+  other_budget: number | null;
+  tpm: number | null;
+  rpm: number | null;
+  own_rate: boolean;
+  other_tpm: number | null;
+  other_rpm: number | null;
+  /** What LiteLLM applies besides: a budget for all models, TPM and RPM for one. */
+  litellm: LitellmBudget | { tpm: number | null; rpm: number | null } | null;
+}
+
+export interface LitellmBudget {
+  budget: number | null;
+  spent: number | null;
+  /** "only": no new budget applies, so this is the budget. "differs": it can block apart from the new one. */
+  state: "none" | "only" | "same" | "differs";
+}
+
+/** The budgets and limits of one subject. All three ids empty is the default of its kind. */
+export interface LimitsTable {
+  scope: RateLimitScope;
+  team_id: string;
+  user_id: string;
+  key_hash: string;
+  name: string;
+  month: string;
+  /** The day the next month starts. */
+  starts_again: string;
+  editable: boolean;
+  /** Whether TPM and RPM over all models can be set. */
+  total_rate: boolean;
+  /** A raise for a time of the budget over all models. */
+  boost: { budget: number; expires_at: string } | null;
+  rows: LimitRow[];
+}
+
+export interface LimitChange {
+  model: string;
+  budget?: number | null;
+  tpm?: number | null;
+  rpm?: number | null;
+  reset?: true;
+}
+
+export interface RowDraft {
+  budget: string;
+  tpm: string;
+  rpm: string;
+  /** Give up the subject's own values. */
+  reset: boolean;
+}
+
+export type Draft = Record<string, RowDraft>;
+
+const asText = (value: number | null) => value?.toLocaleString("en-US") ?? "";
+
+const startOf = (row: LimitRow): RowDraft => ({ budget: asText(row.budget), tpm: asText(row.tpm), rpm: asText(row.rpm), reset: false });
+
+export function draftOf(rows: LimitRow[]): Draft {
+  return Object.fromEntries(rows.map((row) => [row.model, startOf(row)]));
+}
+
+/** What the inputs of a row say. A cell nobody typed in keeps its value, also one that could not be typed. undefined is no number. */
+function typed(row: LimitRow, draft: RowDraft) {
+  const start = startOf(row);
+  return {
+    budget: draft.budget === start.budget ? row.budget : parseMoney(draft.budget),
+    tpm: draft.tpm === start.tpm ? row.tpm : parseLimit(draft.tpm),
+    rpm: draft.rpm === start.rpm ? row.rpm : parseLimit(draft.rpm),
+  };
+}
+
+/** The cells that hold no number, as "model cell". */
+export function badCells(rows: LimitRow[], draft: Draft): string[] {
+  return rows.flatMap((row) => {
+    const cells = draft[row.model].reset ? {} : typed(row, draft[row.model]);
+    return Object.entries(cells).flatMap(([cell, value]) => (value === undefined ? [`${row.model} ${cell}`] : []));
+  });
+}
+
+/** The rows to save, once there are no bad cells. A value nobody changed keeps following the default. */
+export function changesOf(rows: LimitRow[], draft: Draft): LimitChange[] {
+  return rows.flatMap((row): LimitChange[] => {
+    if (draft[row.model].reset) return [{ model: row.model, reset: true }];
+    const { budget, tpm, rpm } = typed(row, draft[row.model]);
+    const change = {
+      ...(budget !== row.budget && { budget }),
+      ...((tpm !== row.tpm || rpm !== row.rpm) && { tpm, rpm }),
+    };
+    return Object.keys(change).length ? [{ model: row.model, ...change }] : [];
+  });
+}
+
+export function litellmBudget(row: LimitRow): LitellmBudget | null {
+  return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
+}
+
+/** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there. */
+export function blockedUntilReset(row: LimitRow, draft: RowDraft): boolean {
+  const spent = litellmBudget(row)?.spent;
+  const budget = draft.reset ? row.other_budget : parseMoney(draft.budget);
+  return !!spent && !!budget && budget !== row.budget && spent >= budget;
+}

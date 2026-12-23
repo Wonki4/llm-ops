@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import ts from "typescript";
+
+// The module uses two others. They are put in front of it, without their imports and exports.
+const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
+const parts = await Promise.all(["model-rate-limits", "model-budgets", "subject-limits"].map(read));
+const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
+const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
+const { badCells, blockedUntilReset, changesOf, draftOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+
+const row = (model, more) => ({
+  model, usable: true, priced: true, spent: 0,
+  budget: null, own_budget: false, other_budget: null,
+  tpm: null, rpm: null, own_rate: false, other_tpm: null, other_rpm: null,
+  litellm: null, ...more,
+});
+const rows = [
+  row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, litellm: { budget: 50, spent: 45, state: "same" } }),
+  row("A", { budget: 20, other_budget: 20 }),
+  row("B", { tpm: 1200, rpm: null, own_rate: true }),
+];
+const edit = (model, part) => {
+  const draft = draftOf(rows);
+  return { ...draft, [model]: { ...draft[model], ...part } };
+};
+
+test("nothing typed is nothing to save", () => {
+  assert.deepEqual(changesOf(rows, draftOf(rows)), []);
+  assert.deepEqual(changesOf(rows, edit("*", { budget: " $50.00 ", tpm: "1,000" })), []);
+});
+
+test("only the changed row is sent, and the budget apart from TPM and RPM", () => {
+  assert.deepEqual(changesOf(rows, edit("A", { budget: "35.5" })), [{ model: "A", budget: 35.5 }]);
+  assert.deepEqual(changesOf(rows, edit("A", { budget: "" })), [{ model: "A", budget: null }]);
+  assert.deepEqual(changesOf(rows, edit("A", { budget: "0" })), [{ model: "A", budget: 0 }]);
+});
+
+test("TPM and RPM are one limit and go together", () => {
+  assert.deepEqual(changesOf(rows, edit("*", { rpm: "20" })), [{ model: "*", tpm: 1000, rpm: 20 }]);
+  assert.deepEqual(changesOf(rows, edit("B", { tpm: "" })), [{ model: "B", tpm: null, rpm: null }]);
+  assert.deepEqual(changesOf(rows, edit("A", { rpm: "5", budget: "1" })), [{ model: "A", budget: 1, tpm: null, rpm: 5 }]);
+});
+
+test("an old budget with more decimals stays as it is until someone types another", () => {
+  const old = [row("*", { budget: 33.33333, own_budget: true })];
+  assert.deepEqual(badCells(old, draftOf(old)), []);
+  assert.deepEqual(changesOf(old, draftOf(old)), []);
+  assert.deepEqual(changesOf(old, { "*": { ...draftOf(old)["*"], rpm: "5" } }), [{ model: "*", tpm: null, rpm: 5 }]);
+});
+
+test("back to the default sends that alone, whatever was typed", () => {
+  assert.deepEqual(changesOf(rows, edit("*", { reset: true, budget: "7" })), [{ model: "*", reset: true }]);
+});
+
+test("a cell that holds no number is named, and one of a row that is reset does not matter", () => {
+  assert.deepEqual(badCells(rows, draftOf(rows)), []);
+  assert.deepEqual(badCells(rows, edit("A", { budget: "1.234", rpm: "0" })), ["A budget", "A rpm"]);
+  assert.deepEqual(badCells(rows, edit("A", { budget: "1000000000" })), ["A budget"]);
+  assert.deepEqual(badCells(rows, edit("A", { tpm: "1000000000000" })), ["A tpm"]);
+  assert.deepEqual(badCells(rows, edit("*", { budget: "x", reset: true })), []);
+});
+
+test("an amount LiteLLM has already counted past blocks until the month is over", () => {
+  const total = rows[0];
+  const draft = (part) => ({ ...draftOf(rows)["*"], ...part });
+  assert.equal(blockedUntilReset(total, draft({ budget: "40" })), true);
+  assert.equal(blockedUntilReset(total, draft({ budget: "45" })), true);
+  assert.equal(blockedUntilReset(total, draft({ budget: "46" })), false);
+  assert.equal(blockedUntilReset(total, draft({ budget: "" })), false);
+  assert.equal(blockedUntilReset(total, draft({ budget: "x" })), false);
+  assert.equal(blockedUntilReset(total, draft({ reset: true })), true); // the common budget is 30
+  assert.equal(blockedUntilReset(total, draft({})), false); // nothing changes
+  assert.equal(blockedUntilReset(total, draft({ budget: "0" })), false); // $0 always blocks
+  assert.equal(blockedUntilReset({ ...total, litellm: { budget: null, spent: null, state: "none" } }, draft({ budget: "1" })), false);
+  assert.equal(blockedUntilReset({ ...total, litellm: null }, draft({ budget: "1" })), false);
+});

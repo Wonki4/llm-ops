@@ -41,6 +41,7 @@ export interface AppliedBudgetsOfMonth {
   subjects: BudgetSubject[];
 }
 
+/** LiteLLM is told this amount for "no limit". */
 const MOST = 1e9;
 
 /** null is unlimited, undefined is not an amount. */
@@ -48,7 +49,7 @@ export function parseMoney(text: string): number | null | undefined {
   const digits = text.replace(/[,\s]/g, "");
   if (!digits) return null;
   const value = Number(digits.replace(/^\$/, ""));
-  return /^\$?\d+(\.\d{1,2})?$/.test(digits) && value <= MOST ? value : undefined;
+  return /^\$?\d+(\.\d{1,2})?$/.test(digits) && value < MOST ? value : undefined;
 }
 
 /** Dollars and cents, rounded down: $49.999 of $50.00 is not used up yet. */
@@ -60,7 +61,7 @@ export function money(value: number): string {
 }
 
 /** Whether the gateway blocks because of this budget. */
-export function isUsedUp({ spent, budget }: BudgetRow): boolean {
+export function isUsedUp({ spent, budget }: Pick<BudgetRow, "spent" | "budget">): boolean {
   return budget !== null && spent !== null && spent >= budget;
 }
 
