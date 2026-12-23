@@ -105,3 +105,17 @@ def test_a_window_says_when_it_starts_and_ends_for_the_screens():
         "end": "2026-12-23T18:00:00+09:00",
     }
     assert isinstance(window("1d", None, NOW), Window)
+
+
+@pytest.mark.parametrize(
+    ("name", "count", "last"),
+    [
+        ("7d@2026-12-21T00", 7, "2026-12-27T00:00:00+09:00"),
+        ("10d@2026-12-25T00", 10, "2027-01-03T00:00:00+09:00"),
+        ("1h@2026-12-23T14", 1, "2026-12-23T14:00:00+09:00"),
+        ("6h@2026-12-23T18", 6, "2026-12-23T23:00:00+09:00"),
+    ],
+)
+def test_the_days_or_hours_a_window_is_made_of(name, count, last):
+    starts = parse(name).starts()
+    assert (len(starts), starts[0], starts[-1].isoformat()) == (count, parse(name).start, last)

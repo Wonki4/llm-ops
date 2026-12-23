@@ -38,10 +38,13 @@ class CustomModelSpend(CustomBase):
 
 
 class _SpendOfTime:
-    """Without the deployment, and only what cost something. A key comes first: its rows then lie together."""
+    """Without the deployment, and only what cost something.
 
-    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    The time comes first everywhere: what is written now then lies together, however much there is from before.
+    """
+
     start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     team_id: Mapped[str] = mapped_column(String(256), primary_key=True)  # empty for a personal key
     model: Mapped[str] = mapped_column(String(256), primary_key=True)
@@ -51,9 +54,8 @@ class _SpendOfTime:
     def __table_args__(cls) -> tuple:  # noqa: N805
         name = cls.__tablename__
         return (
-            Index(f"ix_{name}_user", "user_id", "start", postgresql_where=text("team_id = ''")),
-            Index(f"ix_{name}_team", "team_id", "start", "user_id", postgresql_where=text("team_id <> ''")),
-            Index(f"ix_{name}_start", "start"),
+            Index(f"ix_{name}_user", "start", "user_id", postgresql_where=text("team_id = ''")),
+            Index(f"ix_{name}_team", "start", "team_id", "user_id", postgresql_where=text("team_id <> ''")),
         )
 
 

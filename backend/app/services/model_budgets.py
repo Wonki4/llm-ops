@@ -106,7 +106,7 @@ async def add_spend(db: AsyncSession, litellm_db: AsyncSession, batch_id: str, r
             numbers[i] += number
         for table, start in ((CustomModelSpendDay, hour.replace(hour=0)), (CustomModelSpendHour, hour)):
             if r.nanos and start > now - _KEPT[table]:
-                of_time[table][r.key_hash, start, user, team, model] += r.nanos
+                of_time[table][start, r.key_hash, user, team, model] += r.nanos
     # In one order, so that two batches never wait for each other's rows.
     if sums:
         await db.execute(_ADD, _columns(_ADD_COLUMNS, [(*who, *numbers) for who, numbers in sorted(sums.items())]))
@@ -141,7 +141,7 @@ _ADD = text(
 _KEPT = {CustomModelSpendDay: timedelta(days=MOST_DAYS + 10), CustomModelSpendHour: timedelta(days=2)}
 _CLEARED_AT_ONCE = 5000  # by every batch, of which there are 64 a minute
 
-_TIME_KEYS = ("key_hash", "start", "user_id", "team_id", "model")
+_TIME_KEYS = ("start", "key_hash", "user_id", "team_id", "model")
 _TIME_COLUMNS = (*_TIME_KEYS, "nanos")
 _TIME_TYPES = {"start": "timestamptz", "nanos": "bigint"}
 _ADD_OF_TIME = {
@@ -189,7 +189,7 @@ def _rows_of(window: Window) -> tuple[type, list]:
     if window.period == MONTH:
         return Spend, [Spend.month == window.month]
     table = CustomModelSpendHour if window.has_hours else CustomModelSpendDay
-    return table, [table.start >= window.start, table.start < window.end]
+    return table, [table.start.in_(window.starts())]  # not a range: PostgreSQL would read all of it
 
 
 async def spend_of(db: AsyncSession, window: Window, subjects: Iterable[Subject]) -> dict[Subject, dict[str, int]]:

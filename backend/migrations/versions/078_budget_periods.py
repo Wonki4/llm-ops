@@ -20,8 +20,8 @@ def upgrade():
     for name in _TABLES:
         op.create_table(
             name,
-            sa.Column("key_hash", sa.String(64), primary_key=True),
             sa.Column("start", sa.DateTime(timezone=True), primary_key=True),
+            sa.Column("key_hash", sa.String(64), primary_key=True),
             sa.Column("user_id", sa.String(256), primary_key=True),
             sa.Column("team_id", sa.String(256), primary_key=True),
             sa.Column("model", sa.String(256), primary_key=True),
@@ -29,11 +29,10 @@ def upgrade():
         )
         # Room for the next minute's amount beside the last one, without touching the indexes.
         op.execute(f"ALTER TABLE {name} SET (fillfactor = 80)")
-        op.create_index(f"ix_{name}_user", name, ["user_id", "start"], postgresql_where=sa.text("team_id = ''"))
+        op.create_index(f"ix_{name}_user", name, ["start", "user_id"], postgresql_where=sa.text("team_id = ''"))
         op.create_index(
-            f"ix_{name}_team", name, ["team_id", "start", "user_id"], postgresql_where=sa.text("team_id <> ''")
+            f"ix_{name}_team", name, ["start", "team_id", "user_id"], postgresql_where=sa.text("team_id <> ''")
         )
-        op.create_index(f"ix_{name}_start", name, ["start"])
 
 
 def downgrade():

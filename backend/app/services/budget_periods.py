@@ -39,6 +39,12 @@ class Window(NamedTuple):
     def has_hours(self) -> bool:
         return self.period.endswith("h")
 
+    def starts(self) -> list[datetime]:
+        """When its days start, or its hours if it has hours."""
+        if self.has_hours:
+            return [self.start.replace(hour=self.start.hour + i) for i in range(_number(self.period))]
+        return [self.start + timedelta(days=i) for i in range((self.end.date() - self.start.date()).days)]
+
     def shown(self) -> dict[str, str]:
         """For the screens: a day where it starts at midnight, a moment otherwise."""
 
@@ -107,6 +113,11 @@ def window(period: str, since: date | None, now: datetime) -> Window:
         day = first + timedelta(days=gone)
         start = start.replace(year=day.year, month=day.month, day=day.day)
     return Window(period, start, _end(period, start))
+
+
+def window_until(period: str, end: datetime, now: datetime) -> Window:
+    """The window ``now`` is in, of a period that was known to be over at ``end``."""
+    return window(period, today(end) - timedelta(days=_number(period)) if counts_days(period) else None, now)
 
 
 def cycle(period: str, since: date | None) -> str:
