@@ -1,23 +1,24 @@
 "use client";
 
-// The budgets and limits of one subject as one table, with a row per model.
+// The budgets and limits of one subject as one table, with a row per model that has any.
 // Every screen that sets them uses this table. The backend decides who may change it.
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { Loader2, Pencil } from "lucide-react";
+import { Loader2, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { PeriodInput, useDay, usePeriodText } from "@/components/budget-period";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, litellmBudget, startEdit, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, isSet, litellmBudget, startEdit, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -229,8 +230,6 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
 
 // ─── The table ────────────────────────────────────────────────
 
-const says = (row: LimitRow) => !row.usable || !!row.spent || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null) || row.own_budget || row.own_rate;
-
 function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEditing, onCancel }: { table: LimitsTable } & Omit<Props, "bare">) {
   const t = useTranslations("subjectLimits");
   const tp = useTranslations("budgetPeriods");
@@ -239,9 +238,11 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
   const [edit, setEdit] = useState<Edit | null>(startEditing && editable ? startEdit(table.rows) : null);
   const [showBad, setShowBad] = useState(false);
   const [search, setSearch] = useState("");
-  const [all, setAll] = useState(false);
+  /** The models that got a row while editing. */
+  const [added, setAdded] = useState<string[]>([]);
   const close = () => {
     setEdit(null);
+    setAdded([]);
     setShowBad(false);
   };
   const save = useSaveLimits(path, () => {
@@ -253,10 +254,10 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
   const hasSpend = total.spent !== null;
   const bad = edit ? badCells(edit) : [];
   const changes = edit && !bad.length ? changesOf(edit) : [];
-  const asked = search.trim().toLowerCase();
-  const found = models.filter((x) => x.model.toLowerCase().includes(asked));
-  const few = models.length > MANY && !edit && !asked && !all;
-  const shown = few ? found.filter(says) : found;
+  const listed = [...models.filter(isSet), ...added.flatMap((name) => models.filter((x) => x.model === name))];
+  const addable = models.filter((x) => x.usable && !listed.includes(x));
+  const asked = listed.length > MANY ? search.trim().toLowerCase() : "";
+  const shown = listed.filter((x) => x.model.toLowerCase().includes(asked));
   const inherited = table.rows.some((x) => (!x.own_budget && x.budget !== null) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
 
   function cancel() {
@@ -294,7 +295,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
           </Button>
         )}
       </div>
-      {models.length > MANY && <Input type="search" className="max-w-xs" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("searchModel")} aria-label={t("searchModel")} />}
+      {listed.length > MANY && <Input type="search" className="max-w-xs" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("searchModel")} aria-label={t("searchModel")} />}
       <div className="@container rounded-lg border">
         <Table className="max-sm:block">
           <TableHeader className="max-sm:hidden">
@@ -325,11 +326,29 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
           </TableBody>
         </Table>
       </div>
-      {asked && !found.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
-      {models.length > MANY && !edit && !asked && (all || shown.length < models.length) && (
-        <button type="button" className="text-sm text-primary hover:underline" onClick={() => setAll(!all)}>
-          {all ? t("fewerModels") : t("moreModels", { count: models.length - shown.length })}
-        </button>
+      {asked && !shown.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
+      {edit && addable.length > 0 && (
+        <FormSelect
+          size="sm"
+          aria-label={t("addModel")}
+          value=""
+          placeholder={
+            <>
+              <Plus className="size-3.5" />
+              {t("addModel")}
+            </>
+          }
+          onValueChange={(name) => {
+            setSearch("");
+            setAdded((x) => [...x, name]);
+          }}
+        >
+          {addable.map((x) => (
+            <FormSelectItem key={x.model} value={x.model}>
+              {x.model}
+            </FormSelectItem>
+          ))}
+        </FormSelect>
       )}
       {edit && (
         <div className="flex flex-wrap items-center justify-end gap-2">

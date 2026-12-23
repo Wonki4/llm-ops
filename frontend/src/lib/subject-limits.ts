@@ -172,6 +172,11 @@ export function litellmBudget(row: LimitRow): LitellmBudget | null {
   return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
 }
 
+/** Whether anything is set for the row. An own "no limit" is, as it keeps the default from applying. */
+export function isSet(row: LimitRow): boolean {
+  return row.own_budget || row.own_rate || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null);
+}
+
 /** Whether the row has values of the subject's own, here or only in LiteLLM. */
 export function canGiveUp(row: LimitRow): boolean {
   return row.own_budget || row.own_rate || !!litellmBudget(row)?.own;

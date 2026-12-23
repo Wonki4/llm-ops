@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { badCells, besideTotal, blockedUntilReset: blocks, canGiveUp, changesOf, settingsOf, startEdit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { badCells, besideTotal, blockedUntilReset: blocks, canGiveUp, changesOf, isSet, settingsOf, startEdit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -109,6 +109,19 @@ test("own values can be given up, also a budget only LiteLLM has", () => {
   assert.equal(canGiveUp(rows[2]), true);
   const total = (own) => row("*", { budget: 50, litellm: { budget: 80, spent: 0, state: "differs", own } });
   assert.deepEqual([canGiveUp(total(true)), canGiveUp(total(false))], [true, false]);
+});
+
+test("a model without any limit is not worth a row, whatever was spent on it", () => {
+  assert.equal(isSet(row("A")), false);
+  assert.equal(isSet(row("A", { spent: 12 })), false);
+  assert.equal(isSet(row("A", { usable: false, spent: 12 })), false);
+  assert.equal(isSet(row("A", { budget: 0 })), true);
+  assert.equal(isSet(row("A", { tpm: 5 })), true);
+  assert.equal(isSet(row("A", { rpm: 5 })), true);
+  assert.equal(isSet(row("A", { litellm: { tpm: 5, rpm: null } })), true);
+  // Its own "no limit" keeps the default from applying.
+  assert.equal(isSet(row("A", { own_budget: true, other_budget: 10 })), true);
+  assert.equal(isSet(row("A", { own_rate: true, other_tpm: 10 })), true);
 });
 
 test("an amount LiteLLM has already counted past blocks until its count starts again", () => {

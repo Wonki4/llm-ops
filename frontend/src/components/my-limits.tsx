@@ -208,7 +208,7 @@ function NumbersTable({ columns, children }: { columns: string[]; children: Reac
   );
 }
 
-/** What was spent beside the budgets: over all models together, if there is such a row, then per model. */
+/** What was spent beside the budgets: over all models together, if there is such a row, then per model that has one. */
 function BudgetTable({ rows }: { rows: BudgetRow[] }) {
   const t = useTranslations("modelBudgets");
   const shared = useTranslations("modelRateLimits");
@@ -217,7 +217,7 @@ function BudgetTable({ rows }: { rows: BudgetRow[] }) {
   const total = rows.filter((x) => x.model === ALL_MODELS);
   return (
     <NumbersTable columns={[shared("model"), t("spent"), t("budget")]}>
-      {[...total, ...rows.filter((x) => x.model !== ALL_MODELS)].map((x) => (
+      {[...total, ...rows.filter((x) => x.model !== ALL_MODELS && x.budget !== null)].map((x) => (
         <TableRow key={x.model} className={x.model === ALL_MODELS ? "font-bold" : undefined}>
           {x.model === ALL_MODELS ? <TableCell className="break-keep whitespace-normal">{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
           <TableCell className="break-keep whitespace-normal">
