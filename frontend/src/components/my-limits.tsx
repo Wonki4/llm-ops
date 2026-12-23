@@ -298,7 +298,7 @@ export function TeamLimits({
   const data = query.data;
   const subject = data?.subjects.find((x) => x.scope === scope);
   // Until the new budgets are known, LiteLLM's would look like the only one.
-  const old = query.isPending ? "hidden" : oldBudget(litellm, subject);
+  const old = query.isPending && !query.failureCount ? "hidden" : oldBudget(litellm, subject);
   return (
     <SubjectCard testId={`limits-${scope}`} title={t(`title_${scope}`)} hint={t(`hint_${scope}`)}>
       {data && subject && old !== "only" && (

@@ -83,7 +83,7 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
   const budget = personalBudget(me);
   const mine = useMyBudgets();
   // Until the new budgets are known, LiteLLM's would look like the only one.
-  const old = mine.isPending ? "hidden" : oldBudget({ max_budget: budget.maxBudget, spend: budget.spend }, mine.data?.subjects.find((x) => x.scope === "user"));
+  const old = mine.isPending && !mine.failureCount ? "hidden" : oldBudget({ max_budget: budget.maxBudget, spend: budget.spend }, mine.data?.subjects.find((x) => x.scope === "user"));
   const reset = spendWindow(me);
   const limit = budget.maxBudget === null ? t("unlimited") : money(budget.maxBudget);
   const grant = grantEntries(me.models ?? []);
