@@ -363,7 +363,9 @@ async def delete_access_group(
     """Remove the group from its models, then from every user's grant, then its budgets and limits: what is
     left of a deleted name would come back to life if a group of that name were created again."""
     catalog = await _catalog(litellm)
-    await _models_of(db, catalog, group)
+    still_named = 'SELECT 1 FROM "LiteLLM_UserTable" WHERE :group = ANY(models) LIMIT 1'
+    if group in catalog.models or not await _fetch(litellm_db, still_named, {"group": group}):
+        await _models_of(db, catalog, group)  # or people are left of a deletion that broke off
     if group == (await group_order(db)).default:
         raise HTTPException(409, "This group is given to everyone; choose another default group first")
     if catalog.locked(group):

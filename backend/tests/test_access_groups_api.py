@@ -293,6 +293,17 @@ async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm
     assert (await access(db))["KIM"] == ["glm"] and "lost" not in await names(client)
 
 
+async def test_deleting_goes_on_where_it_broke_off(client, litellm, db):
+    """LiteLLM deleted the group, but people still have its name: they would be in a new group of that name."""
+    await people(db, KIM=["half-gone", "glm"])
+    resp = await client.delete(f"{URL}/half-gone")
+    assert resp.status_code == 200 and resp.json()["revoked_users"] == 1, resp.text
+    assert (await access(db))["KIM"] == ["glm"]
+    assert (await client.delete(f"{URL}/half-gone")).status_code == 404
+    assert (await client.delete(f"{URL}/gpt-oss")).status_code == 404, "a model people were given is no group"
+    assert (await access(db))["USER002"] == ["gpt-oss"]
+
+
 async def test_the_group_for_everybody_is_not_deleted(client, litellm, db):
     await save_default(db, "reasoning", "ADMIN")
     resp = await client.delete(f"{URL}/reasoning")
