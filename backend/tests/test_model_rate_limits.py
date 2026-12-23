@@ -6,7 +6,7 @@ import pytest
 
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.services import model_rate_limits as service
-from app.services.model_rate_limits import Caller, pick, served_models, subject_error
+from app.services.model_rate_limits import Caller, pick, served_models
 
 KEY = "a" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
@@ -82,27 +82,6 @@ def test_a_call_without_a_team_or_a_user_skips_those_limits():
     rules = [rule("user", 100), rule("team_user", 60), rule("key", 30), rule("team", 500)]
     assert set(rpms(rules, PERSONAL)) == {"user", "key"}
     assert set(rpms(rules, Caller("", "team-x", KEY))) == {"key", "team"}
-
-
-@pytest.mark.parametrize(
-    ("scope", "subject", "ok"),
-    [
-        ("user", ("", "", ""), True),
-        ("user", ("", "HONG", ""), True),
-        ("user", ("team-x", "HONG", ""), False),
-        ("team_user", ("", "", ""), True),
-        ("team_user", ("team-x", "", ""), True),
-        ("team_user", ("team-x", "HONG", ""), True),
-        ("team_user", ("", "HONG", ""), False),
-        ("key", ("", "", KEY), True),
-        ("key", ("", "", "sk-a-raw-key"), False),
-        ("key", ("team-x", "", ""), False),
-        ("team", ("team-x", "", ""), True),
-        ("team", ("team-x", "HONG", ""), False),
-    ],
-)
-def test_a_subject_has_to_fit_its_scope(scope, subject, ok):
-    assert (subject_error(scope, *subject) is None) is ok
 
 
 async def test_the_names_of_models_are_kept_and_a_failed_read_is_repeated_soon(monkeypatch):

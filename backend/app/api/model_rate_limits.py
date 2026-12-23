@@ -1,213 +1,36 @@
-"""Per-model rate limits the inference gateway enforces.
+"""Per-model rate limits the inference gateway enforces, as a user and the gateway read them.
 
-Super users set them. A user can read the ones that apply to them. The gateway reads all
-rules and the owners of keys through ``/api/external``, with ``rules_for_gateway`` and ``key_owners``.
+They are set through ``subject_limits``. The gateway reads all rules and the owners of keys
+through ``/api/external``, with ``rules_for_gateway`` and ``key_owners``.
 """
 
-import uuid
 from collections import defaultdict
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.dialects.postgresql import insert
+from fastapi import APIRouter, Depends
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user, require_super_user
+from app.auth.deps import get_current_user
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_budgets import ALL_MODELS, months
+from app.services.model_budgets import months
 from app.services.model_prices import current_prices
 from app.services.model_rate_limits import (
     Caller,
-    keys_named,
     pick,
     served_models,
     source_of,
-    subject_error,
     team_names,
 )
 
 router = APIRouter(tags=["model-rate-limits"])
 
-# Rows of the "still in LiteLLM" list. It is a reading aid until those limits move here.
-_LITELLM_ROWS = 200
-
-
-class RuleSubject(BaseModel):
-    """The model a limit or a budget is for, and whom it holds."""
-
-    model: str = Field(max_length=256)
-    scope: Literal["user", "team_user", "key", "team"]
-    team_id: str = Field("", max_length=256)
-    user_id: str = Field("", max_length=256)
-    key_hash: str = Field("", max_length=64)
-
-    @field_validator("model")
-    @classmethod
-    def _one_model(cls, value: str) -> str:
-        value = value.strip()
-        # A comma separates models in a request.
-        if not value or "," in value or "\x00" in value:
-            raise ValueError("name one model")
-        return value
-
-    @model_validator(mode="after")
-    def _subject_fits(self) -> "RuleSubject":
-        if error := subject_error(self.scope, self.team_id, self.user_id, self.key_hash):
-            raise ValueError(error)
-        return self
-
-    @property
-    def is_default(self) -> bool:
-        return not (self.team_id or self.user_id or self.key_hash)
-
-    @property
-    def subject(self) -> dict:
-        """The columns that name one rule."""
-        return self.model_dump(include={"model", "scope", "team_id", "user_id", "key_hash"})
-
-
-class RuleBody(RuleSubject):
-    rpm: int | None = Field(None, ge=1, le=10**12)
-    tpm: int | None = Field(None, ge=1, le=10**12)
-
-    @field_validator("model")
-    @classmethod
-    def _not_all_models(cls, value: str) -> str:
-        if value == ALL_MODELS:
-            raise ValueError("limits over all models stay in LiteLLM")
-        return value
-
-
-# ─── Rules of one model ───────────────────────────────────────
-
-
-def _serialize(rule: Rule, teams: dict, keys: dict) -> dict:
-    alias, owner = keys.get(rule.key_hash, (None, None))
-    return {
-        "id": str(rule.id),
-        "model": rule.model,
-        "scope": rule.scope,
-        "team_id": rule.team_id,
-        "team_alias": teams.get(rule.team_id),
-        "user_id": rule.user_id,
-        "key_hash": rule.key_hash,
-        "key_alias": alias,
-        "key_owner": owner,
-        "rpm": rule.rpm,
-        "tpm": rule.tpm,
-        "updated_by": rule.updated_by,
-        "updated_at": rule.updated_at.isoformat() if rule.updated_at else None,
-    }
-
-
-def _number(value: str | None) -> int | None:
-    try:
-        return int(float(value)) if value is not None else None
-    except (ValueError, OverflowError):
-        return None
-
-
-async def _limits_in_litellm(litellm_db: AsyncSession, model: str) -> list[dict]:
-    """Key and team limits for the model that LiteLLM enforces itself, next to the rules here."""
-    rows = await litellm_db.execute(
-        text(
-            """
-            SELECT * FROM (
-                SELECT 'team' AS scope, team_id AS subject, coalesce(team_alias, team_id) AS name, NULL AS owner,
-                       metadata->'model_rpm_limit'->>CAST(:model AS text) AS rpm,
-                       metadata->'model_tpm_limit'->>CAST(:model AS text) AS tpm
-                FROM "LiteLLM_TeamTable"
-                UNION ALL
-                SELECT 'key', token, key_alias, user_id,
-                       metadata->'model_rpm_limit'->>CAST(:model AS text),
-                       metadata->'model_tpm_limit'->>CAST(:model AS text)
-                FROM "LiteLLM_VerificationToken"
-            ) found WHERE rpm IS NOT NULL OR tpm IS NOT NULL ORDER BY scope DESC, name LIMIT :rows
-            """
-        ),
-        {"model": model, "rows": _LITELLM_ROWS},
-    )
-    return [
-        {
-            "scope": r.scope,
-            "subject": r.subject,
-            "name": r.name,
-            "owner": r.owner,
-            "rpm": _number(r.rpm),
-            "tpm": _number(r.tpm),
-        }
-        for r in rows
-    ]
-
-
-@router.get("/api/admin/model-rate-limits")
-async def list_rules(
-    model: str = Query(min_length=1, max_length=256),
-    user: CustomUser = Depends(require_super_user),
-    db: AsyncSession = Depends(get_db),
-    litellm_db: AsyncSession = Depends(get_litellm_db),
-) -> dict:
-    rules = (
-        await db.scalars(select(Rule).where(Rule.model == model).order_by(Rule.scope, Rule.team_id, Rule.user_id))
-    ).all()
-    teams = await team_names(litellm_db, {r.team_id for r in rules if r.team_id})
-    keys = await keys_named(litellm_db, {r.key_hash for r in rules if r.key_hash})
-    return {
-        "rules": [_serialize(r, teams, keys) for r in rules],
-        "litellm": await _limits_in_litellm(litellm_db, model),
-    }
-
-
-@router.put("/api/admin/model-rate-limits")
-async def save_rule(
-    body: RuleBody,
-    user: CustomUser = Depends(require_super_user),
-    db: AsyncSession = Depends(get_db),
-    litellm_db: AsyncSession = Depends(get_litellm_db),
-) -> dict | None:
-    """Create or replace the rule for this model and subject. An empty default is no rule."""
-    subject = body.subject
-    if body.is_default and body.rpm is None and body.tpm is None:
-        await db.execute(delete(Rule).filter_by(**subject))
-        await db.commit()
-        return None
-    values = {"rpm": body.rpm, "tpm": body.tpm, "updated_by": user.user_id}
-    rule = (
-        await db.scalars(
-            insert(Rule)
-            .values(id=uuid.uuid4(), **subject, **values)
-            .on_conflict_do_update(
-                constraint="uq_custom_model_rate_limit_subject", set_=values | {"updated_at": func.now()}
-            )
-            .returning(Rule),
-            execution_options={"populate_existing": True},
-        )
-    ).one()
-    await db.commit()
-    teams = await team_names(litellm_db, {rule.team_id} - {""})
-    return _serialize(rule, teams, await keys_named(litellm_db, {rule.key_hash} - {""}))
-
-
-@router.delete("/api/admin/model-rate-limits/{rule_id}")
-async def delete_rule(
-    rule_id: uuid.UUID, user: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)
-) -> dict:
-    deleted = await db.scalar(delete(Rule).where(Rule.id == rule_id).returning(Rule.id))
-    await db.commit()
-    if deleted is None:
-        raise HTTPException(status_code=404, detail="Rate limit not found")
-    return {"deleted": True, "id": str(rule_id)}
-
-
-# ─── What applies to one user or team ─────────────────────────
+# ─── What applies to one user ─────────────────────────────────
 
 
 def _applied(rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None) -> dict:
@@ -268,37 +91,6 @@ async def applied_to_user(db: AsyncSession, litellm_db: AsyncSession, user_id: s
             if rule.scope == "key":
                 rows.append(_applied(rule, key_hash=rule.key_hash, key_alias=aliases.get(rule.key_hash)))
     return rows
-
-
-async def applied_to_team(db: AsyncSession, litellm_db: AsyncSession, team_id: str) -> list[dict]:
-    """The team's own limit, the limit per member, and the members who have their own."""
-    alias = (await team_names(litellm_db, {team_id})).get(team_id)
-    rows = []
-    for of_model in (
-        await _by_model(db, Rule.team_id.in_(["", team_id]), Rule.scope.in_(["team", "team_user"]))
-    ).values():
-        # No portal user has an empty id, so a placeholder finds the limit of a member without an exception.
-        picked = pick(
-            [r for r in of_model if not r.user_id], Caller(user_id="any member", team_id=team_id, key_hash="")
-        )
-        rows += [_applied(rule, team_id=team_id, team_alias=alias) for rule in picked.values()]
-        rows += [_applied(r, team_id=team_id, team_alias=alias, user_id=r.user_id) for r in of_model if r.user_id]
-    return rows
-
-
-@router.get("/api/admin/model-rate-limits/applied")
-async def list_applied(
-    user_id: str | None = Query(None, min_length=1, max_length=256),
-    team_id: str | None = Query(None, min_length=1, max_length=256),
-    user: CustomUser = Depends(require_super_user),
-    db: AsyncSession = Depends(get_db),
-    litellm_db: AsyncSession = Depends(get_litellm_db),
-) -> dict:
-    if (user_id is None) == (team_id is None):
-        raise HTTPException(status_code=422, detail="Give either user_id or team_id")
-    if user_id is not None:
-        return {"limits": await applied_to_user(db, litellm_db, user_id)}
-    return {"limits": await applied_to_team(db, litellm_db, team_id)}
 
 
 @router.get("/api/me/model-rate-limits")

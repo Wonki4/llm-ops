@@ -75,7 +75,7 @@ class Change(BaseModel):
 R = TypeVar("R", Budget, RateLimit)
 
 
-class _Found(NamedTuple):
+class Found(NamedTuple):
     own: Any = None
     other: Any = None  # what applies without the own rule
 
@@ -90,18 +90,24 @@ def _line(subject: Subject) -> list[Subject]:
     return line
 
 
-async def _rules(db: AsyncSession, table: type[R], subject: Subject, model: str | None = None) -> dict[str, _Found]:
-    line = _line(subject)
-    names = tuple_(table.team_id, table.user_id, table.key_hash)
-    where = [table.scope == subject.scope, names.in_([s[1:] for s in line])]
+async def rules_of(
+    db: AsyncSession, table: type[R], subjects: Iterable[Subject], model: str | None = None
+) -> dict[Subject, dict[str, Found]]:
+    """For each subject and model its own rule, and the one that applies without it."""
+    lines = {subject: _line(subject) for subject in subjects}
+    names = tuple_(table.scope, table.team_id, table.user_id, table.key_hash)
+    where = [names.in_({tuple(s) for line in lines.values() for s in line})]
     if model is not None:
         where.append(table.model == model)
     by_model: dict[str, dict[Subject, R]] = defaultdict(dict)
     for rule in await db.scalars(select(table).where(*where).execution_options(populate_existing=True)):
         by_model[rule.model][Subject(rule.scope, rule.team_id, rule.user_id, rule.key_hash)] = rule
     return {
-        name: _Found(rules.get(subject), next((rules[s] for s in line[1:] if s in rules), None))
-        for name, rules in by_model.items()
+        subject: {
+            name: Found(rules.get(subject), next((rules[s] for s in line[1:] if s in rules), None))
+            for name, rules in by_model.items()
+        }
+        for subject, line in lines.items()
     }
 
 
@@ -109,9 +115,7 @@ async def _put(db: AsyncSession, table: type[R], subject: Subject, model: str, v
     await db.execute(
         insert(table)
         .values(id=uuid.uuid4(), model=model, **subject._asdict(), **values)
-        .on_conflict_do_update(
-            constraint=f"uq_{table.__tablename__}_subject", set_=values | {"updated_at": func.now()}
-        )
+        .on_conflict_do_update(constraint=f"uq_{table.__tablename__}_subject", set_=values | {"updated_at": func.now()})
     )
 
 
@@ -165,7 +169,7 @@ async def _usable(litellm_db: AsyncSession, subject: Subject, now: Totals, serve
 # ─── Reading ──────────────────────────────────────────────────
 
 
-def _budget_of(found: _Found) -> dict:
+def _budget_of(found: Found) -> dict:
     applied = found.own or found.other
     return {
         "budget": applied and dollars(applied.nanos),
@@ -174,7 +178,7 @@ def _budget_of(found: _Found) -> dict:
     }
 
 
-def _rate_of(found: _Found) -> dict:
+def _rate_of(found: Found) -> dict:
     applied = found.own or found.other
     return {
         "tpm": applied and applied.tpm,
@@ -185,7 +189,7 @@ def _rate_of(found: _Found) -> dict:
     }
 
 
-def _total_rate(now: Totals) -> dict:
+def total_rate(now: Totals) -> dict:
     """TPM and RPM over all models are only LiteLLM's."""
     behind = now.common or Totals("")
     applied = now if now.own or not now.common else now.common
@@ -199,26 +203,30 @@ def _total_rate(now: Totals) -> dict:
     }
 
 
-def _total_budget(subject: Subject, now: Totals, found: _Found, boost: CustomMemberBudgetBoost | None) -> dict:
+def total_budget(subject: Subject, now: Totals, found: Found, boost: CustomMemberBudgetBoost | None) -> dict:
     """The new budget, or LiteLLM's as long as no new one applies, with what LiteLLM holds beside it."""
     row = _budget_of(found)
     held = now.applied_budget
     if keeps_budget(subject):
         if found.other is None and now.common:
             row["other_budget"] = now.common.budget
-        if found == _Found():
+        if found == Found():
             row["budget"] = boost.original_max_budget if boost else held
             row["own_budget"] = now.budget is not None or now.unlimited
     expected = {row["budget"], boost.boost_max_budget if boost else None}
     if held is None:
         state = "none"
-    elif found == _Found() and keeps_budget(subject):
+    elif found == Found() and keeps_budget(subject):
         state = "only"
     elif keeps_budget(subject) and held in expected and (now.spent or 0) < held:
         state = "same"
     else:
         state = "differs"
     return row | {"litellm": {"budget": held, "spent": now.spent, "state": state}}
+
+
+def shown_boost(boost: CustomMemberBudgetBoost | None) -> dict | None:
+    return boost and {"budget": boost.boost_max_budget, "expires_at": boost.expires_at.isoformat()}
 
 
 async def read_table(
@@ -230,8 +238,8 @@ async def read_table(
     if now is None:
         return None
     served = await _served(litellm)
-    budgets = await _rules(db, Budget, subject)
-    rates = await _rules(db, RateLimit, subject)
+    budgets = (await rules_of(db, Budget, [subject]))[subject]
+    rates = (await rules_of(db, RateLimit, [subject]))[subject]
     month, starts_again = this_month(datetime.now(UTC))
     counted = subject.scope != "team_user" or subject.user_id
     spent = (await spend_of(db, month, [subject]))[subject] if counted and not is_default else None
@@ -241,18 +249,18 @@ async def read_table(
     still = {model for found in (budgets, rates) for model, rules in found.items() if rules.own}
     still |= {*(spent or {}), *now.model_tpm, *now.model_rpm}
     priced = {d["model_name"] for d in served.deployments if has_price(d)}
-    nothing = _Found()
+    nothing = Found()
     rows = [
         {
             "model": ALL_MODELS,
             "usable": True,
             "priced": True,
             "spent": None if spent is None else dollars(sum(spent.values())),
-            **_total_rate(now),
+            **total_rate(now),
             **(
                 _budget_of(budgets.get(ALL_MODELS, nothing)) | {"litellm": None}
                 if is_default
-                else _total_budget(subject, now, budgets.get(ALL_MODELS, nothing), boost)
+                else total_budget(subject, now, budgets.get(ALL_MODELS, nothing), boost)
             ),
         }
     ]
@@ -276,7 +284,7 @@ async def read_table(
         "starts_again": starts_again,
         "editable": editable,
         "total_rate": not is_default,
-        "boost": boost and {"budget": boost.boost_max_budget, "expires_at": boost.expires_at.isoformat()},
+        "boost": shown_boost(boost),
         "rows": rows,
     }
 
@@ -368,7 +376,7 @@ async def follow_litellm(db: AsyncSession, subject: Subject, budget: float | Non
 
     The caller commits. Where no new budget applies nothing changes, so that nobody gets one unasked.
     """
-    found = (await _rules(db, Budget, subject, ALL_MODELS)).get(ALL_MODELS, _Found())
+    found = (await rules_of(db, Budget, [subject], ALL_MODELS))[subject].get(ALL_MODELS, Found())
     if found.own is None and (found.other is None or found.other.nanos is None):
         return False
     budget = limit_or_none(budget, NO_BUDGET)

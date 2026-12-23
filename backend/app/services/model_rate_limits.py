@@ -6,7 +6,6 @@ picks in the same way (``_subjects`` in its ``limit_rules.py``).
 
 import asyncio
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -22,8 +21,6 @@ logger = logging.getLogger(__name__)
 
 SCOPES = ("user", "team_user", "key", "team")
 
-_KEY_HASH = re.compile(r"[0-9a-f]{64}")
-
 
 @dataclass(frozen=True)
 class Caller:
@@ -32,19 +29,6 @@ class Caller:
     user_id: str
     team_id: str
     key_hash: str
-
-
-def subject_error(scope: str, team_id: str, user_id: str, key_hash: str) -> str | None:
-    """Why these columns cannot name a subject of ``scope``, or None."""
-    allowed = {"user": {"user_id"}, "team_user": {"team_id", "user_id"}, "key": {"key_hash"}, "team": {"team_id"}}
-    given = {k for k, v in (("team_id", team_id), ("user_id", user_id), ("key_hash", key_hash)) if v}
-    if extra := given - allowed[scope]:
-        return f"{', '.join(sorted(extra))} does not belong to scope {scope}"
-    if scope == "team_user" and user_id and not team_id:
-        return "a team member needs a team_id"
-    if key_hash and not _KEY_HASH.fullmatch(key_hash):
-        return "key_hash must be the key's SHA-256, not the key"
-    return None
 
 
 def _candidates(scope: str, caller: Caller) -> list[tuple[str, str, str]]:

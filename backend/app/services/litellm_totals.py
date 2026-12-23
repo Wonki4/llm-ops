@@ -114,38 +114,61 @@ def _common_id(team: Any) -> str | None:
     return (team.metadata or {}).get("team_member_budget_id")
 
 
-async def _one_member(litellm_db: AsyncSession, team_id: str, user_id: str, team: Any) -> Totals | None:
-    row = (
-        await litellm_db.execute(
-            text(
-                "SELECT m.spend, m.budget_id, b.max_budget, b.tpm_limit, b.rpm_limit "
-                'FROM "LiteLLM_TeamMembership" m LEFT JOIN "LiteLLM_BudgetTable" b ON b.budget_id = m.budget_id '
-                "WHERE m.team_id = :team AND m.user_id = :user"
-            ),
-            {"team": team_id, "user": user_id},
-        )
-    ).first()
-    if row is None and user_id not in {*(team.members or []), *(team.admins or [])}:
-        listed = await litellm_db.scalar(
-            text('SELECT 1 FROM "LiteLLM_UserTable" WHERE user_id = :user AND :team = ANY(teams)'),
-            {"team": team_id, "user": user_id},
-        )
-        if listed is None:
-            return None
-    own = bool(row and row.budget_id and row.budget_id != _common_id(team))
-    values = row if own else None
-    return Totals(
-        name=user_id,
-        models=list(team.models or []),
-        budget=limit_or_none(values and values.max_budget, NO_BUDGET),
-        spent=(row.spend if row else None) or 0.0,
-        tpm=limit_or_none(values and values.tpm_limit, NO_RATE),
-        rpm=limit_or_none(values and values.rpm_limit, NO_RATE),
-        own=own,
-        unlimited=own and values.max_budget is not None and values.max_budget >= NO_BUDGET,
-        common=await _each_member(litellm_db, team_id, team),
-        team_id=team_id,
+async def members_totals(litellm_db: AsyncSession, team_id: str, user_ids: list[str]) -> dict[str, Totals]:
+    """The values of each of these people in the team. Those who are not in it are left out."""
+    team = await _team(litellm_db, team_id)
+    return {} if team is None else await _members(litellm_db, team_id, user_ids, team)
+
+
+async def _members(litellm_db: AsyncSession, team_id: str, user_ids: list[str], team: Any) -> dict[str, Totals]:
+    rows = await litellm_db.execute(
+        text(
+            """
+            SELECT a.user_id, m.spend, m.budget_id, b.max_budget, b.tpm_limit, b.rpm_limit
+            FROM (SELECT DISTINCT unnest(CAST(:users AS text[])) AS user_id) a
+            LEFT JOIN "LiteLLM_TeamMembership" m ON m.team_id = :team AND m.user_id = a.user_id
+            LEFT JOIN "LiteLLM_BudgetTable" b ON b.budget_id = m.budget_id
+            WHERE m.user_id IS NOT NULL OR a.user_id = ANY(:listed) OR EXISTS (
+                SELECT 1 FROM "LiteLLM_UserTable" u WHERE u.user_id = a.user_id AND :team = ANY(u.teams)
+            )
+            """
+        ),
+        {"users": user_ids, "team": team_id, "listed": [*(team.members or []), *(team.admins or [])]},
     )
+    common = await _each_member(litellm_db, team_id, team)
+    found = {}
+    for row in rows:
+        own = bool(row.budget_id) and row.budget_id != _common_id(team)
+        budget, tpm, rpm = (row.max_budget, row.tpm_limit, row.rpm_limit) if own else (None, None, None)
+        found[row.user_id] = Totals(
+            name=row.user_id,
+            models=common.models,
+            budget=limit_or_none(budget, NO_BUDGET),
+            spent=row.spend or 0.0,
+            tpm=limit_or_none(tpm, NO_RATE),
+            rpm=limit_or_none(rpm, NO_RATE),
+            own=own,
+            unlimited=budget is not None and budget >= NO_BUDGET,
+            common=common,
+            team_id=team_id,
+        )
+    return found
+
+
+async def members_with_own_values(litellm_db: AsyncSession, team_id: str) -> set[str]:
+    rows = await litellm_db.scalars(
+        text(
+            """
+            SELECT m.user_id FROM "LiteLLM_TeamMembership" m
+            JOIN "LiteLLM_TeamTable" t ON t.team_id = m.team_id
+            JOIN "LiteLLM_BudgetTable" b ON b.budget_id = m.budget_id
+            WHERE m.team_id = :team AND m.budget_id IS DISTINCT FROM t.metadata->>'team_member_budget_id'
+              AND coalesce(b.max_budget, b.tpm_limit, b.rpm_limit) IS NOT NULL
+            """
+        ),
+        {"team": team_id},
+    )
+    return set(rows)
 
 
 async def totals_of(litellm_db: AsyncSession, subject: Subject) -> Totals | None:
@@ -166,7 +189,7 @@ async def totals_of(litellm_db: AsyncSession, subject: Subject) -> Totals | None
     if subject.scope == "user":
         user = (
             await litellm_db.execute(
-                text(f"SELECT NULL AS metadata, models, {_LIMITS} FROM \"LiteLLM_UserTable\" WHERE user_id = :id"),
+                text(f'SELECT NULL AS metadata, models, {_LIMITS} FROM "LiteLLM_UserTable" WHERE user_id = :id'),
                 {"id": subject.user_id},
             )
         ).first()
@@ -177,7 +200,7 @@ async def totals_of(litellm_db: AsyncSession, subject: Subject) -> Totals | None
     if subject.scope == "team":
         return Totals(name=team.team_alias or subject.team_id, team_id=subject.team_id, **_of_row(team))
     if subject.user_id:
-        return await _one_member(litellm_db, subject.team_id, subject.user_id, team)
+        return (await _members(litellm_db, subject.team_id, [subject.user_id], team)).get(subject.user_id)
     return await _each_member(litellm_db, subject.team_id, team)
 
 

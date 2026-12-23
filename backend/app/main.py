@@ -38,6 +38,7 @@ from app.api import (
     serving_overview,
     serving_recipes,
     storages,
+    subject_limits,
     team_requests,
     teams,
 )
@@ -83,6 +84,7 @@ app.include_router(model_connections.router)
 app.include_router(model_demand.router)
 app.include_router(model_rate_limits.router)
 app.include_router(model_budgets.router)
+app.include_router(subject_limits.router)
 app.include_router(budgets.router)
 app.include_router(portal_settings.router)
 app.include_router(external.router)

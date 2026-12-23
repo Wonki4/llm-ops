@@ -1,0 +1,124 @@
+"""Who has budgets or limits of their own: the members of one team, and everyone."""
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import NamedTuple
+
+from sqlalchemy import func, or_, select, text, union
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
+from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
+from app.services.litellm_totals import members_totals, members_with_own_values, totals_of
+from app.services.model_budgets import ALL_MODELS, Subject, dollars, spend_of, this_month
+from app.services.model_rate_limits import keys_named, team_names
+from app.services.subject_limits import Found, rules_of, shown_boost, total_budget, total_rate
+
+
+class _Own(NamedTuple):
+    models: int  # single models with a value
+    total: bool  # a budget over all models
+
+
+async def _subjects(db: AsyncSession, *where: Callable) -> dict[Subject, _Own]:
+    """Each subject with rules of its own."""
+    tables = [
+        select(t.scope, t.team_id, t.user_id, t.key_hash, t.model).where(*(condition(t) for condition in where))
+        for t in (Budget, RateLimit)
+    ]
+    rules = union(*tables).subquery()
+    names = (rules.c.scope, rules.c.team_id, rules.c.user_id, rules.c.key_hash)
+    own = func.count().filter(rules.c.model != ALL_MODELS), func.bool_or(rules.c.model == ALL_MODELS)
+    return {Subject(*row[:4]): _Own(*row[4:]) for row in await db.execute(select(*names, *own).group_by(*names))}
+
+
+async def _people(db: AsyncSession, user_ids: set[str]) -> dict[str, str | None]:
+    """The name of each person, by their id in LiteLLM."""
+    rows = await db.execute(
+        text(
+            "SELECT coalesce(litellm_user_id, user_id) AS id, display_name FROM custom_users "
+            "WHERE coalesce(litellm_user_id, user_id) = ANY(:ids)"
+        ),
+        {"ids": list(user_ids)},
+    )
+    return {row.id: row.display_name for row in rows}
+
+
+def _matches(search: str, *names: str | None) -> bool:
+    return any(search.casefold() in name.casefold() for name in names if name)
+
+
+async def list_members(
+    db: AsyncSession, litellm_db: AsyncSession, team_id: str, search: str, page: int, page_size: int
+) -> dict | None:
+    """The members of a team who do not only follow the values of each member. None without such a team."""
+    if await totals_of(litellm_db, Subject("team", team_id)) is None:
+        return None
+    of_a_member = [lambda t: t.scope == "team_user", lambda t: t.team_id == team_id, lambda t: t.user_id != ""]
+    rules = await _subjects(db, *of_a_member)
+    models = {subject.user_id: own.models for subject, own in rules.items()}
+    raised = select(Boost).where(Boost.team_id == team_id, Boost.status == "active")
+    boosts = {boost.user_id: boost for boost in await db.scalars(raised)}
+    asked = models.keys() | boosts.keys() | await members_with_own_values(litellm_db, team_id)
+    totals = await members_totals(litellm_db, team_id, sorted(asked))
+    names = await _people(db, set(totals))
+    found = sorted(user_id for user_id in totals if _matches(search, user_id, names.get(user_id)))
+    shown = {user_id: Subject("team_user", team_id, user_id) for user_id in found[(page - 1) * page_size :][:page_size]}
+    budgets = await rules_of(db, Budget, shown.values(), ALL_MODELS)
+    month, _ = this_month(datetime.now(UTC))
+    spent = await spend_of(db, month, shown.values())
+    items = []
+    for user_id, subject in shown.items():
+        rule = budgets[subject].get(ALL_MODELS, Found())
+        rate = total_rate(totals[user_id])
+        items.append(
+            {
+                "user_id": user_id,
+                "name": names.get(user_id),
+                "spent": dollars(sum(spent[subject].values())),
+                "budget": total_budget(subject, totals[user_id], rule, boosts.get(user_id))["budget"],
+                "tpm": rate["tpm"],
+                "rpm": rate["rpm"],
+                "models": models.get(user_id, 0),
+                "boost": shown_boost(boosts.get(user_id)),
+            }
+        )
+    return {"total": len(found), "items": items}
+
+
+async def list_own(
+    db: AsyncSession, litellm_db: AsyncSession, scope: str | None, search: str, page: int, page_size: int
+) -> dict:
+    """Every subject with new budgets or limits of its own. Teams and keys that are gone are left out."""
+    where = [lambda t: or_(t.team_id != "", t.user_id != "", t.key_hash != "")]
+    if scope:
+        where.append(lambda t: t.scope == scope)
+    subjects = await _subjects(db, *where)
+    teams = await team_names(litellm_db, {s.team_id for s in subjects if s.team_id})
+    keys = await keys_named(litellm_db, {s.key_hash for s in subjects if s.key_hash})
+    people = await _people(db, {s.user_id for s in subjects if s.user_id})
+    items = []
+    for subject, own in subjects.items():
+        if (subject.team_id and subject.team_id not in teams) or (subject.key_hash and subject.key_hash not in keys):
+            continue
+        alias, owner = keys.get(subject.key_hash, (None, None))
+        item = subject._asdict() | {
+            "team_alias": teams.get(subject.team_id),
+            "name": people.get(subject.user_id),
+            "key_alias": alias,
+            "key_owner": owner,
+            **own._asdict(),
+        }
+        if _matches(search, *(value for value in item.values() if isinstance(value, str) and value != subject.scope)):
+            items.append(item)
+    items.sort(key=_order)
+    return {"total": len(items), "items": items[(page - 1) * page_size :][:page_size]}
+
+
+_ORDER = ("user", "team", "team_user", "key")
+
+
+def _order(item: dict) -> tuple:
+    names = item["team_alias"] or item["team_id"], item["user_id"], item["key_owner"] or "", item["key_alias"] or ""
+    return _ORDER.index(item["scope"]), *names
