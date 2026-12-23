@@ -1679,14 +1679,6 @@
     "settingsTitle": "Team settings",
     "settingsSaved": "Team settings saved.",
     "settingsSaveFail": "Failed to save",
-    "settingsDefaultBudgetCard": "Default member budget",
-    "settingsDefaultBudgetLabel": "Default budget ($)",
-    "settingsDefaultBudgetPlaceholder": "No limit if not set",
-    "settingsDefaultBudgetHint": "Budget automatically assigned when a new member joins the team",
-    "settingsMemberTpmLabel": "Member TPM (tokens/min)",
-    "settingsMemberRpmLabel": "Member RPM (requests/min)",
-    "settingsMemberRateLimitPlaceholder": "Unlimited",
-    "settingsMemberRateLimitHint": "Default per-member rate limits. Enforced per member across all of their keys in this team; members without their own override inherit these. Leave blank for unlimited.",
     "settingsTpmRpmCard": "Default key TPM / RPM",
     "settingsGlobalDefaultPlaceholder": "Global default if not set",
     "settingsTpmRpmHint": "Default limits applied to new keys issued in this team. If not set, the global admin default",
@@ -3396,9 +3388,7 @@
     "next": "Next",
     "personal": "Personal model access",
     "teams": "Assigned teams",
-    "users": "Assigned users",
-    "teamBudget": "Team budget usage",
-    "unlimited": "Unlimited"
+    "users": "Assigned users"
   },
   "portalPolicies": {
     "title": "Default allocation policies",
@@ -3700,6 +3690,26 @@
     "moreModels": "Show {count} more models",
     "fewerModels": "Show fewer",
     "badNumber": "Correct the red fields. A budget is an amount with at most two decimals, TPM and RPM are whole numbers from 1.",
-    "saved": "Budgets and limits saved."
+    "saved": "Budgets and limits saved.",
+    "ofTeam": "Budgets and limits of the team",
+    "teamHint": "They count all keys of this team together.",
+    "teamReadOnly": "Only a super admin can change them.",
+    "ofEachMember": "Budgets and limits of each member",
+    "eachMemberHint": "Every member gets this much. Members with values of their own follow those.",
+    "ownMembers": "Members with their own values",
+    "ownMembersHint": "They do not follow the values of each member. The list shows all models together. Select one for the values per model.",
+    "noOwnMembers": "No member has values of their own. All follow the values of each member.",
+    "addMember": "Add member",
+    "addMemberHint": "Choose whose budgets and limits to set.",
+    "searchMember": "Search by name or ID",
+    "searchMemberId": "Search by user ID",
+    "noMember": "No such member.",
+    "moreMembers": "{count} more. Search to find them.",
+    "ofMember": "Budgets and limits of {name}",
+    "memberHint": "Only what this person uses with keys of this team counts.",
+    "ownModels": "{count, plural, one {# model} other {# models}} of their own",
+    "raisedNow": "Raised for now",
+    "previous": "Previous",
+    "next": "Next"
   }
 }

@@ -1679,14 +1679,6 @@
     "settingsTitle": "팀 설정",
     "settingsSaved": "팀 설정이 저장되었습니다.",
     "settingsSaveFail": "저장 실패",
-    "settingsDefaultBudgetCard": "멤버 기본 예산",
-    "settingsDefaultBudgetLabel": "기본 예산 ($)",
-    "settingsDefaultBudgetPlaceholder": "미설정 시 예산 제한 없음",
-    "settingsDefaultBudgetHint": "신규 멤버가 팀에 추가될 때 자동으로 할당되는 예산입니다",
-    "settingsMemberTpmLabel": "멤버 TPM (토큰/분)",
-    "settingsMemberRpmLabel": "멤버 RPM (요청/분)",
-    "settingsMemberRateLimitPlaceholder": "무제한",
-    "settingsMemberRateLimitHint": "멤버별 기본 분당 한도입니다. 이 팀에서 각 멤버의 모든 키에 합산 적용되며(전용 설정이 없는 멤버가 상속), 비워두면 무제한입니다.",
     "settingsTpmRpmCard": "키 기본 TPM / RPM",
     "settingsGlobalDefaultPlaceholder": "미설정 시 전역 기본값",
     "settingsTpmRpmHint": "이 팀에서 새로 발급되는 키에 적용되는 기본 제한값입니다. 미설정 시 관리자 설정의 전역 기본값",
@@ -3396,9 +3388,7 @@
     "next": "다음",
     "personal": "개인 모델 권한",
     "teams": "할당된 팀",
-    "users": "할당된 사용자",
-    "teamBudget": "팀 예산 사용량",
-    "unlimited": "무제한"
+    "users": "할당된 사용자"
   },
   "portalPolicies": {
     "title": "기본 할당 정책",
@@ -3700,6 +3690,26 @@
     "moreModels": "모델 {count}개 더 보기",
     "fewerModels": "접기",
     "badNumber": "빨간 칸을 고치세요. 예산은 소수점 두 자리까지의 금액, TPM과 RPM은 1 이상의 정수입니다.",
-    "saved": "예산과 한도를 저장했습니다."
+    "saved": "예산과 한도를 저장했습니다.",
+    "ofTeam": "팀의 예산과 한도",
+    "teamHint": "이 팀의 키를 모두 합쳐서 적용됩니다.",
+    "teamReadOnly": "최고 관리자만 바꿀 수 있습니다.",
+    "ofEachMember": "팀원 공통 예산과 한도",
+    "eachMemberHint": "팀원 한 사람마다 이만큼씩 적용됩니다. 값을 따로 정한 팀원은 그 값을 따릅니다.",
+    "ownMembers": "따로 정한 팀원",
+    "ownMembersHint": "팀원 공통값과 다르게 정한 팀원입니다. 목록의 값은 모든 모델 합계이고, 누르면 모델별 값이 열립니다.",
+    "noOwnMembers": "값을 따로 정한 팀원이 없습니다. 모두 팀원 공통값을 따릅니다.",
+    "addMember": "팀원 추가",
+    "addMemberHint": "예산과 한도를 따로 정할 팀원을 고르세요.",
+    "searchMember": "이름이나 ID로 검색",
+    "searchMemberId": "사용자 ID로 검색",
+    "noMember": "찾는 팀원이 없습니다.",
+    "moreMembers": "{count}명이 더 있습니다. 검색해서 찾으세요.",
+    "ofMember": "{name}의 예산과 한도",
+    "memberHint": "이 사람이 이 팀의 키로 쓴 만큼만 셉니다.",
+    "ownModels": "모델 {count}개 따로 정함",
+    "raisedNow": "임시 증액 중",
+    "previous": "이전",
+    "next": "다음"
   }
 }

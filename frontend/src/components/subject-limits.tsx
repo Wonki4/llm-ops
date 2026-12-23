@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
 import { useLocaleTag } from "@/lib/locale";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, blockedUntilReset, changesOf, draftOf, litellmBudget, type Draft, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideTotal, blockedUntilReset, changesOf, draftOf, litellmBudget, type Draft, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -86,13 +86,11 @@ function RowName({ row, table }: { row: LimitRow; table: LimitsTable }) {
 function BudgetNotes({ row, table }: { row: LimitRow; table: LimitsTable }) {
   const t = useTranslations("subjectLimits");
   const day = useDay();
-  const old = litellmBudget(row);
+  const old = besideTotal(row);
   return (
     <>
       {row.model === ALL_MODELS && table.boost && <Note>{t("raised", { budget: money(table.boost.budget), date: day(table.boost.expires_at) })}</Note>}
-      {old?.budget != null && (old.state === "only" || old.state === "differs") && (
-        <Note>{old.spent === null ? t("oldBudget", { budget: money(old.budget) }) : t("oldBudgetSpent", { budget: money(old.budget), spent: money(old.spent) })}</Note>
-      )}
+      {old && <Note>{old.spent === null ? t("oldBudget", { budget: money(old.budget) }) : t("oldBudgetSpent", { budget: money(old.budget), spent: money(old.spent) })}</Note>}
     </>
   );
 }
@@ -157,6 +155,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   const name = total ? t("allModels") : row.model;
   const isDefault = !table.team_id && !table.user_id && !table.key_hash;
   const raised = total && table.boost !== null;
+  const resetName = t(table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
   const without = (value: number | null) => value?.toLocaleString() ?? "";
   const input = (cell: "budget" | "tpm" | "rpm", label: string, other: number | null, own: boolean) => (
     <NumberInput
@@ -201,8 +200,8 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       ))}
       <TableCell className="text-right align-top max-sm:block max-sm:py-1">
         {!isDefault && !raised && (row.own_budget || row.own_rate) && (
-          <Button type="button" variant="ghost" size="sm" aria-label={`${name} ${draft.reset ? tc("cancel") : t("reset")}`} onClick={() => change({ reset: !draft.reset })}>
-            {draft.reset ? tc("cancel") : t(table.scope === "team_user" ? "resetToCommon" : "reset")}
+          <Button type="button" variant="ghost" size="sm" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
+            {draft.reset ? tc("cancel") : resetName}
           </Button>
         )}
       </TableCell>
@@ -214,11 +213,11 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
 
 const says = (row: LimitRow) => !row.usable || !!row.spent || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null) || row.own_budget || row.own_rate;
 
-function LimitsForm({ table, path, title, hint, readOnlyNote }: { table: LimitsTable } & Omit<Props, "bare">) {
+function LimitsForm({ table, path, title, hint, readOnlyNote, startEditing, onCancel }: { table: LimitsTable } & Omit<Props, "bare">) {
   const t = useTranslations("subjectLimits");
   const tc = useTranslations("common");
   const day = useDay();
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(startEditing && table.editable ? draftOf(table.rows) : null);
   const [showBad, setShowBad] = useState(false);
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);
@@ -238,6 +237,11 @@ function LimitsForm({ table, path, title, hint, readOnlyNote }: { table: LimitsT
     setDraft(null);
     setShowBad(false);
     save.reset();
+  }
+
+  function cancel() {
+    close();
+    onCancel?.();
   }
 
   function submit(e: React.FormEvent) {
@@ -319,7 +323,7 @@ function LimitsForm({ table, path, title, hint, readOnlyNote }: { table: LimitsT
               {bad.length ? t("badNumber") : save.error?.message}
             </p>
           )}
-          <Button type="button" variant="outline" onClick={close} disabled={save.isPending}>
+          <Button type="button" variant="outline" onClick={cancel} disabled={save.isPending}>
             {tc("cancel")}
           </Button>
           <Button type="submit" disabled={save.isPending || (!changes.length && !bad.length)}>
@@ -341,6 +345,8 @@ interface Props {
   readOnlyNote?: string;
   /** Without a card around it, as in a dialog. */
   bare?: boolean;
+  startEditing?: boolean;
+  onCancel?: () => void;
 }
 
 export function SubjectLimits({ bare, ...props }: Props) {

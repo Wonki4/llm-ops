@@ -48,6 +48,20 @@ export interface LimitsTable {
   rows: LimitRow[];
 }
 
+/** A member of a team who does not only follow the values of each member. */
+export interface OwnMember {
+  user_id: string;
+  name: string | null;
+  spent: number;
+  /** Over all models, as TPM and RPM are. */
+  budget: number | null;
+  tpm: number | null;
+  rpm: number | null;
+  /** How many models have a value of their own. */
+  models: number;
+  boost: LimitsTable["boost"];
+}
+
 export interface LimitChange {
   model: string;
   budget?: number | null;
@@ -107,6 +121,14 @@ export function changesOf(rows: LimitRow[], draft: Draft): LimitChange[] {
 
 export function litellmBudget(row: LimitRow): LitellmBudget | null {
   return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
+}
+
+/** LiteLLM's budget where it says something the total does not: another amount, or another spend of the same one. */
+export function besideTotal(row: LimitRow): { budget: number; spent: number | null } | null {
+  const old = litellmBudget(row);
+  if (!old || old.budget === null || old.state === "same") return null;
+  if (old.state === "only" && (old.spent === null || Math.abs(old.spent - (row.spent ?? 0)) < 0.01)) return null;
+  return { budget: old.budget, spent: old.spent };
 }
 
 /** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there. */

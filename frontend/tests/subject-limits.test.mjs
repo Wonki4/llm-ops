@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { badCells, blockedUntilReset, changesOf, draftOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { badCells, besideTotal, blockedUntilReset, changesOf, draftOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -75,4 +75,16 @@ test("an amount LiteLLM has already counted past blocks until the month is over"
   assert.equal(blockedUntilReset(total, draft({ budget: "0" })), false); // $0 always blocks
   assert.equal(blockedUntilReset({ ...total, litellm: { budget: null, spent: null, state: "none" } }, draft({ budget: "1" })), false);
   assert.equal(blockedUntilReset({ ...total, litellm: null }, draft({ budget: "1" })), false);
+});
+
+test("LiteLLM's budget is shown beside the total only when it says something else", () => {
+  const total = (spent, budget, litellm) => besideTotal(row("*", { spent, budget, litellm }));
+  assert.equal(total(45, 50, { budget: 50, spent: 45, state: "same" }), null);
+  assert.equal(total(0, null, { budget: null, spent: 45, state: "none" }), null);
+  assert.deepEqual(total(3, 50, { budget: 40, spent: 3, state: "differs" }), { budget: 40, spent: 3 });
+  // Only LiteLLM has a budget: it is the one shown, and its spend counts.
+  assert.equal(total(45, 50, { budget: 50, spent: 45.0000001, state: "only" }), null);
+  assert.equal(total(null, 50, { budget: 50, spent: null, state: "only" }), null);
+  assert.deepEqual(total(0, 50, { budget: 50, spent: 45, state: "only" }), { budget: 50, spent: 45 });
+  assert.equal(besideTotal(row("A", { litellm: { tpm: 5, rpm: null } })), null);
 });

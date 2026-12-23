@@ -20,6 +20,7 @@ import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
 import { TeamBoostHistory } from "@/components/team-boost-history";
+import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -553,9 +554,6 @@ export function TeamSettingsTab({
   section = "all",
   teamId,
   description,
-  defaultMemberBudget,
-  defaultMemberTpm,
-  defaultMemberRpm,
   membershipDuration,
   defaultTpmLimit,
   defaultRpmLimit,
@@ -565,9 +563,6 @@ export function TeamSettingsTab({
   section?: "all" | "budget" | "general";
   teamId: string;
   description: string | null;
-  defaultMemberBudget: number | null;
-  defaultMemberTpm: number | null;
-  defaultMemberRpm: number | null;
   membershipDuration: string | null;
   defaultTpmLimit: number | null;
   defaultRpmLimit: number | null;
@@ -579,11 +574,6 @@ export function TeamSettingsTab({
   const updateSettings = useUpdateTeamSettings();
   const { data: portalSettings } = usePortalSettings();
   const [desc, setDesc] = useState(description || "");
-  const [defaultBudget, setDefaultBudget] = useState(
-    defaultMemberBudget != null ? String(defaultMemberBudget) : ""
-  );
-  const [memberTpm, setMemberTpm] = useState(defaultMemberTpm != null ? String(defaultMemberTpm) : "");
-  const [memberRpm, setMemberRpm] = useState(defaultMemberRpm != null ? String(defaultMemberRpm) : "");
   const [duration, setDuration] = useState(membershipDuration || "");
   const [tpmLimit, setTpmLimit] = useState(defaultTpmLimit != null ? String(defaultTpmLimit) : "");
   const [rpmLimit, setRpmLimit] = useState(defaultRpmLimit != null ? String(defaultRpmLimit) : "");
@@ -595,9 +585,6 @@ export function TeamSettingsTab({
   const handleSave = () => {
     const body = {
       description: desc.trim() || null,
-      default_member_budget: defaultBudget ? Number(defaultBudget) : null,
-      default_member_tpm_limit: memberTpm.trim() === "" ? null : Number(memberTpm),
-      default_member_rpm_limit: memberRpm.trim() === "" ? null : Number(memberRpm),
       membership_duration: duration || null,
       default_tpm_limit: tpmLimit ? Number(tpmLimit) : null,
       default_rpm_limit: rpmLimit ? Number(rpmLimit) : null,
@@ -614,8 +601,10 @@ export function TeamSettingsTab({
   };
 
   return (
-    <div className="space-y-6 max-w-2xl">
+    <div className="space-y-6">
       <h2 className="text-lg font-semibold">{t("settingsTitle")}</h2>
+      {section !== "general" && <TeamLimitSettings teamId={teamId} />}
+      <div className="max-w-2xl space-y-6">
 
       {section !== "budget" && <>
       <Card>
@@ -634,57 +623,6 @@ export function TeamSettingsTab({
             />
             <p className="text-xs text-muted-foreground">{t("settingsDescriptionHint")}</p>
           </div>
-        </CardContent>
-      </Card>
-      </>}
-
-      {section !== "general" && <>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t("settingsDefaultBudgetCard")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">{t("settingsDefaultBudgetLabel")}</label>
-            <input
-              type="number"
-              step="0.01"
-              value={defaultBudget}
-              onChange={(e) => setDefaultBudget(e.target.value)}
-              placeholder={t("settingsDefaultBudgetPlaceholder")}
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-            />
-            <p className="text-xs text-muted-foreground">
-              {t("settingsDefaultBudgetHint")}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t("settingsMemberTpmLabel")}</label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={memberTpm}
-                onChange={(e) => setMemberTpm(e.target.value)}
-                placeholder={t("settingsMemberRateLimitPlaceholder")}
-                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t("settingsMemberRpmLabel")}</label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={memberRpm}
-                onChange={(e) => setMemberRpm(e.target.value)}
-                placeholder={t("settingsMemberRateLimitPlaceholder")}
-                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              />
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("settingsMemberRateLimitHint")}</p>
         </CardContent>
       </Card>
       </>}
@@ -790,6 +728,7 @@ export function TeamSettingsTab({
         {updateSettings.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
         {tc("save")}
       </Button>
+      </div>
     </div>
   );
 }
@@ -2025,9 +1964,6 @@ export default function TeamDetailPage({
             <TeamSettingsTab
               teamId={teamId}
               description={team.description ?? null}
-              defaultMemberBudget={data.default_member_budget ?? null}
-              defaultMemberTpm={data.default_member_tpm_limit ?? null}
-              defaultMemberRpm={data.default_member_rpm_limit ?? null}
               membershipDuration={data.membership_duration ?? null}
               defaultTpmLimit={data.default_tpm_limit ?? null}
               defaultRpmLimit={data.default_rpm_limit ?? null}
