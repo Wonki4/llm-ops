@@ -534,6 +534,15 @@ export interface AccessGroupPerson {
   logged_in: boolean;
 }
 
+/** How many people would get the group for everybody now, and how many are left as they are. */
+export interface DefaultGroupPreview {
+  gives: number;
+  has_it: number;
+  has_all: number;
+  has_none: number;
+  outside_keys: number;
+}
+
 export interface PeoplePage<T extends AccessGroupPerson> {
   total: number;
   page: number;

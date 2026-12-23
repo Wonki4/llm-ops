@@ -22,6 +22,7 @@ import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, change
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
+const isPerson = (table: LimitsTable) => table.scope === "user" && table.user_id !== "";
 const RATES = ["tpm", "rpm"] as const;
 
 /** On a phone a row is a list of its cells, each with the name of its column. */
@@ -40,26 +41,32 @@ function Cell({ name, className, children }: { name: string; className?: string;
   );
 }
 
-/** A value that applies. Gray says that it is the default. */
-function Value({ text, own }: { text: string | undefined; own: boolean }) {
+const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
+
+/** The access group a value comes from. */
+const From = ({ group }: { group: string | null }) => group && <p className="font-mono text-xs font-normal wrap-anywhere text-muted-foreground">{group}</p>;
+
+/** A value that applies. Gray says that it is the default or that of a group, which is named. */
+function Value({ text, own, from }: { text: string | undefined; own: boolean; from: string | null }) {
   const t = useTranslations("subjectLimits");
   return (
-    <p className={own ? undefined : "font-normal text-muted-foreground"}>
-      {text ?? t("noLimit")}
-      {!own && text && <span className="sr-only"> {t("isDefault")}</span>}
-    </p>
+    <>
+      <p className={own ? undefined : "font-normal text-muted-foreground"}>
+        {text ?? t("noLimit")}
+        {!own && !from && text && <span className="sr-only"> {t("isDefault")}</span>}
+      </p>
+      <From group={from} />
+    </>
   );
 }
 
-const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
-
-function RowName({ row, table }: { row: LimitRow; table: LimitsTable }) {
+function RowName({ row, table, editing }: { row: LimitRow; table: LimitsTable; editing?: boolean }) {
   const t = useTranslations("subjectLimits");
   if (row.model === ALL_MODELS)
     return (
       <>
         <p>{t("allModels")}</p>
-        {table.scope === "user" && table.user_id && <Note>{t("countsTeamKeys")}</Note>}
+        {isPerson(table) && (editing || row.litellm?.tpm || row.litellm?.rpm) && <Note>{t("countsTeamKeys")}</Note>}
       </>
     );
   return (
@@ -120,7 +127,7 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
         </Cell>
       )}
       <Cell name={t("budget")}>
-        <Value text={row.budget === null ? undefined : text.budget(row.budget, periodOfRow(row))} own={row.own_budget} />
+        <Value text={row.budget === null ? undefined : text.budget(row.budget, periodOfRow(row))} own={row.own_budget} from={row.budget_from} />
         <BudgetNotes row={row} table={table} />
       </Cell>
       <Cell name={tp("again")} className="font-normal">
@@ -128,7 +135,7 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
       </Cell>
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
-          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} />
+          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} from={row.rate_from} />
           <RateNote row={row} kind={kind} />
         </Cell>
       ))}
@@ -164,9 +171,11 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   const isDefault = !table.team_id && !table.user_id && !table.key_hash;
   const raised = total && table.boost !== null;
   const isGroup = table.scope === "group";
-  const resetName = t(isGroup ? "resetGroup" : table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
+  const resetName = t(isGroup ? "resetGroup" : isPerson(table) ? "resetPerson" : table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
   const samePeriod = (draft.reset ? row.other_period : periodOf(draft.period)) === row.period;
   const without = (value: number | null) => value?.toLocaleString() ?? "";
+  // The group is named as long as its value stands there.
+  const from = (cell: "budget" | "tpm" | "rpm", group: string | null) => <From group={draft.reset || draft[cell] !== without(row[cell]) ? null : group} />;
   const input = (cell: "budget" | "tpm" | "rpm", label: string, other: number | null, own: boolean) => (
     <NumberInput
       label={`${name} ${label}`}
@@ -184,7 +193,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
     <TableRow className={cn("max-sm:block max-sm:py-2", total && "font-bold")}>
       <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1 sm:pt-3.5">
         <div className="sm:min-w-28">
-          <RowName row={row} table={table} />
+          <RowName row={row} table={table} editing />
           {!isDefault && !raised && canGiveUp(row) && (
             <Button type="button" variant="ghost" size="sm" className="-ml-2 h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
               {draft.reset ? tc("cancel") : resetName}
@@ -212,6 +221,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
             onChange={(period) => change({ period })}
           />
         </div>
+        {from("budget", row.budget_from)}
         <BudgetNotes row={row} table={table} />
         {raised && <Note>{t("cancelRaiseFirst")}</Note>}
         {blockedUntilReset(row, draft, table.scope) && (
@@ -223,6 +233,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
           <div className="flex justify-end">{input(kind, kind.toUpperCase(), row[`other_${kind}`], row.own_rate)}</div>
+          {from(kind, row.rate_from)}
           <RateNote row={row} kind={kind} />
         </Cell>
       ))}
@@ -282,7 +293,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         <div className="space-y-1">
           <h3 className="text-base leading-6 font-semibold">{title}</h3>
           <p className="text-sm break-keep text-muted-foreground">
-            {hint} {edit ? t("emptyHint") : inherited && t(table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
+            {hint} {edit ? t("emptyHint") : inherited && t(isPerson(table) ? "grayIsGroup" : table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
           </p>
           {!editable && readOnlyNote && <p className="text-sm break-keep text-muted-foreground">{readOnlyNote}</p>}
         </div>
@@ -351,7 +362,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
               ))}
             </FormSelect>
           )}
-          {table.scope === "user" && table.user_id && <Note>{t("onlyAllowedModels")}</Note>}
+          {isPerson(table) && <Note>{t("onlyAllowedModels")}</Note>}
           {table.scope === "group" && <Note>{t("onlyGroupModels")}</Note>}
         </div>
       )}

@@ -469,7 +469,9 @@
     "modelsPickerHint": "Leave everything unchecked to let the key use your whole personal scope.",
     "userLimitsTitle": "My account limits",
     "userLimitsHint": "Counted across every key you own, team keys included.",
-    "personalBudgetHint": "Personal budget: {budget}"
+    "personalBudgetHint": "Personal budget: {budget}",
+    "personalLimitsTitle": "Limits of my personal keys",
+    "personalLimitsHint": "Counted over all my personal keys together. Team keys do not count."
   },
   "personal": {
     "title": "Personal",
@@ -3696,11 +3698,37 @@
     "everyMember": "Each member",
     "ownTotal": "All models",
     "noOwn": "Nobody has values of their own. The defaults apply to all.",
+    "noOwnPerson": "Nobody has values of their own. Everyone follows a group or the default.",
     "noOwnFound": "Nothing found.",
     "ofGroup": "Budgets and limits of this group",
     "groupHint": "They apply to each person in the group. Only what personal keys use counts.",
     "resetGroup": "Remove values",
     "resetGroupHint": "The group then has no values here, and the next group or the default applies.",
-    "onlyGroupModels": "Only models of this group can be chosen."
+    "onlyGroupModels": "Only models of this group can be chosen.",
+    "grayIsGroup": "Gray values come from a group or the default.",
+    "resetPerson": "Use group or default",
+    "groups": "Groups with values",
+    "groupsHint": "People in a group follow its values before the default. Someone in several groups follows the one that is higher up.",
+    "noGroupValues": "No group has values. To give some people more, set the budgets and limits of a <link>model access group</link>.",
+    "people": "{count, plural, one {# person} other {# people}}"
+  },
+  "defaultAccess": {
+    "title": "Personal-key access for everyone",
+    "hint": "Everyone can use the models of this group with a personal key. New people get it when they first sign in.",
+    "group": "Group",
+    "none": "None",
+    "noneHint": "New people get nothing.",
+    "changeModels": "To change which models everyone gets, edit <link>the models of this group</link>.",
+    "keepsOld": "People who already have {name} keep it.",
+    "noGroups": "There is no group to choose. Create a <link>model access group</link> first.",
+    "giveNow": "Also give it to everyone who is here already",
+    "gives": "{count, plural, one {# person gets it.} other {# people get it.}}",
+    "givesNobody": "Nobody else would get it.",
+    "keepsBoth": "{all, number} with access to every model and {none, number} set to no access stay as they are.",
+    "keepsAll": "{count, number} with access to every model stay as they are.",
+    "keepsNone": "{count, number} set to no access stay as they are.",
+    "keepsOutside": "{count, number} with a personal key made outside the portal stay as they are.",
+    "saved": "Saved.",
+    "savedGiven": "Saved and given to {count, plural, one {# person} other {# people}}."
   }
 }

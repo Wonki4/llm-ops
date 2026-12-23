@@ -185,7 +185,7 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
         </Card>
       )}
 
-      <MyRateLimits me={me} />
+      <MyRateLimits />
     </div>
   );
 }

@@ -15,14 +15,21 @@ import { useMyRateLimits } from "@/hooks/use-model-rate-limits";
 import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
 import { draftOf } from "@/lib/budget-periods";
 import { ALL_MODELS, hasBudget, isUsedUp, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
-import { kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, type Rate } from "@/lib/model-rate-limits";
+import { kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, rulesInTeam, rulesOfKey, rulesOfUser, totalRate, type Rate } from "@/lib/model-rate-limits";
 import { cn } from "@/lib/utils";
-import type { ApiKey, Team, User } from "@/types";
+import type { ApiKey, Team } from "@/types";
 
 type BudgetTexts = ReturnType<typeof useTranslations<"modelBudgets">>;
 
 const totalOf = (x?: { rpm_limit?: number | null; tpm_limit?: number | null }): Rate => ({ rpm: x?.rpm_limit ?? null, tpm: x?.tpm_limit ?? null });
 const NO_RATE: Rate = { rpm: null, tpm: null };
+
+/** TPM and RPM over all models of the user. LiteLLM counts team keys into its own, the gateway only personal keys. */
+export function useMyTotalRate(): { rate: Rate; withTeamKeys: boolean } {
+  const litellm = totalOf(useMe().data);
+  const rate = totalRate(rulesOfUser(useMyRateLimits().data ?? []), litellm);
+  return { rate, withTeamKeys: kindsSet([rate]).some((kind) => rate[kind] === litellm[kind]) };
+}
 
 /** Beside rows that have a value. Where no row has one, there is no column. */
 const NOTHING = <span className="font-normal text-muted-foreground">-</span>;
@@ -73,7 +80,8 @@ export function useKeyLimits(): (key: ApiKey) => KeyLimits | null {
     const owner = key.team_id ? teams?.find((x) => x.team_id === key.team_id) : me?.models && { models: me.models };
     const callable = ({ model }: { model: string }) => model === ALL_MODELS || mayCall(model, key.models, owner, index, byName);
     const ofModels = limitsOfKey(limits ?? [], key).filter(callable);
-    const total = key.rpm_limit != null || key.tpm_limit != null ? totalOf(key) : null;
+    const rate = totalRate(rulesOfKey(limits ?? [], key.token), totalOf(key));
+    const total = kindsSet([rate]).length ? rate : null;
     const found = budgets?.subjects.find((x) => x.scope === "key" && x.key_hash === key.token);
     const own = found && { ...found, models: found.models.filter((x) => x.budget !== null && callable(x)) };
     if (!total && ofModels.length === 0 && !hasBudget(own)) return null;
@@ -297,8 +305,9 @@ export function TeamLimits({
   const subject = data?.subjects.find((x) => x.scope === scope);
   // Until the new budgets are known, LiteLLM's would look like the only one.
   const old = query.isPending && !query.failureCount ? "hidden" : oldBudget(litellm, subject);
-  const total = totalOf(litellm);
-  const models = limitsInTeam(useMyRateLimits().data ?? [], team, scope);
+  const limits = useMyRateLimits().data ?? [];
+  const total = totalRate(rulesInTeam(limits, team.team_id, scope), totalOf(litellm));
+  const models = limitsInTeam(limits, team, scope);
   const hasRates = kindsSet([total, ...models]).length > 0;
   return (
     <SubjectCard testId={`limits-${scope}`} title={t(`title_${scope}`)} hint={`${t(`hint_${scope}`)}${hasRates ? ` ${t("perMinute")}` : ""}`}>
@@ -319,15 +328,15 @@ export function TeamLimits({
   );
 }
 
-/** The limits of the signed-in user. LiteLLM counts team keys into its TPM and RPM of the user, the gateway counts only personal keys, so each part says what it counts. */
-export function MyRateLimits({ me }: { me: User }) {
+/** The limits of the signed-in user. Where the parts do not count the same keys, each says what it counts. */
+export function MyRateLimits() {
   const t = useTranslations("modelRateLimits");
-  const total = totalOf(me);
+  const { rate, withTeamKeys } = useMyTotalRate();
   const models = limitsOfUser(useMyRateLimits().data ?? []);
-  if (!kindsSet([total, ...models]).length) return null;
+  if (!kindsSet([rate, ...models]).length) return null;
   return (
-    <SubjectCard testId="rate-limits" title={t("limits")}>
-      <RateParts total={total} totalHint={t("allMineHint")} models={models} modelsHint={t("mineHint")} />
+    <SubjectCard testId="rate-limits" title={t("limits")} hint={!withTeamKeys && t("mineHint")}>
+      <RateParts total={rate} totalHint={withTeamKeys ? t("allMineHint") : undefined} models={models} modelsHint={withTeamKeys ? t("mineHint") : undefined} />
     </SubjectCard>
   );
 }

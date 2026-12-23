@@ -91,6 +91,7 @@ import type {
   AccessGroupMember,
   AccessGroupGrantResult,
   AccessGroupRevokeResult,
+  DefaultGroupPreview,
   ModelPersonalUser,
   PeoplePage,
 } from "@/types";
@@ -1187,6 +1188,21 @@ export function useModelPersonalUsers(model: string, search: string, page: numbe
   });
 }
 
+const DEFAULT_GROUP_URL = "/api/admin/default-access-group";
+
+/** The group everybody gets. null: nobody gets one. */
+export function useDefaultAccessGroup() {
+  return useQuery({ queryKey: ["access-groups", "default"], queryFn: () => apiFetch<{ group: string | null }>(DEFAULT_GROUP_URL) });
+}
+
+/** Whom it would be given to now. */
+export function useDefaultGroupPreview(group: string) {
+  return useQuery({
+    queryKey: ["access-groups", "default", "preview", group],
+    queryFn: () => apiFetch<DefaultGroupPreview>(`${DEFAULT_GROUP_URL}/preview?${new URLSearchParams({ group })}`),
+  });
+}
+
 /** Group changes touch model_info, so the model list (badges, scopes) refreshes too. */
 function useAccessGroupMutation<TBody, TResult>(request: (body: TBody) => Promise<TResult>) {
   const qc = useQueryClient();
@@ -1240,6 +1256,12 @@ export function useMembersAmong(group: string, userIds: string[]) {
     queryFn: () => previewUsers(group, userIds).then((rows) => rows.filter((r) => r.status === "already").map((r) => r.user_id)),
     enabled: userIds.length > 0,
   });
+}
+
+export function useSaveDefaultAccessGroup() {
+  return useAccessGroupMutation((body: { group: string | null; give_now: boolean }) =>
+    apiFetch<{ group: string | null; given: number }>(DEFAULT_GROUP_URL, { method: "PUT", body: JSON.stringify(body) }),
+  );
 }
 
 /** The first group that sets a budget or a limit counts for someone in several. */

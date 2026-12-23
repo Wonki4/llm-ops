@@ -3,9 +3,10 @@
 
 import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
-import { useMyKeys, useMyTeams, useDeleteKey, useMe } from "@/hooks/use-api";
+import { useMyKeys, useMyTeams, useDeleteKey } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
-import { KeyLimitsHint, KeyLimitsRow, useKeyLimits } from "@/components/my-limits";
+import { KeyLimitsHint, KeyLimitsRow, useKeyLimits, useMyTotalRate } from "@/components/my-limits";
+import { rateText } from "@/lib/model-rate-limits";
 import {
   Card,
   CardContent,
@@ -72,7 +73,7 @@ export default function AllKeysPage() {
   }, [teams]);
 
   // Unique team IDs from keys for filter dropdown
-  const { data: me } = useMe();
+  const { rate: myRate, withTeamKeys } = useMyTotalRate();
   const hasPersonal = useMemo(() => (keys ?? []).some((k) => k.personal), [keys]);
   const keyTeamIds = useMemo(() => {
     if (!keys) return [];
@@ -152,9 +153,9 @@ export default function AllKeysPage() {
           <p className="text-sm text-muted-foreground mt-1">
             {t("subtitle")}
           </p>
-          {(me?.tpm_limit != null || me?.rpm_limit != null) && (
-            <p className="mt-1 text-xs text-muted-foreground" data-testid="user-limits" title={t("userLimitsHint")}>
-              {t("userLimitsTitle")}: TPM {me?.tpm_limit?.toLocaleString() ?? "-"} · RPM {me?.rpm_limit?.toLocaleString() ?? "-"}
+          {rateText(myRate) && (withTeamKeys || hasPersonal) && (
+            <p className="mt-1 text-xs text-muted-foreground" data-testid="user-limits" title={t(withTeamKeys ? "userLimitsHint" : "personalLimitsHint")}>
+              {t(withTeamKeys ? "userLimitsTitle" : "personalLimitsTitle")}: {rateText(myRate)}
             </p>
           )}
         </div>

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { usePortalSettings, useUpdatePortalSettings, useDefaultTeamRules, useUpdateDefaultTeamRules, useDiscoverTeams } from "@/hooks/use-api";
+import { DefaultGroupCard } from "@/components/default-group-card";
 import { DefaultLimits } from "@/components/default-limits";
 import { PageTabs, usePageTab } from "@/components/page-tabs";
 import type { PortalSettings, DefaultTeamRule } from "@/hooks/use-api";
@@ -42,6 +43,7 @@ export function AllocationPolicies() {
       <h1 className="text-2xl font-bold">{t("title")}</h1>
       <PageTabs label={t("title")} active={tab} tabs={TABS.map((id) => ({ id, label: t(id), href: href(id) }))} />
       {tab === "limits" ? <DefaultLimits /> : <PolicyFields key={`${tab}-${JSON.stringify(query.data)}`} tab={tab} settings={query.data} />}
+      {tab === "teams" && <DefaultGroupCard />}
     </div>
   );
 }

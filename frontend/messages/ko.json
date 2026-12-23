@@ -469,7 +469,9 @@
     "modelsPickerHint": "아무것도 선택하지 않으면 개인 권한 전체를 사용합니다.",
     "userLimitsTitle": "내 전체 한도",
     "userLimitsHint": "내가 가진 모든 키에 합산 적용됩니다 (팀 키 포함).",
-    "personalBudgetHint": "개인 예산: {budget}"
+    "personalBudgetHint": "개인 예산: {budget}",
+    "personalLimitsTitle": "개인 키 전체 한도",
+    "personalLimitsHint": "내 개인 키를 모두 합쳐서 적용됩니다. 팀 키는 세지 않습니다."
   },
   "personal": {
     "title": "개인",
@@ -3696,11 +3698,37 @@
     "everyMember": "팀원 공통",
     "ownTotal": "모든 모델 합계",
     "noOwn": "값을 따로 정한 대상이 없습니다. 모두 기본값을 따릅니다.",
+    "noOwnPerson": "값을 따로 정한 사람이 없습니다. 모두 그룹이나 기본값을 따릅니다.",
     "noOwnFound": "찾는 대상이 없습니다.",
     "ofGroup": "이 그룹의 예산과 한도",
     "groupHint": "그룹에 든 사람마다 이만큼씩 적용됩니다. 개인 키로 쓴 만큼만 셉니다.",
     "resetGroup": "값 지우기",
     "resetGroupHint": "이 그룹에는 값이 없게 되고, 그다음 그룹이나 기본값을 따릅니다.",
-    "onlyGroupModels": "이 그룹의 모델만 고를 수 있습니다."
+    "onlyGroupModels": "이 그룹의 모델만 고를 수 있습니다.",
+    "grayIsGroup": "회색은 그룹이나 기본값에서 온 값입니다.",
+    "resetPerson": "그룹이나 기본값으로",
+    "groups": "값이 있는 그룹",
+    "groupsHint": "그룹에 든 사람은 기본값보다 그룹의 값을 먼저 따릅니다. 여러 그룹에 들면 위에 있는 그룹의 값을 따릅니다.",
+    "noGroupValues": "값이 있는 그룹이 없습니다. 일부에게 더 주려면 <link>모델 접근 그룹</link>에서 그룹의 예산과 한도를 정하세요.",
+    "people": "{count, number}명"
+  },
+  "defaultAccess": {
+    "title": "모두에게 주는 개인 키 권한",
+    "hint": "이 그룹의 모델을 누구나 개인 키로 쓸 수 있습니다. 새로 가입한 사람은 첫 로그인 때 받습니다.",
+    "group": "그룹",
+    "none": "없음",
+    "noneHint": "새로 가입한 사람에게 아무것도 주지 않습니다.",
+    "changeModels": "모두에게 줄 모델을 바꾸려면 <link>이 그룹의 모델</link>을 고치세요.",
+    "keepsOld": "{name} 그룹은 이미 받은 사람에게 그대로 남습니다.",
+    "noGroups": "고를 그룹이 없습니다. <link>모델 접근 그룹</link>을 먼저 만드세요.",
+    "giveNow": "이미 있는 사람에게도 지금 주기",
+    "gives": "{count, number}명에게 줍니다.",
+    "givesNobody": "새로 줄 사람이 없습니다.",
+    "keepsBoth": "모든 모델이 허용된 {all, number}명과 권한 없음으로 정한 {none, number}명은 그대로 둡니다.",
+    "keepsAll": "모든 모델이 허용된 {count, number}명은 그대로 둡니다.",
+    "keepsNone": "권한 없음으로 정한 {count, number}명은 그대로 둡니다.",
+    "keepsOutside": "포털 밖에서 만든 개인 키를 쓰는 {count, number}명도 그대로 둡니다.",
+    "saved": "저장했습니다.",
+    "savedGiven": "저장하고 {count, number}명에게 줬습니다."
   }
 }
