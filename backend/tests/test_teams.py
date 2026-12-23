@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 
+from app.services.litellm_totals import Totals
+
 
 class _FakeMappingsResult:
     def __init__(self, rows):
@@ -216,7 +218,7 @@ async def test_change_member_budget_delegates_to_member_update(admin_client: Asy
     app.dependency_overrides[get_litellm_db] = lambda: mock_db
     mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
 
-    with patch("app.services.subject_limits.totals_of", AsyncMock()):
+    with patch("app.services.subject_limits.totals_of", AsyncMock(return_value=Totals(""))):
         resp = await admin_client.put(
             "/api/teams/team-1/members/user002/budget",
             json={"max_budget": 100.0, "tpm_limit": 5000, "rpm_limit": 60},
@@ -246,7 +248,7 @@ async def test_change_member_budget_omits_unset_limits(admin_client: AsyncClient
     app.dependency_overrides[get_litellm_db] = lambda: mock_db
     mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
 
-    with patch("app.services.subject_limits.totals_of", AsyncMock()):
+    with patch("app.services.subject_limits.totals_of", AsyncMock(return_value=Totals(""))):
         resp = await admin_client.put(
             "/api/teams/team-1/members/user002/budget",
             json={"max_budget": 250.0},

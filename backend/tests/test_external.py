@@ -9,6 +9,7 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.session import get_db, get_litellm_db
 from app.main import app
+from app.services.litellm_totals import Totals
 
 API_KEY = "test-external-key"
 
@@ -44,10 +45,11 @@ def litellm_client() -> MagicMock:
 
 
 @pytest.fixture
-def external_client_factory(litellm_client: MagicMock):
+def external_client_factory(litellm_client: MagicMock, monkeypatch):
     """Returns a factory that wires the litellm_db rows for a single request. No budget is set in the portal."""
     portal_db = AsyncMock()
     portal_db.scalars = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.api.external.totals_of", AsyncMock(return_value=Totals("")))
 
     def _make(rows: list[dict]) -> AsyncClient:
         db = _make_litellm_db(rows)

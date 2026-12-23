@@ -23,21 +23,24 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.budget_periods import MONTH, window
+from app.services.budget_periods import HOURS, MONTH, MOST_DAYS, Window, counts_days, is_period, window
 from app.services.litellm_totals import (
     NO_BUDGET,
     NO_RATE,
     UNCHANGED,
     Totals,
+    give_member,
     keeps_budget,
     limit_or_none,
     members_totals,
     members_with_own_values,
+    new_period,
+    start_with,
     totals_of,
     write_totals,
 )
 from app.services.member_budget_boost import active_boost
-from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spend_of
+from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spent_in
 from app.services.model_prices import has_price
 from app.services.model_rate_limits import Served, served_models
 from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_model_info, expand_grant
@@ -53,6 +56,7 @@ class Change(BaseModel):
 
     model: str = Field(min_length=1, max_length=256)
     budget: Decimal | None = Field(None, ge=0, lt=NO_BUDGET, decimal_places=2)
+    period: str | None = None  # of the budget. Not sent, it stays, and a new budget is for a month.
     tpm: int | None = Field(None, ge=1, lt=NO_RATE)
     rpm: int | None = Field(None, ge=1, lt=NO_RATE)
     reset: bool = False  # remove the subject's own values
@@ -63,6 +67,11 @@ class Change(BaseModel):
             raise ValueError("tpm and rpm are one limit, send both")
         if self.reset == (self.has_budget or self.has_rate):
             raise ValueError("send either values or reset")
+        if "period" in self.model_fields_set and not self.has_budget:
+            raise ValueError("send a period with its budget")
+        if self.period is not None and not is_period(self.period):
+            hours = ", ".join(f"{h}h" for h in HOURS)
+            raise ValueError(f"a period is 1mo, 7d, 1d, 2d to {MOST_DAYS}d without 30d, or one of {hours}")
         return self
 
     @property
@@ -173,12 +182,25 @@ async def _usable(litellm_db: AsyncSession, subject: Subject, now: Totals, serve
 # ─── Reading ──────────────────────────────────────────────────
 
 
-def _budget_of(found: Found) -> dict:
+def period_of(rule: Budget | None) -> str | None:
+    """None without a rule, and for "no limit"."""
+    return rule.period if rule and rule.nanos is not None else None
+
+
+def window_of(rule: Budget | None, at: datetime) -> Window:
+    """What a rule adds the spend up over. Where nothing is held against it that is the month."""
+    return window(rule.period, rule.since, at) if period_of(rule) else window(MONTH, None, at)
+
+
+def _budget_of(found: Found, at: datetime) -> dict:
     applied = found.own or found.other
     return {
         "budget": applied and dollars(applied.nanos),
+        "period": period_of(applied),
+        "window": window_of(applied, at),
         "own_budget": found.own is not None,
         "other_budget": found.other and dollars(found.other.nanos),
+        "other_period": period_of(found.other),
     }
 
 
@@ -207,28 +229,37 @@ def total_rate(now: Totals) -> dict:
     }
 
 
-def total_budget(subject: Subject, now: Totals, found: Found, boost: CustomMemberBudgetBoost | None) -> dict:
+def total_budget(
+    subject: Subject, now: Totals, found: Found, boost: CustomMemberBudgetBoost | None, at: datetime
+) -> dict:
     """The new budget, or LiteLLM's as long as no new one applies, with what LiteLLM holds beside it."""
-    row = _budget_of(found)
-    held = now.applied_budget
+    row = _budget_of(found, at)
+    held, counts = now.applied_budget, now.applied.window(at)
     if keeps_budget(subject):
         if found.other is None and now.common:
             row["other_budget"] = now.common.budget
+            teams = now.common.window(at)
+            row["other_period"] = teams and teams.period
         if found == Found():
             row["budget"] = boost.original_max_budget if boost else held
             row["own_budget"] = now.budget is not None or now.unlimited
+            if row["budget"] is not None and counts:
+                row |= {"period": counts.period, "window": counts}
     expected = {row["budget"], boost.boost_max_budget if boost else None}
     if held is None:
         state = "none"
     elif found == Found() and keeps_budget(subject):
         state = "only"
-    elif keeps_budget(subject) and held in expected and (now.spent or 0) < held:
+    elif keeps_budget(subject) and held in expected and counts == row["window"] and (now.spent or 0) < held:
         state = "same"
     else:
         state = "differs"
     # Whether giving up the subject's own values changes anything there.
     own = keeps_budget(subject) and (now.budget is not None or now.unlimited)
-    return row | {"litellm": {"budget": held, "spent": now.spent, "state": state, "own": own}}
+    # In LiteLLM's own words where it cannot be chosen here.
+    period = counts.period if counts else now.applied.duration
+    of_litellm = {"budget": held, "spent": now.spent, "period": period, "state": state, "own": own}
+    return row | {"litellm": of_litellm}
 
 
 def shown_boost(boost: CustomMemberBudgetBoost | None) -> dict | None:
@@ -239,56 +270,72 @@ async def read_table(
     db: AsyncSession, litellm_db: AsyncSession, litellm: LiteLLMClient, subject: Subject, *, editable: bool
 ) -> dict | None:
     """None when LiteLLM does not know the subject."""
-    is_default = not any(subject[1:])
-    now = Totals("") if is_default else await totals_of(litellm_db, subject)
+    now = await _now(litellm_db, subject)
     if now is None:
         return None
+    table = await _table(db, litellm_db, litellm, subject, now, datetime.now(UTC))
+    rows = [row | {"window": row["window"].shown()} for row in table["rows"]]
+    return table | {"editable": editable, "rows": rows}
+
+
+async def _now(litellm_db: AsyncSession, subject: Subject) -> Totals | None:
+    """What LiteLLM has. It knows nothing of defaults."""
+    return await totals_of(litellm_db, subject) if any(subject[1:]) else Totals("")
+
+
+async def _table(
+    db: AsyncSession, litellm_db: AsyncSession, litellm: LiteLLMClient, subject: Subject, now: Totals, at: datetime
+) -> dict:
+    is_default = not any(subject[1:])
     served = await _served(litellm)
     budgets = (await rules_of(db, Budget, [subject]))[subject]
     rates = (await rules_of(db, RateLimit, [subject]))[subject]
-    month = window(MONTH, None, datetime.now(UTC))
-    counted = subject.scope != "team_user" or subject.user_id
-    spent = (await spend_of(db, month, [subject]))[subject] if counted and not is_default else None
     boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
+    nothing = Found()
+    total = budgets.get(ALL_MODELS, nothing)
+    total = _budget_of(total, at) | {"litellm": None} if is_default else total_budget(subject, now, total, boost, at)
+
+    month = window(MONTH, None, at)
+    counted = not is_default and (subject.scope != "team_user" or subject.user_id)
+    asked = {month, total["window"], *(window_of(rules.own or rules.other, at) for rules in budgets.values())}
+    spent = await spent_in(db, [(subject, of_time) for of_time in asked]) if counted else {}
+
+    def spent_on(model: str, of_time: Window) -> float | None:
+        by_model = spent.get((subject, of_time), {})
+        nanos = sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)
+        return dollars(nanos) if counted else None
 
     usable = await _usable(litellm_db, subject, now, served)
     still = {model for found in (budgets, rates) for model, rules in found.items() if rules.own}
-    still |= {*(spent or {}), *now.model_tpm, *now.model_rpm}
+    still |= {*spent.get((subject, month), {}), *now.model_tpm, *now.model_rpm}
     priced = {d["model_name"] for d in served.deployments if has_price(d)}
-    nothing = Found()
     rows = [
         {
             "model": ALL_MODELS,
             "usable": True,
             "priced": True,
-            "spent": None if spent is None else dollars(sum(spent.values())),
+            "spent": spent_on(ALL_MODELS, total["window"]),
             **total_rate(now),
-            **(
-                _budget_of(budgets.get(ALL_MODELS, nothing)) | {"litellm": None}
-                if is_default
-                else total_budget(subject, now, budgets.get(ALL_MODELS, nothing), boost)
-            ),
+            **total,
         }
     ]
     for model in [*sorted(usable), *sorted(still - usable - {ALL_MODELS})]:
         old = {"tpm": now.model_tpm.get(model), "rpm": now.model_rpm.get(model)}
+        of_model = _budget_of(budgets.get(model, nothing), at)
         rows.append(
             {
                 "model": model,
                 "usable": model in usable,
                 "priced": model in priced or model not in served.names.models,
-                "spent": None if spent is None else dollars(spent.get(model, 0)),
+                "spent": spent_on(model, of_model["window"]),
                 **_rate_of(rates.get(model, nothing)),
-                **_budget_of(budgets.get(model, nothing)),
+                **of_model,
                 "litellm": old if any(v is not None for v in old.values()) else None,
             }
         )
     return {
         **subject._asdict(),
         "name": now.name,
-        "month": month.month,
-        "starts_again": month.shown()["end"],
-        "editable": editable,
         "total_rate": not is_default,
         "boost": shown_boost(boost),
         "rows": rows,
@@ -296,6 +343,21 @@ async def read_table(
 
 
 # ─── Saving ───────────────────────────────────────────────────
+
+
+def _next_window(period: str, before: Window, at: datetime, held: Window | None = UNCHANGED) -> Window:
+    """What a new amount counts over. Without another period that goes on, or the money spent would be forgotten.
+
+    ``held`` is what LiteLLM counts over, for a budget it keeps too. It can only start a number of days today.
+    """
+    goes_on = before.period == period and (held is UNCHANGED or held == before)
+    return before if goes_on else window(period, None, at)
+
+
+def _stored(nanos: int | None, of_time: Window) -> dict:
+    """The columns of a rule. "No limit" has no period."""
+    period = MONTH if nanos is None else of_time.period
+    return {"nanos": nanos, "period": period, "since": of_time.start.date() if counts_days(period) else None}
 
 
 def _reason(error: Exception) -> str:
@@ -314,9 +376,10 @@ async def save_rows(
     email: str | None = None,
 ) -> None:
     """All rows are saved or none. The total goes to LiteLLM as well, before anything counts here."""
-    table = await read_table(db, litellm_db, litellm, subject, editable=True)
-    if table is None:
+    at, now = datetime.now(UTC), await _now(litellm_db, subject)
+    if now is None:
         raise HTTPException(status_code=404, detail="LiteLLM에 없는 대상입니다.")
+    table = await _table(db, litellm_db, litellm, subject, now, at)
     rows = {row["model"]: row for row in table["rows"]}
     sent = list(changes)
     changes = {change.model: change for change in sent}
@@ -331,15 +394,18 @@ async def save_rows(
         raise HTTPException(status_code=409, detail=_RAISED)
 
     stamp = {"updated_by": by}
+    windows: dict[str, Window] = {}
     for model, change in changes.items():
         row = rows[model]
+        held = now.window(at) if model == ALL_MODELS and keeps_budget(subject) else UNCHANGED
+        windows[model] = _next_window(change.period or row["period"] or MONTH, row["window"], at, held)
         if change.reset or (change.has_budget and change.budget is None and row["other_budget"] is None):
             await _drop(db, Budget, subject, model)
         elif change.has_budget:
             nanos = None if change.budget is None else int(change.budget * DOLLAR)
             if model == ALL_MODELS and subject == Subject("team_user", subject.team_id):
-                await _keep_members_budgets(db, litellm_db, subject, by)
-            await _put(db, Budget, subject, model, {"nanos": nanos} | stamp)
+                await _keep_members_budgets(db, litellm_db, subject, by, at)
+            await _put(db, Budget, subject, model, _stored(nanos, windows[model]) | stamp)
         if model == ALL_MODELS:
             continue
         rate = {"tpm": change.tpm, "rpm": change.rpm}
@@ -354,8 +420,10 @@ async def save_rows(
                 litellm,
                 litellm_db,
                 subject,
-                await totals_of(litellm_db, subject) if any(subject[1:]) else Totals(""),
+                now,
                 email=email,
+                window=windows[ALL_MODELS],
+                raised=await _only_raised(db, subject),
                 **_for_litellm(subject, total, rows[ALL_MODELS]),
             )
         except httpx.HTTPError as error:
@@ -365,7 +433,19 @@ async def save_rows(
     await db.commit()
 
 
-async def _keep_members_budgets(db: AsyncSession, litellm_db: AsyncSession, each: Subject, by: str) -> None:
+async def _only_raised(db: AsyncSession, subject: Subject) -> list[str]:
+    """The members of a team whose budget is raised and who have none of their own."""
+    if subject.scope != "team_user" or subject.user_id:
+        return []
+    own = select(Budget.user_id).filter_by(scope="team_user", team_id=subject.team_id, model=ALL_MODELS)
+    of_team = CustomMemberBudgetBoost.team_id == subject.team_id, CustomMemberBudgetBoost.status == "active"
+    raised = select(CustomMemberBudgetBoost.user_id).where(*of_team, CustomMemberBudgetBoost.user_id.not_in(own))
+    return list(await db.scalars(raised))
+
+
+async def _keep_members_budgets(
+    db: AsyncSession, litellm_db: AsyncSession, each: Subject, by: str, at: datetime
+) -> None:
     """Members with a budget of their own in LiteLLM keep it when the first new budget for each member comes.
 
     Until then theirs was the one that applied. The new one would count for them too, unasked.
@@ -387,10 +467,10 @@ async def _keep_members_budgets(db: AsyncSession, litellm_db: AsyncSession, each
         only_raised = boost and now.common and boost.original_max_budget == now.common.budget
         if only_raised or rules[member].get(ALL_MODELS, Found()) != Found():
             continue
-        held = total_budget(member, now, Found(), boost)
+        held = total_budget(member, now, Found(), boost, at)
         if held["own_budget"]:
             nanos = None if held["budget"] is None else round(held["budget"] * DOLLAR)
-            await _put(db, Budget, member, ALL_MODELS, {"nanos": nanos, "updated_by": by})
+            await _put(db, Budget, member, ALL_MODELS, _stored(nanos, held["window"]) | {"updated_by": by})
 
 
 def _for_litellm(subject: Subject, total: Change, row: dict) -> dict:
@@ -416,30 +496,51 @@ async def change_member_budget(
     **rate: int | None,
 ) -> None:
     """Set one member's budget in LiteLLM, and the new one with it where one applies. The caller commits."""
-    member = Subject("team_user", team_id, user_id)
-    if await totals_of(litellm_db, member) is None:
+    member, at = Subject("team_user", team_id, user_id), datetime.now(UTC)
+    now = await totals_of(litellm_db, member)
+    if now is None:
         raise HTTPException(status_code=404, detail="이 팀의 팀원이 아닙니다.")
-    if not await follow_litellm(db, member, budget, by):
-        await litellm.update_team_member(team_id, user_id, max_budget_in_team=budget, **rate)
+    of_time = await follow_litellm(db, member, by, budget=budget, held=now.window(at), at=at)
+    if of_time is None:
+        await give_member(litellm, litellm_db, member, now, budget, **rate)
         return
     if await active_boost(db, team_id, user_id):
         raise HTTPException(status_code=409, detail=_RAISED)
     given = {name: value for name, value in rate.items() if value is not None}
-    await litellm.patch_team_member(team_id, user_id, max_budget_in_team=budget, budget_duration=MONTH, **given)
+    if period := new_period(now, of_time, at):
+        given["budget_duration"] = period
+    await litellm.patch_team_member(team_id, user_id, max_budget_in_team=budget, **given)
+    if period:
+        await start_with(litellm_db, member, now, of_time, at)
 
 
-async def follow_litellm(db: AsyncSession, subject: Subject, budget: float | None, by: str) -> bool:
+async def follow_litellm(
+    db: AsyncSession,
+    subject: Subject,
+    by: str,
+    *,
+    budget: float | None = UNCHANGED,
+    period: str | None = None,
+    held: Window | None = UNCHANGED,
+    at: datetime | None = None,
+) -> Window | None:
     """Another screen changed this budget in LiteLLM. Change the new one too, if one applies to the subject.
 
-    The caller commits. Where no new budget applies nothing changes, so that nobody gets one unasked.
+    Returns what the new one counts over, None without one. ``held`` is what LiteLLM counted over until now. The
+    caller commits. Where no new budget applies nothing changes, so that nobody gets one unasked.
     """
     found = (await rules_of(db, Budget, [subject], ALL_MODELS))[subject].get(ALL_MODELS, Found())
-    if found.own is None and (found.other is None or found.other.nanos is None):
-        return False
-    budget = limit_or_none(budget, NO_BUDGET)
-    if budget is None and (found.other is None or found.other.nanos is None):
-        await _drop(db, Budget, subject, ALL_MODELS)
+    applied, at = found.own or found.other, at or datetime.now(UTC)
+    if found.own is None and (budget is UNCHANGED or period_of(found.other) is None):
+        return None
+    if budget is UNCHANGED:
+        nanos = applied.nanos
     else:
+        budget = limit_or_none(budget, NO_BUDGET)
         nanos = None if budget is None else round(budget * DOLLAR)
-        await _put(db, Budget, subject, ALL_MODELS, {"nanos": nanos, "updated_by": by})
-    return True
+        if nanos is None and period_of(found.other) is None:
+            await _drop(db, Budget, subject, ALL_MODELS)
+            return None
+    of_time = _next_window(period or period_of(applied) or MONTH, window_of(applied, at), at, held)
+    await _put(db, Budget, subject, ALL_MODELS, _stored(nanos, of_time) | {"updated_by": by})
+    return None if nanos is None else of_time

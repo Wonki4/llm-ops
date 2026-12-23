@@ -1,6 +1,9 @@
 """Team management endpoints - proxies to LiteLLM + adds custom logic."""
 
+import json
+import logging
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -17,6 +20,7 @@ from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none
 from app.services.member_budget_boost import (
+    Applied,
     applied_budgets,
     apply_member_budget_boost,
     end_raise,
@@ -26,10 +30,6 @@ from app.services.member_budget_boost import (
 from app.services.subject_limits import change_member_budget as set_member_budget
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
-
-import json
-import logging
-from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +103,8 @@ async def _get_team_default_limits(db: AsyncSession, team_id: str) -> dict[str, 
 
 def _parse_duration(duration_str: str) -> "timedelta | None":
     """Parse duration string like '30d', '90d', '365d' to timedelta."""
-    from datetime import timedelta
     import re
+    from datetime import timedelta
     match = re.match(r"^(\d+)([dhm])$", duration_str.strip().lower())
     if not match:
         return None
@@ -375,6 +375,7 @@ async def get_team_detail(
         {"user_id": user.user_id, "team_id": team_id},
     )
     membership_row = membership_result.mappings().first()
+    applied = (await applied_budgets(db, litellm_db, team_id, [user.user_id])).get(user.user_id, Applied())
 
     return {
         "team": {
@@ -406,7 +407,8 @@ async def get_team_detail(
             "spend": float(membership_row["spend"]) if membership_row else 0,
             # What LiteLLM applies, and what holds them wherever it comes from.
             "max_budget": await resolve_effective_budget(litellm_db, team_id, user.user_id) if membership_row else None,
-            "applied_budget": (await applied_budgets(db, litellm_db, team_id, [user.user_id])).get(user.user_id),
+            "applied_budget": applied.budget,
+            "applied_period": applied.period,
             "budget_duration": membership_row["budget_duration"] if membership_row else None,
             "budget_reset_at": (membership_row["budget_reset_at"].isoformat() if membership_row and membership_row["budget_reset_at"] else None),
             "tpm_limit": limit_or_none(membership_row["tpm_limit"], NO_RATE) if membership_row else None,
@@ -504,7 +506,8 @@ async def list_team_members(
     membership_budget = {
         r["user_id"]: {
             "spend": float(r["membership_spend"] or 0),
-            "max_budget": budgets.get(r["user_id"]),
+            "max_budget": budgets.get(r["user_id"], Applied()).budget,
+            "period": budgets.get(r["user_id"], Applied()).period,
             "tpm_limit": limit_or_none(r["membership_tpm_limit"], NO_RATE),
             "rpm_limit": limit_or_none(r["membership_rpm_limit"], NO_RATE),
         }
@@ -587,6 +590,7 @@ async def list_team_members(
                 "key_count": len(user_keys),
                 "total_spend": budget["spend"],
                 "total_max_budget": budget["max_budget"],
+                "total_budget_period": budget.get("period"),
                 "total_tpm_limit": budget.get("tpm_limit"),
                 "total_rpm_limit": budget.get("rpm_limit"),
                 "expires_at": expiry["expires_at"] if expiry else None,

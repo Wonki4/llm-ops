@@ -14,6 +14,7 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
 from app.services import model_rate_limits
+from app.services.budget_periods import window
 from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend
 from app.services.subject_limits import Change, follow_litellm, read_table, save_rows
 from tests.conftest import KEY1, KEY2
@@ -45,9 +46,9 @@ async def models_of(db, table, key, value, models):
     await db.execute(text(f'UPDATE "{table}" SET models = :m WHERE {key} = :v'), {"m": models, "v": value})
 
 
-async def budget(db, subject, model="*", dollars=None):
+async def budget(db, subject, model="*", dollars=None, period="1mo", since=None):
     nanos = None if dollars is None else round(dollars * DOLLAR)
-    db.add(Budget(model=model, **subject._asdict(), nanos=nanos))
+    db.add(Budget(model=model, **subject._asdict(), nanos=nanos, period=period, since=since))
     await db.commit()
 
 
@@ -56,9 +57,9 @@ async def limit(db, subject, model="glm-5", tpm=None, rpm=None):
     await db.commit()
 
 
-async def spend(db, key, user, team, dollars, model="glm-5"):
-    now, nanos = int(datetime.now(UTC).timestamp()), round(dollars * DOLLAR)
-    row = SpendRow(now, key, user, team, model, "d", nanos, 1, 0, 0, 0, 0)
+async def spend(db, key, user, team, dollars, model="glm-5", days_ago=0):
+    at, nanos = int(datetime.now(UTC).timestamp()) - days_ago * 86400, round(dollars * DOLLAR)
+    row = SpendRow(at, key, user, team, model, "d", nanos, 1, 0, 0, 0, 0)
     await add_spend(db, db, uuid.uuid4().hex, [row])
 
 
@@ -197,14 +198,21 @@ async def test_spend_of_this_month(db, litellm):
     assert (found["*"]["spent"], found["glm-5"]["spent"], found["free"]["spent"]) == (3.5, 2.5, 0)
     assert (await rows(db, litellm, Subject("team")))["*"]["spent"] is None
     answer = await table(db, litellm, HONG)
-    assert answer["name"] == "HONG" and answer["month"] and answer["starts_again"]
+    assert answer["name"] == "HONG"
+    month = window("1mo", None, datetime.now(UTC)).shown()
+    assert [(r["period"], r["window"]) for r in answer["rows"]] == [(None, month)] * 4
 
 
 async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
-    await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET max_budget = 1000, spend = 640 WHERE team_id = 'team-x'"""))
+    await db.execute(
+        text(
+            """UPDATE "LiteLLM_TeamTable" SET max_budget = 1000, spend = 640, budget_duration = '30d'
+               WHERE team_id = 'team-x'"""
+        )
+    )
     row = (await rows(db, litellm, TEAM))["*"]
     assert (row["budget"], row["own_budget"], row["other_budget"]) == (1000, True, None)
-    assert row["litellm"] == {"budget": 1000, "spent": 640, "state": "only", "own": True}
+    assert row["litellm"] == {"budget": 1000, "spent": 640, "period": "1mo", "state": "only", "own": True}
     await budget(db, TEAM, "*", 1000)
     assert (await rows(db, litellm, TEAM))["*"]["litellm"]["state"] == "same"
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET spend = 1000"""))
@@ -214,7 +222,7 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     assert (row["budget"], row["litellm"]["state"]) == (1000, "differs")
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET max_budget = NULL"""))
     row = (await rows(db, litellm, TEAM))["*"]
-    assert row["litellm"] == {"budget": None, "spent": 0, "state": "none", "own": False}
+    assert row["litellm"] == {"budget": None, "spent": 0, "period": "1mo", "state": "none", "own": False}
 
 
 async def test_the_total_of_a_member(db, litellm):
@@ -234,7 +242,7 @@ async def test_a_persons_old_budget_is_never_the_new_one(db, litellm):
     )
     row = (await rows(db, litellm, PERSON))["*"]
     assert (row["budget"], row["own_budget"], row["tpm"], row["own_rate"]) == (None, False, 9, True)
-    assert row["litellm"] == {"budget": 100, "spent": 40, "state": "differs", "own": False}
+    assert row["litellm"] == {"budget": 100, "spent": 40, "period": None, "state": "differs", "own": False}
 
 
 async def test_defaults_have_no_rate_over_all_models(db, litellm):
@@ -308,7 +316,7 @@ async def test_no_limit_for_one_member_against_a_default_only_the_portal_knows(d
     assert (await budgets(db))["team_user", "team-x", "HONG", "*"] is None
     # Otherwise a budget the team gets later would hold them in LiteLLM.
     litellm.patch_team_member.assert_awaited_once_with(
-        "team-x", "HONG", max_budget_in_team=10**9, budget_duration="1mo"
+        "team-x", "HONG", max_budget_in_team=10**9
     )
 
 
@@ -443,23 +451,23 @@ async def test_the_table_shows_the_set_value_while_it_is_raised(db, litellm):
 
 
 async def test_a_change_in_litellm_is_followed_only_where_a_new_total_applies(db):
-    assert await follow_litellm(db, TEAM, 70, "SYSTEM") is False
+    assert await follow_litellm(db, TEAM, "SYSTEM", budget=70) is None
     await budget(db, Subject("team"), "*", None)
-    assert await follow_litellm(db, TEAM, 70, "SYSTEM") is False
+    assert await follow_litellm(db, TEAM, "SYSTEM", budget=70) is None
     await budget(db, Subject("team_user"), "*", 30)
-    assert await follow_litellm(db, HONG, 70, "SYSTEM") is True
+    assert (await follow_litellm(db, HONG, "SYSTEM", budget=70)).period == "1mo"
     assert (await budgets(db))["team_user", "team-x", "HONG", "*"] == 70
-    assert await follow_litellm(db, HONG, 80.5, "SYSTEM") is True
+    assert await follow_litellm(db, HONG, "SYSTEM", budget=80.5)
     assert (await budgets(db))["team_user", "team-x", "HONG", "*"] == 80.5
 
 
 async def test_a_budget_removed_in_litellm(db):
     await budget(db, TEAM, "*", 30)
-    assert await follow_litellm(db, TEAM, None, "SYSTEM") is True
+    await follow_litellm(db, TEAM, "SYSTEM", budget=None)
     assert await budgets(db) == {}
     await budget(db, Subject("team"), "*", 20)
-    assert await follow_litellm(db, TEAM, None, "SYSTEM") is True
+    await follow_litellm(db, TEAM, "SYSTEM", budget=None)
     assert (await budgets(db))["team", "team-x", "", "*"] is None
     # An own "no limit" is a value of the new kind too.
-    assert await follow_litellm(db, TEAM, 5, "SYSTEM") is True
+    assert await follow_litellm(db, TEAM, "SYSTEM", budget=5)
     assert (await budgets(db))["team", "team-x", "", "*"] == 5

@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -11,7 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
-from app.services.litellm_totals import NO_BUDGET, Totals, limit_or_none, members_totals, totals_of, write_totals
+from app.services.budget_periods import window
+from app.services.litellm_totals import (
+    NO_BUDGET,
+    Totals,
+    follow_the_team,
+    give_member,
+    limit_or_none,
+    members_totals,
+    totals_of,
+    write_totals,
+)
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises
 from app.services.model_rate_limits import Caller, pick
 
@@ -83,27 +94,37 @@ async def _rules(db: AsyncSession, team_id: str, user_ids: list[str]) -> list[Bu
     )
 
 
-def _picked(rules: list[Budget], team_id: str, user_id: str) -> float | None:
+class Applied(NamedTuple):
+    """The budget that holds somebody. None is no limit, and a period nobody can choose here."""
+
+    budget: float | None = None
+    period: str | None = None
+
+
+def _picked(rules: list[Budget], team_id: str, user_id: str) -> Applied:
     rule = pick(rules, Caller(user_id, team_id, "")).get("team_user")
-    return rule and dollars(rule.nanos)
+    return Applied(dollars(rule.nanos), rule.period) if rule and rule.nanos is not None else Applied()
 
 
 async def _gateway_budget(db: AsyncSession, team_id: str, user_id: str) -> float | None:
-    return _picked(await _rules(db, team_id, [user_id]), team_id, user_id)
+    return _picked(await _rules(db, team_id, [user_id]), team_id, user_id).budget
 
 
 async def applied_budgets(
     db: AsyncSession, litellm_db: AsyncSession, team_id: str, user_ids: list[str]
-) -> dict[str, float | None]:
-    """The budget over all models that holds each of these members now, raised or not. None is no limit."""
-    totals = await members_totals(litellm_db, team_id, user_ids)
-    found = {user_id: now.applied_budget for user_id, now in totals.items()}
-    if only_gateway := [user_id for user_id, budget in found.items() if budget is None]:
+) -> dict[str, Applied]:
+    """The budget over all models that holds each of these members now, raised or not."""
+    totals, at = await members_totals(litellm_db, team_id, user_ids), datetime.now(UTC)
+    found = {}
+    for user_id, now in totals.items():
+        counts = now.applied.window(at)
+        found[user_id] = Applied(now.applied_budget, counts and counts.period)
+    if only_gateway := [user_id for user_id, applied in found.items() if applied.budget is None]:
         rules, raised = await _rules(db, team_id, only_gateway), await raises(db, team_id)
         for user_id in only_gateway:
-            budget = _picked(rules, team_id, user_id)
+            applied = _picked(rules, team_id, user_id)
             lifted = dollars(raised.get(Subject("team_user", team_id, user_id), 0))
-            found[user_id] = budget if budget is None else max(budget, lifted)
+            found[user_id] = applied if applied.budget is None else applied._replace(budget=max(applied.budget, lifted))
     return found
 
 
@@ -129,12 +150,12 @@ async def end_raise(
         if now.own and (now.tpm, now.rpm) == (team.tpm, team.rpm):
             await write_totals(litellm, litellm_db, member, now, reset=True)
         elif now.own:
-            # Their own TPM and RPM stay.
-            await litellm.patch_team_member(team_id, user_id, max_budget_in_team=None, budget_duration=None)
-    elif now.applied_budget is None and _picked(rules, team_id, user_id) is not None:
+            await follow_the_team(litellm, litellm_db, member, now)
+    elif now.applied_budget is None and _picked(rules, team_id, user_id).budget is not None:
         pass  # only the gateway has a budget, so LiteLLM was left alone
     elif own:
-        await write_totals(litellm, litellm_db, member, now, budget=dollars(own.nanos))
+        of_time = window(own.period, own.since, datetime.now(UTC))
+        await write_totals(litellm, litellm_db, member, now, budget=dollars(own.nanos), window=of_time)
     else:
         await litellm.update_team_member(team_id, user_id, max_budget_in_team=before)
 
@@ -231,7 +252,9 @@ async def apply_member_budget_boost(
         # Where only the gateway has a budget, LiteLLM's would hold them at all they ever spent, so it gets none.
         held = await resolve_effective_budget(litellm_db, team_id, user_id)
         if held is not None or await _gateway_budget(db, team_id, user_id) is None:
-            await litellm.update_team_member(team_id, user_id, max_budget_in_team=boost_max_budget)
+            member = Subject("team_user", team_id, user_id)
+            now = await totals_of(litellm_db, member) or Totals("")
+            await give_member(litellm, litellm_db, member, now, boost_max_budget)
     except Exception as e:  # noqa: BLE001 — surfaced as 502; get_db rolls back the reserved row
         raise HTTPException(status_code=502, detail=f"Failed to apply boosted budget: {e}")
 

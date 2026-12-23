@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -17,7 +18,8 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
-from app.services.budget_periods import MONTH, parse
+from app.services.budget_periods import known_period, parse
+from app.services.litellm_totals import start_with, totals_of
 from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spent_in
 from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
@@ -104,18 +106,33 @@ async def _resolve_team(
     return dict(rows[0])
 
 
-async def _follow(db: AsyncSession, team_id: str, updates: dict) -> None:
-    """The gateway's budget over all models becomes the one just given, where one applies to the team.
+def _to_follow(updates: dict) -> dict:
+    """What the gateway's budget takes over. An amount for a period it cannot count says nothing about it."""
+    duration = updates.get("budget_duration")
+    period = known_period(duration)
+    if duration and period is None:
+        return {}
+    given = {"budget": updates["max_budget"]} if "max_budget" in updates else {}
+    return given | ({"period": period} if period else {})
 
-    That one is for a month, so an amount for another period says nothing about it.
-    """
-    if "max_budget" in updates and updates.get("budget_duration") in (None, "30d", MONTH):
-        await follow_litellm(db, Subject("team", team_id), updates["max_budget"], "external-api")
+
+async def _save_team_budget(
+    db: AsyncSession, litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, updates: dict
+) -> None:
+    """Save in LiteLLM what was given. The gateway's budget over all models follows, where one applies to the team."""
+    team, at = Subject("team", team_id), datetime.now(UTC)
+    before, of_time = await totals_of(litellm_db, team), None
+    if before and (given := _to_follow(updates)):
+        of_time = await follow_litellm(db, team, "external-api", held=before.window(at), at=at, **given)
+    await litellm.update_team(team_id, **updates)
+    if of_time and updates.get("budget_duration"):
+        await start_with(litellm_db, team, before, of_time, at)
 
 
 async def _apply_team_budget_update(
     db: AsyncSession,
     litellm: LiteLLMClient,
+    litellm_db: AsyncSession,
     team_row: dict,
     body: UpdateTeamBudgetRequest,
 ) -> dict:
@@ -133,8 +150,7 @@ async def _apply_team_budget_update(
         if key in updates:
             update_kwargs[key] = updates[key]
 
-    await _follow(db, team_row["team_id"], updates)
-    await litellm.update_team(team_row["team_id"], **update_kwargs)
+    await _save_team_budget(db, litellm, litellm_db, team_row["team_id"], update_kwargs)
 
     logger.info(
         "External API: updated team %s (%s) budget: %s",
@@ -170,7 +186,7 @@ async def update_team_budget(
     """
     team_row = await _resolve_team(litellm_db, team_id=team_id)
     assert team_row is not None  # missing_ok defaults to False
-    return await _apply_team_budget_update(db, litellm, team_row, body)
+    return await _apply_team_budget_update(db, litellm, litellm_db, team_row, body)
 
 
 @router.put("/teams/by-name/{team_alias}/budget")
@@ -204,7 +220,8 @@ async def update_team_budget_by_name(
             **update_fields,
         )
         new_team_id = new_team.get("team_id", "")
-        await _follow(db, new_team_id, update_fields)
+        if given := _to_follow(update_fields):
+            await follow_litellm(db, Subject("team", new_team_id), "external-api", **given)
         logger.info(
             "External API: created team %s (%s) via create_if_missing with %s",
             new_team_id,
@@ -217,7 +234,7 @@ async def update_team_budget_by_name(
             "team_alias": team_alias,
             **update_fields,
         }
-    return await _apply_team_budget_update(db, litellm, team_row, body)
+    return await _apply_team_budget_update(db, litellm, litellm_db, team_row, body)
 
 
 class SystemAuthRequest(BaseModel):

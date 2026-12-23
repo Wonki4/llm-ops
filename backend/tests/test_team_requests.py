@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from httpx import AsyncClient
 
 from app.db.models.custom_team_join_request import JoinRequestStatus
+from app.services.litellm_totals import Totals
 
 
 @pytest.mark.asyncio
@@ -125,7 +126,7 @@ async def test_approve_budget_request_delegates_to_member_update(
     app.dependency_overrides[get_litellm_db] = lambda: mock_db
     mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
 
-    with patch("app.services.subject_limits.totals_of", AsyncMock()):
+    with patch("app.services.subject_limits.totals_of", AsyncMock(return_value=Totals(""))):
         resp = await admin_client.post(
             "/api/team-requests/00000000-0000-0000-0000-000000000001/approve"
         )
@@ -225,7 +226,7 @@ async def test_approve_budget_request_without_duration_is_permanent(
     mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
 
     with patch("app.api.team_requests.apply_member_budget_boost", AsyncMock()) as m, \
-         patch("app.services.subject_limits.totals_of", AsyncMock()):
+         patch("app.services.subject_limits.totals_of", AsyncMock(return_value=Totals(""))):
         resp = await admin_client.post(
             "/api/team-requests/00000000-0000-0000-0000-000000000001/approve"
         )

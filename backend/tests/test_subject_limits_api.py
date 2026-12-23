@@ -1,5 +1,7 @@
 """Who may see and change which table, and the lists of subjects with values of their own."""
 
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import select, text
 
@@ -7,6 +9,7 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import GlobalRole
 from app.main import app
+from app.services.budget_periods import window
 from app.services.model_budgets import Subject
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 from tests.test_litellm_totals import common, own
@@ -161,6 +164,8 @@ async def test_members_with_values_of_their_own(portal, db):
     assert found["total"] == 2
     first, second = found["items"]
     assert first["boost"].pop("expires_at")
+    assert {item.pop("period") for item in found["items"]} == {"1mo"}
+    assert first.pop("window") == second.pop("window") == window("1mo", None, datetime.now(UTC)).shown()
     assert first == {
         "user_id": "HONG", "name": "홍길동", "spent": 0, "budget": 30, "tpm": 1000, "rpm": 10, "models": 2,
         "boost": {"budget": 150},

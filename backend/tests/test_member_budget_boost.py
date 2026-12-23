@@ -9,11 +9,18 @@ import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
+from app.services.litellm_totals import Totals
 from app.services.member_budget_boost import (
     apply_member_budget_boost,
     resolve_effective_budget,
     serialize_boost,
 )
+
+
+@pytest.fixture(autouse=True)
+def nothing_in_litellm():
+    with patch("app.services.member_budget_boost.totals_of", AsyncMock(return_value=Totals(""))):
+        yield
 
 
 def _future_iso(hours=24):

@@ -3,10 +3,16 @@
 LiteLLM keeps applying them next to the gateway's. A budget over all models is therefore saved in
 both, so that the two never tell a person different things. TPM and RPM over all models are only
 LiteLLM's.
+
+LiteLLM starts a budget again when its reset date is over, and works out the next date from now
+each time it is given a period. It therefore gets a period only when that changes, and a date that
+is the end of the period here.
 """
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -14,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
-from app.services.budget_periods import MONTH
+from app.services.budget_periods import Window, counts_days, known_period, window_until
 from app.services.model_budgets import BUDGET_BOUND, Subject
 from app.services.personal_access import NO_DEFAULT_MODELS
 
@@ -50,13 +56,25 @@ class Totals:
     model_rpm: dict[str, int] = field(default_factory=dict)
     owner: str = ""  # of a key
     team_id: str = ""
+    duration: str | None = None  # how often the budget starts again
+    resets_at: datetime | None = None  # in UTC, without a time zone
+
+    @property
+    def applied(self) -> "Totals":
+        """Where the budget comes from: a member without one of their own has the team's."""
+        return self.common if self.budget is None and not self.unlimited and self.common else self
 
     @property
     def applied_budget(self) -> float | None:
-        """A member without a budget of their own has the team's."""
-        if self.budget is None and not self.unlimited and self.common:
-            return self.common.budget
-        return self.budget
+        return self.applied.budget
+
+    def window(self, now: datetime) -> Window | None:
+        """What LiteLLM adds the spend up over. None when that never starts again, or cannot be chosen here."""
+        row = self if self.own or not self.common else self.common
+        period = known_period(row.duration)
+        if period is None or (counts_days(period) and row.resets_at is None):
+            return None
+        return window_until(period, (row.resets_at or now).replace(tzinfo=UTC), now)
 
 
 def keeps_budget(subject: Subject) -> bool:
@@ -69,7 +87,7 @@ def keeps_budget(subject: Subject) -> bool:
 
 # ─── Reading ──────────────────────────────────────────────────
 
-_LIMITS = "max_budget, spend, tpm_limit, rpm_limit"
+_LIMITS = "max_budget, spend, tpm_limit, rpm_limit, budget_duration, budget_reset_at"
 
 
 def _of_row(row: Any) -> dict:
@@ -80,6 +98,8 @@ def _of_row(row: Any) -> dict:
         "spent": row.spend or 0.0,
         "tpm": row.tpm_limit,
         "rpm": row.rpm_limit,
+        "duration": row.budget_duration,
+        "resets_at": row.budget_reset_at,
         "model_tpm": metadata.get("model_tpm_limit") or {},
         "model_rpm": metadata.get("model_rpm_limit") or {},
     }
@@ -100,7 +120,10 @@ async def _team(litellm_db: AsyncSession, team_id: str) -> Any:
 async def _each_member(litellm_db: AsyncSession, team_id: str, team: Any) -> Totals:
     row = (
         await litellm_db.execute(
-            text('SELECT max_budget, tpm_limit, rpm_limit FROM "LiteLLM_BudgetTable" WHERE budget_id = :id'),
+            text(
+                "SELECT max_budget, tpm_limit, rpm_limit, budget_duration, budget_reset_at "
+                'FROM "LiteLLM_BudgetTable" WHERE budget_id = :id'
+            ),
             {"id": _common_id(team)},
         )
     ).first()
@@ -111,6 +134,8 @@ async def _each_member(litellm_db: AsyncSession, team_id: str, team: Any) -> Tot
         tpm=limit_or_none(row and row.tpm_limit, NO_RATE),
         rpm=limit_or_none(row and row.rpm_limit, NO_RATE),
         team_id=team_id,
+        duration=row and row.budget_duration,
+        resets_at=row and row.budget_reset_at,
     )
 
 
@@ -128,7 +153,8 @@ async def _members(litellm_db: AsyncSession, team_id: str, user_ids: list[str], 
     rows = await litellm_db.execute(
         text(
             """
-            SELECT a.user_id, m.spend, m.budget_id, b.max_budget, b.tpm_limit, b.rpm_limit
+            SELECT a.user_id, m.spend, m.budget_id, b.max_budget, b.tpm_limit, b.rpm_limit,
+                   b.budget_duration, b.budget_reset_at
             FROM (SELECT DISTINCT unnest(CAST(:users AS text[])) AS user_id) a
             LEFT JOIN "LiteLLM_TeamMembership" m ON m.team_id = :team AND m.user_id = a.user_id
             LEFT JOIN "LiteLLM_BudgetTable" b ON b.budget_id = m.budget_id
@@ -155,6 +181,8 @@ async def _members(litellm_db: AsyncSession, team_id: str, user_ids: list[str], 
             unlimited=budget is not None and budget >= NO_BUDGET,
             common=common,
             team_id=team_id,
+            duration=row.budget_duration if own else None,
+            resets_at=row.budget_reset_at if own else None,
         )
     return found
 
@@ -238,12 +266,14 @@ async def write_user_row(
             logger.warning("LiteLLM reads the cleared values of a person only once its copy is old", exc_info=True)
 
 
-def _values(budget_name: str, duration_name: str, rate_names: tuple[str, str], budget: Any, rate: Any) -> dict:
+def _values(
+    budget_name: str, duration_name: str, rate_names: tuple[str, str], budget: Any, period: str | None, rate: Any
+) -> dict:
     fields: dict = {}
     if budget is not UNCHANGED:
         fields[budget_name] = budget
-        if budget is not None:
-            fields[duration_name] = MONTH
+        if period is not None:
+            fields[duration_name] = period
     if rate is not UNCHANGED:
         fields.update(zip(rate_names, rate, strict=True))
     return fields
@@ -256,22 +286,82 @@ _KNOWN = [
 ]
 
 
+def new_period(now: Totals, window: Window | None, at: datetime) -> str | None:
+    """The period LiteLLM has to be told. None when it counts over this window already."""
+    if window is None or (now.window(at) == window and (now.own or now.common is None)):
+        return None
+    return window.period
+
+
+def _counted_longer(now: Totals, window: Window, at: datetime) -> bool:
+    """Whether LiteLLM's count has spend from before the window."""
+    held = now.window(at)
+    return now.spent != 0 and (held is None or held.start < window.start)
+
+
+async def start_with(
+    litellm_db: AsyncSession, subject: Subject, now: Totals, window: Window, at: datetime, raised: Iterable[str] = ()
+) -> None:
+    """After LiteLLM was given a period: have it start again when the budget here does.
+
+    What it counted over a longer time would use up the new amount at once. LiteLLM starts by itself what is
+    due, within minutes, so in that case the date is now. ``now`` are the values from before.
+    """
+    date = (at if _counted_longer(now, window, at) else window.end).astimezone(UTC).replace(tzinfo=None)
+    who = {"team": subject.team_id, "user": subject.user_id, "key": subject.key_hash}
+    if subject.scope == "key":
+        change = 'UPDATE "LiteLLM_VerificationToken" SET budget_reset_at = :date WHERE token = :key'
+    elif subject.scope == "team":
+        change = 'UPDATE "LiteLLM_TeamTable" SET budget_reset_at = :date WHERE team_id = :team'
+    elif subject.user_id:
+        change = """
+            UPDATE "LiteLLM_BudgetTable" SET budget_reset_at = :date WHERE budget_id IN (
+                SELECT m.budget_id FROM "LiteLLM_TeamMembership" m JOIN "LiteLLM_TeamTable" t USING (team_id)
+                WHERE m.team_id = :team AND m.user_id = :user
+                  AND m.budget_id IS DISTINCT FROM t.metadata->>'team_member_budget_id'
+            )"""
+    else:
+        # Also the members with only a rate of their own, or a raise: LiteLLM keeps their period apart.
+        change = """
+            UPDATE "LiteLLM_BudgetTable" SET budget_reset_at = :date, budget_duration = :period WHERE budget_id IN (
+                SELECT metadata->>'team_member_budget_id' FROM "LiteLLM_TeamTable" WHERE team_id = :team
+                UNION ALL
+                SELECT m.budget_id FROM "LiteLLM_TeamMembership" m JOIN "LiteLLM_BudgetTable" b USING (budget_id)
+                WHERE m.team_id = :team AND (b.max_budget IS NULL OR m.user_id = ANY(:raised))
+            )"""
+        who |= {"period": window.period, "raised": list(raised)}
+    names = {name: value for name, value in who.items() if f":{name}" in change}
+    await litellm_db.execute(text(change), names | {"date": date})
+    await litellm_db.commit()
+
+
 async def _write_member(
-    litellm: LiteLLMClient, litellm_db: AsyncSession, subject: Subject, now: Totals, budget: Any, rate: Any, reset: bool
+    litellm: LiteLLMClient,
+    litellm_db: AsyncSession,
+    subject: Subject,
+    now: Totals,
+    budget: Any,
+    window: Window | None,
+    rate: Any,
+    reset: bool,
 ) -> None:
     common = now.common or Totals("")
+    at = datetime.now(UTC)
+    teams = common.window(at)
     if reset:
         # LiteLLM reads an empty TPM and RPM of a member as no limit, unlike an empty budget.
         await litellm.patch_team_member(
             subject.team_id,
             subject.user_id,
             max_budget_in_team=None,
-            budget_duration=None,
+            budget_duration=common.duration,
             tpm_limit=common.tpm,
             rpm_limit=common.rpm,
         )
+        if teams:
+            await start_with(litellm_db, subject, now, teams, at)
         # From here they follow the team's own row, unless theirs says something the portal does not know.
-        await litellm_db.execute(
+        moved = await litellm_db.execute(
             text(
                 """
                 UPDATE "LiteLLM_TeamMembership" m SET budget_id = c.id
@@ -286,18 +376,58 @@ async def _write_member(
             {"team": subject.team_id, "user": subject.user_id, "known": _KNOWN},
         )
         await litellm_db.commit()
+        if moved.rowcount and now.own and teams and _counted_longer(now, teams, at):
+            # The date of the team's row is everybody's, so it cannot start one member again.
+            try:
+                await litellm.reset_member_spend(subject.team_id, subject.user_id)
+            except httpx.HTTPError:
+                logger.warning("LiteLLM holds a member to their old count until the team's next one", exc_info=True)
         return
     if budget is None and common.budget is not None:
         budget = NO_BUDGET
     if rate is not UNCHANGED:
         behind = (common.tpm, common.rpm)
         rate = tuple(NO_RATE if v is None and c is not None else v for v, c in zip(rate, behind, strict=True))
-    fields = _values("max_budget_in_team", "budget_duration", ("tpm_limit", "rpm_limit"), budget, rate)
+    if budget is UNCHANGED or budget is None or budget == NO_BUDGET:
+        window = None
+    period = new_period(now, window, at)
+    fields = _values("max_budget_in_team", "budget_duration", ("tpm_limit", "rpm_limit"), budget, period, rate)
     if fields and budget is UNCHANGED and not now.own and common.budget is not None:
         # Their first own value copies the team's budget, which would then no longer follow the team's.
         fields["max_budget_in_team"] = None
+        if teams:
+            window, period = teams, teams.period
+            fields["budget_duration"] = period
     if fields:
         await litellm.patch_team_member(subject.team_id, subject.user_id, **fields)
+    if period:
+        await start_with(litellm_db, subject, now, window, at)
+
+
+async def give_member(
+    litellm: LiteLLMClient, litellm_db: AsyncSession, member: Subject, now: Totals, budget: float, **rate: int | None
+) -> None:
+    """Another amount for one member, over the period LiteLLM has for them. A rate that is None stays."""
+    at = datetime.now(UTC)
+    window = None if now.own else now.window(at)
+    if window is None:
+        await litellm.update_team_member(member.team_id, member.user_id, max_budget_in_team=budget, **rate)
+        return
+    # Their first own row would start a number of days again.
+    given = {name: value for name, value in rate.items() if value is not None}
+    fields = {"max_budget_in_team": budget, "budget_duration": window.period, **given}
+    await litellm.patch_team_member(member.team_id, member.user_id, **fields)
+    await start_with(litellm_db, member, now, window, at)
+
+
+async def follow_the_team(litellm: LiteLLMClient, litellm_db: AsyncSession, member: Subject, now: Totals) -> None:
+    """One member has the team's budget again, and keeps their own TPM and RPM."""
+    at, common = datetime.now(UTC), now.common or Totals("")
+    window = common.window(at)
+    fields = {} if window and now.window(at) == window else {"budget_duration": common.duration}
+    await litellm.patch_team_member(member.team_id, member.user_id, max_budget_in_team=None, **fields)
+    if fields and window:
+        await start_with(litellm_db, member, now, window, at)
 
 
 async def write_totals(
@@ -307,13 +437,18 @@ async def write_totals(
     now: Totals,
     *,
     budget: float | None = UNCHANGED,
+    window: Window | None = None,
     rate: Rate = UNCHANGED,
     reset: bool = False,
     email: str | None = None,
+    raised: Iterable[str] = (),
 ) -> None:
-    """Save the values over all models in LiteLLM. None is no limit, ``reset`` removes the subject's own values."""
+    """Save the values over all models in LiteLLM. None is no limit, ``reset`` removes the subject's own values.
+
+    ``window`` is what the budget counts over now, ``raised`` are the members who follow the team's but for a raise.
+    """
     if subject.scope == "team_user" and subject.user_id:
-        return await _write_member(litellm, litellm_db, subject, now, budget, rate, reset)
+        return await _write_member(litellm, litellm_db, subject, now, budget, window, rate, reset)
     if reset:
         budget, rate = None, (None, None)
     if subject.scope == "user":
@@ -321,15 +456,19 @@ async def write_totals(
             fields = dict(zip(("tpm_limit", "rpm_limit"), rate, strict=True))
             await write_user_row(litellm, litellm_db, subject.user_id, email, fields)
         return None
+    at = datetime.now(UTC)
+    period = None if budget is UNCHANGED or budget is None else new_period(now, window, at)
     if subject.scope == "team_user":
         rates = ("team_member_tpm_limit", "team_member_rpm_limit")
-        fields = _values("team_member_budget", "team_member_budget_duration", rates, budget, rate)
+        fields = _values("team_member_budget", "team_member_budget_duration", rates, budget, period, rate)
     else:
-        fields = _values("max_budget", "budget_duration", ("tpm_limit", "rpm_limit"), budget, rate)
+        fields = _values("max_budget", "budget_duration", ("tpm_limit", "rpm_limit"), budget, period, rate)
     if not fields:
         return None
     if subject.scope == "key":
         await litellm.update_key(subject.key_hash, **fields)
     else:
         await litellm.update_team(subject.team_id, **fields)
+    if period:
+        await start_with(litellm_db, subject, now, window, at, raised)
     return None

@@ -1,4 +1,4 @@
-"""Monthly budgets the inference gateway enforces, with what was spent beside them.
+"""Budgets the inference gateway enforces, with what was spent beside them.
 
 They are set through ``subject_limits``. A user can read those that apply to them, their keys
 and their teams. Money is in dollars here, and in nano-dollars in the rules.
@@ -18,8 +18,9 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
 from app.services.budget_periods import MONTH, window
-from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spend_of
+from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spent_in
 from app.services.model_rate_limits import Caller, pick, source_of, team_names
+from app.services.subject_limits import period_of, window_of
 
 router = APIRouter(tags=["model-budgets"])
 
@@ -40,7 +41,7 @@ class _Shown:
 async def _with_spend(
     db: AsyncSession, rules: Iterable[Budget], shown: list[_Shown], raised: dict[Subject, int] | None = None
 ) -> dict:
-    """What a page shows. Subjects without any budget are left out."""
+    """What a page shows, each budget with the spend of its own period. Subjects without any budget are left out."""
     by_model = defaultdict(list)
     for rule in rules:
         by_model[rule.model].append(rule)
@@ -49,35 +50,40 @@ async def _with_spend(
         found = {model: pick(of_model, one.caller).get(one.subject.scope) for model, of_model in by_model.items()}
         if found := {model: rule for model, rule in found.items() if rule is not None}:
             applied.append((one, found))
-    month = window(MONTH, None, datetime.now(UTC))
-    spent = await spend_of(db, month, {one.subject for one, _ in applied})
+    at = datetime.now(UTC)
+    month = window(MONTH, None, at)
+    asked = {(one.subject, month) for one, _ in applied}
+    asked |= {(one.subject, window_of(rule, at)) for one, budgets in applied for rule in budgets.values()}
+    spent = await spent_in(db, asked)
     subjects = []
     for one, budgets in applied:
         amounts = {model: rule.nanos for model, rule in budgets.items()}
         if amounts.get(ALL_MODELS) is not None:
             amounts[ALL_MODELS] = max(amounts[ALL_MODELS], (raised or {}).get(one.subject, 0))
-        of_subject = spent.get(one.subject, {})
-        totals = of_subject | {ALL_MODELS: sum(of_subject.values())}
-        models = sorted(budgets.keys() | of_subject.keys(), key=lambda model: (model != ALL_MODELS, model))
+        models = sorted(
+            budgets.keys() | spent[one.subject, month].keys(), key=lambda model: (model != ALL_MODELS, model)
+        )
+        rows = []
+        for model in models:
+            rule = budgets.get(model)
+            of_time = window_of(rule, at)
+            by_model = spent[one.subject, of_time]
+            rows.append(
+                {
+                    "model": model,
+                    "spent": dollars(sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)),
+                    "budget": dollars(amounts.get(model)),
+                    "period": period_of(rule),
+                    "window": of_time.shown(),
+                    "source": source_of(rule) if rule else None,
+                    "rule_id": str(rule.id) if rule else None,
+                }
+            )
         subjects.append(
             one.subject._asdict()
-            | {
-                "team_alias": one.team_alias,
-                "key_alias": one.key_alias,
-                "models": [
-                    {
-                        "model": model,
-                        "spent": dollars(totals.get(model, 0)),
-                        "budget": dollars(amounts.get(model)),
-                        "source": source_of(rule) if rule else None,
-                        "rule_id": str(rule.id) if rule else None,
-                    }
-                    for model in models
-                    for rule in [budgets.get(model)]
-                ],
-            }
+            | {"team_alias": one.team_alias, "key_alias": one.key_alias, "models": rows}
         )
-    return {"month": month.month, "starts_again": month.shown()["end"], "subjects": subjects}
+    return {"subjects": subjects}
 
 
 async def _keys_and_teams(litellm_db: AsyncSession, user_id: str) -> tuple[dict[str, str | None], dict]:

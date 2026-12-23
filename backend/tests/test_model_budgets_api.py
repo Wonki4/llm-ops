@@ -52,7 +52,8 @@ async def test_a_user_sees_spend_beside_budgets(client, db):
     await add_spend(db, db, "one", [*used, spent(KEY2, "HONG", "", 99, days=30)])
     sign_in(person("HONG"), db)
     answer = (await client.get(ME)).json()
-    assert (answer["month"], answer["starts_again"]) == ("2026-12", "2027-01-01")
+    december = {"period": "1mo", "start": "2026-12-01", "end": "2027-01-01"}
+    assert [m["window"] for m in answer["subjects"][0]["models"]] == [december] * 3
     assert [s["scope"] for s in answer["subjects"]] == ["user"]
     assert seen(answer["subjects"][0]) == [
         row("*", 32.1, 50),
@@ -99,5 +100,6 @@ async def test_a_new_month_starts_at_nothing(client, db, december):
     december.now.return_value = datetime(2026, 12, 31, 15, tzinfo=UTC)
     sign_in(person("HONG"), db)
     answer = (await client.get(ME)).json()
-    assert (answer["month"], answer["starts_again"]) == ("2027-01", "2027-02-01")
+    january = {"period": "1mo", "start": "2027-01-01", "end": "2027-02-01"}
+    assert [m["window"] for m in answer["subjects"][0]["models"]] == [january]
     assert seen(answer["subjects"][0]) == [row("glm-5", 0, 20)]

@@ -109,7 +109,8 @@ async def test_only_a_member_can_get_a_budget(portal, db, litellm):  # noqa: F81
 
 async def test_the_budget_that_applies_to_each_member(db):
     async def shown():
-        return await applied_budgets(db, db, "team-x", ["HONG", "KIM", "STRANGER"])
+        found = await applied_budgets(db, db, "team-x", ["HONG", "KIM", "STRANGER"])
+        return {user_id: applied.budget for user_id, applied in found.items()}
 
     assert await shown() == {"HONG": None, "KIM": None}
     await budget(db, Subject("team_user"), "*", 30)
@@ -132,7 +133,8 @@ async def test_the_member_list_shows_the_budget_that_applies(portal, db):
     await common(db, budget=50)
     await own(db, budget=None, tpm=5)
     members = (await portal.get("/api/teams/team-x/members")).json()["members"]
-    assert {m["user_id"]: m["total_max_budget"] for m in members} == {"HONG": 50, "KIM": 50}
+    shown = {m["user_id"]: (m["total_max_budget"], m["total_budget_period"]) for m in members}
+    assert shown == {"HONG": (50, "1mo"), "KIM": (50, "1mo")}
 
 
 async def test_my_budget_in_a_team(client, db):
@@ -144,13 +146,14 @@ async def test_my_budget_in_a_team(client, db):
 
     async def shown():
         mine = (await client.get("/api/teams/team-x")).json()["my_membership"]
-        return mine["max_budget"], mine["applied_budget"]
+        return mine["max_budget"], mine["applied_budget"], mine["applied_period"]
 
     await budget(db, EACH, "*", 30)
-    assert await shown() == (None, 30)
+    await db.execute(text("UPDATE custom_model_budget SET period = '1d'"))
+    assert await shown() == (None, 30, "1d")
     await common(db, budget=50)
     await own(db, budget=None, tpm=5)
-    assert await shown() == (50, 50)
+    assert await shown() == (50, 50, "1mo")
 
 
 # ─── Leaving a team ───────────────────────────────────────────
@@ -209,9 +212,9 @@ async def test_the_new_budget_of_a_team_follows_the_external_api(portal, db):
     assert await budgets(db) == {}
 
 
-async def test_an_amount_for_another_period_says_nothing_about_a_month(portal, db):
+async def test_an_amount_for_a_period_nobody_can_choose_here_is_only_litellms(portal, db):
     await budget(db, Subject("team", "team-x"), "*", 30)
-    body = {"max_budget": 5, "budget_duration": "7d"}
+    body = {"max_budget": 5, "budget_duration": "2mo"}
     assert (await portal.put("/api/external/teams/team-x/budget", json=body)).status_code == 200
     assert await budgets(db) == {("team", "team-x", "", "*"): 30}
 

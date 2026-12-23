@@ -1,11 +1,13 @@
 """LiteLLM's own budget, TPM and RPM of a subject: reading them, and saving a total there too."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, call
 
 import httpx
 import pytest
 from sqlalchemy import text
 
+from app.services.budget_periods import known_period, window
 from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none, totals_of, write_totals
 from app.services.model_budgets import Subject
 from tests.conftest import KEY1, KEY2
@@ -17,12 +19,26 @@ PERSON = Subject("user", user_id="HONG")
 KEY = Subject("key", key_hash=KEY1)
 
 
-async def common(db, budget=50.0, tpm=1000, rpm=10):
-    """The value LiteLLM applies to each member of team-x. HONG and KIM point at it."""
+def next_reset(duration):
+    """The date LiteLLM sets every time it is given a duration, in UTC as it keeps it."""
+    if duration is None:
+        return None
+    return window(known_period(duration), None, datetime.now(UTC)).end.astimezone(UTC).replace(tzinfo=None)
+
+
+async def _budget_row(db, budget_id, budget, tpm, rpm, duration, resets_at=None):
     await db.execute(
-        text('INSERT INTO "LiteLLM_BudgetTable"(budget_id, max_budget, tpm_limit, rpm_limit) VALUES (:id, :b, :t, :r)'),
-        {"id": "common", "b": budget, "t": tpm, "r": rpm},
+        text(
+            'INSERT INTO "LiteLLM_BudgetTable"(budget_id, max_budget, tpm_limit, rpm_limit, budget_duration, '
+            "budget_reset_at) VALUES (:id, :b, :t, :r, :d, :at)"
+        ),
+        {"id": budget_id, "b": budget, "t": tpm, "r": rpm, "d": duration, "at": resets_at or next_reset(duration)},
     )
+
+
+async def common(db, budget=50.0, tpm=1000, rpm=10, duration="1mo", resets_at=None):
+    """The value LiteLLM applies to each member of team-x. HONG and KIM point at it."""
+    await _budget_row(db, "common", budget, tpm, rpm, duration, resets_at)
     await db.execute(
         text(
             """UPDATE "LiteLLM_TeamTable" SET metadata = metadata || '{"team_member_budget_id": "common"}'
@@ -32,11 +48,8 @@ async def common(db, budget=50.0, tpm=1000, rpm=10):
     await db.execute(text("""UPDATE "LiteLLM_TeamMembership" SET budget_id = 'common' WHERE team_id = 'team-x'"""))
 
 
-async def own(db, user_id="HONG", budget=None, tpm=None, rpm=None, spend=0.0):
-    await db.execute(
-        text('INSERT INTO "LiteLLM_BudgetTable"(budget_id, max_budget, tpm_limit, rpm_limit) VALUES (:id, :b, :t, :r)'),
-        {"id": f"own-{user_id}", "b": budget, "t": tpm, "r": rpm},
-    )
+async def own(db, user_id="HONG", budget=None, tpm=None, rpm=None, spend=0.0, duration="1mo", resets_at=None):
+    await _budget_row(db, f"own-{user_id}", budget, tpm, rpm, duration, resets_at)
     await db.execute(
         text(
             'UPDATE "LiteLLM_TeamMembership" SET budget_id = :id, spend = :s '
@@ -49,14 +62,16 @@ async def own(db, user_id="HONG", budget=None, tpm=None, rpm=None, spend=0.0):
 _OF_MEMBER = {"max_budget_in_team": "max_budget"}
 _OF_EACH = {
     "team_member_budget": "max_budget",
+    "team_member_budget_duration": "budget_duration",
     "team_member_tpm_limit": "tpm_limit",
     "team_member_rpm_limit": "rpm_limit",
 }
-_COLUMNS = ("max_budget", "tpm_limit", "rpm_limit", "budget_duration")
+_COLUMNS = ("max_budget", "tpm_limit", "rpm_limit", "budget_duration", "budget_reset_at")
+_OF_THEMSELVES = ("max_budget", "tpm_limit", "rpm_limit", "budget_duration")
 
 
 def like_litellm(client, db):
-    """Make ``client`` change the rows of team members the way LiteLLM 1.102.0 does."""
+    """Make ``client`` change teams, their members and keys the way LiteLLM 1.102.0 does."""
 
     async def member_update(team_id, user_id, **sent):
         who = {"team": team_id, "user": user_id}
@@ -69,6 +84,8 @@ def like_litellm(client, db):
             )
             base = dict(found.mappings().one())
         merged = dict.fromkeys(_COLUMNS) | base | {_OF_MEMBER.get(name, name): value for name, value in sent.items()}
+        if "budget_duration" in sent or not now or now == "common":
+            merged["budget_reset_at"] = next_reset(merged["budget_duration"])
         if not any(value is not None for value in merged.values()):
             # Nothing is left to apply: the member gives the row up, and gets no other.
             await db.execute(text(f'UPDATE "LiteLLM_TeamMembership" SET budget_id = NULL {member}'), who)
@@ -95,17 +112,25 @@ def like_litellm(client, db):
     async def leaving_out_null(team_id, user_id, **sent):
         await member_update(team_id, user_id, **{name: value for name, value in sent.items() if value is not None})
 
+    async def write(table, where, who, values):
+        if "budget_duration" in values:
+            values["budget_reset_at"] = next_reset(values["budget_duration"])
+        if values:
+            columns = ", ".join(f"{name} = :{name}" for name in values)
+            await db.execute(text(f'UPDATE "{table}" SET {columns} WHERE {where} = :who'), values | {"who": who})
+
     async def team_update(team_id, **sent):
-        for name, column in _OF_EACH.items():
-            if name in sent:
-                await db.execute(
-                    text(f"UPDATE \"LiteLLM_BudgetTable\" SET {column} = :v WHERE budget_id = 'common'"),
-                    {"v": sent[name]},
-                )
+        each = {column: sent[name] for name, column in _OF_EACH.items() if name in sent}
+        await write("LiteLLM_BudgetTable", "budget_id", "common", each)
+        await write("LiteLLM_TeamTable", "team_id", team_id, {n: sent[n] for n in _OF_THEMSELVES if n in sent})
+
+    async def key_update(key, **sent):
+        await write("LiteLLM_VerificationToken", "token", key, {n: sent[n] for n in _OF_THEMSELVES if n in sent})
 
     client.patch_team_member.side_effect = member_update
     client.update_team_member.side_effect = leaving_out_null
     client.update_team.side_effect = team_update
+    client.update_key.side_effect = key_update
 
 
 async def row_of(db, user_id="HONG"):
@@ -121,8 +146,9 @@ def litellm():
     return AsyncMock()
 
 
-async def write(litellm, db, subject, **changes):
-    await write_totals(litellm, db, subject, await totals_of(db, subject), **changes)
+async def write(litellm, db, subject, period="1mo", **changes):
+    of_time = window(period, None, datetime.now(UTC))
+    await write_totals(litellm, db, subject, await totals_of(db, subject), window=of_time, **changes)
 
 
 # ─── Reading ──────────────────────────────────────────────────
@@ -214,7 +240,7 @@ async def test_no_limit_for_one_member_beats_the_common_value(db, litellm):
     await common(db)
     await write(litellm, db, HONG, budget=None, rate=(None, 5))
     litellm.patch_team_member.assert_awaited_once_with(
-        "team-x", "HONG", max_budget_in_team=NO_BUDGET, budget_duration="1mo", tpm_limit=NO_RATE, rpm_limit=5
+        "team-x", "HONG", max_budget_in_team=NO_BUDGET, tpm_limit=NO_RATE, rpm_limit=5
     )
 
 
@@ -229,7 +255,7 @@ async def test_a_member_with_only_their_own_rate_still_follows_the_common_budget
     await common(db)
     await write(litellm, db, HONG, rate=(5, 5))
     litellm.patch_team_member.assert_awaited_once_with(
-        "team-x", "HONG", max_budget_in_team=None, tpm_limit=5, rpm_limit=5
+        "team-x", "HONG", max_budget_in_team=None, budget_duration="1mo", tpm_limit=5, rpm_limit=5
     )
     # An own budget that is there already stays.
     await own(db, budget=80)
@@ -245,7 +271,7 @@ async def test_a_member_back_on_the_common_value(db, litellm):
     await write(litellm, db, HONG, reset=True)
     # The common TPM and RPM, because LiteLLM reads an empty one as no limit.
     litellm.patch_team_member.assert_awaited_once_with(
-        "team-x", "HONG", max_budget_in_team=None, budget_duration=None, tpm_limit=1000, rpm_limit=10
+        "team-x", "HONG", max_budget_in_team=None, budget_duration="1mo", tpm_limit=1000, rpm_limit=10
     )
     assert await row_of(db) == "common"
 
