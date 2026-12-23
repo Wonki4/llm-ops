@@ -16,8 +16,8 @@ from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from sys import intern
-from time import monotonic
-from typing import Any
+from time import monotonic, time
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -60,13 +60,22 @@ class Limit:
     tpm: int | None
 
 
+class Window(NamedTuple):
+    """The time from one start of a budget to the next. The backend decides when that is."""
+
+    id: str
+    ends_at: float
+    starts_again: str  # a date, or a moment where that is not midnight
+
+
 @dataclass(frozen=True)
 class Budget:
     scope: str
     subject: str
     model: str  # "*" = all models together
-    nanos: int  # nano-dollars a month
+    nanos: int  # nano-dollars a period
     who: tuple[str, str, str]  # the subject as team, user and key
+    window: Window  # the period it is in
 
 
 def hash_key(key: str) -> str:
@@ -105,27 +114,12 @@ async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     models = [m for m in dict.fromkeys([*meant, ALL_MODELS]) if m in rules.budgets]
     if not models or (owner := await owner_of(key)) is None:
         return []
-    subjects = list(_subjects(hash_key(key), *owner))
-    budgets = []
-    for model in models:
-        of_model = rules.budgets[model]
-        for scope, subject, candidates in subjects:
-            nanos = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), None)
-            if nanos is not None:
-                budgets.append(Budget(scope, subject, model, nanos, who=candidates[0]))
-    return budgets
+    return rules.budgets_of(hash_key(key), owner, models, time())
 
 
 async def owner_of(key: str) -> tuple[str, str] | None:
     """The user and the team of a key, an empty string for none. None when the key is unknown."""
     return await _owner_of(hash_key(key))
-
-
-def subjects_of(key_hash: str, owner: tuple[str, str] | None) -> list[tuple[str, str]]:
-    """Whose totals the cost of a call belongs to, as scope and subject."""
-    if owner is None:
-        return [("key", key_hash)]
-    return [(scope, subject) for scope, subject, _ in _subjects(key_hash, *owner)]
 
 
 def known() -> "Rules | None":
@@ -196,25 +190,34 @@ async def ask_backend(
 class Rules:
     # Limits and budgets by model, then by (scope, team, user, key).
     of_model: dict[str, dict[tuple[str, str, str, str], tuple[int | None, int | None]]]
-    budgets: dict[str, dict[tuple[str, str, str, str], int | None]]
+    budgets: dict[str, dict[tuple[str, str, str, str], tuple[int | None, str]]]  # money and cycle
     # What LiteLLM serves, by each of the names it takes for it.
     models: frozenset[str]
     by_deployment_id: dict[str, str]
     by_target: dict[str, list[str]]  # litellm_params.model
     # By deployment id: dollars per token for input, output, cache read and cache write.
     prices: dict[str, tuple[float, ...]]
-    months: list[tuple[str, float]]  # this one and the next ones, with the time each ends
+    windows: dict[str, list[Window]]  # by cycle: this one and the next ones
+    takes_costs: bool  # a backend older than this gateway does not
     read_at: float
 
-    def month(self, now: float) -> str | None:
-        """The month ``now`` is in. The backend decides where a month starts."""
-        return next((name for name, ends_at in self.months if now < ends_at), None)
+    def window(self, cycle: str, now: float) -> Window | None:
+        """The one ``now`` is in. None when the backend has been away for too long to know."""
+        return next((w for w in self.windows.get(cycle, []) if now < w.ends_at), None)
 
-    @staticmethod
-    def starts_again(month: str) -> str:
-        """The day a budget of ``month`` starts again."""
-        year, number = map(int, month.split("-"))
-        return f"{year + number // 12}-{number % 12 + 1:02}-01"
+    def budgets_of(
+        self, key_hash: str, owner: tuple[str, str] | None, models: Sequence[str], now: float
+    ) -> list[Budget]:
+        """The budgets of these models that hold whoever has the key. Without an owner those of the key alone."""
+        subjects = list(_subjects(key_hash, *(owner or ("", ""))))
+        budgets = []
+        for model in models:
+            of_model = self.budgets.get(model, {})
+            for scope, subject, candidates in subjects:
+                nanos, cycle = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), (None, ""))
+                if nanos is not None and (window := self.window(cycle, now)):
+                    budgets.append(Budget(scope, subject, model, nanos, candidates[0], window))
+        return budgets
 
     def meant_by(self, name: str) -> list[str]:
         """The models a request may mean by ``name``, most likely first.
@@ -267,7 +270,8 @@ async def _read_rules() -> None:
         for r in answer["rules"]:
             of_model[r["model"]][r["scope"], r["team_id"], r["user_id"], r["key_hash"]] = (r["rpm"], r["tpm"])
         for b in answer.get("budgets", []):  # a backend older than this gateway sends none
-            budgets[b["model"]][b["scope"], b["team_id"], b["user_id"], b["key_hash"]] = b["nanos"]
+            of_whom = b["scope"], b["team_id"], b["user_id"], b["key_hash"]
+            budgets[b["model"]][of_whom] = b["nanos"], intern(b["cycle"])
         if (names := answer["names"]) is not None:
             known = frozenset(names["models"]), names["by_deployment_id"], names["by_target"]
         elif _rules:  # a backend that has just started and cannot reach LiteLLM
@@ -278,8 +282,11 @@ async def _read_rules() -> None:
             prices = {deployment: tuple(map(float, p)) for deployment, p in prices.items()}
         else:
             prices = _rules.prices if _rules else {}
-        months = [(name, float(ends_at)) for name, ends_at in answer.get("months", [])]
-        return Rules(dict(of_model), dict(budgets), *known, prices, months, asked_at)
+        windows = {
+            cycle: [Window(name, float(ends_at), says) for name, ends_at, says in found]
+            for cycle, found in answer.get("windows", {}).items()
+        }
+        return Rules(dict(of_model), dict(budgets), *known, prices, windows, "budgets" in answer, asked_at)
 
     try:
         _rules = await ask_backend("GET", "rate-limits", read) or _rules

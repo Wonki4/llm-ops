@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
+from app.services.budget_periods import MONTH
 from app.services.model_budgets import BUDGET_BOUND, Subject
 from app.services.personal_access import NO_DEFAULT_MODELS
 
@@ -23,7 +24,6 @@ logger = logging.getLogger(__name__)
 NO_BUDGET = BUDGET_BOUND
 NO_RATE = 10**12
 
-MONTH = "1mo"
 UNCHANGED: Any = object()
 
 Rate = tuple[int | None, int | None]  # TPM, RPM

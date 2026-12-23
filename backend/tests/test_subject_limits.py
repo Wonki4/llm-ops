@@ -14,7 +14,7 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
 from app.services import model_rate_limits
-from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend, months
+from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend
 from app.services.subject_limits import Change, follow_litellm, read_table, save_rows
 from tests.conftest import KEY1, KEY2
 from tests.test_litellm_totals import common, like_litellm, own, row_of
@@ -57,8 +57,8 @@ async def limit(db, subject, model="glm-5", tpm=None, rpm=None):
 
 
 async def spend(db, key, user, team, dollars, model="glm-5"):
-    month = months(datetime.now(UTC), 1)[0][0]
-    row = SpendRow(month, key, user, team, model, "d", round(dollars * DOLLAR), 1, 0, 0, 0, 0)
+    now, nanos = int(datetime.now(UTC).timestamp()), round(dollars * DOLLAR)
+    row = SpendRow(now, key, user, team, model, "d", nanos, 1, 0, 0, 0, 0)
     await add_spend(db, db, uuid.uuid4().hex, [row])
 
 

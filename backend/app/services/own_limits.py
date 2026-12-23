@@ -10,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
+from app.services.budget_periods import MONTH, window
 from app.services.litellm_totals import members_totals, members_with_own_values, totals_of
-from app.services.model_budgets import ALL_MODELS, Subject, dollars, spend_of, this_month
+from app.services.model_budgets import ALL_MODELS, Subject, dollars, spend_of
 from app.services.model_rate_limits import keys_named, team_names
 from app.services.subject_limits import Found, rules_of, shown_boost, total_budget, total_rate
 
@@ -66,8 +67,7 @@ async def list_members(
     found = sorted(user_id for user_id in totals if _matches(search, user_id, names.get(user_id)))
     shown = {user_id: Subject("team_user", team_id, user_id) for user_id in found[(page - 1) * page_size :][:page_size]}
     budgets = await rules_of(db, Budget, shown.values(), ALL_MODELS)
-    month, _ = this_month(datetime.now(UTC))
-    spent = await spend_of(db, month, shown.values())
+    spent = await spend_of(db, window(MONTH, None, datetime.now(UTC)), shown.values())
     items = []
     for user_id, subject in shown.items():
         rule = budgets[subject].get(ALL_MODELS, Found())

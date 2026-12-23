@@ -17,7 +17,8 @@ from app.auth.deps import get_current_user
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spend_of, this_month
+from app.services.budget_periods import MONTH, window
+from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spend_of
 from app.services.model_rate_limits import Caller, pick, source_of, team_names
 
 router = APIRouter(tags=["model-budgets"])
@@ -48,7 +49,7 @@ async def _with_spend(
         found = {model: pick(of_model, one.caller).get(one.subject.scope) for model, of_model in by_model.items()}
         if found := {model: rule for model, rule in found.items() if rule is not None}:
             applied.append((one, found))
-    month, starts_again = this_month(datetime.now(UTC))
+    month = window(MONTH, None, datetime.now(UTC))
     spent = await spend_of(db, month, {one.subject for one, _ in applied})
     subjects = []
     for one, budgets in applied:
@@ -76,7 +77,7 @@ async def _with_spend(
                 ],
             }
         )
-    return {"month": month, "starts_again": starts_again, "subjects": subjects}
+    return {"month": month.month, "starts_again": month.shown()["end"], "subjects": subjects}
 
 
 async def _keys_and_teams(litellm_db: AsyncSession, user_id: str) -> tuple[dict[str, str | None], dict]:

@@ -44,7 +44,7 @@ class Refusal:
 
 @dataclass(frozen=True)
 class Spent:
-    """The month's money is used up."""
+    """The money of the period is used up."""
 
     budget: Budget
 
@@ -127,9 +127,13 @@ def _counter(limit: Limit) -> str:
     return f"gwlimit:{limit.scope}:{limit.subject}:{limit.model}"
 
 
-def total_key(month: str, scope: str, subject: str, model: str) -> str:
-    """Where Redis holds what a subject spent in a month, in nano-dollars. ``*`` is all models together."""
-    return f"gwspent:{month}:{scope}:{subject}:{model}"
+def total_key(window: str, scope: str, subject: str, model: str) -> str:
+    """Where Redis holds what a subject spent in a period, in nano-dollars. ``*`` is all models together."""
+    return f"gwspent:{window}:{scope}:{subject}:{model}"
+
+
+def total_of(budget: Budget) -> str:
+    return total_key(budget.window.id, budget.scope, budget.subject, budget.model)
 
 
 async def run(calls: list[Script]) -> list:
@@ -198,7 +202,6 @@ async def _evaluate(calls: list[Script]) -> list:
 async def acquire(
     claims: Mapping[Limit, tuple[int, int]],
     budgets: Sequence[Budget] = (),
-    month: str = "",
     *,
     skip_missing: bool = False,
 ) -> Reservation | Refusal | Spent | Missing | None:
@@ -218,8 +221,7 @@ async def acquire(
     for x in limits:
         args += [-1 if x.rpm is None else x.rpm, -1 if x.tpm is None else x.tpm, claims[x][0], reserved[x]]
     args += [b.nanos for b in budgets]
-    totals = [total_key(month, b.scope, b.subject, b.model) for b in budgets]
-    answer = await _run(_ACQUIRE, [*map(_counter, limits), *totals], args)
+    answer = await _run(_ACQUIRE, [*map(_counter, limits), *map(total_of, budgets)], args)
     if answer is None:
         return None
     if answer[0] == 1:

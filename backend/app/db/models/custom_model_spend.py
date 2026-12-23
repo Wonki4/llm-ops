@@ -3,12 +3,15 @@
 One row per month, key, owner, model and answering deployment. The rows of a deleted key stay, so
 a new key does not bring a budget back. The tokens allow the money to be worked out again after a
 wrong price.
+
+The same money is written down per day and per hour as well, for budgets of days and of hours.
+Those rows go away once no budget can ask for them.
 """
 
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Index, String, func, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
 from app.db.base import CustomBase
 
@@ -32,6 +35,34 @@ class CustomModelSpend(CustomBase):
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class _SpendOfTime:
+    """Without the deployment, and only what cost something. A key comes first: its rows then lie together."""
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    team_id: Mapped[str] = mapped_column(String(256), primary_key=True)  # empty for a personal key
+    model: Mapped[str] = mapped_column(String(256), primary_key=True)
+    nanos: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    @declared_attr.directive
+    def __table_args__(cls) -> tuple:  # noqa: N805
+        name = cls.__tablename__
+        return (
+            Index(f"ix_{name}_user", "user_id", "start", postgresql_where=text("team_id = ''")),
+            Index(f"ix_{name}_team", "team_id", "start", "user_id", postgresql_where=text("team_id <> ''")),
+            Index(f"ix_{name}_start", "start"),
+        )
+
+
+class CustomModelSpendDay(_SpendOfTime, CustomBase):
+    __tablename__ = "custom_model_spend_day"
+
+
+class CustomModelSpendHour(_SpendOfTime, CustomBase):
+    __tablename__ = "custom_model_spend_hour"
 
 
 class CustomSpendBatch(CustomBase):

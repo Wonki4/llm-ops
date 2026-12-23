@@ -1,8 +1,8 @@
 """Adds what answers cost to Redis, where the next calls are held against it.
 
-A cost goes to the totals of its subjects and to a list of what the portal does not know yet
-(``app.ledger`` writes that down). Money stays for a month, so unlike a count it must arrive,
-and only once: every gateway process sends one numbered batch at a time, sends it again until
+A cost goes to the totals of the budgets it counts for and to a list of what the portal does not
+know yet (``app.ledger`` writes that down). Money stays for up to a month or longer, so unlike a
+count it must arrive, and only once: every gateway process sends one numbered batch at a time, sends it again until
 Redis answers, and Redis passes over a number it has seen. What answers cost in the meantime
 adds up here, per key and model and not per call.
 
@@ -14,7 +14,6 @@ import asyncio
 import json
 import logging
 import time
-from collections import defaultdict
 from itertools import islice
 from time import monotonic
 from uuid import uuid4
@@ -24,8 +23,8 @@ from redis.exceptions import RedisError
 from app import limit_rules, rate_limit
 from app.batch import Batch
 from app.cost import Cost
-from app.limit_rules import ALL_MODELS, Budget, subjects_of
-from app.rate_limit import total_key
+from app.limit_rules import ALL_MODELS, Budget
+from app.rate_limit import total_of
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +36,8 @@ _TRY_AGAIN = 1.0
 _ASK_AGAIN = 5.0  # pause after the backend could not say what was spent
 _STEP = 1.0  # seconds between two looks at up to about 1,000 totals, by all gateways together
 _ROUND = 120  # seconds before they start over. The ledger needs up to two minutes
-_DAY = 86_400
+_LONGER = 600  # seconds a total outlives its period, because clocks differ
+_QUARTER = 900  # seconds. In every time zone a day starts with one, so the portal can tell the days apart
 
 
 def list_key(part: int) -> str:
@@ -47,7 +47,7 @@ def list_key(part: int) -> str:
 # KEYS: the last number of this gateway, then per cost its list and its totals.
 # ARGV: the number of this batch, then per cost how many totals, the field in the list, and
 # money, requests and the four kinds of tokens.
-# A total that is missing stays missing: starting it at this cost would forget the rest of the month.
+# A total that is missing stays missing: starting it at this cost would forget the rest of the period.
 _CHARGE = """
 local number = tonumber(ARGV[1])
 if tonumber(redis.call('GET', KEYS[1]) or 0) >= number then return 0 end
@@ -59,7 +59,7 @@ while k <= #KEYS do
   for x in string.gmatch(before, '%d+') do sums[#sums + 1] = tonumber(x) end
   for i = 1, 6 do sums[i] = string.format('%.0f', sums[i] + tonumber(ARGV[a + 1 + i])) end
   redis.call('HSET', KEYS[k], ARGV[a + 1], table.concat(sums, ' '))
-  for i, x in ipairs(redis.call('MGET', unpack(KEYS, k + 1, k + totals))) do
+  for i, x in ipairs(totals > 0 and redis.call('MGET', unpack(KEYS, k + 1, k + totals)) or {}) do
     if x then redis.call('INCRBY', KEYS[k + i], ARGV[a + 2]) end
   end
   k, a = k + 1 + totals, a + 8
@@ -67,9 +67,9 @@ end
 return 1
 """
 
-# KEYS: totals. ARGV: seconds they stay, then the money of each. One that is there already is newer.
+# KEYS: totals. ARGV: the money of each and the seconds it stays. One that is there already is newer.
 _START = """
-for i, key in ipairs(KEYS) do redis.call('SET', key, ARGV[i + 1], 'NX', 'EX', ARGV[1]) end
+for i, key in ipairs(KEYS) do redis.call('SET', key, ARGV[i * 2 - 1], 'NX', 'EX', ARGV[i * 2]) end
 """
 
 # The next totals to look at, for the gateway that comes first.
@@ -120,15 +120,21 @@ _number = 0
 _redis_is_away = False
 
 
-def charge(key_hash: str, owner: tuple[str, str] | None, cost: Cost, month: str) -> asyncio.Future[None]:
-    """Add a cost. The answer comes when the next call will be held against it, or when Redis is away."""
+def charge(key_hash: str, owner: tuple[str, str] | None, cost: Cost, now: float) -> asyncio.Future[None]:
+    """Add what an answer cost that ended ``now``.
+
+    The answer comes when the next call will be held against it, or when Redis is away. A budget another
+    gateway knows and this one does not yet gets its share from the portal, like all that arrives late.
+    """
     global _sending
     model = cost.model.encode("utf-8", "ignore").decode()  # JSON may hold what Redis cannot take
     user, team = owner or (None, None)
-    field = json.dumps([month, key_hash, user, team, model, cost.deployment], separators=(",", ":"))
+    quarter = int(now // _QUARTER * _QUARTER)
+    field = json.dumps([quarter, key_hash, user, team, model, cost.deployment], separators=(",", ":"))
     if (unsent := _unsent.get(field)) is None:
-        totals = [total_key(month, *s, m) for s in subjects_of(key_hash, owner) for m in (model, ALL_MODELS)]
-        unsent = _unsent[field] = _Unsent([list_key(int(key_hash[:4], 16) % PARTS), *totals])
+        rules = limit_rules.known()
+        budgets = rules.budgets_of(key_hash, owner, (model, ALL_MODELS), now) if rules else []
+        unsent = _unsent[field] = _Unsent([list_key(int(key_hash[:4], 16) % PARTS), *map(total_of, budgets)])
     for i, number in enumerate((cost.nanos, 1, *cost.tokens)):
         unsent.numbers[i] += number
     answer = asyncio.get_running_loop().create_future()
@@ -194,7 +200,7 @@ _loading: dict[str, asyncio.Future] = {}  # by key of the total
 _ask_again_at = 0.0  # set while the backend cannot say what was spent. Nobody waits for it then
 
 
-async def load(month: str, budgets: list[Budget]) -> None:
+async def load(budgets: list[Budget]) -> None:
     """Bring what was spent from the portal to Redis, where it is missing. Without either nothing happens.
 
     What takes too long arrives for later calls.
@@ -203,40 +209,37 @@ async def load(month: str, budgets: list[Budget]) -> None:
         return
     answers = set()
     for b in budgets:
-        key = total_key(month, b.scope, b.subject, b.model)
+        key = total_of(b)
         if key not in _loading:  # everybody in a team needs the same ones
-            _loading[key] = _totals.ask((month, key, _named(b.scope, b.model, *b.who)))
+            _loading[key] = _totals.ask((key, _named(b.window.id, b.scope, b.model, *b.who), b.window.ends_at))
             _loading[key].add_done_callback(lambda _, key=key: _loading.pop(key, None))
         answers.add(_loading[key])
     if not _ask_again_at:
         await asyncio.wait(answers, timeout=limit_rules.PATIENCE)
 
 
-async def _start_totals(asked: list[tuple[str, str, dict]]) -> list[None]:
+async def _start_totals(asked: list[tuple[str, dict, float]]) -> list[None]:
     global _ask_again_at
-    of_month: dict[str, dict[str, dict]] = defaultdict(dict)
-    for month, key, total in asked:
-        of_month[month][key] = total
-    for month, totals in of_month.items():
-        nanos = await _ask_portal(month, list(totals.values()))
-        _ask_again_at = monotonic() + _ASK_AGAIN if nanos is None else 0.0
-        if nanos is None:
-            continue
-        rules = limit_rules.known()
-        ends_at = dict(rules.months if rules else []).get(month, time.time())
+    nanos = await _ask_portal([total for _, total, _ in asked])
+    _ask_again_at = monotonic() + _ASK_AGAIN if nanos is None else 0.0
+    if nanos is not None:
+        now = time.time()
+        args = []
+        for spent, (_, _, ends_at) in zip(nanos, asked, strict=True):
+            args += [spent, max(0, int(ends_at - now)) + _LONGER]
         try:
-            await rate_limit.run([(_START, list(totals), [max(0, int(ends_at - time.time())) + _DAY, *nanos])])
+            await rate_limit.run([(_START, [key for key, _, _ in asked], args)])
         except (RedisError, OSError) as e:
             logger.warning("Redis cannot hold what was spent, letting requests through: %r", e)
     return [None] * len(asked)
 
 
-def _named(scope: str, model: str, team: str = "", user: str = "", key: str = "") -> dict[str, str]:
+def _named(window: str, scope: str, model: str, team: str = "", user: str = "", key: str = "") -> dict[str, str]:
     """A total as the portal names it."""
-    return {"scope": scope, "model": model, "team_id": team, "user_id": user, "key_hash": key}
+    return {"window": window, "scope": scope, "model": model, "team_id": team, "user_id": user, "key_hash": key}
 
 
-async def _ask_portal(month: str, totals: list[dict[str, str]]) -> list[int] | None:
+async def _ask_portal(totals: list[dict[str, str]]) -> list[int] | None:
     """What was spent, as far as it is written down. None when the backend cannot say."""
 
     def read(answer: dict) -> list[int]:
@@ -245,9 +248,8 @@ async def _ask_portal(month: str, totals: list[dict[str, str]]) -> list[int] | N
             raise ValueError("not as many totals as asked")
         return nanos
 
-    body = {"month": month, "totals": totals}
     # Apart, because a backend that cannot add up may still know the rules and whose a key is.
-    return await limit_rules.ask_backend("POST", "spend-totals", read, json=body, apart=True)
+    return await limit_rules.ask_backend("POST", "spend-totals", read, json={"totals": totals}, apart=True)
 
 
 # ─── Catching up with the portal ──────────────────────────────
@@ -274,25 +276,20 @@ async def catch_up() -> None:
     """Look at the next totals, unless another gateway just did."""
     keys = ["gwspent-round", "gwspent-round:turn"]
     [found] = await rate_limit.run([(_NEXT, keys, [int(_STEP * 1000), int(_ROUND * 1000), _TOTALS_AT_ONCE])])
-    of_month: dict[str, dict[str, dict]] = defaultdict(dict)
-    for key in found:
-        month, total = _read_key(key)
-        of_month[month][key] = total
-    for month, totals in of_month.items():
-        names = list(totals)  # Redis may show a few more than asked
-        for i in range(0, len(names), _TOTALS_AT_ONCE):
-            some = names[i : i + _TOTALS_AT_ONCE]
-            nanos = await _ask_portal(month, [totals[key] for key in some])
-            if nanos is not None:  # otherwise the next round makes up for it
-                await rate_limit.run([(_RAISE, some, nanos)])
+    names = list(dict.fromkeys(found))
+    for i in range(0, len(names), _TOTALS_AT_ONCE):  # Redis may show a few more than asked
+        some = names[i : i + _TOTALS_AT_ONCE]
+        nanos = await _ask_portal([_read_key(key) for key in some])
+        if nanos is not None:  # otherwise the next round makes up for it
+            await rate_limit.run([(_RAISE, some, nanos)])
 
 
-def _read_key(key: str) -> tuple[str, dict[str, str]]:
-    """The month and the total a key stands for. The name of a model may have colons, ids do not."""
-    _, month, scope, rest = key.split(":", 3)
+def _read_key(key: str) -> dict[str, str]:
+    """The total a key stands for. The name of a model may have colons, windows and ids do not."""
+    _, window, scope, rest = key.split(":", 3)
     *subject, model = rest.split(":", 2 if scope == "team_user" else 1)
     parts = {"user": ["user"], "team_user": ["team", "user"], "key": ["key"], "team": ["team"]}[scope]
-    return month, _named(scope, model, **dict(zip(parts, subject, strict=True)))
+    return _named(window, scope, model, **dict(zip(parts, subject, strict=True)))
 
 
 def forget() -> None:

@@ -197,13 +197,12 @@ class Meter:
         await rate_limit.settle(self._reservation, used)
 
     async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str) -> None:
-        """Add what each answer cost to the month it ended in. ``answers`` say who may have given them."""
-        rules = known()
-        month = rules.month(time.time()) if rules else None
-        if month is None:
+        """Add what each answer cost to the periods it ended in. ``answers`` say who may have given them."""
+        rules, now = known(), time.time()
+        if rules is None or not rules.takes_costs:
             return  # the backend has never said what a model costs
         costs = [cost_of(rules, self._path, names, deployment, tokens) for names, tokens in answers if any(tokens)]
-        await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, month) for cost in costs))
+        await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, now) for cost in costs))
 
 
 async def _next(chunks: AsyncIterator[bytes]) -> bytes | None:
@@ -269,12 +268,27 @@ def _refused(path: str, refusal: Refusal) -> JSONResponse:
     return _error(path, 429, "rate_limit_error", "rate_limit_exceeded", message, headers)
 
 
-def _spent(path: str, spent: Spent, starts_again: str) -> JSONResponse:
+def _period(window: str) -> str:
+    """The period of a window by its id, "10d@2026-12-20T00", in words."""
+    period = window.partition("@")[0]
+    if known := {"1mo": "month", "7d": "week", "1d": "day", "1h": "hour"}.get(period):
+        return known
+    return f"{period[:-1]} {'hours' if period.endswith('h') else 'days'}"
+
+
+def _when(starts_again: str) -> str:
+    """ "on 2027-01-01", or "at 18:00 on 2026-12-23 (UTC+09:00)" for one that is not at midnight."""
+    day, _, moment = starts_again.partition("T")
+    return f"at {moment[:5]} on {day} (UTC{moment[8:]})" if moment else f"on {day}"
+
+
+def _spent(path: str, spent: Spent) -> JSONResponse:
     budget = spent.budget
     what = "all models" if budget.model == ALL_MODELS else f"model {budget.model}"
+    per = f"per {_period(budget.window.id)} per {_PER[budget.scope]}"
     message = (
-        f"Budget reached for {what}: ${budget.nanos / 10**9:,.2f} per month per {_PER[budget.scope]}. "
-        f"It starts again on {starts_again}."
+        f"Budget reached for {what}: ${budget.nanos / 10**9:,.2f} {per}. "
+        f"It starts again {_when(budget.window.starts_again)}."
     )
     # OpenAI's and Anthropic's libraries try a 429 again unless this says that it is of no use.
     headers = {"x-should-retry": "false"}
@@ -327,18 +341,14 @@ async def admit(
     except RecursionError:
         return _too_deep(path)
 
-    rules = known()
-    month = rules.month(time.time()) if rules else None
-    if month is None:
-        budgets = []
-    answer = await rate_limit.acquire(claims, budgets, month or "")
+    answer = await rate_limit.acquire(claims, budgets)
     if isinstance(answer, Missing):
-        await spend.load(month, answer.budgets)
-        answer = await rate_limit.acquire(claims, budgets, month, skip_missing=True)
+        await spend.load(answer.budgets)
+        answer = await rate_limit.acquire(claims, budgets, skip_missing=True)
     if isinstance(answer, Refusal):
         return _refused(path, answer)
     if isinstance(answer, Spent):
-        return _spent(path, answer, rules.starts_again(month))
+        return _spent(path, answer)
     if asking is not None:
         headers.pop("content-length", None)
         headers["content-type"] = "application/json"  # it may have been a form

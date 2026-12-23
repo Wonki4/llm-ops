@@ -25,8 +25,9 @@ async def put(db, model="glm-5", scope="user", budget=20, **names):
     await db.commit()
 
 
-def spent(key_hash, user_id, team_id, dollars, model="glm-5", month="2026-12"):
-    return SpendRow(month, key_hash, user_id, team_id, model, "d1", round(dollars * 10**9), 1, 0, 0, 0, 0)
+def spent(key_hash, user_id, team_id, dollars, model="glm-5", days=0):
+    at = int(datetime(2026, 12, 22, tzinfo=UTC).timestamp()) - days * 86400
+    return SpendRow(at, key_hash, user_id, team_id, model, "d1", round(dollars * 10**9), 1, 0, 0, 0, 0)
 
 
 def row(model, spent, budget, source="default"):
@@ -48,7 +49,7 @@ async def test_a_user_sees_spend_beside_budgets(client, db):
     await put(db, model="*", budget=50)
     await put(db, model="glm-5", budget=20)
     used = [spent(KEY2, "HONG", "", 12), spent(KEY2, "HONG", "", 20.1, "qwen3-coder"), spent(KEY1, "HONG", "team-x", 7)]
-    await add_spend(db, db, "one", [*used, spent(KEY2, "HONG", "", 99, month="2026-11")])
+    await add_spend(db, db, "one", [*used, spent(KEY2, "HONG", "", 99, days=30)])
     sign_in(person("HONG"), db)
     answer = (await client.get(ME)).json()
     assert (answer["month"], answer["starts_again"]) == ("2026-12", "2027-01-01")

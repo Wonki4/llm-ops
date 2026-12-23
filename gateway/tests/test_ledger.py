@@ -12,14 +12,14 @@ from app.limit_rules import hash_key, rules_for
 from app.main import app
 from app.spend import PARTS, list_key
 
-MONTH = "2026-12"
+AT = 1_798_000_200  # a quarter of an hour starts
 KEY = hash_key("sk-hong")
 PART = int(KEY[:4], 16) % PARTS
-ROW = [MONTH, KEY, "HONG", "", "A", "a1", 5, 1, 10, 20, 30, 40]
+ROW = [AT, KEY, "HONG", "", "A", "a1", 5, 1, 10, 20, 30, 40]
 
 
 async def use(key_hash=KEY, nanos=5):
-    await spend.charge(key_hash, ("HONG", ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), MONTH)
+    await spend.charge(key_hash, ("HONG", ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), AT + 7)
 
 
 async def left(redis):
@@ -182,7 +182,7 @@ async def test_the_application_writes_while_it_runs_and_sends_the_rest_when_it_s
                 break
             await asyncio.sleep(0.01)
         assert list(backend.written.values()) == [[ROW]]
-        spend.charge(hash_key("sk-last"), None, Cost("A", "", 1, Tokens(1, 0, 0, 0)), MONTH)
+        spend.charge(hash_key("sk-last"), None, Cost("A", "", 1, Tokens(1, 0, 0, 0)), AT)
     found = [*await left(redis), *(r for rows in list(backend.written.values())[1:] for r in rows)]
     assert found, "it is in Redis, or already with the portal"
 

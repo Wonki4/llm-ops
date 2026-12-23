@@ -232,6 +232,17 @@ async def told(db, litellm):  # noqa: F811
     return {(b["team_id"], b["user_id"], b["model"]): b["nanos"] and b["nanos"] / DOLLAR for b in answer["budgets"]}
 
 
+async def test_a_raise_has_the_period_of_the_budget_it_raises(db, litellm):  # noqa: F811
+    await budget(db, EACH, "*", 5)
+    await db.execute(text("UPDATE custom_model_budget SET period = '10d', since = '2026-12-20'"))
+    await raise_for_a_time(db, 9)
+    raised = (await rules_for_gateway(db, litellm))["budgets"]
+    assert [(b["user_id"], b["nanos"] // DOLLAR, b["cycle"]) for b in raised] == [
+        ("", 5, "10d@2026-12-20"),
+        ("HONG", 9, "10d@2026-12-20"),
+    ]
+
+
 async def test_the_gateway_applies_a_raise_while_it_lasts(db, litellm):  # noqa: F811
     await budget(db, EACH, "*", 50)
     await budget(db, EACH, "glm-5", 20)

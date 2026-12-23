@@ -18,10 +18,14 @@ def rule(scope, rpm=None, tpm=None, model="A", team_id="", user_id="", key_hash=
     return {"model": model, "scope": scope, "rpm": rpm, "tpm": tpm} | subject
 
 
-def budget(scope, nanos, model="A", team_id="", user_id="", key_hash=""):
+def budget(scope, nanos, model="A", team_id="", user_id="", key_hash="", cycle="1mo"):
     """A budget as the backend sends it."""
     subject = {"team_id": team_id, "user_id": user_id, "key_hash": key_hash}
-    return {"model": model, "scope": scope, "nanos": nanos} | subject
+    return {"model": model, "scope": scope, "nanos": nanos, "cycle": cycle} | subject
+
+
+MONTH = "1mo@2026-12-01T00"
+FOREVER = 4_000_000_000  # as long as the tests run
 
 
 class PlayedBackend:
@@ -32,10 +36,16 @@ class PlayedBackend:
         self.names = {"models": ["A", "B"], "by_deployment_id": {}, "by_target": {}}
         self.budgets: list[dict] = []
         self.prices: dict[str, list[float]] | None = {}
-        self.months = [["2026-12", 4_000_000_000]]  # goes on for as long as the tests run
+        # By cycle: the id of each window, when it ends, and how that is said.
+        self.windows: dict[str, list[list]] | None = {
+            "1mo": [[MONTH, FOREVER, "2027-01-01"]],
+            "1d": [["1d@2026-12-23T00", FOREVER, "2026-12-24"]],
+            "6h": [["6h@2026-12-23T12", FOREVER, "2026-12-23T18:00:00+09:00"]],
+        }
         self.owners: dict[str, list[str] | None] = {}
-        self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model
+        self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model, or with the window first
         self.asked_totals: list[list[tuple[str, ...]]] = []
+        self.asked_windows: list[set[str]] = []
         self.written: dict[str, list[list]] = {}  # rows by batch number
         self.asked_to_write = 0
         self.status = 200
@@ -61,7 +71,8 @@ class PlayedBackend:
         if (request.method, request.url.path) == ("GET", "/api/external/rate-limits"):
             self.asked_rules += 1
             answer = {"rules": self.rules, "names": self.names}
-            answer |= {"budgets": self.budgets, "prices": self.prices, "months": self.months}
+            if self.windows is not None:  # otherwise a backend from before the budgets
+                answer |= {"budgets": self.budgets, "prices": self.prices, "windows": self.windows}
         elif (request.method, request.url.path) == ("POST", "/api/external/key-owners"):
             asked = json.loads(request.content)["key_hashes"]
             self.asked_owners.append(asked)
@@ -71,8 +82,10 @@ class PlayedBackend:
             asked = json.loads(request.content)
             fields = ("scope", "team_id", "user_id", "key_hash", "model")
             totals = [tuple(t[f] for f in fields) for t in asked["totals"]]
+            windows = [t["window"] for t in asked["totals"]]
             self.asked_totals.append(totals)
-            answer = {"nanos": [self.totals.get(t, 0) for t in totals]}
+            self.asked_windows.append(set(windows))
+            answer = {"nanos": [self.totals.get((w, *t), self.totals.get(t, 0)) for w, t in zip(windows, totals)]}
         elif (request.method, path) == ("POST", "spend"):
             batch = json.loads(request.content)
             self.asked_to_write += 1

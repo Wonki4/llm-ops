@@ -6,7 +6,8 @@ through ``/api/external``, with ``rules_for_gateway`` and ``key_owners``.
 
 from collections import defaultdict
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, text
@@ -18,7 +19,8 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_budgets import ALL_MODELS, Subject, months, raises
+from app.services.budget_periods import Window, cycle, windows
+from app.services.model_budgets import ALL_MODELS, Subject, raises
 from app.services.model_prices import current_prices
 from app.services.model_rate_limits import (
     Caller,
@@ -29,6 +31,8 @@ from app.services.model_rate_limits import (
 )
 
 router = APIRouter(tags=["model-rate-limits"])
+
+_AWAY = timedelta(days=2)
 
 # ─── What applies to one user ─────────────────────────────────
 
@@ -105,18 +109,31 @@ async def list_mine(
 # ─── The gateway ──────────────────────────────────────────────
 
 
-async def _budgets_now(db: AsyncSession) -> list[dict]:
-    """Every budget, with the raises of members that last at this moment."""
-    rows = await db.execute(
-        select(Budget.model, Budget.scope, Budget.team_id, Budget.user_id, Budget.key_hash, Budget.nanos)
-    )
-    budgets = {(b.model, Subject(b.scope, b.team_id, b.user_id, b.key_hash)): b.nanos for b in rows}
+class _Amount(NamedTuple):
+    nanos: int | None
+    period: str
+    since: date | None
+
+
+async def _budgets_now(db: AsyncSession) -> dict[tuple[str, Subject], _Amount]:
+    """Every budget, with the raises of members that last at this moment. A raise has the period of what it raises."""
+    subject, amount = (Budget.scope, Budget.team_id, Budget.user_id, Budget.key_hash), _Amount._fields
+    rows = await db.execute(select(Budget.model, *subject, *(getattr(Budget, name) for name in amount)))
+    budgets = {(row.model, Subject(*row[1:5])): _Amount(*row[5:]) for row in rows}
     for member, nanos in (await raises(db)).items():
         line = (member, member._replace(user_id=""), Subject("team_user"))
         applied = next((budgets[ALL_MODELS, s] for s in line if (ALL_MODELS, s) in budgets), None)
-        if applied is not None and applied < nanos:
-            budgets[ALL_MODELS, member] = nanos
-    return [{"model": model, **subject._asdict(), "nanos": nanos} for (model, subject), nanos in budgets.items()]
+        if applied and applied.nanos is not None and applied.nanos < nanos:
+            budgets[ALL_MODELS, member] = applied._replace(nanos=nanos)
+    return budgets
+
+
+def _for_two_days(period: str, since: date | None, now: datetime) -> list[Window]:
+    """What a gateway needs to go on when this backend is away: the current window and the next ones."""
+    count = 3
+    while (found := windows(period, since, now, count))[-1].end < now + _AWAY:
+        count *= 2
+    return found
 
 
 async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
@@ -134,10 +151,18 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
         for deployment in (served.deployments if served else [])
         if (deployment_id := (deployment.get("model_info") or {}).get("id"))
     }
+    budgets = await _budgets_now(db)
+    cycles = {cycle(b.period, b.since): (b.period, b.since) for b in budgets.values()}
     return {
         "rules": [dict(r._mapping) for r in rules],
-        "budgets": await _budgets_now(db),
+        "budgets": [
+            {"model": model, **subject._asdict(), "nanos": b.nanos, "cycle": cycle(b.period, b.since)}
+            for (model, subject), b in budgets.items()
+        ],
         "names": asdict(served.names) if served else None,
         "prices": prices if served else None,
-        "months": months(now),
+        "windows": {
+            name: [(w.id, int(w.end.timestamp()), w.shown()["end"]) for w in _for_two_days(*of_cycle, now)]
+            for name, of_cycle in cycles.items()
+        },
     }

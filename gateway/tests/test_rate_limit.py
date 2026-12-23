@@ -7,7 +7,7 @@ from limit_state import forget
 
 from app import rate_limit
 from app.config import settings
-from app.limit_rules import Budget, Limit
+from app.limit_rules import Budget, Limit, Window
 from app.rate_limit import Missing, Refusal, Reservation, Spent
 
 
@@ -181,16 +181,17 @@ def test_the_feature_is_off_unless_everything_is_set(monkeypatch, missing):
 
 # ─── Budgets ──────────────────────────────────────────────────
 
-MONTH = "2026-12"
+DECEMBER = Window("1mo@2026-12-01T00", 4e9, "2027-01-01")
+TODAY = Window("1d@2026-12-23T00", 4e9, "2026-12-24")
 
 
-def budget(nanos, subject="HONG", model="A"):
-    return Budget("user", subject, model, nanos, ("", subject, ""))
+def budget(nanos, subject="HONG", model="A", window=DECEMBER):
+    return Budget("user", subject, model, nanos, ("", subject, ""), window)
 
 
 async def spent(redis, amount, *budgets):
     for x in budgets:
-        await redis.set(rate_limit.total_key(MONTH, x.scope, x.subject, x.model), amount)
+        await redis.set(rate_limit.total_key(x.window.id, x.scope, x.subject, x.model), amount)
 
 
 @pytest.mark.parametrize(
@@ -199,44 +200,44 @@ async def spent(redis, amount, *budgets):
 async def test_a_budget_blocks_when_it_is_reached(redis, amount, allowed, passes):
     held = budget(allowed)
     await spent(redis, amount, held)
-    answer = await rate_limit.acquire({}, [held], MONTH)
+    answer = await rate_limit.acquire({}, [held])
     assert isinstance(answer, Reservation) if passes else answer == Spent(held)
 
 
 async def test_large_amounts_are_compared_exactly(redis):
     held = budget(1_000_000_000 * 10**9)
     await spent(redis, held.nanos - 1000, held)
-    assert isinstance(await rate_limit.acquire({}, [held], MONTH), Reservation)
+    assert isinstance(await rate_limit.acquire({}, [held]), Reservation)
     await spent(redis, held.nanos, held)
-    assert await rate_limit.acquire({}, [held], MONTH) == Spent(held)
+    assert await rate_limit.acquire({}, [held]) == Spent(held)
 
 
 async def test_the_budget_that_is_reached_is_named(redis):
     held = [budget(50), budget(80, model="*"), budget(90, subject="KIM")]
     await spent(redis, 80, *held)
-    assert await rate_limit.acquire({}, held[1:], MONTH) == Spent(held[1])
+    assert await rate_limit.acquire({}, held[1:]) == Spent(held[1])
 
 
 async def test_a_refused_call_counts_for_no_limit(redis):
     held = budget(50)
     await spent(redis, 50, held)
-    assert await rate_limit.acquire({limit("user", "HONG", 5, 100): (1, 10)}, [held], MONTH) == Spent(held)
+    assert await rate_limit.acquire({limit("user", "HONG", 5, 100): (1, 10)}, [held]) == Spent(held)
     assert await redis.keys("gwlimit:*") == []
 
 
 async def test_limits_count_as_before_beside_a_budget(redis):
     held, once = budget(50), limit("user", "HONG", rpm=1, tpm=100)
     await spent(redis, 0, held)
-    answer = await rate_limit.acquire({once: (1, 30)}, [held], MONTH)
+    answer = await rate_limit.acquire({once: (1, 30)}, [held])
     assert answer.reserved == {once: 30}
-    refused = await rate_limit.acquire({once: (1, 30)}, [held], MONTH)
+    refused = await rate_limit.acquire({once: (1, 30)}, [held])
     assert (refused.limit, refused.dimension) == (once, "rpm")
 
 
 async def test_missing_totals_are_named_before_anything_is_counted(redis):
     held = [budget(50), budget(80, model="*"), budget(90, subject="KIM")]
     await spent(redis, 0, held[1])
-    answer = await rate_limit.acquire({limit("user", "HONG", rpm=5): (1, 0)}, held, MONTH)
+    answer = await rate_limit.acquire({limit("user", "HONG", rpm=5): (1, 0)}, held)
     assert answer == Missing([held[0], held[2]])
     assert await redis.keys("gwlimit:*") == []
 
@@ -244,8 +245,17 @@ async def test_missing_totals_are_named_before_anything_is_counted(redis):
 async def test_a_total_that_cannot_be_loaded_lets_the_call_through(redis):
     held = [budget(50), budget(80, model="*")]
     counted_too = limit("user", "HONG", rpm=5)
-    answer = await rate_limit.acquire({counted_too: (1, 0)}, held, MONTH, skip_missing=True)
+    answer = await rate_limit.acquire({counted_too: (1, 0)}, held, skip_missing=True)
     assert isinstance(answer, Reservation)
     assert await counted(redis) == {"user:HONG:A": {"r": 1}}
     await spent(redis, 80, held[1])
-    assert await rate_limit.acquire({}, held, MONTH, skip_missing=True) == Spent(held[1])
+    assert await rate_limit.acquire({}, held, skip_missing=True) == Spent(held[1])
+
+
+async def test_a_day_and_a_month_are_counted_apart(redis):
+    day, month = budget(5, window=TODAY), budget(50, model="*")
+    await spent(redis, 20, month)
+    await spent(redis, 4, day)
+    assert isinstance(await rate_limit.acquire({}, [day, month]), Reservation)
+    await spent(redis, 5, day)
+    assert await rate_limit.acquire({}, [day, month]) == Spent(day)

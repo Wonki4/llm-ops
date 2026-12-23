@@ -15,7 +15,12 @@ from app.config import settings
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
-from app.db.models.custom_model_spend import CustomModelSpend, CustomSpendBatch
+from app.db.models.custom_model_spend import (
+    CustomModelSpend,
+    CustomModelSpendDay,
+    CustomModelSpendHour,
+    CustomSpendBatch,
+)
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.main import app
@@ -318,7 +323,8 @@ async def db():
         # Every commit in the code under test lands in this outer transaction, which is rolled back.
         outer = await conn.begin()
         for table in (
-            CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomSpendBatch, CustomMemberBudgetBoost,
+            CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomModelSpendDay, CustomModelSpendHour,
+            CustomSpendBatch, CustomMemberBudgetBoost,
         ):
             await conn.run_sync(table.__table__.create, checkfirst=True)
         for statement in (

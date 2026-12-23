@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.custom_model_spend import CustomModelSpend as Spend
 from app.db.session import async_session_factory, litellm_session_factory
-from app.services.model_budgets import DOLLAR, months
+from app.services.budget_periods import MONTH, window
+from app.services.model_budgets import DOLLAR
 
 # Nano-dollars per key hash and answering deployment.
 Amounts = dict[tuple[str, str], int]
@@ -80,7 +81,7 @@ def _now() -> datetime:
 
 async def start(db: AsyncSession) -> str:
     now = _now()
-    month = months(now, 1)[0][0]
+    month = window(MONTH, None, now).month
     ledger = [[*who, nanos] for who, nanos in (await ledger_since(db, month)).items()]
     return json.dumps({"at": now.isoformat(), "month": month, "ledger": ledger})
 

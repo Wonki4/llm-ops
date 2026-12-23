@@ -1,4 +1,4 @@
-"""What was spent in a month: written down from the gateways' batches, and added up per subject.
+"""What was spent: written down from the gateways' batches, and added up per subject for a window of time.
 
 Money is counted in nano-dollars. A budget is held against the sums of ``spend_of``.
 """
@@ -8,14 +8,15 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import DateTime, bindparam, delete, func, select, text
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
 from app.db.models.custom_model_spend import CustomModelSpend as Spend
-from app.db.models.custom_model_spend import CustomSpendBatch
+from app.db.models.custom_model_spend import CustomModelSpendDay, CustomModelSpendHour, CustomSpendBatch
 from app.jobs.apply_cost_schedule import schedule_tz
+from app.services.budget_periods import MONTH, MOST_DAYS, Window
 from app.services.model_rate_limits import key_owners
 
 DOLLAR = 10**9
@@ -37,7 +38,7 @@ class Subject(NamedTuple):
 class SpendRow(NamedTuple):
     """What a gateway counted. The owner is None when it did not know whose key it was."""
 
-    month: str
+    at: int  # the quarter of an hour (Unix time) the answers ended in
     key_hash: str
     user_id: str | None
     team_id: str | None
@@ -51,21 +52,8 @@ class SpendRow(NamedTuple):
     cache_write_tokens: int
 
 
-def months(now: datetime, count: int = 3) -> list[tuple[str, int]]:
-    """This month and the next ones, each with the second (Unix time) it ends."""
-    first = now.astimezone(schedule_tz()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    found = []
-    for _ in range(count):
-        following = (first + timedelta(days=32)).replace(day=1)
-        found.append((f"{first:%Y-%m}", int(following.timestamp())))
-        first = following
-    return found
-
-
-def this_month(now: datetime) -> tuple[str, str]:
-    """The month spend counts for, and the date it starts again from nothing."""
-    month, ends_at = months(now, 1)[0]
-    return month, datetime.fromtimestamp(ends_at, schedule_tz()).date().isoformat()
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def dollars(nanos: int | None) -> float | None:
@@ -107,19 +95,34 @@ async def add_spend(db: AsyncSession, litellm_db: AsyncSession, batch_id: str, r
     unknown = {r.key_hash for r in rows if r.user_id is None or r.team_id is None}
     owners = await key_owners(litellm_db, list(unknown)) if unknown else {}
     sums: dict[tuple, list[int]] = defaultdict(lambda: [0] * len(_NUMBERS))
+    of_time: dict[type, dict[tuple, int]] = {table: defaultdict(int) for table in _KEPT}
+    now = _now()
     for r in rows:
         user, team = owners.get(r.key_hash, ("", "")) if r.key_hash in unknown else (r.user_id, r.team_id)
-        numbers = sums[r.month, r.key_hash, *map(_clean, (user, team, r.model, r.deployment_id))]
+        user, team, model, deployment = map(_clean, (user, team, r.model, r.deployment_id))
+        hour = datetime.fromtimestamp(r.at, schedule_tz()).replace(minute=0, second=0)
+        numbers = sums[f"{hour:%Y-%m}", r.key_hash, user, team, model, deployment]
         for i, number in enumerate(r[-len(_NUMBERS) :]):
             numbers[i] += number
+        for table, start in ((CustomModelSpendDay, hour.replace(hour=0)), (CustomModelSpendHour, hour)):
+            if r.nanos and start > now - _KEPT[table]:
+                of_time[table][r.key_hash, start, user, team, model] += r.nanos
+    # In one order, so that two batches never wait for each other's rows.
     if sums:
-        # In one order, so that two batches never wait for each other's rows.
-        ordered = [(*subject, *numbers) for subject, numbers in sorted(sums.items())]
-        await db.execute(_ADD, dict(zip(_ADD_COLUMNS, map(list, zip(*ordered, strict=True)), strict=True)))
+        await db.execute(_ADD, _columns(_ADD_COLUMNS, [(*who, *numbers) for who, numbers in sorted(sums.items())]))
+    for table, amounts in of_time.items():
+        if amounts:
+            rows_of_time = [(*who, nanos) for who, nanos in sorted(amounts.items())]
+            await db.execute(_ADD_OF_TIME[table], _columns(_TIME_COLUMNS, rows_of_time))
+        await db.execute(_CLEAR[table], {"before": now - _KEPT[table], "most": _CLEARED_AT_ONCE})
     old = select(CustomSpendBatch.id).where(CustomSpendBatch.received_at < datetime.now(UTC) - timedelta(days=1))
     await db.execute(delete(CustomSpendBatch).where(CustomSpendBatch.id.in_(old.with_for_update(skip_locked=True))))
     await db.commit()
     return True
+
+
+def _columns(names: tuple[str, ...], rows: list[tuple]) -> dict[str, list]:
+    return dict(zip(names, map(list, zip(*rows, strict=True)), strict=True))
 
 
 _KEYS = ("month", "key_hash", "user_id", "team_id", "model", "deployment_id")
@@ -133,11 +136,65 @@ _ADD = text(
 )
 
 
+# How long the rows of a day and of an hour can matter: a budget of 90 days, and one of 12 hours. The rest is
+# for costs that arrive late.
+_KEPT = {CustomModelSpendDay: timedelta(days=MOST_DAYS + 10), CustomModelSpendHour: timedelta(days=2)}
+_CLEARED_AT_ONCE = 5000  # by every batch, of which there are 64 a minute
+
+_TIME_KEYS = ("key_hash", "start", "user_id", "team_id", "model")
+_TIME_COLUMNS = (*_TIME_KEYS, "nanos")
+_TIME_TYPES = {"start": "timestamptz", "nanos": "bigint"}
+_ADD_OF_TIME = {
+    table: text(
+        f"""
+        INSERT INTO {table.__tablename__} AS s ({", ".join(_TIME_COLUMNS)})
+        SELECT * FROM unnest({", ".join(f"CAST(:{c} AS {_TIME_TYPES.get(c, 'text')}[])" for c in _TIME_COLUMNS)})
+        ON CONFLICT ({", ".join(_TIME_KEYS)}) DO UPDATE SET nanos = s.nanos + excluded.nanos
+        """
+    ).bindparams(bindparam("start", type_=ARRAY(DateTime(timezone=True))))
+    for table in _KEPT
+}
+_CLEAR = {
+    table: text(
+        f"""
+        DELETE FROM {table.__tablename__} WHERE ctid = ANY(ARRAY(
+            SELECT ctid FROM {table.__tablename__} WHERE start <= :before
+            ORDER BY start LIMIT :most FOR UPDATE SKIP LOCKED
+        ))
+        """
+    )
+    for table in _KEPT
+}
+
+
 # ─── Adding up ────────────────────────────────────────────────
 
 
-async def spend_of(db: AsyncSession, month: str, subjects: Iterable[Subject]) -> dict[Subject, dict[str, int]]:
+async def spent_in(
+    db: AsyncSession, asked: Iterable[tuple[Subject, Window]]
+) -> dict[tuple[Subject, Window], dict[str, int]]:
+    """``spend_of`` for subjects that each have their own window, or several."""
+    of_window: dict[Window, set[Subject]] = defaultdict(set)
+    for subject, window in asked:
+        of_window[window].add(subject)
+    return {
+        (subject, window): spent
+        for window, subjects in of_window.items()
+        for subject, spent in (await spend_of(db, window, subjects)).items()
+    }
+
+
+def _rows_of(window: Window) -> tuple[type, list]:
+    """The table that adds up to a window, and which of its rows are in it."""
+    if window.period == MONTH:
+        return Spend, [Spend.month == window.month]
+    table = CustomModelSpendHour if window.has_hours else CustomModelSpendDay
+    return table, [table.start >= window.start, table.start < window.end]
+
+
+async def spend_of(db: AsyncSession, window: Window, subjects: Iterable[Subject]) -> dict[Subject, dict[str, int]]:
     """Nano-dollars by model for each subject. Models it did not use are left out."""
+    table, in_window = _rows_of(window)
     found: dict[Subject, dict[str, int]] = {s: {} for s in subjects}
     asked: dict[str, set[Subject]] = defaultdict(set)
     for subject in found:
@@ -145,17 +202,15 @@ async def spend_of(db: AsyncSession, month: str, subjects: Iterable[Subject]) ->
     for scope, group in asked.items():
         teams, users, keys = ({s[i] for s in group} for i in (1, 2, 3))
         by, where = {
-            "user": ([Spend.user_id], [Spend.team_id == "", Spend.user_id.in_(users)]),
-            "team_user": ([Spend.team_id, Spend.user_id], [Spend.team_id.in_(teams), Spend.user_id.in_(users)]),
-            "key": ([Spend.key_hash], [Spend.key_hash.in_(keys)]),
-            "team": ([Spend.team_id], [Spend.team_id.in_(teams)]),
+            "user": ([table.user_id], [table.team_id == "", table.user_id.in_(users)]),
+            "team_user": ([table.team_id, table.user_id], [table.team_id.in_(teams), table.user_id.in_(users)]),
+            "key": ([table.key_hash], [table.key_hash.in_(keys)]),
+            "team": ([table.team_id], [table.team_id.in_(teams)]),
         }[scope]
         if scope in ("team_user", "team"):
-            where.append(Spend.team_id != "")  # lets PostgreSQL use the index over teams
+            where.append(table.team_id != "")  # lets PostgreSQL use the index over teams
         rows = await db.execute(
-            select(*by, Spend.model, func.sum(Spend.nanos))
-            .where(Spend.month == month, *where)
-            .group_by(*by, Spend.model)
+            select(*by, table.model, func.sum(table.nanos)).where(*in_window, *where).group_by(*by, table.model)
         )
         for *names, model, nanos in rows:
             subject = Subject(scope, **{column.key: name for column, name in zip(by, names, strict=True)})

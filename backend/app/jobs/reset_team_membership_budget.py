@@ -17,8 +17,7 @@ from sqlalchemy import text
 
 from app.api.teams import _parse_duration
 from app.db.session import litellm_session_factory
-from app.services.litellm_totals import MONTH
-from app.services.model_budgets import months
+from app.services.budget_periods import known_period, today, window
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +26,14 @@ CHUNK_SIZE = 5000  # rows per UPDATE batch
 CHUNK_SLEEP_SECONDS = 0.1  # breather between chunks so other writers can progress
 
 
-def _next_reset(duration: str, now: datetime) -> datetime | None:
-    """None for a period this job does not know."""
-    if duration.strip().lower() == MONTH:
-        _, ends_at = months(datetime.now(UTC), 1)[0]
-        return datetime.fromtimestamp(ends_at, UTC).replace(tzinfo=None)
+def _next_reset(duration: str, ended: datetime, now: datetime) -> datetime | None:
+    """When a budget whose period was over at ``ended`` is over again. None for a period this job does not know.
+
+    All of them are UTC without a time zone, as LiteLLM keeps them.
+    """
+    if period := known_period(duration):
+        following = window(period, today(ended.replace(tzinfo=UTC)), now.replace(tzinfo=UTC)).end
+        return following.astimezone(UTC).replace(tzinfo=None)
     delta = _parse_duration(duration)
     return None if delta is None else now + delta
 
@@ -81,7 +83,7 @@ async def reset_team_membership_budgets() -> dict:
     Each budget is processed in its own short-lived transaction; UPDATEs are
     chunked to CHUNK_SIZE rows to avoid long lock holds on the membership table.
     """
-    now = datetime.now()
+    now = datetime.now(UTC).replace(tzinfo=None)
     processed = 0
     errors = 0
     memberships_reset = 0
@@ -89,7 +91,7 @@ async def reset_team_membership_budgets() -> dict:
     async with litellm_session_factory() as litellm_db:
         result = await litellm_db.execute(
             text(
-                "SELECT b.budget_id, b.budget_duration "
+                "SELECT b.budget_id, b.budget_duration, b.budget_reset_at "
                 'FROM "LiteLLM_BudgetTable" b '
                 "WHERE b.budget_reset_at IS NOT NULL "
                 "  AND b.budget_reset_at <= :now "
@@ -112,7 +114,7 @@ async def reset_team_membership_budgets() -> dict:
             budget_id = row["budget_id"]
             duration_str = row["budget_duration"]
             try:
-                next_reset = _next_reset(duration_str, now)
+                next_reset = _next_reset(duration_str, row["budget_reset_at"], now)
                 if next_reset is None:
                     logger.warning(
                         "Skipping budget %s: unparseable duration %r",

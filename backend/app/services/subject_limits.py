@@ -23,8 +23,8 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
+from app.services.budget_periods import MONTH, window
 from app.services.litellm_totals import (
-    MONTH,
     NO_BUDGET,
     NO_RATE,
     UNCHANGED,
@@ -37,7 +37,7 @@ from app.services.litellm_totals import (
     write_totals,
 )
 from app.services.member_budget_boost import active_boost
-from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spend_of, this_month
+from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spend_of
 from app.services.model_prices import has_price
 from app.services.model_rate_limits import Served, served_models
 from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_model_info, expand_grant
@@ -246,7 +246,7 @@ async def read_table(
     served = await _served(litellm)
     budgets = (await rules_of(db, Budget, [subject]))[subject]
     rates = (await rules_of(db, RateLimit, [subject]))[subject]
-    month, starts_again = this_month(datetime.now(UTC))
+    month = window(MONTH, None, datetime.now(UTC))
     counted = subject.scope != "team_user" or subject.user_id
     spent = (await spend_of(db, month, [subject]))[subject] if counted and not is_default else None
     boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
@@ -286,8 +286,8 @@ async def read_table(
     return {
         **subject._asdict(),
         "name": now.name,
-        "month": month,
-        "starts_again": starts_again,
+        "month": month.month,
+        "starts_again": month.shown()["end"],
         "editable": editable,
         "total_rate": not is_default,
         "boost": shown_boost(boost),

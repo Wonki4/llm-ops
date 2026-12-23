@@ -12,7 +12,7 @@ CHAT, MESSAGES = "chat/completions", "messages"
 
 
 def rules(prices, by_deployment_id, models=("A", "B")):
-    return Rules({}, {}, frozenset(models), by_deployment_id, {}, prices, [], 0.0)
+    return Rules({}, {}, frozenset(models), by_deployment_id, {}, prices, {}, True, 0.0)
 
 
 def flat(price):

@@ -6,7 +6,7 @@ import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,8 +17,8 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
-from app.services.litellm_totals import MONTH
-from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spend_of
+from app.services.budget_periods import MONTH, parse
+from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spent_in
 from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
 from app.services.subject_limits import follow_litellm
@@ -380,6 +380,7 @@ async def add_spend_of_gateway(
 
 
 class SpendTotal(BaseModel):
+    window: Annotated[str, AfterValidator(parse)]
     scope: Literal["user", "team_user", "key", "team"]
     team_id: str = ""
     user_id: str = ""
@@ -388,7 +389,6 @@ class SpendTotal(BaseModel):
 
 
 class SpendTotalsRequest(BaseModel):
-    month: str
     totals: list[SpendTotal] = Field(max_length=1000)
 
 
@@ -399,6 +399,6 @@ async def read_spend_totals(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """What was spent so far, in nano-dollars and in the order asked. A gateway starts its totals in Redis with it."""
-    asked = [(Subject(t.scope, t.team_id, t.user_id, t.key_hash), t.model) for t in body.totals]
-    spent = await spend_of(db, body.month, {subject for subject, _ in asked})
-    return {"nanos": [sum(spent[s].values()) if m == ALL_MODELS else spent[s].get(m, 0) for s, m in asked]}
+    asked = [((Subject(t.scope, t.team_id, t.user_id, t.key_hash), t.window), t.model) for t in body.totals]
+    spent = await spent_in(db, {of for of, _ in asked})
+    return {"nanos": [sum(spent[of].values()) if m == ALL_MODELS else spent[of].get(m, 0) for of, m in asked]}

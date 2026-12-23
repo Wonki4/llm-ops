@@ -1,4 +1,4 @@
-"""Monthly budgets through the gateway: backend, LiteLLM and the model server are played, Redis is real."""
+"""Budgets through the gateway: backend, LiteLLM and the model server are played, Redis is real."""
 
 import asyncio
 import json
@@ -6,14 +6,13 @@ import time
 
 import httpx
 import pytest
-from limit_state import CHAT, HELLO, LAST, USAGE, budget, call, events, rule
+from limit_state import CHAT, FOREVER, HELLO, LAST, MONTH, USAGE, budget, call, events, rule
 
 from app import limit_rules, metering, spend
 from app.limit_rules import hash_key
 from app.main import app
 
 DOLLAR = 10**9
-MONTH = "2026-12"
 KEY = hash_key("sk-hong")
 DONE = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
 STREAM = CHAT | {"stream": True}
@@ -44,16 +43,18 @@ def answered(deployment="a1", payload=None, **more):
 
 async def recorded(redis):
     """What goes to the portal: model, deployment, money, requests and the four kinds of tokens. By key."""
+    now = time.time()
     found = {}
     for name in await redis.keys("gwspend:*"):
         for field, numbers in (await redis.hgetall(name)).items():
-            month, key, user, team, model, deployment = json.loads(field)
-            found.setdefault((month, key, user, team), []).append([model, deployment, *map(int, numbers.split())])
+            at, key, user, team, model, deployment = json.loads(field)
+            assert at % 900 == 0 and now - 1800 < at <= now
+            found.setdefault((key, user, team), []).append([model, deployment, *map(int, numbers.split())])
     return {who: sorted(rows) for who, rows in found.items()}
 
 
 async def of_hong(redis):
-    return (await recorded(redis)).get((MONTH, KEY, "HONG", ""), [])
+    return (await recorded(redis)).get((KEY, "HONG", ""), [])
 
 
 async def eventually(read, *args):
@@ -111,6 +112,42 @@ async def test_all_models_together_have_a_budget_too(upstreams, redis):
     )
 
 
+@pytest.mark.parametrize(
+    ("cycle", "window", "says"),
+    [
+        ("1d", ["1d@2026-12-23T00", "2026-12-24"], "per day per key. It starts again on 2026-12-24."),
+        ("7d", ["7d@2026-12-21T00", "2026-12-28"], "per week per key. It starts again on 2026-12-28."),
+        ("10d@2026-12-20", ["10d@2026-12-20T00", "2026-12-30"], "per 10 days per key. It starts again on 2026-12-30."),
+        (
+            "1h",
+            ["1h@2026-12-23T12", "2026-12-23T13:00:00+09:00"],
+            "per hour per key. It starts again at 13:00 on 2026-12-23 (UTC+09:00).",
+        ),
+        (
+            "6h",
+            ["6h@2026-12-23T18", "2026-12-24T00:00:00+09:00"],
+            "per 6 hours per key. It starts again at 00:00 on 2026-12-24 (UTC+09:00).",
+        ),
+    ],
+)
+async def test_the_refusal_says_the_period(upstreams, redis, cycle, window, says):
+    upstreams.backend.windows = {cycle: [[window[0], FOREVER, window[1]]]}
+    upstreams.backend.budgets = [budget("key", 5 * DOLLAR, cycle=cycle)]
+    upstreams.backend.totals = {("key", "", "", KEY, "A"): 5 * DOLLAR}
+    assert (await call()).json()["error"]["message"] == f"Budget reached for model A: $5.00 {says}"
+
+
+async def test_a_day_and_a_month_hold_the_same_key(upstreams, redis):
+    upstreams.backend.budgets = [budget("key", DOLLAR, cycle="1d"), budget("key", 50 * DOLLAR, "*")]
+    assert [(await call()).status_code for _ in range(3)] == [200, 200, 429]
+    assert (await call(body=CHAT | {"model": "B"})).status_code == 200, "only model A has a budget per day"
+    today = "1d@2026-12-23T00"
+    assert await redis.mget(f"gwspent:{today}:key:{KEY}:A", f"gwspent:{MONTH}:key:{KEY}:*") == [
+        str(2 * ON_A),
+        str(3 * ON_A),
+    ]
+
+
 async def test_messages_answers_in_its_own_format(upstreams, redis):
     upstreams.backend.budgets = [budget("team", 1234 * DOLLAR, "*"), budget("user", 0)]
     blocked = await call("/v1/messages")
@@ -156,7 +193,7 @@ async def test_a_backend_without_totals_blocks_nobody(upstreams, redis):
 
 async def test_a_backend_older_than_the_gateway_limits_as_before(upstreams, redis):
     upstreams.backend.rules = [rule("user", 2)]
-    upstreams.backend.prices, upstreams.backend.months = None, []
+    upstreams.backend.windows = None
     assert [(await call()).status_code for _ in range(3)] == [200, 200, 429]
     assert await recorded(redis) == {}
 
@@ -167,7 +204,7 @@ async def test_limits_stay_on_while_only_the_totals_cannot_be_read(upstreams, re
     upstreams.backend.failing = {"spend-totals"}
     for key in ("sk-1", "sk-2"):
         assert [(await call(headers=bearer(key))).status_code for _ in range(2)] == [200, 429]
-    assert {who[2] for who in await recorded(redis)} == {"HONG"}
+    assert {who[1] for who in await recorded(redis)} == {"HONG"}
 
 
 async def test_what_a_key_spent_before_its_owner_was_known_reaches_the_users_total(upstreams, redis, monkeypatch):
@@ -207,7 +244,7 @@ async def test_spend_goes_on_after_redis_was_emptied(upstreams, redis):
 
 async def test_a_model_without_rules_is_recorded(upstreams, redis):
     await call()
-    assert await recorded(redis) == {(MONTH, KEY, "HONG", ""): [["A", "a1", ON_A, 1, 11, 7, 0, 0]]}
+    assert await recorded(redis) == {(KEY, "HONG", ""): [["A", "a1", ON_A, 1, 11, 7, 0, 0]]}
 
 
 async def test_a_fallback_is_paid_once_by_the_model_that_answered(upstreams, redis):
@@ -266,8 +303,11 @@ async def test_a_background_response_costs_what_was_expected(upstreams, redis):
     assert await of_hong(redis) == [["A", "a1", 6_000_000_000, 1, 100, 50, 0, 0]]
 
 
-async def test_an_answer_that_ends_in_the_next_month_counts_there(upstreams, redis):
-    upstreams.backend.months = [[MONTH, time.time() + 0.2], ["2027-01", 4_000_000_000]]
+async def test_an_answer_that_ends_in_the_next_period_counts_there(upstreams, redis):
+    january = "1mo@2027-01-01T00"
+    upstreams.backend.windows = {"1mo": [[MONTH, time.time() + 0.2, ""], [january, FOREVER, ""]]}
+    upstreams.backend.budgets = [budget("user", 50 * DOLLAR)]
+    await redis.set(f"gwspent:{january}:user:HONG:A", 0)
 
     class Slow(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -276,13 +316,13 @@ async def test_an_answer_that_ends_in_the_next_month_counts_there(upstreams, red
 
     upstreams.answer = lambda request: httpx.Response(200, stream=Slow())
     await call()
-    assert [who[0] for who in await recorded(redis)] == ["2027-01"]
+    assert await redis.mget(f"gwspent:{MONTH}:user:HONG:A", f"gwspent:{january}:user:HONG:A") == ["0", str(ON_A)]
 
 
 async def test_a_key_nobody_knows_yet_is_recorded_without_an_owner(upstreams, redis):
     upstreams.backend.failing = {"key-owners"}
     assert (await call()).status_code == 200
-    assert await recorded(redis) == {(MONTH, KEY, None, None): [["A", "a1", ON_A, 1, 11, 7, 0, 0]]}
+    assert await recorded(redis) == {(KEY, None, None): [["A", "a1", ON_A, 1, 11, 7, 0, 0]]}
 
 
 # ─── Streams ──────────────────────────────────────────────────

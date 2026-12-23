@@ -1,7 +1,7 @@
 """The per-model rate limits of the signed-in user, and what the gateway is told."""
 
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -11,7 +11,9 @@ from app.config import settings
 from app.db.models.custom_model_budget import CustomModelBudget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_user import GlobalRole
+from app.jobs.apply_cost_schedule import schedule_tz
 from app.main import app
+from app.services.budget_periods import today
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
 ME = "/api/me/model-rate-limits"
@@ -31,7 +33,7 @@ async def put(db, model="org/A", scope="user", **values):
         ("GET", "rate-limits", None),
         ("POST", "key-owners", {"key_hashes": [KEY1]}),
         ("POST", "spend", {"id": "one", "rows": []}),
-        ("POST", "spend-totals", {"month": "2026-12", "totals": []}),
+        ("POST", "spend-totals", {"totals": []}),
     ],
 )
 async def test_the_gateway_needs_the_shared_key(client, monkeypatch, method, path, asked):
@@ -109,7 +111,7 @@ async def test_the_gateway_gets_every_rule_and_the_names_of_the_models(gateway, 
     }
 
 
-async def test_the_gateway_gets_budgets_prices_and_months(gateway, db):
+async def test_the_gateway_gets_budgets_prices_and_periods(gateway, db):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
     deployments = [
         {"model_name": "A", "model_info": {"id": "a1", "output_cost_per_token": 5e-6}, "litellm_params": {}},
@@ -119,17 +121,28 @@ async def test_the_gateway_gets_budgets_prices_and_months(gateway, db):
     app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=deployments))
     db.add(CustomModelBudget(model="*", scope="user", nanos=50 * 10**9))
     db.add(CustomModelBudget(model="A", scope="user", user_id="HONG", nanos=None))
+    hours, ten = {"period": "1h"}, {"period": "10d", "since": today() - timedelta(days=13)}
+    db.add(CustomModelBudget(model="B", scope="user", nanos=1, **hours))
+    db.add(CustomModelBudget(model="C", scope="user", nanos=2, **ten))
     await db.commit()
     answer = (await gateway.get("/api/external/rate-limits")).json()
     subject = {"scope": "user", "team_id": "", "key_hash": ""}
     assert sorted(answer["budgets"], key=lambda b: b["model"]) == [
-        subject | {"model": "*", "user_id": "", "nanos": 50 * 10**9},
-        subject | {"model": "A", "user_id": "HONG", "nanos": None},
+        subject | {"model": "*", "user_id": "", "nanos": 50 * 10**9, "cycle": "1mo"},
+        subject | {"model": "A", "user_id": "HONG", "nanos": None, "cycle": "1mo"},
+        subject | {"model": "B", "user_id": "", "nanos": 1, "cycle": "1h"},
+        subject | {"model": "C", "user_id": "", "nanos": 2, "cycle": f"10d@{ten['since']}"},
     ]
     assert answer["prices"] == {"a1": [0.0, 5e-6, 0.0, 0.0], "a2": [1e-6, 0.0, 0.0, 0.0]}
-    assert [len(month) for month in answer["months"]] == [2, 2, 2]
-    now = time.time()
-    assert now < answer["months"][0][1] < now + 32 * 86400
+    windows = answer["windows"]
+    assert windows.keys() == {"1mo", "1h", f"10d@{ten['since']}"}
+    now, day = time.time(), 86400
+    [(name, ends_at, starts_again), *more] = windows["1mo"]
+    assert name.startswith("1mo@") and now < ends_at < now + 32 * day and len(more) == 2
+    assert starts_again == datetime.fromtimestamp(ends_at, schedule_tz()).date().isoformat()
+    assert windows["1h"][0][2] == datetime.fromtimestamp(windows["1h"][0][1], schedule_tz()).isoformat()
+    assert windows["1h"][-1][1] > now + 2 * day, "a backend that is away does not lift a budget soon"
+    assert windows[f"10d@{ten['since']}"][0][2] == (today() + timedelta(days=7)).isoformat()
 
 
 async def test_a_price_that_changed_with_the_hour_needs_no_new_answer_of_litellm(gateway, db, monkeypatch):
@@ -156,7 +169,7 @@ async def test_the_rules_still_come_when_litellm_cannot_list_its_models(gateway,
     answer = (await gateway.get("/api/external/rate-limits")).json()
     assert [r["rpm"] for r in answer["rules"]] == [100]
     assert (answer["names"], answer["prices"]) == (None, None)
-    assert (answer["budgets"], len(answer["months"])) == ([], 3)
+    assert (answer["budgets"], answer["windows"]) == ([], {})
 
 
 async def test_the_gateway_gets_the_owners_of_many_keys_at_once(gateway, db):
