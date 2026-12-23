@@ -115,9 +115,10 @@ async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[st
     """The owner of each key. Keys LiteLLM does not know are left out."""
     rows = await litellm_db.execute(
         text(
-            'SELECT k.token, k.user_id, k.team_id, u.models FROM "LiteLLM_VerificationToken" k '
-            """LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = k.user_id AND coalesce(k.team_id, '') = '' """
-            "WHERE k.token = ANY(:tokens)"
+            # Joined, as with "= ANY" Postgres reads the whole table for 1,000 keys.
+            "SELECT k.token, k.user_id, k.team_id, u.models FROM unnest(CAST(:tokens AS text[])) AS asked(token) "
+            'JOIN "LiteLLM_VerificationToken" k ON k.token = asked.token '
+            """LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = k.user_id AND coalesce(k.team_id, '') = ''"""
         ),
         {"tokens": key_hashes},
     )
