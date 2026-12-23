@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_team_join_request import CustomTeamJoinRequest, JoinRequestStatus
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
+from app.services.litellm_totals import NO_BUDGET
 from app.services.member_budget_boost import (
     apply_member_budget_boost,
     budget_to_raise,
@@ -34,7 +35,7 @@ class CreateJoinRequest(BaseModel):
 
 class CreateBudgetRequest(BaseModel):
     team_id: str
-    requested_budget: float
+    requested_budget: float = Field(ge=0, lt=NO_BUDGET, allow_inf_nan=False)
     message: str | None = None
     requested_duration_days: int | None = 30
 

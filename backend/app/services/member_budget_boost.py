@@ -66,8 +66,10 @@ async def resolve_effective_budget(
 async def budget_to_raise(db: AsyncSession, litellm_db: AsyncSession, team_id: str, user_id: str) -> float | None:
     """The budget a raise lifts for a time: LiteLLM's, or the gateway's where LiteLLM applies none."""
     held = await resolve_effective_budget(litellm_db, team_id, user_id)
-    if held is not None:
-        return held
+    return await _gateway_budget(db, team_id, user_id) if held is None else held
+
+
+async def _gateway_budget(db: AsyncSession, team_id: str, user_id: str) -> float | None:
     of_members = select(Budget).where(
         Budget.scope == "team_user",
         Budget.model == ALL_MODELS,
@@ -79,13 +81,14 @@ async def budget_to_raise(db: AsyncSession, litellm_db: AsyncSession, team_id: s
 
 
 async def set_in_litellm(
-    litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, user_id: str, budget: float
+    db: AsyncSession, litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, user_id: str, budget: float
 ) -> None:
     """Raise or restore the budget LiteLLM applies to a member.
 
-    Where it applies none, one for the time of the raise would hold them at all they ever spent.
+    Where only the gateway has one, LiteLLM's would hold them at all they ever spent, so it gets none.
     """
-    if await resolve_effective_budget(litellm_db, team_id, user_id) is not None:
+    held = await resolve_effective_budget(litellm_db, team_id, user_id)
+    if held is not None or await _gateway_budget(db, team_id, user_id) is None:
         await litellm.update_team_member(team_id, user_id, max_budget_in_team=budget)
 
 
@@ -139,8 +142,8 @@ async def apply_member_budget_boost(
     race yields 409 and a LiteLLM failure rolls the reserved row back).
     Raises 400 (non-positive / non-future / no revertable budget for a first
     boost), 409 (create race), 502 (LiteLLM failure)."""
-    if boost_max_budget <= 0:
-        raise HTTPException(status_code=400, detail="Boosted budget must be positive")
+    if not 0 < boost_max_budget < NO_BUDGET:
+        raise HTTPException(status_code=400, detail="Boosted budget must be positive and below $1,000,000,000")
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     if expires_at <= datetime.now(UTC):
@@ -178,7 +181,7 @@ async def apply_member_budget_boost(
             raise HTTPException(status_code=409, detail="An active boost already exists for this member")
 
     try:
-        await set_in_litellm(litellm, litellm_db, team_id, user_id, boost_max_budget)
+        await set_in_litellm(db, litellm, litellm_db, team_id, user_id, boost_max_budget)
     except Exception as e:  # noqa: BLE001 — surfaced as 502; get_db rolls back the reserved row
         raise HTTPException(status_code=502, detail=f"Failed to apply boosted budget: {e}")
 

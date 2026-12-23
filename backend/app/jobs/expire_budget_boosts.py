@@ -52,7 +52,7 @@ async def revert_expired_boosts(now: datetime) -> int:
                 try:
                     if await _membership_exists(litellm_db, boost.team_id, boost.user_id):
                         await set_in_litellm(
-                            litellm, litellm_db, boost.team_id, boost.user_id, boost.original_max_budget
+                            db, litellm, litellm_db, boost.team_id, boost.user_id, boost.original_max_budget
                         )
                     boost.status = "reverted"
                     boost.reverted_at = datetime.now(UTC)

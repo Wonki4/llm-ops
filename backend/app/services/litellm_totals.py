@@ -12,11 +12,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
-from app.services.model_budgets import Subject
+from app.services.model_budgets import BUDGET_BOUND, Subject
 from app.services.personal_access import NO_DEFAULT_MODELS
 
 # LiteLLM reads an empty value of one member as "the team's value for each member". These say "no limit".
-NO_BUDGET = 10**9
+NO_BUDGET = BUDGET_BOUND
 NO_RATE = 10**12
 
 MONTH = "1mo"

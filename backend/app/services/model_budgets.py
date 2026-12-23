@@ -19,6 +19,7 @@ from app.jobs.apply_cost_schedule import schedule_tz
 from app.services.model_rate_limits import key_owners
 
 DOLLAR = 10**9
+BUDGET_BOUND = 10**9  # a budget is less than this, in dollars. More does not fit nano-dollars in 64 bits.
 ALL_MODELS = "*"
 
 _NUMBERS = ("nanos", "requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -76,7 +77,11 @@ async def raises(db: AsyncSession, team_id: str | None = None) -> dict[Subject, 
 
     A raise only lifts a budget: nobody gets one through it, and a higher one stays.
     """
-    where = [Boost.status == "active", Boost.expires_at > datetime.now(UTC)]
+    where = [
+        Boost.status == "active",
+        Boost.expires_at > datetime.now(UTC),
+        Boost.boost_max_budget < BUDGET_BOUND,
+    ]
     if team_id is not None:
         where.append(Boost.team_id == team_id)
     rows = await db.execute(select(Boost.team_id, Boost.user_id, Boost.boost_max_budget).where(*where))

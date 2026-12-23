@@ -49,7 +49,7 @@ async def verify_external_api_key(x_api_key: str = Header(...)) -> str:
 
 
 class UpdateTeamBudgetRequest(BaseModel):
-    max_budget: float | None = None
+    max_budget: float | None = Field(None, ge=0, allow_inf_nan=False)
     budget_duration: str | None = None  # e.g. "30d", "1mo"
     tpm_limit: int | None = None
     rpm_limit: int | None = None

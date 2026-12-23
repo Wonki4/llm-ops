@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -890,7 +890,7 @@ async def change_member_role(
 
 
 class ChangeBudgetRequest(BaseModel):
-    max_budget: float
+    max_budget: float = Field(ge=0, lt=NO_BUDGET, allow_inf_nan=False)
     tpm_limit: int | None = None
     rpm_limit: int | None = None
 
@@ -940,7 +940,7 @@ async def change_member_budget(
 
 
 class CreateBudgetBoostRequest(BaseModel):
-    max_budget: float
+    max_budget: float = Field(lt=NO_BUDGET, allow_inf_nan=False)
     expires_at: datetime
 
 
@@ -994,7 +994,7 @@ async def cancel_budget_boost(
         raise HTTPException(status_code=404, detail="No active boost for this member")
 
     try:
-        await set_in_litellm(litellm, litellm_db, team_id, member_id, boost.original_max_budget)
+        await set_in_litellm(db, litellm, litellm_db, team_id, member_id, boost.original_max_budget)
     except Exception as e:  # noqa: BLE001 — leave active so the worker still reverts
         logger.exception("Boost cancel restore failed for %s/%s", team_id, member_id)
         raise HTTPException(status_code=502, detail=f"Failed to restore budget: {e}")

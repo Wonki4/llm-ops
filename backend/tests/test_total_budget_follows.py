@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.api.model_rate_limits import rules_for_gateway
@@ -13,7 +14,7 @@ from app.db.models.custom_user import GlobalRole
 from app.jobs import reset_team_membership_budget as reset_job
 from app.main import app
 from app.services.litellm_totals import NO_BUDGET, NO_RATE
-from app.services.member_budget_boost import resolve_effective_budget
+from app.services.member_budget_boost import apply_member_budget_boost, resolve_effective_budget
 from app.services.model_budgets import DOLLAR, Subject
 from tests.conftest import person, sign_in
 from tests.test_litellm_totals import common, own
@@ -164,6 +165,42 @@ async def test_a_budget_only_the_gateway_has_can_be_raised_too(portal, db, litel
     assert (await portal.delete(path)).status_code == 200
     assert ("team-x", "HONG", "*") not in await told(db, litellm)
     assert not litellm.update_team_member.called
+
+
+@pytest.mark.parametrize("amount", ["1e300", "1000000000", "Infinity", "NaN", "-1"])
+async def test_an_amount_no_budget_can_have_is_refused_everywhere(portal, db, litellm, amount):  # noqa: F811
+    """One such raise would otherwise break the list of budgets for every gateway."""
+    await own(db, budget=50)
+    until = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    json = {"headers": {"Content-Type": "application/json"}}
+    for method, path, body in [
+        ("POST", "/api/teams/team-x/members/HONG/budget-boost", f'{{"max_budget": {amount}, "expires_at": "{until}"}}'),
+        ("PUT", "/api/teams/team-x/members/HONG/budget", f'{{"max_budget": {amount}}}'),
+        ("POST", "/api/team-requests/budget", f'{{"team_id": "team-x", "requested_budget": {amount}}}'),
+    ]:
+        try:
+            assert (await portal.request(method, path, content=body, **json)).status_code in (400, 422), path
+        except ValueError as error:  # FastAPI refuses these too, but cannot write them into its answer
+            assert "not JSON compliant" in str(error)
+    with pytest.raises(HTTPException) as refused:
+        await apply_member_budget_boost(
+            db, litellm, db, team_id="team-x", user_id="HONG", boost_max_budget=float(amount),
+            expires_at=datetime.now(UTC) + timedelta(days=1), created_by="ADMIN",
+        )  # fmt: skip
+    assert refused.value.status_code == 400  # a request made before the bound existed
+    assert not litellm.update_team_member.called
+
+
+async def test_a_raise_out_of_bounds_that_is_already_stored_does_not_count(db, litellm):  # noqa: F811
+    await budget(db, EACH, "*", 50)
+    await raise_for_a_time(db, 1e300)
+    assert await told(db, litellm) == {("team-x", "", "*"): 50}
+
+
+async def test_the_end_of_a_raise_puts_the_budget_back_even_if_litellm_lost_it(portal, db, litellm):  # noqa: F811
+    await raise_for_a_time(db, 150)
+    assert (await portal.delete("/api/teams/team-x/members/HONG/budget-boost")).status_code == 200
+    litellm.update_team_member.assert_awaited_once_with("team-x", "HONG", max_budget_in_team=50)
 
 
 # ─── "No limit" of one member ─────────────────────────────────
