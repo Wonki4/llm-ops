@@ -4,15 +4,19 @@ import asyncio
 
 import pytest
 from limit_state import forget
+from redis.asyncio import Redis
+from redis.exceptions import TryAgainError
 
-from app import rate_limit
+from app import rate_limit, shards
 from app.config import settings
 from app.limit_rules import Budget, Limit, Window
 from app.rate_limit import Missing, Refusal, Reservation, Spent
 
+PART = 7
 
-def limit(scope, subject, rpm=None, tpm=None, model="A"):
-    return Limit(scope=scope, subject=subject, model=model, rpm=rpm, tpm=tpm)
+
+def limit(scope, subject, rpm=None, tpm=None, model="A", part=PART):
+    return Limit(scope=scope, subject=subject, model=model, rpm=rpm, tpm=tpm, part=part)
 
 
 async def counted(redis) -> dict[str, dict[str, int]]:
@@ -155,11 +159,13 @@ async def test_nobody_goes_uncounted_when_many_call_at_once(redis):
 
 
 async def test_a_connection_that_redis_closed_is_replaced(redis):
-    one = limit("user", "HONG", 5)
+    one = limit("user", "HONG", 2)
     await rate_limit.acquire({one: (1, 0)})
-    await redis.client_kill_filter(skipme=True)
-    await rate_limit.acquire({one: (1, 0)})
-    assert (await counted(redis))["user:HONG:A"] == {"r": 2}
+    server = shards._home[PART].redis.connection_pool.connection_kwargs
+    async with Redis(host=server["host"], port=server["port"]) as beside:
+        await beside.client_kill_filter(skipme=True)
+    assert isinstance(await rate_limit.acquire({one: (1, 0)}), Reservation)
+    assert isinstance(await rate_limit.acquire({one: (1, 0)}), Refusal)
 
 
 async def test_an_unreachable_redis_lets_requests_through(redis, monkeypatch, caplog):
@@ -167,6 +173,31 @@ async def test_an_unreachable_redis_lets_requests_through(redis, monkeypatch, ca
     forget()
     assert await rate_limit.acquire({limit("user", "HONG", 1): (1, 0)}) is None
     assert "Redis" in caplog.text
+
+
+async def test_a_part_that_cannot_be_counted_is_alone_with_that(redis, monkeypatch, caplog):
+    """While its slot moves to another shard Redis refuses its scripts."""
+    send = shards.send
+
+    async def moving(calls):
+        answers = await send(calls)
+        return [TryAgainError("TRYAGAIN") if call.part == PART else x for call, x in zip(calls, answers, strict=True)]
+
+    monkeypatch.setattr(shards, "send", moving)
+    here, elsewhere = limit("user", "HONG", 1), limit("user", "KIM", 1, part=PART + 1)
+    assert await asyncio.gather(*(rate_limit.acquire({here: (1, 0)}) for _ in range(50))) == [None] * 50
+    assert len(caplog.records) == 1, "one line a second is enough"
+    assert isinstance(await rate_limit.acquire({elsewhere: (1, 0)}), Reservation)
+    assert isinstance(await rate_limit.acquire({elsewhere: (1, 0)}), Refusal)
+    monkeypatch.setattr(shards, "send", send)
+    assert await rate_limit.acquire({here: (1, 0)}), "counted again at once"
+
+
+async def test_people_of_all_shards_are_counted_at_the_same_time(redis):
+    everybody = [limit("user", f"user-{i}", 2, part=i % shards.PARTS) for i in range(500)]
+    results = await asyncio.gather(*(rate_limit.acquire({one: (1, 0)}) for one in everybody for _ in range(3)))
+    assert sum(isinstance(r, Reservation) for r in results) == 1000
+    assert sum(isinstance(r, Refusal) for r in results) == 500
 
 
 # ─── On or off ────────────────────────────────────────────────
@@ -186,12 +217,12 @@ TODAY = Window("1d@2026-12-23T00", 0, 4e9, "2026-12-24")
 
 
 def budget(nanos, subject="HONG", model="A", window=DECEMBER):
-    return Budget("user", subject, model, nanos, ("", subject, ""), window)
+    return Budget("user", subject, model, nanos, ("", subject, ""), window, PART)
 
 
 async def spent(redis, amount, *budgets):
     for x in budgets:
-        await redis.set(rate_limit.total_key(x.window.id, x.scope, x.subject, x.model), amount)
+        await redis.set(shards.name(PART, rate_limit.total_key(x.window.id, x.scope, x.subject, x.model)), amount)
 
 
 @pytest.mark.parametrize(
@@ -222,7 +253,7 @@ async def test_a_refused_call_counts_for_no_limit(redis):
     held = budget(50)
     await spent(redis, 50, held)
     assert await rate_limit.acquire({limit("user", "HONG", 5, 100): (1, 10)}, [held]) == Spent(held)
-    assert await redis.keys("gwlimit:*") == []
+    assert await redis.keys("*limit:*") == []
 
 
 async def test_limits_count_as_before_beside_a_budget(redis):
@@ -239,7 +270,7 @@ async def test_missing_totals_are_named_before_anything_is_counted(redis):
     await spent(redis, 0, held[1])
     answer = await rate_limit.acquire({limit("user", "HONG", rpm=5): (1, 0)}, held)
     assert answer == Missing([held[0], held[2]])
-    assert await redis.keys("gwlimit:*") == []
+    assert await redis.keys("*limit:*") == []
 
 
 async def test_a_total_that_cannot_be_loaded_lets_the_call_through(redis):

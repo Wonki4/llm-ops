@@ -1,8 +1,8 @@
 """Counts requests and tokens per model in Redis, for every gateway replica together.
 
 One Lua script checks all limits and budgets of a call before it adds to any limit, so a
-refused request adds to nothing. Tokens are reserved from an estimate and corrected when the
-response ends. Money is added by ``app.spend``. Scripts of simultaneous calls share a round trip.
+refused request adds to nothing. ``app.shards`` finds the Redis that has them all. Tokens are
+reserved from an estimate and corrected when the response ends. Money is added by ``app.spend``.
 
 Counters run per clock minute of the Redis server. Redis cannot block a request: without it
 requests go through and the log says so.
@@ -13,20 +13,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from time import monotonic
 
-from redis.asyncio import Redis
-from redis.asyncio.retry import Retry
-from redis.backoff import NoBackoff
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import NoScriptError, RedisError
-
-from app.batch import Batch
 from app.config import settings
 from app.limit_rules import Budget, Limit
+from app.shards import Lane, Script
 
 logger = logging.getLogger(__name__)
 
-_REDIS_PAUSE = 1.0  # pause after a Redis failure, so an outage does not slow every request down
 _SCRIPTS_AT_ONCE = 200
+_QUIET = 1.0  # seconds between two lines in the log about calls nobody counts
 
 
 @dataclass(frozen=True)
@@ -54,9 +48,6 @@ class Missing:
     """Redis does not hold what was spent. ``app.spend.load`` brings it there."""
 
     budgets: list[Budget]
-
-
-Script = tuple[str, list[str], list]  # Lua, KEYS and ARGV
 
 
 def is_enabled() -> bool:
@@ -118,85 +109,29 @@ for i, base in ipairs(KEYS) do
 end
 """
 
-_redis: Redis | None = None
-_redis_paused_until = 0.0
-_sha: dict[str, str] = {}
-
-
 def _counter(limit: Limit) -> str:
-    return f"gwlimit:{limit.scope}:{limit.subject}:{limit.model}"
+    return f"limit:{limit.scope}:{limit.subject}:{limit.model}"
 
 
 def total_key(window: str, scope: str, subject: str, model: str) -> str:
     """Where Redis holds what a subject spent in a period, in nano-dollars. ``*`` is all models together."""
-    return f"gwspent:{window}:{scope}:{subject}:{model}"
+    return f"spent:{window}:{scope}:{subject}:{model}"
 
 
 def total_of(budget: Budget) -> str:
     return total_key(budget.window.id, budget.scope, budget.subject, budget.model)
 
 
-async def run(calls: list[Script]) -> list:
-    """Run scripts in one round trip and return their answers. Raises when Redis cannot run them all."""
-    answers = await _send(calls)
-    if error := next((x for x in answers if isinstance(x, Exception)), None):
-        raise error
-    return answers
-
-
-async def _run(script: str, keys: list[str], args: list[int]):
+async def _run(part: int, lua: str, keys: list[str], args: list[int]):
     """Run a script together with those of other requests. None when Redis cannot answer."""
-    if monotonic() < _redis_paused_until:
-        return None
-    return await _scripts.ask((script, keys, args))
-
-
-async def _run_all(calls: list[Script]) -> list:
-    global _redis_paused_until
-    answers = [None] * len(calls)
-    try:
-        answers = await _send(calls)
-        if error := next((x for x in answers if isinstance(x, Exception)), None):
-            raise error
-    except (RedisError, OSError, ValueError) as e:
-        _redis_paused_until = monotonic() + _REDIS_PAUSE
-        logger.warning("Redis cannot count rate limits, letting requests through: %r", e)
-    return [None if isinstance(x, Exception) else x for x in answers]
-
-
-async def _send(calls: list[Script]) -> list:
-    """The answers of the scripts. One that failed has its error for an answer."""
-    global _redis
-    if _redis is None:
-        _redis = Redis.from_url(
-            settings.redis_url,
-            socket_connect_timeout=0.5,
-            socket_timeout=1,
-            decode_responses=True,
-            # A pooled connection may be dead after Redis restarted. Scripts that timed
-            # out may have run, so those are not tried again.
-            retry=Retry(NoBackoff(), 1, supported_errors=(RedisConnectionError,)),
-        )
-    await _load_scripts({script for script, _, _ in calls} - _sha.keys())
-    answers = await _evaluate(calls)
-    lost = [i for i, answer in enumerate(answers) if isinstance(answer, NoScriptError)]
-    if lost:  # Redis restarted
-        await _load_scripts({calls[i][0] for i in lost})
-        for i, answer in zip(lost, await _evaluate([calls[i] for i in lost]), strict=True):
-            answers[i] = answer
-    return answers
-
-
-async def _load_scripts(scripts: set[str]) -> None:
-    for script in scripts:
-        _sha[script] = await _redis.script_load(script)
-
-
-async def _evaluate(calls: list[Script]) -> list:
-    pipe = _redis.pipeline(transaction=False)
-    for script, keys, args in calls:
-        pipe.evalsha(_sha[script], len(keys), *keys, *args)
-    return await pipe.execute(raise_on_error=False)
+    global _next_line_at
+    answer = await _scripts.ask(Script(part, lua, keys, args))
+    if not isinstance(answer, Exception):
+        return answer
+    if monotonic() >= _next_line_at:
+        _next_line_at = monotonic() + _QUIET
+        logger.warning("Redis cannot count rate limits, letting requests through: %r", answer)
+    return None
 
 
 async def acquire(
@@ -221,7 +156,8 @@ async def acquire(
     for x in limits:
         args += [-1 if x.rpm is None else x.rpm, -1 if x.tpm is None else x.tpm, claims[x][0], reserved[x]]
     args += [b.nanos for b in budgets]
-    answer = await _run(_ACQUIRE, [*map(_counter, limits), *map(total_of, budgets)], args)
+    part = (*limits, *budgets)[0].part  # all are of one team, or of one person
+    answer = await _run(part, _ACQUIRE, [*map(_counter, limits), *map(total_of, budgets)], args)
     if answer is None:
         return None
     if answer[0] == 1:
@@ -241,16 +177,15 @@ async def settle(reservation: Reservation, used: Mapping[Limit, int]) -> None:
     args = [reservation.minute]
     for x in limits:
         args += [used[x] - reservation.reserved[x], used[x]]
-    await _run(_SETTLE, [*map(_counter, limits)], args)
+    await _run(limits[0].part, _SETTLE, [*map(_counter, limits)], args)
 
 
 def forget() -> None:
     """Start over, as in a new process."""
-    global _redis, _redis_paused_until, _scripts
-    _redis, _redis_paused_until = None, 0.0
-    _sha.clear()
-    _scripts = Batch(_run_all, _SCRIPTS_AT_ONCE)
+    global _scripts, _next_line_at
+    _scripts, _next_line_at = Lane(_SCRIPTS_AT_ONCE), 0.0
 
 
-_scripts: Batch
+_scripts: Lane
+_next_line_at: float
 forget()

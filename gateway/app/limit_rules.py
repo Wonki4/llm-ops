@@ -23,6 +23,7 @@ import httpx
 
 from app.batch import Batch
 from app.config import settings
+from app.shards import part_of
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class Limit:
     model: str
     rpm: int | None
     tpm: int | None
+    part: int  # where Redis has the counter
 
 
 class Window(NamedTuple):
@@ -77,11 +79,18 @@ class Budget:
     nanos: int  # nano-dollars a period
     who: tuple[str, str, str]  # the subject as team, user and key
     window: Window  # the period it is in
+    part: int  # where Redis has the total
 
 
 def hash_key(key: str) -> str:
     """The form LiteLLM stores a key in. The key itself never leaves the gateway for the backend."""
     return hashlib.sha256(key.encode()).hexdigest()
+
+
+def part_for(key_hash: str, owner: tuple[str, str] | None) -> int:
+    """Where Redis has all that a call is held against: with the team of its key, or with the person."""
+    user, team = owner or ("", "")
+    return part_of(team or user or key_hash)
 
 
 async def rules_for(key: str, name: str) -> list[Limit]:
@@ -96,13 +105,13 @@ async def rules_for(key: str, name: str) -> list[Limit]:
     owner = await _owner_of(key_hash)
     if owner is None:
         return []
-    limits = []
+    limits, part = [], part_for(key_hash, owner)
     for model in models:
         of_model = rules.of_model[model]
         for scope, subject, candidates in _subjects(key_hash, *owner):
             rpm, tpm = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), (None, None))
             if rpm is not None or tpm is not None:
-                limits.append(Limit(scope, subject, model, rpm, tpm))
+                limits.append(Limit(scope, subject, model, rpm, tpm, part))
     return limits
 
 
@@ -211,13 +220,13 @@ class Rules:
     ) -> list[Budget]:
         """The budgets of these models that hold whoever has the key. Without an owner those of the key alone."""
         subjects = list(_subjects(key_hash, *(owner or ("", ""))))
-        budgets = []
+        budgets, part = [], part_for(key_hash, owner)
         for model in models:
             of_model = self.budgets.get(model, {})
             for scope, subject, candidates in subjects:
                 nanos, cycle = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), (None, ""))
                 if nanos is not None and (window := self.window(cycle, now)):
-                    budgets.append(Budget(scope, subject, model, nanos, candidates[0], window))
+                    budgets.append(Budget(scope, subject, model, nanos, candidates[0], window, part))
         return budgets
 
     def meant_by(self, name: str) -> list[str]:

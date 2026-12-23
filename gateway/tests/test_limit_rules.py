@@ -7,7 +7,8 @@ import pytest
 from limit_state import MONTH, budget, forget, rule
 
 from app import limit_rules
-from app.limit_rules import Limit, budgets_for, hash_key, known, owner_of, rules_for
+from app.limit_rules import Limit, budgets_for, hash_key, known, owner_of, part_for, rules_for
+from app.shards import part_of
 
 KEY = hash_key("sk-hong")
 
@@ -37,6 +38,23 @@ async def test_personal_keys_and_team_keys_are_counted_apart(backend):
         "team": ("team-x", 500),
     }
     assert (await applying("sk-y"))["team_user"] == ("team-y:HONG", 60)
+
+
+async def test_all_a_call_is_held_against_is_in_one_place(backend):
+    """Redis checks it in one step, and a cluster does that only within one part."""
+    backend.rules = ALL + [rule(r["scope"], 5, model="B") for r in ALL]
+    backend.budgets = [budget(r["scope"], 5, model=m) for r in ALL for m in ("A", "B", "*")]
+    backend.owners = {KEY: ["HONG", "team-x"], hash_key("sk-own"): ["HONG", ""], hash_key("sk-nobody"): ["", "team-x"]}
+    for key, whose, kinds in (("sk-hong", "team-x", 3), ("sk-own", "HONG", 2), ("sk-nobody", "team-x", 2)):
+        limits = [*await rules_for(key, "A"), *await rules_for(key, "B")]
+        budgets = await budgets_for(key, ["A", "B"])
+        assert (len(limits), len(budgets)) == (2 * kinds, 3 * kinds)
+        assert {x.part for x in (*limits, *budgets)} == {part_of(whose)}
+        assert part_for(hash_key(key), await owner_of(key)) == part_of(whose)
+
+
+def test_a_key_without_anybody_has_a_part_of_its_own():
+    assert part_for(KEY, None) == part_for(KEY, ("", "")) == part_of(KEY)
 
 
 async def test_a_key_of_nobody_has_the_limits_of_its_team(backend):
@@ -87,7 +105,7 @@ async def test_other_subjects_do_not_apply(backend):
 
 async def test_an_exception_replaces_the_default_as_a_whole(backend):
     backend.rules = [rule("user", 100, 200_000), rule("user", 300, user_id="HONG")]
-    assert await rules_for("sk-hong", "A") == [Limit("user", "HONG", "A", 300, None)]
+    assert await rules_for("sk-hong", "A") == [Limit("user", "HONG", "A", 300, None, part_of("HONG"))]
     forget()
     backend.rules = [rule("user", 100, 200_000), rule("user", user_id="HONG")]
     assert await rules_for("sk-hong", "A") == [], "an empty exception is unlimited"

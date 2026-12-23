@@ -10,25 +10,26 @@ from app import ledger, limit_rules, rate_limit, spend
 from app.cost import Cost, Tokens
 from app.limit_rules import hash_key, rules_for
 from app.main import app
-from app.spend import PARTS, list_key
+from app.shards import PARTS, name, part_of
 
 AT = 1_798_000_200  # a quarter of an hour starts
 KEY = hash_key("sk-hong")
-PART = int(KEY[:4], 16) % PARTS
+PART = part_of("HONG")
 ROW = [AT, KEY, "HONG", "", "A", "a1", 5, 1, 10, 20, 30, 40]
 
 
-async def use(key_hash=KEY, nanos=5):
-    await spend.charge(key_hash, ("HONG", ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), AT + 7)
+async def use(key_hash=KEY, nanos=5, user="HONG"):
+    await spend.charge(key_hash, (user, ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), AT + 7)
 
 
 async def left(redis):
-    return sorted(k for k in await redis.keys("gwspend:*") if ":turn:" not in k)
+    return sorted([*await redis.keys("*}spend"), *await redis.keys("*}claimed*")])
 
 
 async def older(redis, seconds):
-    for name in await redis.zrange("gwspend:claimed", 0, -1):
-        await redis.zincrby("gwspend:claimed", -seconds, name)
+    for claimed in await redis.keys("*}claimed"):
+        for number in await redis.zrange(claimed, 0, -1):
+            await redis.zincrby(claimed, -seconds, number)
 
 
 async def test_a_list_is_written_and_goes_away(backend, redis):
@@ -37,7 +38,7 @@ async def test_a_list_is_written_and_goes_away(backend, redis):
     assert backend.written == {}
     await ledger.hand_over(PART)
     [(number, rows)] = backend.written.items()
-    assert rows == [ROW] and len(number) == 32
+    assert rows == [ROW] and len(number) <= 64
     assert await left(redis) == []
 
 
@@ -58,7 +59,7 @@ async def test_a_list_has_its_turn_once_a_minute(backend, redis):
     await use(nanos=7)
     await ledger.hand_over(PART)
     assert len(backend.written) == 1
-    assert 45 < await redis.ttl(f"gwspend:turn:{PART}") <= 50
+    assert 45 < await redis.ttl(name(PART, "turn")) <= 50
 
 
 async def test_a_lost_answer_repeats_the_same_number(backend, redis):
@@ -80,10 +81,10 @@ async def test_a_gateway_that_died_is_taken_over_after_30_seconds(backend, redis
     await ledger.hand_over(PART)
     backend.failing = set()
     await older(redis, 28)
-    await ledger.hand_over(0)
+    await ledger.hand_over(PART)
     assert backend.written == {}
     await older(redis, 3)
-    await ledger.hand_over(0)
+    await ledger.hand_over(PART)
     assert list(backend.written.values()) == [[ROW]]
 
 
@@ -104,19 +105,59 @@ async def test_costs_that_arrive_meanwhile_are_kept(backend, redis, monkeypatch)
     assert [v.split()[0] for v in (await redis.hgetall(open_list)).values()] == ["7"]
 
 
-async def test_no_more_than_64_lists_wait(backend, redis):
+async def test_only_one_list_of_a_part_waits(backend, redis):
+    """While the portal is away an open list only adds up, but every claimed one would stay."""
     backend.failing = {"spend"}
-    field = json.dumps(ROW[:6])
-    for part in [*range(PARTS), *range(6)]:
-        await redis.hset(list_key(part), field, "5 1 10 20 30 40")
-        await redis.delete(f"gwspend:turn:{part}")
-        await ledger.hand_over(part)
-    assert await redis.zcard("gwspend:claimed") == 64
-    assert {list_key(part) for part in range(6)} <= set(await left(redis))
+    for _ in range(3):
+        await use()
+        await redis.delete(name(PART, "turn"))
+        await ledger.hand_over(PART)
+    assert await redis.zcard(name(PART, "claimed")) == 1
+    assert len(await left(redis)) == 3, "the open list, the claimed one, and the list of claimed ones"
     backend.failing = set()
     await older(redis, 60)
-    await ledger.hand_over(0)
-    assert len(backend.written) == 65, "all that waited, and the list whose turn it is"
+    await ledger.hand_over(PART)
+    assert [[row[6] for row in rows] for rows in backend.written.values()] == [[5], [10]]
+    assert await left(redis) == []
+
+
+async def test_a_long_list_goes_in_pieces(backend, redis, monkeypatch):
+    """All members of a team are in one list, and a team can be the whole company."""
+    monkeypatch.setattr(ledger, "_ROWS_AT_ONCE", 500)
+    fields = {json.dumps([AT, hash_key(f"sk-{i}"), f"user-{i}", "", "A", "a1"]): f"{i} 1 0 0 0 0" for i in range(2300)}
+    await redis.hset(name(PART, "spend"), mapping=fields)
+    answer, asked = backend.answer, []
+
+    def fails_once(request):
+        if request.url.path.endswith("/spend"):
+            asked.append(json.loads(request.content)["id"])
+            if len(asked) == 3:
+                return httpx.Response(500)
+        return answer(request)
+
+    monkeypatch.setattr(backend, "answer", fails_once)
+    await ledger.hand_over(PART)
+    assert len(backend.written) == 2
+    await older(redis, 31)
+    await ledger.hand_over(PART)
+    assert asked[3:] == [*asked[:3], *asked[-2:]], "the same numbers again, and the rest"
+    assert [len(rows) for rows in backend.written.values()] == [500, 500, 500, 500, 300]
+    assert sorted(row[6] for rows in backend.written.values() for row in rows) == list(range(2300))
+    assert await left(redis) == []
+
+
+async def test_a_portal_that_was_away_gets_the_lists_of_all_parts(backend, redis):
+    backend.failing = {"spend"}
+    for i in range(200):
+        await use(hash_key(f"sk-{i}"), user=f"user-{i}")
+    for part in range(PARTS):
+        await ledger.hand_over(part)
+    backend.failing = set()
+    await older(redis, 60)
+    for part in range(PARTS):
+        await ledger.hand_over(part)
+    assert sum(len(rows) for rows in backend.written.values()) == 200
+    assert await left(redis) == []
 
 
 async def test_a_failing_ledger_leaves_the_limits_on(backend, redis):

@@ -14,7 +14,7 @@ from app.main import app
 
 
 async def counted(redis, field):
-    return sum([int(await redis.hget(k, field) or 0) for k in await redis.keys("gwlimit:*")])
+    return sum([int(await redis.hget(k, field) or 0) for k in await redis.keys("*}limit:*")])
 
 
 # ─── Off ──────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ async def test_anthropic_clients_get_their_own_error_shape(upstreams, redis):
     upstreams.backend.rules = [rule("team_user", tpm=1000)]
     upstreams.backend.owners = {hash_key("sk-hong"): ["HONG", "X"]}
     await call("/v1/messages")
-    await redis.hset((await redis.keys("gwlimit:*"))[0], "t", 1000)
+    await redis.hset((await redis.keys("*}limit:*"))[0], "t", 1000)
     refused = await call("/v1/messages")
     assert refused.status_code == 429
     assert refused.json()["type"] == "error"
@@ -68,8 +68,8 @@ async def test_a_model_without_rules_counts_for_no_limit_but_what_it_costs_is_ke
         assert (await call(content=b"not json")).status_code == 200
     async with RealAsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
         assert (await client.get("/v1/models", headers={"Authorization": "Bearer sk-hong"})).status_code == 200
-    assert await redis.keys("gwlimit:*") == []
-    [costs] = await redis.keys("gwspend:*")  # so that a budget set later knows them
+    assert await redis.keys("*}limit:*") == []
+    [costs] = await redis.keys("*}spend")  # so that a budget set later knows them
     [(who, numbers)] = (await redis.hgetall(costs)).items()
     assert (json.loads(who)[4], numbers.split()[1]) == ("free", "4")
 
@@ -148,13 +148,13 @@ async def test_absurd_nesting_is_refused_or_counted(upstreams, redis):
     upstreams.limit_tokens(1000)
     raw = b'{"model": "A", "stream": true, "x": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
     answer = await call(content=raw)
-    assert (answer.status_code, len(upstreams.sent), len(await redis.keys("gwlimit:*"))) in [(400, 0, 0), (200, 1, 1)]
+    assert (answer.status_code, len(upstreams.sent), len(await redis.keys("*}limit:*"))) in [(400, 0, 0), (200, 1, 1)]
 
 
 @pytest.mark.parametrize("path", ["/v1/messages/count_tokens", "/v1/responses/input_tokens"])
 async def test_counting_tokens_is_not_a_call(upstreams, redis, path):
     assert [(await call(path)).status_code for _ in range(4)] == [200] * 4
-    assert await redis.keys("gwlimit:*") == []
+    assert await redis.keys("*}limit:*") == []
 
 
 async def test_a_form_names_its_model_too(upstreams, redis):

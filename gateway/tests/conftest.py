@@ -6,7 +6,7 @@ import os
 import httpx
 import pytest
 from limit_state import PlayedBackend, RealAsyncClient, Upstreams, forget, rule
-from redis.asyncio import Redis
+from redis.asyncio import Redis, RedisCluster
 
 import app.proxy as proxy
 from app import limit_rules, spend
@@ -56,22 +56,51 @@ def upstreams(monkeypatch):
     forget()
 
 
+class Cluster(RedisCluster):
+    """Answers for all shards at once, as a single Redis does."""
+
+    mget = RedisCluster.mget_nonatomic
+    mset = RedisCluster.mset_nonatomic
+
+    async def keys(self, pattern):
+        return await super().keys(pattern, target_nodes=RedisCluster.PRIMARIES)
+
+
 @pytest.fixture
 async def redis(monkeypatch):
-    """An empty Redis with the limits switched on. Name it after ``upstreams`` or ``backend``."""
+    """An empty Redis, or an empty cluster, with the limits switched on. Name it after ``upstreams`` or ``backend``."""
     url = os.environ.get("RATE_LIMIT_TEST_REDIS_URL")
     if not url:
-        pytest.skip("Set RATE_LIMIT_TEST_REDIS_URL to a throwaway Redis to exercise the limits")
+        pytest.skip("Set RATE_LIMIT_TEST_REDIS_URL to a throwaway Redis, or cluster, to exercise the limits")
     monkeypatch.setattr(settings, "redis_url", url)
     monkeypatch.setattr(settings, "backend_base_url", "http://backend:8000")
     monkeypatch.setattr(settings, "backend_api_key", "shared")
     forget()
     client = Redis.from_url(url, decode_responses=True)
+    seconds, _ = await client.time()
+    if (await client.info("cluster"))["cluster_enabled"]:
+        await client.aclose()
+        client = Cluster.from_url(url, decode_responses=True)
     await client.flushdb()
     # A test must not straddle two minutes.
-    seconds, _ = await client.time()
     if seconds % 60 > 55:
         await asyncio.sleep(60 - seconds % 60)
     yield client
     await client.aclose()
     forget()
+
+
+@pytest.fixture
+def cluster(redis):
+    """``redis``, for what only a cluster does."""
+    if not isinstance(redis, Cluster):
+        pytest.skip("RATE_LIMIT_TEST_REDIS_URL is no cluster")
+    return redis
+
+
+@pytest.fixture
+def single(redis):
+    """``redis``, for what only a single Redis does."""
+    if isinstance(redis, Cluster):
+        pytest.skip("RATE_LIMIT_TEST_REDIS_URL is a cluster")
+    return redis

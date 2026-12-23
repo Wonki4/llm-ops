@@ -9,14 +9,15 @@ from limit_state import FOREVER, MONTH, PlayedBackend
 from limit_state import budget as rule
 from redis.exceptions import TimeoutError as RedisTimeout
 
-from app import limit_rules, rate_limit, spend
+from app import limit_rules, rate_limit, shards, spend
 from app.cost import Cost, Tokens
 from app.limit_rules import Budget, Window, hash_key, rules_for
+from app.shards import PARTS, name, part_of
 
 AT = 1_798_000_200  # a quarter of an hour starts
 HONG = ("HONG", "")
 KEY = hash_key("sk-hong")
-PART = f"gwspend:{int(KEY[:4], 16) % 64}"
+LIST = name(part_of("HONG"), "spend")
 FIELD = json.dumps([AT, KEY, "HONG", "", "A", "a1"], separators=(",", ":"))
 
 
@@ -24,8 +25,10 @@ def cost(nanos=5, model="A", tokens=(10, 20, 30, 40)):
     return Cost(model, "a1", nanos, Tokens(*tokens))
 
 
-def total(scope="user", subject="HONG", model="A", window=MONTH):
-    return rate_limit.total_key(window, scope, subject, model)
+def total(scope="user", subject="HONG", model="A", window=MONTH, whose=None):
+    """The name of a total. It is with the team or the person, for a key with ``whose`` it is."""
+    whose = whose or ("HONG" if scope == "key" else subject.split(":")[0])
+    return name(part_of(whose), rate_limit.total_key(window, scope, subject, model))
 
 
 @pytest.fixture(autouse=True)
@@ -38,28 +41,30 @@ async def everybody_has_budgets(backend, redis):
 async def lists(redis):
     """All unwritten rows, by field."""
     found = {}
-    for name in await redis.keys("gwspend:*"):
-        found |= await redis.hgetall(name)
+    for one in await redis.keys("*}spend"):
+        found |= await redis.hgetall(one)
     return found
 
 
 @pytest.fixture
 def redis_fails(monkeypatch):
-    """``fail(times, after=False)``: Redis does not answer, with ``after`` although it did what was asked."""
-    really, left = rate_limit.run, {"times": 0, "after": False}
+    """``fail(times, after=False, whose=None)``: Redis does not answer, with ``after`` although it did what was
+    asked, with ``whose`` only about that team or person."""
+    really, left = shards.send, {"times": 0}
 
-    async def run(calls):
+    async def send(calls):
         if left["times"] <= 0:
             return await really(calls)
         left["times"] -= 1
-        if left["after"]:
-            await really(calls)
-        raise RedisTimeout("no answer")
+        silent = [left["whose"] is None or call.part == part_of(left["whose"]) for call in calls]
+        done = iter(await really([call for call, no in zip(calls, silent, strict=True) if left["after"] or not no]))
+        answers = [next(done) if left["after"] or not no else None for no in silent]
+        return [RedisTimeout("no answer") if no else x for x, no in zip(answers, silent, strict=True)]
 
-    def fail(times, after=False):
-        left.update(times=times, after=after)
+    def fail(times, after=False, whose=None):
+        left.update(times=times, after=after, whose=whose)
 
-    monkeypatch.setattr(rate_limit, "run", run)
+    monkeypatch.setattr(shards, "send", send)
     monkeypatch.setattr(spend, "_TRY_AGAIN", 0.02)
     fail.left = left
     return fail
@@ -67,29 +72,26 @@ def redis_fails(monkeypatch):
 
 async def test_a_cost_is_added_to_every_total_that_exists(redis):
     exists = [total(), total(model="*"), total("key", KEY)]
-    for name in exists:
-        await redis.set(name, 100)
+    await redis.mset(dict.fromkeys(exists, 100))
     await spend.charge(KEY, HONG, cost(5), AT + 7)
     await spend.charge(KEY, HONG, cost(7), AT + 7)
-    assert [await redis.get(name) for name in exists] == ["112"] * 3
-    assert sorted(await redis.keys("gwspent:*")) == sorted(exists), "a missing total stays missing"
+    assert await redis.mget(exists) == ["112"] * 3
+    assert sorted(await redis.keys("*}spent:*")) == sorted(exists), "a missing total stays missing"
 
 
 async def test_a_team_key_costs_its_team_and_not_the_personal_total(redis):
-    team = [total("team_user", "team-x:HONG"), total("team", "team-x"), total("key", KEY)]
-    for name in [total(), *team]:
-        await redis.set(name, 0)
+    team = [total("team_user", "team-x:HONG"), total("team", "team-x"), total("key", KEY, whose="team-x")]
+    await redis.mset(dict.fromkeys([total(), *team], 0))
     await spend.charge(KEY, ("HONG", "team-x"), cost(5), AT + 7)
-    assert [await redis.get(name) for name in [total(), *team]] == ["0", "5", "5", "5"]
+    assert await redis.mget([total(), *team]) == ["0", "5", "5", "5"]
+    assert await redis.keys("*}spend") == [name(part_of("team-x"), "spend")]
 
 
 async def test_costs_gather_in_a_list_until_they_are_written(redis):
     await spend.charge(KEY, HONG, cost(5), AT + 7)
     await spend.charge(KEY, HONG, cost(6, tokens=(1, 1, 1, 1)), AT + 7)
-    await spend.charge(KEY, None, cost(7), AT + 7)
-    unknown = json.dumps([AT, KEY, None, None, "A", "a1"], separators=(",", ":"))
-    assert await redis.hgetall(PART) == {FIELD: "11 2 11 21 31 41", unknown: "7 1 10 20 30 40"}
-    assert await redis.ttl(PART) == -1, "Redis may drop what has an expiry when memory runs out"
+    assert await redis.hgetall(LIST) == {FIELD: "11 2 11 21 31 41"}
+    assert await redis.ttl(LIST) == -1, "Redis may drop what has an expiry when memory runs out"
 
 
 async def test_only_totals_with_a_budget_are_touched(backend, redis):
@@ -106,7 +108,7 @@ async def test_a_cost_without_any_budget_is_written_down(backend, redis):
     limit_rules.forget()
     await rules_for("sk-hong", "A")
     await spend.charge(KEY, HONG, cost(5), AT + 7)
-    assert await redis.hgetall(PART) == {FIELD: "5 1 10 20 30 40"}
+    assert await redis.hgetall(LIST) == {FIELD: "5 1 10 20 30 40"}
 
 
 async def test_a_cost_goes_to_the_period_it_ended_in(backend, redis):
@@ -126,10 +128,13 @@ async def test_a_cost_goes_to_the_period_it_ended_in(backend, redis):
     }
 
 
-async def test_an_unknown_key_counts_for_itself(redis):
-    await redis.set(total("key", KEY), 0)
+async def test_the_cost_of_a_key_without_a_known_owner_is_only_written_down(redis):
+    """Its totals are with its owner. They are raised once the portal knows of the cost."""
+    await redis.set(total("key", KEY, whose=KEY), 0)
     await spend.charge(KEY, None, cost(7), AT + 7)
-    assert await redis.get(total("key", KEY)) == "7"
+    assert await redis.get(total("key", KEY, whose=KEY)) == "0"
+    unknown = json.dumps([AT, KEY, None, None, "A", "a1"], separators=(",", ":"))
+    assert await redis.hgetall(name(part_of(KEY), "spend")) == {unknown: "7 1 10 20 30 40"}
 
 
 async def test_large_sums_stay_exact(redis):
@@ -137,7 +142,7 @@ async def test_large_sums_stay_exact(redis):
     for _ in range(3):
         await spend.charge(KEY, HONG, cost(3_000 * 10**9 + 1, tokens=(10**9, 0, 0, 0)), AT + 7)
     assert await redis.get(total()) == str(18_000 * 10**9 + 3)
-    assert await redis.hget(PART, FIELD) == f"{9_000 * 10**9 + 3} 3 {3 * 10**9} 0 0 0"
+    assert await redis.hget(LIST, FIELD) == f"{9_000 * 10**9 + 3} 3 {3 * 10**9} 0 0 0"
 
 
 async def test_an_answer_that_got_lost_does_not_add_twice(redis, redis_fails):
@@ -146,7 +151,7 @@ async def test_an_answer_that_got_lost_does_not_add_twice(redis, redis_fails):
     await spend.charge(KEY, HONG, cost(5), AT + 7)
     await spend.close()
     assert await redis.get(total()) == "105"
-    assert await redis.hget(PART, FIELD) == "5 1 10 20 30 40"
+    assert await redis.hget(LIST, FIELD) == "5 1 10 20 30 40"
 
 
 async def test_costs_wait_while_redis_is_away(redis, redis_fails):
@@ -162,12 +167,25 @@ async def test_costs_wait_while_redis_is_away(redis, redis_fails):
     assert (await lists(redis))[FIELD] == "15 3 30 60 90 120" and len(await lists(redis)) == 2
 
 
+async def test_costs_of_others_arrive_while_a_shard_is_away(redis, redis_fails):
+    await redis.mset({total(): 0, total(subject="KIM"): 0})
+    redis_fails(10**6, whose="HONG")
+    assert part_of("HONG") != part_of("KIM")
+    waiting = spend.charge(KEY, HONG, cost(5), AT + 7)
+    await asyncio.wait_for(spend.charge(hash_key("sk-kim"), ("KIM", ""), cost(3), AT + 7), timeout=0.5)
+    await asyncio.wait_for(waiting, timeout=0.5)
+    assert await redis.mget(total(), total(subject="KIM")) == ["0", "3"]
+    redis_fails(0)
+    await spend.close()
+    assert await redis.mget(total(), total(subject="KIM")) == ["5", "3"]
+
+
 async def test_an_outage_takes_memory_per_caller_and_not_per_call(redis, redis_fails):
     redis_fails(10**6)
     for _ in range(1000):
         spend.charge(KEY, HONG, cost(1), AT + 7)
     await asyncio.sleep(0.05)
-    assert len(spend._unsent) <= 2
+    assert sum(len(box.unsent) for box in spend._outboxes) <= 2
     redis_fails(0)
     await spend.close()
     assert (await lists(redis))[FIELD].split()[:2] == ["1000", "1000"]
@@ -178,14 +196,15 @@ async def test_1000_costs_at_once_are_all_there(redis):
     await redis.set(total("team", "team-x"), 0)
     await asyncio.gather(*(spend.charge(k, (f"user-{i}", "team-x"), cost(i), AT + 7) for i, k in enumerate(keys)))
     assert await redis.get(total("team", "team-x")) == str(sum(range(1000)))
-    assert len(await lists(redis)) == 1000
-    assert len(await redis.keys("gwspend:*")) == 64
+    assert len(await lists(redis)) == 1000 and len(await redis.keys("*}spend")) == 1
+    await asyncio.gather(*(spend.charge(k, (f"user-{i}", ""), cost(i), AT + 7) for i, k in enumerate(keys)))
+    assert len(await lists(redis)) == 2000 and len(await redis.keys("*}spend")) == PARTS
 
 
 async def test_a_stopping_gateway_sends_what_it_has(redis, redis_fails):
     redis_fails(3)
     for i in range(500):
-        spend.charge(hash_key(f"sk-{i}"), HONG, cost(1), AT + 7)
+        spend.charge(hash_key(f"sk-{i}"), (f"user-{i}", ""), cost(1), AT + 7)
     await spend.close()
     assert len(await lists(redis)) == 500
 
@@ -210,7 +229,7 @@ def ending(seconds):
 
 
 def budget(user="HONG", model="A", window=DECEMBER):
-    return Budget("user", user, model, 50, ("", user, ""), window)
+    return Budget("user", user, model, 50, ("", user, ""), window, part_of(user))
 
 
 @pytest.fixture
@@ -221,11 +240,7 @@ def asked(everybody_has_budgets, backend) -> PlayedBackend:
 async def test_totals_start_from_the_ledger(asked, redis):
     asked.totals = {("user", "", "HONG", "", "A"): 30, ("user", "", "HONG", "", "*"): 45}
     await spend.load([budget(window=ending(1000)), budget(model="*"), budget("KIM")])
-    assert [await redis.get(total(*s)) for s in (("user", "HONG"), ("user", "HONG", "*"), ("user", "KIM"))] == [
-        "30",
-        "45",
-        "0",
-    ]
+    assert await redis.mget(total(), total(model="*"), total(subject="KIM")) == ["30", "45", "0"]
     assert 1500 < await redis.ttl(total()) <= 1600, "ten minutes longer than the period, because clocks differ"
     assert await redis.ttl(total(model="*")) > 10**8
 
@@ -248,7 +263,7 @@ async def test_the_first_total_loaded_stays(asked, redis):
 
 async def test_many_missing_totals_cost_a_handful_of_questions(asked, redis):
     await asyncio.gather(*(spend.load([budget(f"user-{i % 1500}")]) for i in range(3000)))
-    assert len(await redis.keys("gwspent:*")) == 1500
+    assert len(await redis.keys("*}spent:*")) == 1500
     assert len(asked.asked_totals) <= 4 and max(map(len, asked.asked_totals)) <= 1000
 
 
@@ -276,14 +291,20 @@ async def test_a_new_period_starts_without_the_backend(asked, redis):
 async def test_nothing_is_loaded_without_the_backend_or_redis(asked, redis, redis_fails):
     asked.status = 500
     await spend.load([budget()])
-    assert await redis.keys("gwspent:*") == []
+    assert await redis.keys("*}spent:*") == []
     asked.status = 200
     spend.forget()
     redis_fails(1)
     await spend.load([budget()])
-    assert await redis.keys("gwspent:*") == []
+    assert await redis.keys("*}spent:*") == []
     await spend.load([budget()])
     assert await redis.get(total()) == "0"
+
+
+async def test_totals_of_other_shards_are_loaded_while_one_is_away(asked, redis, redis_fails):
+    redis_fails(1, whose="HONG")
+    await asyncio.gather(spend.load([budget()]), spend.load([budget("KIM")]))
+    assert await redis.mget(total(), total(subject="KIM")) == [None, "0"]
 
 
 async def test_nobody_waits_long_for_a_slow_backend(asked, redis, monkeypatch):
@@ -299,10 +320,10 @@ async def test_nobody_waits_long_for_a_slow_backend(asked, redis, monkeypatch):
 
 async def test_the_total_of_a_team_is_asked_for_once(asked, redis):
     asked.takes = 0.05
-    team = Budget("team", "team-x", "A", 50, ("team-x", "", ""), DECEMBER)
+    team = Budget("team", "team-x", "A", 50, ("team-x", "", ""), DECEMBER, part_of("team-x"))
     await asyncio.gather(*(spend.load([team, budget(f"user-{i}")]) for i in range(1500)))
     assert sum(t[0] == "team" for totals in asked.asked_totals for t in totals) == 1
-    assert len(await redis.keys("gwspent:*")) == 1501
+    assert len(await redis.keys("*}spent:*")) == 1501
 
 
 async def test_a_caller_that_leaves_does_not_disturb_who_waits_for_the_same_total(asked, redis):
@@ -333,11 +354,22 @@ async def test_after_a_failure_nobody_waits_until_the_backend_answers(asked, red
 # ─── Catching up with the ledger ──────────────────────────────
 
 
+SHARDS = 3  # of the cluster these tests may run on
+
+
 @pytest.fixture
 def at_once(monkeypatch):
-    """No pause between two looks at the totals."""
+    """No pause between two looks at the totals, and one look is at every shard."""
     monkeypatch.setattr(spend, "_STEP", 0)
     monkeypatch.setattr(spend, "_ROUND", 0)
+    look = spend.catch_up
+
+    async def everywhere():
+        await shards.run([])
+        for _ in shards.layout():
+            await look()
+
+    monkeypatch.setattr(spend, "catch_up", everywhere)
 
 
 async def test_what_the_ledger_learns_later_reaches_the_total(asked, redis, at_once):
@@ -366,14 +398,14 @@ async def test_catching_up_starts_no_total(asked, redis, at_once):
     await redis.delete(total())
     asked.totals = {("user", "", "HONG", "", "A"): 40}
     await looking
-    assert len(asked.asked_totals) == 2 and await redis.keys("gwspent:*") == []
+    assert len(asked.asked_totals) == 2 and await redis.keys("*}spent:*") == []
 
 
 async def test_every_kind_of_total_is_found_by_its_name(asked, redis, at_once):
     names = {
         total(): ("user", "", "HONG", "", "A"),
         total(model="*"): ("user", "", "HONG", "", "*"),
-        total("team_user", "team-x:HONG", "org/llama:8b"): ("team_user", "team-x", "HONG", "", "org/llama:8b"),
+        total("team_user", "team-x:HONG", "org/{llama}:8b"): ("team_user", "team-x", "HONG", "", "org/{llama}:8b"),
         total("key", KEY, "llama:8b"): ("key", "", "", KEY, "llama:8b"),
         total("team", "team-x"): ("team", "team-x", "", "", "A"),
     }
@@ -394,22 +426,36 @@ async def test_different_periods_are_asked_for_at_once(asked, redis, at_once):
 
 async def test_many_totals_are_looked_at_bit_by_bit(asked, redis, at_once):
     await redis.mset({total("user", f"user-{i}"): 0 for i in range(5000)})
-    for _ in range(4):
-        await spend.catch_up()
+    await spend.catch_up()
     assert sum(map(len, asked.asked_totals)) < 5000, "not all at once"
-    for _ in range(4):
+    for _ in range(8):
         await spend.catch_up()
     assert len({t for totals in asked.asked_totals for t in totals}) == 5000
     assert max(map(len, asked.asked_totals)) <= 1000
 
 
-async def test_the_gateways_take_turns(asked, redis):
+async def test_the_gateways_take_turns(asked, redis, monkeypatch):
     await redis.set(total(), 0)
-    await asyncio.gather(*(spend.catch_up() for _ in range(5)))
+    await asyncio.gather(*(spend.catch_up() for _ in range(5 * SHARDS)))
     assert len(asked.asked_totals) == 1
     await asyncio.sleep(1.1)
-    await spend.catch_up()
+    for _ in range(SHARDS):
+        await spend.catch_up()
     assert len(asked.asked_totals) == 1, "all totals were looked at, so there is time until the next round"
+
+
+async def test_more_shards_do_not_mean_more_work_for_the_portal(asked, cluster, monkeypatch):
+    """All gateways together look at one shard a second, whichever it is."""
+    monkeypatch.setattr(spend, "_STEP", 0.2)
+    await cluster.mset({total("user", f"user-{i}"): 0 for i in range(9000)})
+    await spend.catch_up()  # finds the shards
+    asked.asked_totals.clear()
+    began, looks = time.perf_counter(), 0
+    while time.perf_counter() - began < 1.2:
+        await asyncio.gather(*(spend.catch_up() for _ in range(4)))
+        looks += 4
+        await asyncio.sleep(0.01)
+    assert looks > 60 and 4 <= len(asked.asked_totals) <= 9, "about one each 0.2 seconds"
 
 
 async def test_the_next_round_makes_up_for_a_backend_that_failed(asked, redis, at_once):

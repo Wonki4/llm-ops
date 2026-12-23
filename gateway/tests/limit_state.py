@@ -4,7 +4,7 @@ import json
 
 import httpx
 
-from app import limit_rules, rate_limit, spend
+from app import limit_rules, rate_limit, shards, spend
 from app.main import app
 
 RealAsyncClient = httpx.AsyncClient
@@ -97,6 +97,7 @@ class PlayedBackend:
 
 
 def forget() -> None:
+    shards.forget()
     limit_rules.forget()
     rate_limit.forget()
     spend.forget()
