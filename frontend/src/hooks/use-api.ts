@@ -1147,6 +1147,7 @@ export function useUpdatePersonalAccess(userId: string) {
       ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-users"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -1193,6 +1194,7 @@ function useAccessGroupMutation<TBody, TResult>(request: (body: TBody) => Promis
       qc.invalidateQueries({ queryKey: ["access-groups"] });
       qc.invalidateQueries({ queryKey: queryKeys.models });
       qc.invalidateQueries({ queryKey: ["admin-users"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }

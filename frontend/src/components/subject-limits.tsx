@@ -18,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, isSet, litellmBudget, startEdit, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, listedRows, litellmBudget, startEdit, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -235,14 +235,11 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
   const tp = useTranslations("budgetPeriods");
   const tc = useTranslations("common");
   const editable = table.editable && !readOnly;
-  const [edit, setEdit] = useState<Edit | null>(startEditing && editable ? startEdit(table.rows) : null);
+  const [edit, setEdit] = useState<Edit | null>(startEditing && editable ? startEdit(listedRows(table.rows)) : null);
   const [showBad, setShowBad] = useState(false);
   const [search, setSearch] = useState("");
-  /** The models that got a row while editing. */
-  const [added, setAdded] = useState<string[]>([]);
   const close = () => {
     setEdit(null);
-    setAdded([]);
     setShowBad(false);
   };
   const save = useSaveLimits(path, () => {
@@ -250,12 +247,11 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
     close();
   });
 
-  const [total, ...models] = edit?.rows ?? table.rows;
+  const [total, ...listed] = edit?.rows ?? listedRows(table.rows);
   const hasSpend = total.spent !== null;
   const bad = edit ? badCells(edit) : [];
   const changes = edit && !bad.length ? changesOf(edit) : [];
-  const listed = [...models.filter(isSet), ...added.flatMap((name) => models.filter((x) => x.model === name))];
-  const addable = models.filter((x) => x.usable && !listed.includes(x));
+  const addable = table.rows.filter((x) => x.usable && x.model !== ALL_MODELS && !listed.some((y) => y.model === x.model));
   const asked = listed.length > MANY ? search.trim().toLowerCase() : "";
   const shown = listed.filter((x) => x.model.toLowerCase().includes(asked));
   const inherited = table.rows.some((x) => (!x.own_budget && x.budget !== null) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
@@ -289,7 +285,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
           {!editable && readOnlyNote && <p className="text-sm break-keep text-muted-foreground">{readOnlyNote}</p>}
         </div>
         {editable && !edit && (
-          <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => setEdit(startEdit(table.rows))}>
+          <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => setEdit(startEdit(listedRows(table.rows)))}>
             <Pencil className="size-3.5" />
             {tc("edit")}
           </Button>
@@ -327,28 +323,34 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         </Table>
       </div>
       {asked && !shown.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
-      {edit && addable.length > 0 && (
-        <FormSelect
-          size="sm"
-          aria-label={t("addModel")}
-          value=""
-          placeholder={
-            <>
-              <Plus className="size-3.5" />
-              {t("addModel")}
-            </>
-          }
-          onValueChange={(name) => {
-            setSearch("");
-            setAdded((x) => [...x, name]);
-          }}
-        >
-          {addable.map((x) => (
-            <FormSelectItem key={x.model} value={x.model}>
-              {x.model}
-            </FormSelectItem>
-          ))}
-        </FormSelect>
+      {edit && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {addable.length > 0 && (
+            <FormSelect
+              size="sm"
+              aria-label={t("addModel")}
+              value=""
+              placeholder={
+                <>
+                  <Plus className="size-3.5" />
+                  {t("addModel")}
+                </>
+              }
+              onValueChange={(name) => {
+                const row = addable.find((x) => x.model === name);
+                setSearch("");
+                setEdit((e) => e && row ? withRow(e, row) : e);
+              }}
+            >
+              {addable.map((x) => (
+                <FormSelectItem key={x.model} value={x.model}>
+                  {x.model}
+                </FormSelectItem>
+              ))}
+            </FormSelect>
+          )}
+          {table.scope === "user" && table.user_id && <Note>{t("onlyAllowedModels")}</Note>}
+        </div>
       )}
       {edit && (
         <div className="flex flex-wrap items-center justify-end gap-2">

@@ -133,6 +133,11 @@ export function startEdit(rows: LimitRow[]): Edit {
   return { rows, values: Object.fromEntries(rows.map((row) => [row.model, startOf(row)])) };
 }
 
+/** The edit with one model more. */
+export function withRow({ rows, values }: Edit, row: LimitRow): Edit {
+  return { rows: [...rows, row], values: { ...values, [row.model]: startOf(row) } };
+}
+
 /** What the inputs of a row say. A cell nobody typed in keeps its value, also one that could not be typed. undefined is no number. */
 function typed(row: LimitRow, draft: RowDraft) {
   const start = startOf(row);
@@ -172,9 +177,9 @@ export function litellmBudget(row: LimitRow): LitellmBudget | null {
   return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
 }
 
-/** Whether anything is set for the row. An own "no limit" is, as it keeps the default from applying. */
-export function isSet(row: LimitRow): boolean {
-  return row.own_budget || row.own_rate || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null);
+/** All models together, and each model something is set for. An own "no limit" is, as it keeps the default from applying. */
+export function listedRows(rows: LimitRow[]): LimitRow[] {
+  return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
 }
 
 /** Whether the row has values of the subject's own, here or only in LiteLLM. */

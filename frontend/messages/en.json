@@ -3633,6 +3633,7 @@
     "searchModel": "Search by model name",
     "noModel": "No model found.",
     "addModel": "Add a model",
+    "onlyAllowedModels": "Only models allowed under \"Personal-key access\" can be added.",
     "badNumber": "Correct the red fields. A budget is an amount with at most two decimals, TPM and RPM are whole numbers from 1.",
     "saved": "Budgets and limits saved.",
     "ofTeam": "Budgets and limits of the team",
