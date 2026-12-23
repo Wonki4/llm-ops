@@ -246,6 +246,28 @@ async def test_the_key_itself_stays_here(backend):
     assert backend.asked_owners == [[KEY]]
 
 
+async def test_a_call_counts_once_for_all_models_together(backend):
+    """Also when nobody knows the model, when the name may mean two, and when somebody asks for "*" itself."""
+    backend.rules = [rule("user", 5), rule("user", 6, model="B"), rule("user", 9, 900, model="*")]
+    backend.names = {"models": ["A", "B"], "by_deployment_id": {}, "by_target": {"hosted_vllm/a": ["A", "B"]}}
+
+    async def models(name):
+        return [(limit.model, limit.rpm, limit.tpm) for limit in await rules_for("sk-hong", name)]
+
+    total = ("*", 9, 900)
+    assert await models("A") == [("A", 5, None), total]
+    assert await models("hosted_vllm/a") == [("A", 5, None), ("B", 6, None), total]
+    for name in ("unknown", "*", "x" * 5000):
+        assert await models(name) == [total]
+
+
+async def test_all_models_together_have_limits_for_each_subject(backend):
+    backend.rules = [rule(r["scope"], r["rpm"], model="*") for r in ALL]
+    backend.owners = {KEY: ["HONG", "team-x"]}
+    assert await applying("sk-1") == {"user": ("HONG", 100), "key": (hash_key("sk-1"), 30)}
+    assert await applying() == {"team_user": ("team-x:HONG", 60), "key": (KEY, 30), "team": ("team-x", 500)}
+
+
 async def test_a_model_without_rules_costs_nothing(backend):
     assert await rules_for("sk-hong", "B") == []
     assert backend.asked_owners == []

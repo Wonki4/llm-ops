@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from app import rate_limit, spend
 from app.cost import Tokens, cost_of, tokens_of
-from app.limit_rules import ALL_MODELS, Limit, Owner, budgets_for, hash_key, known, owner_of, rules_for
+from app.limit_rules import ALL_MODELS, Budget, Limit, Owner, budgets_for, hash_key, known, owner_of, rules_for
 from app.rate_limit import Missing, Refusal, Reservation, Spent
 from app.usage import (
     Expected,
@@ -45,7 +45,7 @@ KEY_ORDER = (
 
 DEPLOYMENT_HEADER = "x-litellm-model-id"  # LiteLLM's name for the deployment that answered
 
-# Each model costs up to three counters and three totals.
+# Each model costs up to three counters and three totals, and all together as many again.
 _MAX_MODELS = 16
 
 # Routes that name a model without calling it.
@@ -257,11 +257,15 @@ def _too_deep(path: str) -> JSONResponse:
     return _error(path, 400, "invalid_request_error", "invalid_json", "The request is nested too deeply")
 
 
+def _what(rule: Limit | Budget) -> str:
+    return "all models" if rule.model == ALL_MODELS else f"model {rule.model}"
+
+
 def _refused(path: str, refusal: Refusal) -> JSONResponse:
     limit = refusal.limit
     allowed, unit = (limit.rpm, "requests") if refusal.dimension == "rpm" else (limit.tpm, "tokens")
     message = (
-        f"Rate limit reached for model {limit.model}: {allowed:,} {unit} per minute per {_PER[limit.scope]}. "
+        f"Rate limit reached for {_what(limit)}: {allowed:,} {unit} per minute per {_PER[limit.scope]}. "
         f"Try again in {refusal.retry_after} seconds."
     )
     headers = {"Retry-After": str(refusal.retry_after)}
@@ -284,10 +288,9 @@ def _when(starts_again: str) -> str:
 
 def _spent(path: str, spent: Spent) -> JSONResponse:
     budget = spent.budget
-    what = "all models" if budget.model == ALL_MODELS else f"model {budget.model}"
     per = f"per {_period(budget.window.id)} per {_PER[budget.scope]}"
     message = (
-        f"Budget reached for {what}: ${budget.nanos / 10**9:,.2f} {per}. "
+        f"Budget reached for {_what(budget)}: ${budget.nanos / 10**9:,.2f} {per}. "
         f"It starts again {_when(budget.window.starts_again)}."
     )
     # OpenAI's and Anthropic's libraries try a 429 again unless this says that it is of no use.

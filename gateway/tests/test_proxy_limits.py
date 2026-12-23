@@ -5,7 +5,7 @@ import json
 
 import httpx
 import pytest
-from limit_state import CHAT, HELLO, LAST, USAGE, RealAsyncClient, call, events, rule
+from limit_state import CHAT, HELLO, LAST, USAGE, RealAsyncClient, budget, call, events, rule
 
 from app import metering
 from app.config import settings
@@ -47,6 +47,51 @@ async def test_the_limit_is_enforced_and_explained(upstreams, redis):
         "code": "rate_limit_exceeded",
     }
     assert len(upstreams.sent) == 2
+
+
+async def test_all_models_together_have_a_limit_too(upstreams, redis):
+    upstreams.backend.rules = [rule("user", 2, model="*"), rule("user", 5)]
+    of_b = CHAT | {"model": "B"}
+    assert [(await call()).status_code, (await call(body=of_b)).status_code] == [200, 200]
+    for body in (of_b, CHAT):
+        refused = await call(body=body)
+        wait = refused.headers["retry-after"]
+        assert refused.json()["error"]["message"] == (
+            f"Rate limit reached for all models: 2 requests per minute per user (personal keys). "
+            f"Try again in {wait} seconds."
+        )
+    assert await counted(redis, "r") == 3, "a refused call counts nowhere: 2 for all models, 1 for A"
+    assert len(upstreams.sent) == 2
+
+
+async def test_tokens_of_one_model_count_against_the_others(upstreams, redis):
+    upstreams.backend.rules = [rule("user", tpm=100, model="*")]
+    assert (await call(body=CHAT | {"max_tokens": 80})).status_code == 200
+    assert await counted(redis, "t") == 18, "what was held is corrected to what was used"
+    assert (await call(body=CHAT | {"model": "B", "max_tokens": 90})).status_code == 429
+    assert (await call(body=CHAT | {"model": "B", "max_tokens": 40})).status_code == 200
+    assert await counted(redis, "t") == 36
+
+
+async def test_the_total_of_a_team_and_of_a_person_are_counted_apart(upstreams, redis):
+    upstreams.backend.rules = [rule("user", 1, model="*"), rule("team", 2, model="*")]
+    team = {name: {"Authorization": f"Bearer sk-{name}"} for name in ("hong-x", "kim-x")}
+    upstreams.backend.owners = {hash_key("sk-hong-x"): ["HONG", "X"], hash_key("sk-kim-x"): ["KIM", "X"]}
+    assert (await call()).status_code == 200
+    assert (await call(headers=team["hong-x"])).status_code == 200, "a team key is not one of the person's own"
+    assert (await call(headers=team["kim-x"])).status_code == 200
+    refused = await call(headers=team["hong-x"])
+    assert "all models: 2 requests per minute per team." in refused.json()["error"]["message"]
+    assert (await call()).status_code == 429
+
+
+async def test_a_call_with_a_limit_and_a_budget_of_every_kind(upstreams, redis):
+    kinds = [(scope, model) for scope in ("team_user", "key", "team") for model in ("A", "*")]
+    upstreams.backend.rules = [rule(scope, 2, 10_000, model) for scope, model in kinds]
+    upstreams.backend.budgets = [budget(scope, 10**12, model) for scope, model in kinds]
+    upstreams.backend.owners = {hash_key("sk-hong"): ["HONG", "X"]}
+    assert [(await call()).status_code for _ in range(3)] == [200, 200, 429]
+    assert await counted(redis, "r") == 2 * 6
 
 
 async def test_anthropic_clients_get_their_own_error_shape(upstreams, redis):

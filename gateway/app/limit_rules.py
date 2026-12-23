@@ -13,7 +13,7 @@ import asyncio
 import hashlib
 import logging
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass
 from sys import intern
 from time import monotonic, time
@@ -42,7 +42,7 @@ _GATHER_AGING = 1.0  # owners to check again are collected for this long
 _TIMEOUT = httpx.Timeout(3.0, connect=1.0)
 
 _ANYONE = ("", "", "")
-ALL_MODELS = "*"  # a budget over all models together
+ALL_MODELS = "*"  # a limit or a budget over all models together
 
 # How LiteLLM lists a model to Claude Code (``proxy/common_utils/model_listing_utils.py``). It turns
 # such a name back before it routes a call.
@@ -102,11 +102,9 @@ def part_for(key_hash: str, owner: Owner | None) -> int:
 
 
 async def rules_for(key: str, name: str) -> list[Limit]:
-    """The limits a call with ``key`` to ``name`` has to stay within, of every model it may reach."""
-    if len(name) > _MAX_NAME:
-        return []
+    """The limits a call with ``key`` to ``name`` has to stay within: of every model it may reach, and of all models."""
     rules = await _current_rules()
-    models = [m for m in rules.meant_by(name) if m in rules.of_model] if rules else []
+    models = _with_rules([name], rules, rules.of_model) if rules else []
     if not models:
         return []
     key_hash = hash_key(key)
@@ -128,11 +126,16 @@ async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     rules = await _current_rules()
     if not rules or not rules.budgets:
         return []
-    meant = (m for name in names if len(name) <= _MAX_NAME for m in rules.meant_by(name))
-    models = [m for m in dict.fromkeys([*meant, ALL_MODELS]) if m in rules.budgets]
+    models = _with_rules(names, rules, rules.budgets)
     if not models or (owner := await owner_of(key)) is None:
         return []
     return rules.budgets_of(hash_key(key), owner, models, time())
+
+
+def _with_rules(names: Sequence[str], rules: "Rules", of_model: Container[str]) -> list[str]:
+    """What is held against a call to these names: the models it may reach and all together, each once."""
+    meant = (model for name in names if len(name) <= _MAX_NAME for model in rules.meant_by(name))
+    return [model for model in dict.fromkeys([*meant, ALL_MODELS]) if model in of_model]
 
 
 async def owner_of(key: str) -> Owner | None:
