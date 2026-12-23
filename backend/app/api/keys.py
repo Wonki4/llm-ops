@@ -45,7 +45,7 @@ async def require_personal_access(db: AsyncSession, litellm_db: AsyncSession, us
     Returns the user row (``models``, ``max_budget``).
     """
     if not await personal_keys_beta_enabled(db):
-        raise HTTPException(status_code=403, detail="개인 키가 꺼져 있습니다. 관리자에게 문의하세요.")
+        raise HTTPException(status_code=403, detail="Personal keys are turned off. Contact an administrator.")
     row = (
         await litellm_db.execute(
             text('SELECT models, max_budget FROM "LiteLLM_UserTable" WHERE user_id = :user_id'),
@@ -53,7 +53,7 @@ async def require_personal_access(db: AsyncSession, litellm_db: AsyncSession, us
         )
     ).mappings().first()
     if not has_grant(list(row["models"] or []) if row else []):
-        raise HTTPException(status_code=403, detail="관리자가 개인 키 권한을 부여해야 합니다.")
+        raise HTTPException(status_code=403, detail="An administrator must grant you access to personal keys")
     return row
 
 
@@ -69,11 +69,13 @@ async def _personal_key_guard(
         outside = key_models_allowed(body.models, grant, access_groups=groups)
         if outside:
             raise HTTPException(
-                status_code=400, detail=f"개인 키 권한 밖의 모델입니다: {', '.join(outside)}"
+                status_code=400, detail=f"Models outside your personal key access: {', '.join(outside)}"
             )
     user_budget = row["max_budget"] if row else None
     if body.max_budget is not None and user_budget is not None and body.max_budget > float(user_budget):
-        raise HTTPException(status_code=400, detail=f"키 예산은 개인 예산({user_budget})을 넘을 수 없습니다.")
+        raise HTTPException(
+            status_code=400, detail=f"The budget of a key cannot exceed your personal budget ({user_budget})"
+        )
 
 
 @router.post("")
@@ -187,7 +189,7 @@ async def reveal_key(
 
     sk_key = reconstruct_sk_key(row["user_id"], row["team_id"], row["metadata"])
     if sk_key is None:
-        raise HTTPException(status_code=404, detail="이 키는 재구성 정보가 없습니다. (이전에 생성된 키)")
+        raise HTTPException(status_code=404, detail="This key is too old to be shown again")
 
     # Strip sk- prefix for user-facing display
     user_key = sk_key.removeprefix("sk-")

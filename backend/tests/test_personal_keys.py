@@ -94,7 +94,7 @@ async def test_personal_key_refused_when_beta_is_off(client_for_user, regular_us
     litellm_db["db"] = _litellm_db(user_row={"models": ["all-proxy-models"], "max_budget": None})
     async with client_for_user(regular_user) as client:
         resp = await client.post("/api/keys", json={"key_alias": "mine"})
-    assert resp.status_code == 403 and "개인 키가 꺼져 있습니다" in resp.json()["detail"]
+    assert resp.status_code == 403 and "Personal keys are turned off" in resp.json()["detail"]
     mock_litellm.generate_key.assert_not_awaited()
 
 
@@ -106,7 +106,7 @@ async def test_personal_key_refused_without_a_grant(
     litellm_db["db"] = _litellm_db(user_row={"models": models, "max_budget": None} if models is not None else None)
     async with client_for_user(regular_user) as client:
         resp = await client.post("/api/keys", json={"key_alias": "mine"})
-    assert resp.status_code == 403 and "권한" in resp.text
+    assert resp.status_code == 403 and "must grant you access to personal keys" in resp.text
     mock_litellm.generate_key.assert_not_awaited()
 
 
@@ -121,8 +121,10 @@ async def test_personal_key_models_must_stay_inside_the_grant(
     async with client_for_user(regular_user) as client:
         bad = await client.post("/api/keys", json={"key_alias": "mine", "models": ["gpt-4o"]})
         over = await client.post("/api/keys", json={"key_alias": "mine", "max_budget": 25})
-    assert bad.status_code == 400 and "gpt-4o" in bad.text
-    assert over.status_code == 400 and "예산" in over.text
+    assert bad.status_code == 400
+    assert bad.json()["detail"] == "Models outside your personal key access: gpt-4o"
+    assert over.status_code == 400
+    assert over.json()["detail"] == "The budget of a key cannot exceed your personal budget (10.0)"
     mock_litellm.generate_key.assert_not_awaited()
 
 

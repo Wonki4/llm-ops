@@ -347,7 +347,7 @@ async def token_auth(
             )
         ).first()
         if member is None:
-            raise HTTPException(status_code=403, detail="해당 팀의 멤버가 아닙니다.")
+            raise HTTPException(status_code=403, detail="You are not a member of this team")
 
     key = await get_or_issue_sso_key(litellm, db, litellm_db, user_id=user_id, team_id=team_id)
     return TokenAuthResponse(litellm_key=key, user_id=user_id, team_id=team_id, expires_at=token.exp)

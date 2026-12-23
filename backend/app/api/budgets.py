@@ -292,7 +292,7 @@ async def delete_budgets_batch(
 ) -> dict:
     """Delete multiple budgets by IDs. Skips any that have linked entities."""
     if not budget_ids or len(budget_ids) > 1000:
-        raise HTTPException(status_code=400, detail="1~1000개의 예산 ID를 지정해주세요.")
+        raise HTTPException(status_code=400, detail="Give between 1 and 1000 budget IDs")
 
     deleted = 0
     skipped = 0
@@ -348,7 +348,7 @@ async def delete_budget(
     if total_linked > 0 and not force:
         raise HTTPException(
             status_code=409,
-            detail=f"이 예산에 {total_linked}개의 연결된 항목이 있습니다. 연결을 먼저 해제하세요.",
+            detail=f"This budget is still in use, linked items: {total_linked}. Unlink them first.",
         )
 
     result = await litellm_db.execute(

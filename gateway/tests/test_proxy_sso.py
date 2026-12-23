@@ -111,7 +111,7 @@ async def test_portal_key_keeps_the_normal_path(upstreams):
 
 @pytest.mark.parametrize(
     ("backend_status", "detail", "expected"),
-    [(401, "Invalid token", 401), (403, "해당 팀의 멤버가 아닙니다.", 403), (500, "boom", 503)],
+    [(401, "Invalid token", 401), (403, "You are not a member of this team", 403), (500, "boom", 503)],
 )
 async def test_denials_never_reach_litellm(upstreams, backend_status, detail, expected):
     upstreams.backend_status = backend_status

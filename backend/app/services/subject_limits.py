@@ -48,7 +48,7 @@ from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_mo
 logger = logging.getLogger(__name__)
 
 _ALL_TEAM_MODELS = "all-team-models"
-_RAISED = "임시 증액 중에는 합계 예산을 고칠 수 없습니다. 증액을 먼저 취소하세요."
+_RAISED = "The total budget cannot be changed while it is raised for a time. Cancel the raise first."
 
 
 class Change(BaseModel):
@@ -141,7 +141,7 @@ async def _drop(db: AsyncSession, table: type[R], subject: Subject, model: str) 
 
 async def _served(litellm: LiteLLMClient) -> Served:
     if (served := await served_models(litellm)) is None:
-        detail = "LiteLLM에서 모델 목록을 읽지 못했습니다. 잠시 뒤에 다시 시도하세요."
+        detail = "Could not read the models from LiteLLM. Try again later."
         raise HTTPException(status_code=502, detail=detail)
     return served
 
@@ -379,8 +379,8 @@ def _stored(nanos: int | None, of_time: Window) -> dict:
 
 def _reason(error: Exception) -> str:
     if isinstance(error, httpx.HTTPStatusError):
-        return f"LiteLLM이 저장을 거절해 아무것도 바꾸지 않았습니다. {error.response.text[:300]}"
-    return "LiteLLM에 연결하지 못해 아무것도 바꾸지 않았습니다. 잠시 뒤에 다시 시도하세요."
+        return f"LiteLLM refused the change, so nothing was saved. {error.response.text[:300]}"
+    return "Could not reach LiteLLM, so nothing was saved. Try again later."
 
 
 async def save_rows(
@@ -395,18 +395,18 @@ async def save_rows(
     """All rows are saved or none. The total goes to LiteLLM as well, before anything counts here."""
     at, now = datetime.now(UTC), await _now(litellm_db, subject)
     if now is None:
-        raise HTTPException(status_code=404, detail="LiteLLM에 없는 대상입니다.")
+        raise HTTPException(status_code=404, detail="Not found in LiteLLM")
     table = await _table(db, litellm_db, litellm, subject, now, at)
     rows = {row["model"]: row for row in table["rows"]}
     sent = list(changes)
     changes = {change.model: change for change in sent}
     if len(changes) < len(sent):
-        raise HTTPException(status_code=422, detail="같은 모델이 두 번 들어 있습니다.")
+        raise HTTPException(status_code=422, detail="The same model is given twice")
     if unknown := changes.keys() - rows.keys():
-        raise HTTPException(status_code=422, detail=f"이 대상이 쓸 수 없는 모델입니다: {', '.join(sorted(unknown))}")
+        raise HTTPException(status_code=422, detail=f"Models that cannot be used here: {', '.join(sorted(unknown))}")
     total = changes.get(ALL_MODELS)
     if total and total.has_rate and not table["total_rate"]:
-        raise HTTPException(status_code=422, detail="기본값에는 모든 모델 합계의 TPM, RPM을 정할 수 없습니다.")
+        raise HTTPException(status_code=422, detail="Defaults cannot have TPM and RPM for all models together")
     if total and table["boost"] and (total.reset or total.has_budget):
         raise HTTPException(status_code=409, detail=_RAISED)
 
@@ -516,7 +516,7 @@ async def change_member_budget(
     member, at = Subject("team_user", team_id, user_id), datetime.now(UTC)
     now = await totals_of(litellm_db, member)
     if now is None:
-        raise HTTPException(status_code=404, detail="이 팀의 팀원이 아닙니다.")
+        raise HTTPException(status_code=404, detail="This user is not a member of the team")
     of_time = await follow_litellm(db, member, by, budget=budget, held=now.window(at), at=at)
     if of_time is None:
         await give_member(litellm, litellm_db, member, now, budget, **rate)

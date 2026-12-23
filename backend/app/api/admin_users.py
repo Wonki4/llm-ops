@@ -398,7 +398,7 @@ async def remove_user_from_team(
     if user_id in all_admins and len(all_admins) <= 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="마지막 관리자는 삭제할 수 없습니다.",
+            detail="The last admin of a team cannot be removed",
         )
 
     await remove_member_from_team(litellm, litellm_db, db, team_id=team_id, user_id=user_id)
@@ -463,7 +463,7 @@ async def assign_user_to_team(
     if user_id in current_members or user_id in current_admins:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="이미 팀에 소속되어 있습니다.",
+            detail="This user is already a member of the team",
         )
 
     await litellm_db.execute(

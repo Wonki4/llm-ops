@@ -336,7 +336,7 @@ async def create_catalog_entry(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Model '{model_name}' is not registered in LiteLLM. "
-                "Register it in LiteLLM first, or mark this entry as 외부.",
+                "Register it in LiteLLM first, or mark this entry as external.",
             )
 
     # Check uniqueness

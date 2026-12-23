@@ -45,7 +45,7 @@ class _Tables:
     async def read(self, subject: Subject, *, editable: bool = True) -> dict:
         table = await read_table(self.db, self.litellm_db, self.litellm, subject, editable=editable)
         if table is None:
-            raise HTTPException(status_code=404, detail="LiteLLM에 없는 대상입니다.")
+            raise HTTPException(status_code=404, detail="Not found in LiteLLM")
         return table
 
     async def save(self, subject: Subject, changes: Changes, email: str | None = None) -> dict:
@@ -70,7 +70,7 @@ class _Tables:
             text('SELECT 1 FROM "LiteLLM_UserTable" WHERE user_id = :id'), {"id": user_id}
         )
         if known is None:
-            raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다.")
+            raise HTTPException(status_code=404, detail="User not found")
         return Subject("user", user_id=user_id), None
 
 
@@ -121,7 +121,7 @@ async def read_members(
     """The members with values of their own."""
     found = await list_members(tables.db, tables.litellm_db, team_id, search.strip(), page, page_size)
     if found is None:
-        raise HTTPException(status_code=404, detail="LiteLLM에 없는 대상입니다.")
+        raise HTTPException(status_code=404, detail="Not found in LiteLLM")
     return found
 
 

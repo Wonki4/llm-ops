@@ -53,7 +53,7 @@ async def get_current_user(
     except IdentityMismatchError as e:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="계정 확인이 필요합니다. 관리자에게 문의하세요.",
+            detail="Your account needs to be verified. Contact an administrator.",
         ) from e
 
 

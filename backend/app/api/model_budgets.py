@@ -134,7 +134,7 @@ async def list_mine(
             shown.append(_Shown(Subject("key", key_hash=key), caller, key_alias=alias))
         return await _with_spend(db, await _rules_for(db, user_id, [], keys), shown)
     if team_id not in teams:
-        raise HTTPException(status_code=403, detail="해당 팀의 멤버가 아닙니다.")
+        raise HTTPException(status_code=403, detail="You are not a member of this team")
     alias = teams[team_id]
     member = Caller(user_id=user_id, team_id=team_id, key_hash="")
     shown = [

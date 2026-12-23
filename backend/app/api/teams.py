@@ -1115,10 +1115,10 @@ async def remove_team_member(
         raise HTTPException(status_code=403, detail="Admin access required")
     # Cannot remove yourself
     if member_id == user.user_id:
-        raise HTTPException(status_code=400, detail="자기 자신은 삭제할 수 없습니다.")
+        raise HTTPException(status_code=400, detail="You cannot remove yourself from the team")
     # Cannot remove the last admin
     if member_id in all_admins and len(all_admins) <= 1:
-        raise HTTPException(status_code=400, detail="마지막 관리자는 삭제할 수 없습니다.")
+        raise HTTPException(status_code=400, detail="The last admin of a team cannot be removed")
 
     await remove_member_from_team(litellm, litellm_db, db, team_id=team_id, user_id=member_id)
     return {"status": "removed", "user_id": member_id, "team_id": team_id}

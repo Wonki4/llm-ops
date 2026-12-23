@@ -183,7 +183,7 @@ Access Group(unified)은 LiteLLM의 `/v1/access_group`으로 관리하는 별도
 | 로그인 후에도 계속 401 | 클라이언트의 audience 매퍼 값이 `APP_MCP_TOKEN_AUDIENCE`와 같은지, `APP_MCP_CLIENT_ID`가 그 클라이언트 id인지, `APP_KEYCLOAK_BASE_URL`이 토큰의 `iss`와 같은 주소인지. 토큰에 실제로 실린 값은 백엔드 로그의 `admin-mcp token rejected:` 줄에 `aud`, `azp`, `iss`로 남습니다. |
 | 도구 호출이 실패함 | 백엔드 로그의 `admin-mcp call failed:` 줄을 봅니다. 한 줄에 `tool`(도구), `user`(포털 사용자 id), `kind`(오류 종류), `reason`(사유)이 남습니다. `kind`는 `http_<상태 코드>`, `kubernetes_<상태 코드>`, `k8s_not_configured`, `invalid_argument`, `refused`, `unexpected` 중 하나이고, `unexpected`이면 바로 아래에 traceback이 이어집니다. Kubernetes 오류의 `reason`에는 호출자에게 보이지 않는 클러스터의 메시지까지 들어갑니다. 토큰과 도구 인자 값은 로그에 남기지 않습니다. |
 | `super user only` | 그 사용자가 포털에서 super user인지(포털 로그인 시 판정과 같은 role/group 신호가 토큰에 실리는지) |
-| `계정 확인이 필요합니다. 관리자에게 문의하세요.` | 사용자 id가 다른 Keycloak 계정에 고정되어 있음(`APP_KEYCLOAK_SUB_PINNING`) |
+| `Your account needs to be verified. Contact an administrator.` | 사용자 id가 다른 Keycloak 계정에 고정되어 있음(`APP_KEYCLOAK_SUB_PINNING`) |
 | Keycloak `Invalid parameter: redirect_uri` | 클라이언트 redirect URI가 `http://localhost:8765/callback`인지, `--callback-port 8765`로 등록했는지 |
 | Claude Code가 `Protected resource ... does not match ...` 오류 | `APP_MCP_PUBLIC_URL`이 `claude mcp add`에 넣은 URL과 정확히 같은지(스킴·호스트·포트·`/mcp`) |
 | Keycloak `Client not found` (로컬) | Keycloak 컨테이너를 `--force-recreate`로 새로 만들었는지 |
