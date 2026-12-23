@@ -311,6 +311,28 @@ async def test_the_owner_of_a_key_is_checked_again_without_waiting(backend, team
     assert len(backend.asked_owners) == 2
 
 
+async def test_whoever_comes_back_after_a_while_is_looked_up_first(backend):
+    """Put into a group an hour ago, their first call would still be refused with the old value."""
+    backend.rules = [rule("user", 100), rule("group", 500, team_id="dev")]
+    backend.groups = ["dev"]
+    backend.owners = {KEY: ["HONG", ""]}
+    assert await applying() == {"user": ("HONG", 100)}
+    backend.owners = {KEY: ["HONG", "", ["dev"]]}
+    backend.now += 3600
+    assert await applying() == {"user": ("HONG", 500)}
+    await applying()
+    assert len(backend.asked_owners) == 2
+
+
+@pytest.mark.parametrize("trouble", ["hangs", "status"])
+async def test_whoever_comes_back_is_still_known_without_the_backend(backend, monkeypatch, trouble):
+    monkeypatch.setattr(limit_rules, "PATIENCE", 0.05)
+    await rules_for("sk-hong", "A")
+    backend.now += 590  # the rules are still in use
+    setattr(backend, trouble, {"hangs": True, "status": 503}[trouble])
+    assert await applying() == {"user": ("HONG", 100)}
+
+
 async def test_owners_are_not_remembered_without_end(backend, monkeypatch):
     monkeypatch.setattr(limit_rules, "_MAX_OWNERS", 10)
     found = await asyncio.gather(*(rules_for(f"sk-{i}", "A") for i in range(50)))

@@ -325,17 +325,23 @@ _owners: OrderedDict[str, tuple[Owner | None, float]] = OrderedDict()
 
 
 async def _owner_of(key_hash: str) -> Owner | None:
-    if key_hash not in _owners:
-        answer = _new_keys.ask(key_hash)
-        if _ask_again_at:
-            return None
-        await asyncio.wait({answer}, timeout=PATIENCE)
-        return answer.result() if answer.done() else None
-    owner, check_at = _owners[key_hash]
-    if monotonic() >= check_at:
-        _owners[key_hash] = owner, monotonic() + _UNKNOWN_TTL  # asked once, not by every call
+    """Whoever calls all the time does not wait while they are checked again.
+
+    Whoever comes back after a while does: a group they came into meanwhile counts from their first call.
+    """
+    owner, check_at = _owners.get(key_hash, (None, float("-inf")))
+    now = monotonic()
+    if now < check_at:
+        return owner
+    if now < check_at + _ttl(owner):
+        _owners[key_hash] = owner, now + _UNKNOWN_TTL  # asked once, not by every call
         _aging_keys.ask(key_hash)
-    return owner
+        return owner
+    answer = _new_keys.ask(key_hash)
+    if not _ask_again_at:
+        await asyncio.wait({answer}, timeout=PATIENCE)
+    found = answer.result() if answer.done() else None
+    return found or _owners.get(key_hash, (None,))[0]  # without an answer the one that was known
 
 
 def _ttl(owner: Owner | None) -> float:
