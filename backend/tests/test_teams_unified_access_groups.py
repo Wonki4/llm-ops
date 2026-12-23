@@ -61,7 +61,7 @@ class _FakeSession:
         if '"LiteLLM_AccessGroupTable"' in sql:
             self.group_queries.append((sql, params))
             return _Result([r for r in GROUP_ROWS if r["team_id"] in params["team_ids"]])
-        if 'FROM "LiteLLM_TeamTable"' in sql:
+        if 'FROM "LiteLLM_TeamTable"' in sql and "team_alias, metadata" not in sql:
             return _Result(self.teams)
         return _Result([])
 

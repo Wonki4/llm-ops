@@ -12,6 +12,7 @@ from app.clients.litellm import get_litellm_client
 from app.config import settings
 from app.db.models.custom_user import GlobalRole
 from app.jobs import expire_budget_boosts as boost_job
+from app.jobs import expire_memberships as membership_job
 from app.jobs import reset_team_membership_budget as reset_job
 from app.main import app
 from app.services.litellm_totals import NO_BUDGET, NO_RATE, totals_of
@@ -155,9 +156,28 @@ async def test_my_budget_in_a_team(client, db):
 # ─── Leaving a team ───────────────────────────────────────────
 
 
-async def test_nothing_waits_for_someone_who_left_the_team(db, litellm):  # noqa: F811
+async def leave_by_hand(db, litellm, _):  # noqa: F811
+    await remove_member_from_team(litellm, db, db, team_id="team-x", user_id="HONG")
+
+
+async def leave_by_time(db, _, monkeypatch):  # noqa: F811
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    monkeypatch.setattr(membership_job, "async_session_factory", session)
+    monkeypatch.setattr(membership_job, "litellm_session_factory", session)
+    await db.execute(text('ALTER TABLE "LiteLLM_TeamTable" ADD COLUMN members_with_roles jsonb'))
+    assert await membership_job.expire_memberships() == {"processed": 1, "errors": 0}
+
+
+@pytest.mark.parametrize("leave", [leave_by_hand, leave_by_time])
+async def test_nothing_waits_for_someone_who_left_the_team(db, litellm, monkeypatch, leave):  # noqa: F811
     await db.execute(
-        text("CREATE TEMP TABLE custom_team_membership(user_id text, team_id text, expires_at timestamp, status text)")
+        text(
+            "CREATE TEMP TABLE custom_team_membership AS SELECT 1 AS id, 'HONG' AS user_id, 'team-x' AS team_id, "
+            "timestamp '2026-01-01' AS expires_at, 'active' AS status"
+        )
     )
     other_team, other_member = Subject("team_user", "team-y", "HONG"), Subject("team_user", "team-x", "KIM")
     stay = [EACH, other_team, other_member, Subject("user", user_id="HONG")]
@@ -165,7 +185,7 @@ async def test_nothing_waits_for_someone_who_left_the_team(db, litellm):  # noqa
         await budget(db, subject, "*", 5)
         await limit(db, subject, tpm=5)
     await raise_for_a_time(db, 150)
-    await remove_member_from_team(litellm, db, db, team_id="team-x", user_id="HONG")
+    await leave(db, litellm, monkeypatch)
     left = {tuple(subject)[:3] for subject in stay}
     assert {key[:3] for key in await budgets(db)} == {key[:3] for key in await limits(db)} == left
     assert await active_boost(db, "team-x", "HONG") is None  # should they come back before it ends

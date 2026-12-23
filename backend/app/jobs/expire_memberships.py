@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import async_session_factory, litellm_session_factory
+from app.services.team_membership import forget_member
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,9 @@ async def expire_memberships() -> dict:
                         ),
                         {"id": membership_id},
                     )
+
+                    # 8. Nothing of theirs waits should they come back
+                    await forget_member(db, team_id, user_id)
 
                     processed += 1
                     logger.info("Expired membership: user=%s team=%s", user_id, team_id)

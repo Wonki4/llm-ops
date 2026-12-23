@@ -26,6 +26,17 @@ from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 logger = logging.getLogger(__name__)
 
 
+async def forget_member(db: AsyncSession, team_id: str, user_id: str) -> None:
+    """Drop the member's own budgets and limits and end a raise, so that nothing waits should they come back."""
+    for table in (CustomModelBudget, CustomModelRateLimit):
+        await db.execute(delete(table).filter_by(scope="team_user", team_id=team_id, user_id=user_id))
+    await db.execute(
+        update(CustomMemberBudgetBoost)
+        .filter_by(team_id=team_id, user_id=user_id, status="active")
+        .values(status="cancelled", reverted_at=datetime.now(UTC))
+    )
+
+
 async def remove_member_from_team(
     litellm: LiteLLMClient,
     litellm_db: AsyncSession,
@@ -85,11 +96,5 @@ async def remove_member_from_team(
         text("DELETE FROM custom_team_membership WHERE user_id = :user_id AND team_id = :team_id"),
         {"user_id": user_id, "team_id": team_id},
     )
-    for table in (CustomModelBudget, CustomModelRateLimit):
-        await db.execute(delete(table).filter_by(scope="team_user", team_id=team_id, user_id=user_id))
-    await db.execute(
-        update(CustomMemberBudgetBoost)
-        .filter_by(team_id=team_id, user_id=user_id, status="active")
-        .values(status="cancelled", reverted_at=datetime.now(UTC))
-    )
+    await forget_member(db, team_id, user_id)
     await db.commit()

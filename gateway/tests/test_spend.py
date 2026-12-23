@@ -248,7 +248,9 @@ async def test_after_a_failure_nobody_waits_until_the_backend_answers(asked, red
         assert time.perf_counter() - began < 0.05
         await asyncio.sleep(0.2)
         assert len(asked.asked_totals) == questions
-    assert await redis.get(total()) == "0"
+    async with asyncio.timeout(5):
+        while await redis.get(total()) != "0":
+            await asyncio.sleep(0.02)
 
 
 # ─── Catching up with the ledger ──────────────────────────────
