@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.auth.deps import get_current_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
+from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_model_spend import CustomModelSpend, CustomSpendBatch
@@ -284,6 +285,11 @@ def llmd_router_env(mock_db, default_release_v11):
 
 KEY1, KEY2, KEY3 = "1" * 64, "2" * 64, "3" * 64
 
+_LITELLM_LIMITS = (
+    "max_budget float8, spend float8 DEFAULT 0, tpm_limit bigint, rpm_limit bigint, "
+    "budget_duration text, budget_reset_at timestamp"
+)
+
 
 def person(user_id, role=GlobalRole.USER):
     return CustomUser(user_id=user_id, email=f"{user_id}@example.com", global_role=role)
@@ -311,13 +317,24 @@ async def db():
     async with engine.connect() as conn:
         # Every commit in the code under test lands in this outer transaction, which is rolled back.
         outer = await conn.begin()
-        for table in (CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomSpendBatch):
+        for table in (
+            CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomSpendBatch, CustomMemberBudgetBoost,
+        ):
             await conn.run_sync(table.__table__.create, checkfirst=True)
         for statement in (
             'CREATE TEMP TABLE "LiteLLM_VerificationToken"'
-            "(token text, key_alias text, user_id text, team_id text, metadata jsonb)",
-            'CREATE TEMP TABLE "LiteLLM_TeamTable"(team_id text, team_alias text, metadata jsonb)',
-            'CREATE TEMP TABLE "LiteLLM_TeamMembership"(user_id text, team_id text)',
+            "(token text, key_alias text, user_id text, team_id text, metadata jsonb, models text[],"
+            f" {_LITELLM_LIMITS})",
+            'CREATE TEMP TABLE "LiteLLM_TeamTable"(team_id text, team_alias text, metadata jsonb, models text[],'
+            f" members text[], admins text[], access_group_ids text[], {_LITELLM_LIMITS})",
+            'CREATE TEMP TABLE "LiteLLM_TeamMembership"'
+            "(user_id text, team_id text, spend float8 DEFAULT 0, budget_id text)",
+            f'CREATE TEMP TABLE "LiteLLM_BudgetTable"(budget_id text, {_LITELLM_LIMITS})',
+            'CREATE TEMP TABLE "LiteLLM_UserTable"'
+            f"(user_id text, user_email text, models text[], teams text[], {_LITELLM_LIMITS})",
+            'CREATE TEMP TABLE "LiteLLM_AccessGroupTable"'
+            "(access_group_id text, access_group_name text, access_model_names text[])",
+            "CREATE TEMP TABLE custom_users(user_id text, email text, display_name text, litellm_user_id text)",
             """INSERT INTO "LiteLLM_TeamTable" VALUES ('team-x','X','{"model_rpm_limit": {"org/A": 700}}'),
                ('team-y','Y','{}'), ('team-z','Z',NULL)""",
             """INSERT INTO "LiteLLM_TeamMembership" VALUES ('HONG','team-x'),('HONG','team-y'),('KIM','team-x')""",

@@ -13,6 +13,7 @@ from app.auth.deps import require_super_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
+from app.services.litellm_totals import write_user_row
 from app.services.personal_access import (
     access_groups_from_model_info,
     grant_state,
@@ -310,33 +311,8 @@ async def update_personal_access(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     limit_fields = ("max_budget", "budget_duration", "tpm_limit", "rpm_limit")
-    fields: dict = {"models": models}
-    cleared: list[str] = []
-    for name in limit_fields:
-        if name not in body.model_fields_set:
-            continue
-        value = getattr(body, name)
-        if value is None:
-            cleared.append(name)  # LiteLLM drops null fields on /user/update, so clear them directly
-        else:
-            fields[name] = value
-
-    exists = (
-        await litellm_db.execute(text('SELECT 1 FROM "LiteLLM_UserTable" WHERE user_id = :uid'), {"uid": user_id})
-    ).scalar_one_or_none()
-    if exists is None:
-        # A user who never minted a key has no LiteLLM row yet; /user/new takes the same fields.
-        await litellm.create_user(user_id, portal_user["email"], **fields)
-    else:
-        if cleared:
-            # Column names come from the fixed whitelist above. /user/update runs after
-            # this and refreshes LiteLLM's cached user object.
-            assignments = ", ".join(f"{col} = NULL" for col in cleared)
-            await litellm_db.execute(
-                text(f'UPDATE "LiteLLM_UserTable" SET {assignments} WHERE user_id = :uid'), {"uid": user_id}
-            )
-            await litellm_db.commit()
-        await litellm.update_user(user_id, **fields)
+    limits = {name: getattr(body, name) for name in limit_fields if name in body.model_fields_set}
+    await write_user_row(litellm, litellm_db, user_id, portal_user["email"], {"models": models, **limits})
 
     deleted = 0
     if body.access == "none" and body.delete_personal_keys:
@@ -352,8 +328,7 @@ async def update_personal_access(
         "user_id": user_id,
         "models": models,
         "personal_access": body.access,
-        **{k: fields.get(k) for k in limit_fields if k in fields},
-        **{k: None for k in cleared},
+        **limits,
         "deleted_personal_keys": deleted,
     }
 
