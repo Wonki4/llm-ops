@@ -60,6 +60,16 @@ def months(now: datetime, count: int = 3) -> list[tuple[str, int]]:
     return found
 
 
+def this_month(now: datetime) -> tuple[str, str]:
+    """The month spend counts for, and the date it starts again from nothing."""
+    month, ends_at = months(now, 1)[0]
+    return month, datetime.fromtimestamp(ends_at, schedule_tz()).date().isoformat()
+
+
+def dollars(nanos: int | None) -> float | None:
+    return None if nanos is None else nanos / DOLLAR
+
+
 # ─── Writing ──────────────────────────────────────────────────
 
 

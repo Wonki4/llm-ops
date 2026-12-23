@@ -33,6 +33,12 @@ def current_prices(deployment: dict, now: datetime) -> list[float]:
     return prices
 
 
+def has_price(deployment: dict) -> bool:
+    """Whether calls to it cost anything, at whatever time of the day."""
+    sources = deployment.get("litellm_params") or {}, deployment.get("model_info") or {}
+    return any(_price(source.get(rate)) for source in sources for rate in _RATES)
+
+
 def _price(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None

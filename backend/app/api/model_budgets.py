@@ -22,8 +22,7 @@ from app.auth.deps import get_current_user, require_super_user
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.jobs.apply_cost_schedule import schedule_tz
-from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, months, spend_of
+from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spend_of, this_month
 from app.services.model_rate_limits import Caller, keys_named, pick, source_of, team_names
 
 router = APIRouter(tags=["model-budgets"])
@@ -31,10 +30,6 @@ router = APIRouter(tags=["model-budgets"])
 
 class BudgetBody(RuleSubject):
     budget: Decimal | None = Field(None, ge=0, le=10**9, decimal_places=2)
-
-
-def _dollars(nanos: int | None) -> float | None:
-    return None if nanos is None else nanos / DOLLAR
 
 
 # ─── Budgets of one model ─────────────────────────────────────
@@ -52,7 +47,7 @@ def _serialize(rule: Budget, teams: dict, keys: dict) -> dict:
         "key_hash": rule.key_hash,
         "key_alias": alias,
         "key_owner": owner,
-        "budget": _dollars(rule.nanos),
+        "budget": dollars(rule.nanos),
         "updated_by": rule.updated_by,
         "updated_at": rule.updated_at.isoformat() if rule.updated_at else None,
     }
@@ -153,7 +148,7 @@ async def _with_spend(db: AsyncSession, rules: Iterable[Budget], shown: list[_Sh
         found = {model: pick(of_model, one.caller).get(one.subject.scope) for model, of_model in by_model.items()}
         if found := {model: rule for model, rule in found.items() if rule is not None}:
             applied.append((one, found))
-    month, ends_at = months(datetime.now(UTC), 1)[0]
+    month, starts_again = this_month(datetime.now(UTC))
     spent = await spend_of(db, month, {one.subject for one, _ in applied if one.has_spend})
     subjects = []
     for one, budgets in applied:
@@ -168,8 +163,8 @@ async def _with_spend(db: AsyncSession, rules: Iterable[Budget], shown: list[_Sh
                 "models": [
                     {
                         "model": model,
-                        "spent": _dollars(totals.get(model, 0)) if one.has_spend else None,
-                        "budget": _dollars(rule.nanos) if rule else None,
+                        "spent": dollars(totals.get(model, 0)) if one.has_spend else None,
+                        "budget": dollars(rule.nanos) if rule else None,
                         "source": source_of(rule) if rule else None,
                         "rule_id": str(rule.id) if rule else None,
                     }
@@ -178,8 +173,7 @@ async def _with_spend(db: AsyncSession, rules: Iterable[Budget], shown: list[_Sh
                 ],
             }
         )
-    starts_again = datetime.fromtimestamp(ends_at, schedule_tz()).date()
-    return {"month": month, "starts_again": starts_again.isoformat(), "subjects": subjects}
+    return {"month": month, "starts_again": starts_again, "subjects": subjects}
 
 
 async def _keys_and_teams(litellm_db: AsyncSession, user_id: str) -> tuple[dict[str, str | None], dict]:

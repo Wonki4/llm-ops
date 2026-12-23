@@ -74,7 +74,8 @@ def serialize_boost(row: CustomMemberBudgetBoost) -> dict:
     }
 
 
-async def _get_active_boost(db, team_id: str, user_id: str) -> "CustomMemberBudgetBoost | None":
+async def active_boost(db: AsyncSession, team_id: str, user_id: str) -> CustomMemberBudgetBoost | None:
+    """The raise of this member that LiteLLM still applies."""
     return (
         await db.execute(
             select(CustomMemberBudgetBoost).where(
@@ -115,7 +116,7 @@ async def apply_member_budget_boost(
     if expires_at <= datetime.now(UTC):
         raise HTTPException(status_code=400, detail="Boost end time must be in the future")
 
-    existing = await _get_active_boost(db, team_id, user_id)
+    existing = await active_boost(db, team_id, user_id)
     if existing is not None:
         # Re-boost: change the amount/expiry, keep the original snapshot.
         existing.boost_max_budget = boost_max_budget
