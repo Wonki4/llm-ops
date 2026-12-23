@@ -2948,7 +2948,6 @@
     "deleteConfirm": "Delete the group “{name}”? It is removed from its models and from the personal-key access of {users} users.",
     "deleted": "Deleted “{name}” (access revoked from {users} users)",
     "deleteFailed": "Could not delete the group",
-    "revokeFailedUsers": "Could not revoke access from: {users}",
     "modelsSection": "Models ({count})",
     "editModels": "Edit models",
     "usersSection": "Users with access ({count})",

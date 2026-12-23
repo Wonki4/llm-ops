@@ -1,13 +1,22 @@
-"""Admin model access groups: group CRUD through LiteLLM and bulk user grants (mock DBs)."""
+"""Admin model access groups: group CRUD through LiteLLM, their order, and who is in them (a real database)."""
 
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
+from sqlalchemy import select, text
 
-from app.db.session import get_litellm_db
+from app.clients.litellm import get_litellm_client
+from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_user import GlobalRole
 from app.main import app
+from app.services.access_group_settings import GroupOrder, group_order, save_default, save_order
+from tests.conftest import person, sign_in
+from tests.test_group_members import access, people
 
 URL = "/api/admin/access-groups"
+ORDER = "/api/admin/access-group-order"
+ADMIN = person("ADMIN001", GlobalRole.SUPER_USER)
 
 MODEL_INFO = [
     {"model_name": "glm", "model_info": {"db_model": True, "access_groups": ["reasoning"]}},
@@ -20,86 +29,46 @@ MODEL_INFO = [
 ]
 
 
-def _rows(rows):
-    r = MagicMock()
-    r.mappings.return_value.all.return_value = rows
-    r.mappings.return_value.__iter__.side_effect = lambda: iter(rows)
-    return r
+async def three_people(db):
+    """USER001 is in reasoning and has two keys of their own, USER002 has one model, USER003 every model."""
+    await people(db, USER001=["reasoning"], USER002=["gpt-oss"], USER003=["all-proxy-models", "reasoning"])
+    await db.execute(
+        text("""INSERT INTO "LiteLLM_VerificationToken"(token, user_id, team_id)
+                VALUES ('a', 'USER001', NULL), ('b', 'USER001', NULL), ('c', 'USER001', 'team-x')""")
+    )
+    await db.execute(
+        text("""INSERT INTO custom_users(user_id, email, display_name)
+                VALUES ('USER001', 'u1@example.com', '홍길동'), ('USER002', 'u2@example.com', '김영희')""")
+    )
+    await db.commit()
 
 
-class FakeLiteLLMDB:
-    """LiteLLM_UserTable rows as {user_id: models}; answers the queries the router makes."""
-
-    def __init__(self, users: dict[str, list[str]], personal_keys: dict[str, int] | None = None):
-        self.users = users
-        self.personal_keys = personal_keys or {}
-
-    async def execute(self, stmt, params=None):
-        sql, p = str(stmt), params or {}
-        if "LiteLLM_TeamTable" in sql:
-            return _rows([])
-        if "unnest(models)" in sql:
-            counts: dict[str, int] = {}
-            for models in self.users.values():
-                for m in set(models):
-                    counts[m] = counts.get(m, 0) + 1
-            return _rows([{"entry": k, "n": v} for k, v in counts.items()])
-        if "LiteLLM_VerificationToken" in sql:
-            return _rows([{"user_id": u, "n": n} for u, n in self.personal_keys.items() if u in p["ids"]])
-        if "&&" in sql:
-            hits = [{"user_id": u, "models": m} for u, m in self.users.items() if set(m) & set(p["names"])]
-            return _rows(sorted(hits, key=lambda r: r["user_id"]))
-        if "= ANY(models)" in sql:
-            hits = [{"user_id": u, "models": m} for u, m in self.users.items() if p["group"] in m]
-            return _rows(sorted(hits, key=lambda r: r["user_id"]))
-        if "user_id = ANY(" in sql:
-            return _rows([{"user_id": u, "models": self.users[u]} for u in p["ids"] if u in self.users])
-        raise AssertionError(f"unexpected SQL: {sql}")
-
-
-PORTAL_USERS = {
-    "USER001": {"display_name": "홍길동", "email": "u1@example.com"},
-    "USER002": {"display_name": "김영희", "email": "u2@example.com"},
-}
-
-
-def _portal_db(mock_db, users=PORTAL_USERS):
-    async def execute(stmt, params=None):
-        ids = (params or {}).get("ids", [])
-        return _rows([{"user_id": u, **users[u]} for u in ids if u in users])
-
-    mock_db.execute = AsyncMock(side_effect=execute)
-    return mock_db
+def a_litellm():
+    litellm = MagicMock(get_model_info=AsyncMock(return_value=MODEL_INFO))
+    for name in ("create_access_group", "update_access_group", "delete_access_group", "update_user", "create_user"):
+        setattr(litellm, name, AsyncMock(return_value={}))
+    return litellm
 
 
 @pytest.fixture
-def env(mock_db, mock_litellm):
-    """(litellm db holder, litellm client): users USER001 in reasoning, USER002 custom, USER003 all."""
-    holder = {
-        "db": FakeLiteLLMDB(
-            {
-                "USER001": ["reasoning"],
-                "USER002": ["gpt-oss"],
-                "USER003": ["all-proxy-models", "reasoning"],
-            },
-            personal_keys={"USER001": 2},
-        )
-    }
-    app.dependency_overrides[get_litellm_db] = lambda: holder["db"]
-    _portal_db(mock_db)
-    mock_litellm.get_model_info = AsyncMock(return_value=MODEL_INFO)
-    for name in ("create_access_group", "update_access_group", "delete_access_group", "update_user", "create_user"):
-        setattr(mock_litellm, name, AsyncMock(return_value={}))
-    yield holder, mock_litellm
-    app.dependency_overrides.pop(get_litellm_db, None)
+async def litellm(client, db):
+    await three_people(db)
+    found = a_litellm()
+    sign_in(ADMIN, db)
+    app.dependency_overrides[get_litellm_client] = lambda: found
+    return found
+
+
+async def value(db, group, model="glm"):
+    db.add(Budget(model=model, scope="group", team_id=group, nanos=10**10, period="1d"))
+    await db.commit()
 
 
 # ─── listing ────────────────────────────────────────────────────────────────
 
 
-async def test_list_groups_models_and_user_counts(client_for_user, super_user, env):
-    async with client_for_user(super_user) as client:
-        resp = await client.get(URL)
+async def test_list_groups_models_and_user_counts(client, litellm):
+    resp = await client.get(URL)
     assert resp.status_code == 200, resp.text
     data = resp.json()
     groups = {g["name"]: g for g in data["groups"]}
@@ -109,6 +78,8 @@ async def test_list_groups_models_and_user_counts(client_for_user, super_user, e
         "models": [{"model_name": "glm", "locked": False}, {"model_name": "gpt-oss", "locked": False}],
         "locked": False,
         "user_count": 2,
+        "is_default": False,
+        "has_limits": False,
     }
     # config deployments carry "legacy": those memberships cannot be edited, the group not deleted
     assert groups["legacy"]["models"] == [
@@ -122,17 +93,66 @@ async def test_list_groups_models_and_user_counts(client_for_user, super_user, e
     assert models["mixed"] == {"model_name": "mixed", "editable": True, "access_groups": ["legacy"]}
 
 
-async def test_access_groups_are_super_user_only(client_for_user, regular_user, env):
-    async with client_for_user(regular_user) as client:
-        assert (await client.get(URL)).status_code == 403
-        assert (await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user009"]})).status_code == 403
+async def test_access_groups_are_super_user_only(client, litellm, db):
+    sign_in(person("USER001"), db)
+    assert (await client.get(URL)).status_code == 403
+    assert (await client.put(ORDER, json={"names": ["reasoning"]})).status_code == 403
+    assert (await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user009"]})).status_code == 403
 
 
-async def test_group_members(client_for_user, super_user, env):
-    async with client_for_user(super_user) as client:
-        resp = await client.get(f"{URL}/reasoning/users")
+async def names(client):
+    return [group["name"] for group in (await client.get(URL)).json()["groups"]]
+
+
+async def test_groups_come_in_their_order_and_the_one_for_everybody_last(client, litellm, db):
+    assert await names(client) == ["legacy", "reasoning"]
+    await save_order(db, ["reasoning", "legacy"], "ADMIN")
+    assert await names(client) == ["reasoning", "legacy"]
+    await save_default(db, "reasoning", "ADMIN")
+    await value(db, "legacy")
+    groups = (await client.get(URL)).json()["groups"]
+    assert [(g["name"], g["is_default"], g["has_limits"]) for g in groups] == [
+        ("legacy", False, True),
+        ("reasoning", True, False),
+    ]
+
+
+async def test_a_group_litellm_lost_is_listed_while_there_is_something_to_see_of_it(client, litellm, db):
+    await value(db, "lost")
+    await save_order(db, ["lost", "forgotten"], "ADMIN")
+    await people(db, KIM=["lost"])
+    first = (await client.get(URL)).json()["groups"][0]
+    assert first == {
+        "name": "lost",
+        "models": [],
+        "locked": False,
+        "user_count": 1,
+        "is_default": False,
+        "has_limits": True,
+    }
+    assert "forgotten" not in await names(client)
+    assert (await client.get(f"{URL}/lost/users")).json()["total"] == 1
+
+
+async def test_saving_the_order(client, litellm, db):
+    for group in ("a", "b", "c"):
+        await value(db, group)
+    await save_default(db, "b", "ADMIN")
+    sent = ["b", "c", "gone", "reasoning", "c"]
+    resp = await client.put(ORDER, json={"names": sent})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["users"] == [
+    assert resp.json() == {"names": ["c", "reasoning", "a", "legacy", "b"]}
+    assert await names(client) == ["c", "reasoning", "a", "legacy", "b"]
+    await save_default(db, None, "ADMIN")
+    assert (await names(client))[0] == "c", "the place of the default group is not saved"
+
+
+async def test_group_members(client, litellm):
+    resp = await client.get(f"{URL}/reasoning/users")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert (data["group"], data["total"], data["page"], data["page_size"]) == ("reasoning", 2, 1, 50)
+    assert data["users"] == [
         {
             "user_id": "USER001",
             "display_name": "홍길동",
@@ -152,23 +172,47 @@ async def test_group_members(client_for_user, super_user, env):
     ]
 
 
-async def test_users_who_can_call_a_model(client_for_user, super_user, env):
-    async with client_for_user(super_user) as client:
-        resp = await client.get(f"{URL}/model-users", params={"model": "gpt-oss"})
+async def test_users_who_can_call_a_model(client, litellm):
+    resp = await client.get(f"{URL}/model-users", params={"model": "gpt-oss"})
     assert resp.status_code == 200, resp.text
     via = {u["user_id"]: u["via"] for u in resp.json()["users"]}
     assert via == {"USER001": ["reasoning"], "USER002": ["direct"], "USER003": ["all", "reasoning"]}
 
 
+@pytest.mark.parametrize("path", ["reasoning/users?", "model-users?model=glm&"])
+async def test_people_come_in_pages_and_a_search_looks_at_all_of_them(client, litellm, db, path):
+    await people(db, **{f"P{i:03}": ["reasoning"] for i in range(120)})
+    third = (await client.get(f"{URL}/{path}page=3")).json()
+    assert third["total"] == 122 and len(third["users"]) == 22
+    assert [u["user_id"] for u in third["users"]][-2:] == ["USER001", "USER003"]
+    found = (await client.get(f"{URL}/{path}search=길동")).json()
+    assert found["total"] == 1 and found["users"][0]["user_id"] == "USER001"
+    assert (await client.get(f"{URL}/{path}page_size=1000")).status_code == 422
+
+
 # ─── group CRUD ─────────────────────────────────────────────────────────────
 
 
-async def test_create_group(client_for_user, super_user, env):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.post(URL, json={"name": "vision", "model_names": ["qwen", "mixed"]})
+async def test_create_group(client, litellm):
+    resp = await client.post(URL, json={"name": "vision", "model_names": ["qwen", "mixed"]})
     assert resp.status_code == 200, resp.text
     litellm.create_access_group.assert_awaited_once_with("vision", ["qwen", "mixed"])
+
+
+async def test_a_new_group_comes_after_the_others_and_before_the_one_for_everybody(client, litellm, db):
+    await save_default(db, "legacy", "ADMIN")
+    await value(db, "zeta")
+    await client.post(URL, json={"name": "alpha", "model_names": ["qwen"]})
+    assert await group_order(db) == GroupOrder(("reasoning", "zeta", "alpha"), "legacy")
+
+
+async def test_a_group_litellm_lost_gets_models_again_and_is_not_made_twice(client, litellm, db):
+    await value(db, "lost")
+    twice = await client.post(URL, json={"name": "lost", "model_names": ["qwen"]})
+    assert twice.status_code == 409 and "already exists" in twice.text
+    resp = await client.put(f"{URL}/lost", json={"model_names": ["qwen"]})
+    assert resp.status_code == 200, resp.text
+    litellm.create_access_group.assert_awaited_once_with("lost", ["qwen"])
 
 
 @pytest.mark.parametrize(
@@ -182,28 +226,22 @@ async def test_create_group(client_for_user, super_user, env):
         ({"name": "vision", "model_names": ["nope"]}, 400, "nope"),
     ],
 )
-async def test_create_group_rejects(client_for_user, super_user, env, body, status, match):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.post(URL, json=body)
+async def test_create_group_rejects(client, litellm, body, status, match):
+    resp = await client.post(URL, json=body)
     assert resp.status_code == status and match in resp.text, resp.text
     litellm.create_access_group.assert_not_awaited()
 
 
-async def test_update_group_models(client_for_user, super_user, env):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.put(f"{URL}/reasoning", json={"model_names": ["glm", "qwen"]})
+async def test_update_group_models(client, litellm):
+    resp = await client.put(f"{URL}/reasoning", json={"model_names": ["glm", "qwen"]})
     assert resp.status_code == 200, resp.text
     litellm.update_access_group.assert_awaited_once_with("reasoning", ["glm", "qwen"])
 
 
-async def test_config_only_group_gets_db_models_through_create(client_for_user, super_user, env):
+async def test_config_only_group_gets_db_models_through_create(client, litellm):
     """LiteLLM only knows groups on DB models, so a group carried by config models alone
     is "new" to /access_group: adding DB models goes through create, the locked ones stay."""
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.put(f"{URL}/legacy", json={"model_names": ["cfg-model", "mixed", "qwen"]})
+    resp = await client.put(f"{URL}/legacy", json={"model_names": ["cfg-model", "mixed", "qwen"]})
     assert resp.status_code == 200, resp.text
     litellm.create_access_group.assert_awaited_once_with("legacy", ["mixed", "qwen"])
     litellm.update_access_group.assert_not_awaited()
@@ -218,30 +256,61 @@ async def test_config_only_group_gets_db_models_through_create(client_for_user, 
         ("reasoning", ["cfg-model"], 400, "cfg-model"),
     ],
 )
-async def test_update_group_rejects(client_for_user, super_user, env, group, models, status, match):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.put(f"{URL}/{group}", json={"model_names": models})
+async def test_update_group_rejects(client, litellm, group, models, status, match):
+    resp = await client.put(f"{URL}/{group}", json={"model_names": models})
     assert resp.status_code == status and match in resp.text, resp.text
     litellm.update_access_group.assert_not_awaited()
     litellm.create_access_group.assert_not_awaited()
 
 
-async def test_delete_group_revokes_it_from_users(client_for_user, super_user, env):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.delete(f"{URL}/reasoning")
+async def test_delete_group_revokes_it_from_users(client, litellm, db):
+    resp = await client.delete(f"{URL}/reasoning")
     assert resp.status_code == 200, resp.text
     litellm.delete_access_group.assert_awaited_once_with("reasoning")
-    calls = {c.args[0]: c.kwargs["models"] for c in litellm.update_user.await_args_list}
-    assert calls == {"USER001": ["no-default-models"], "USER003": ["all-proxy-models"]}
-    assert resp.json()["revoked_users"] == 2
+    assert resp.json() == {"name": "reasoning", "revoked_users": 2}
+    assert await access(db) == {
+        "USER001": ["no-default-models"],
+        "USER002": ["gpt-oss"],
+        "USER003": ["all-proxy-models"],
+    }
 
 
-async def test_group_on_config_models_cannot_be_deleted(client_for_user, super_user, env):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.delete(f"{URL}/legacy")
+async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db):
+    await value(db, "reasoning")
+    await value(db, "legacy")
+    await save_order(db, ["reasoning", "legacy"], "ADMIN")
+    assert (await client.delete(f"{URL}/reasoning")).status_code == 200
+    assert await group_order(db) == GroupOrder(("legacy",), None)
+    assert [row.team_id for row in await db.scalars(select(Budget))] == ["legacy"]
+
+
+async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm, db):
+    await value(db, "lost")
+    await people(db, KIM=["lost", "glm"])
+    resp = await client.delete(f"{URL}/lost")
+    assert resp.status_code == 200 and resp.json()["revoked_users"] == 1, resp.text
+    litellm.delete_access_group.assert_not_awaited()
+    assert (await access(db))["KIM"] == ["glm"] and "lost" not in await names(client)
+
+
+async def test_the_group_for_everybody_is_not_deleted(client, litellm, db):
+    await save_default(db, "reasoning", "ADMIN")
+    resp = await client.delete(f"{URL}/reasoning")
+    assert resp.status_code == 409 and "everyone" in resp.text and "another" in resp.text
+    litellm.delete_access_group.assert_not_awaited()
+    assert (await access(db))["USER001"] == ["reasoning"]
+
+
+async def test_a_group_litellm_does_not_delete_keeps_its_people_and_values(client, litellm, db):
+    await value(db, "reasoning")
+    refusal = httpx.Response(400, json={"detail": {"error": "no"}}, request=httpx.Request("DELETE", "http://litellm"))
+    litellm.delete_access_group.side_effect = httpx.HTTPStatusError("400", request=refusal.request, response=refusal)
+    assert (await client.delete(f"{URL}/reasoning")).status_code == 502
+    assert (await access(db))["USER001"] == ["reasoning"] and len(list(await db.scalars(select(Budget)))) == 1
+
+
+async def test_group_on_config_models_cannot_be_deleted(client, litellm):
+    resp = await client.delete(f"{URL}/legacy")
     assert resp.status_code == 409 and "config" in resp.text
     litellm.delete_access_group.assert_not_awaited()
 
@@ -249,11 +318,9 @@ async def test_group_on_config_models_cannot_be_deleted(client_for_user, super_u
 # ─── user grants ────────────────────────────────────────────────────────────
 
 
-async def test_add_users_dry_run_classifies_without_writing(client_for_user, super_user, env):
-    _, litellm = env
+async def test_add_users_dry_run_classifies_without_writing(client, litellm, db):
     ids = ["user001", "user002", " user002 ", "user009", "홍길동", ""]
-    async with client_for_user(super_user) as client:
-        resp = await client.post(f"{URL}/reasoning/users", json={"user_ids": ids, "dry_run": True})
+    resp = await client.post(f"{URL}/reasoning/users", json={"user_ids": ids, "dry_run": True})
     assert resp.status_code == 200, resp.text
     assert resp.json()["results"] == [
         {"input": "user001", "user_id": "USER001", "status": "already", "logged_in": True, "display_name": "홍길동"},
@@ -261,41 +328,57 @@ async def test_add_users_dry_run_classifies_without_writing(client_for_user, sup
         {"input": "user009", "user_id": "USER009", "status": "pregranted", "logged_in": False, "display_name": None},
         {"input": "홍길동", "user_id": None, "status": "invalid", "logged_in": False, "display_name": None},
     ]
-    litellm.update_user.assert_not_awaited()
-    litellm.create_user.assert_not_awaited()
+    assert await access(db) == {
+        "USER001": ["reasoning"],
+        "USER002": ["gpt-oss"],
+        "USER003": ["all-proxy-models", "reasoning"],
+    }
 
 
-async def test_add_users_writes_grants_and_pregrants_new_users(client_for_user, super_user, env):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user002", "user009"]})
+async def test_add_users_writes_grants_and_pregrants_new_users(client, litellm, db):
+    sent = {"user_ids": ["user001", "user002", "user009", "user002"]}
+    resp = await client.post(f"{URL}/reasoning/users", json=sent)
     assert resp.status_code == 200, resp.text
-    litellm.update_user.assert_awaited_once_with("USER002", models=["gpt-oss", "reasoning"])
-    litellm.create_user.assert_awaited_once_with(
-        "USER009", None, models=["reasoning"], metadata={"portal_pregrant": True}
-    )
-    assert [r["status"] for r in resp.json()["results"]] == ["added", "pregranted"]
+    assert [r["status"] for r in resp.json()["results"]] == ["already", "added", "pregranted"]
+    now = await access(db)
+    assert now["USER002"] == ["gpt-oss", "reasoning"] and now["USER009"] == ["reasoning"]
+    again = await client.post(f"{URL}/reasoning/users", json=sent)
+    assert {r["status"] for r in again.json()["results"]} == {"already"}
 
 
-async def test_add_users_reports_a_failed_write_and_continues(client_for_user, super_user, env):
-    _, litellm = env
-    litellm.update_user = AsyncMock(side_effect=RuntimeError("litellm down"))
-    async with client_for_user(super_user) as client:
-        resp = await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user002", "user009"]})
+async def test_who_signed_in_without_a_row_in_litellm_gets_one_with_the_email(client, litellm, db):
+    await db.execute(text("INSERT INTO custom_users(user_id, email) VALUES ('USER009', 'u9@example.com')"))
+    await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user009"]})
+    row = (await db.execute(text('SELECT * FROM "LiteLLM_UserTable" WHERE user_id = \'USER009\''))).one()
+    assert (row.user_email, row.metadata) == ("u9@example.com", {"portal_pregrant": True})
+
+
+async def test_add_users_reports_who_was_not_written(client, litellm, db):
+    await db.execute(text("""ALTER TABLE "LiteLLM_UserTable" ADD CHECK (models <> '{gpt-oss,reasoning}')"""))
+    await db.commit()
+    resp = await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user001", "user002"]})
     assert resp.status_code == 200, resp.text
-    assert [r["status"] for r in resp.json()["results"]] == ["error", "pregranted"]
+    assert [r["status"] for r in resp.json()["results"]] == ["already", "error"]
 
 
-async def test_add_users_to_unknown_group(client_for_user, super_user, env):
-    async with client_for_user(super_user) as client:
-        resp = await client.post(f"{URL}/nope/users", json={"user_ids": ["user001"]})
+async def test_add_users_to_unknown_group(client, litellm):
+    resp = await client.post(f"{URL}/nope/users", json={"user_ids": ["user001"]})
     assert resp.status_code == 404
 
 
-async def test_remove_users(client_for_user, super_user, env):
-    _, litellm = env
-    async with client_for_user(super_user) as client:
-        resp = await client.post(f"{URL}/reasoning/users/remove", json={"user_ids": ["user001", "user002"]})
+async def test_remove_users(client, litellm, db):
+    sent = {"user_ids": ["user001", "user002", "홍길동"]}
+    dry = await client.post(f"{URL}/reasoning/users/remove", json=sent | {"dry_run": True})
+    assert (await access(db))["USER001"] == ["reasoning"]
+    resp = await client.post(f"{URL}/reasoning/users/remove", json=sent)
     assert resp.status_code == 200, resp.text
-    litellm.update_user.assert_awaited_once_with("USER001", models=["no-default-models"])
-    assert [r["status"] for r in resp.json()["results"]] == ["removed", "not_member"]
+    assert [r["status"] for r in resp.json()["results"]] == ["removed", "not_member", "invalid"]
+    assert dry.json()["results"] == resp.json()["results"]
+    assert (await access(db))["USER001"] == ["no-default-models"]
+
+
+async def test_remove_users_reports_who_was_not_written(client, litellm, db):
+    await db.execute(text("""ALTER TABLE "LiteLLM_UserTable" ADD CHECK (models <> '{no-default-models}')"""))
+    await db.commit()
+    resp = await client.post(f"{URL}/reasoning/users/remove", json={"user_ids": ["user001"]})
+    assert [r["status"] for r in resp.json()["results"]] == ["error"]

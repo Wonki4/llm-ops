@@ -413,8 +413,9 @@ async def revoke_model_from_user(user_id: str, model_name: str) -> dict:
 
 
 async def get_model_access(model_name: str) -> dict:
-    """Who can call a model: its model access groups, the users whose personal grant reaches it (and how),
-    the teams whose models list reaches it, and the unified access groups that include it."""
+    """Who can call a model: its model access groups, the users whose personal grant reaches it (and how; the
+    first 100 by id, user_count has all of them), the teams whose models list reaches it, and the unified
+    access groups that include it."""
     return await _run(access.model_access, model_name=model_name)
 
 

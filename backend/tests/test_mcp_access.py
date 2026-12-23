@@ -7,10 +7,12 @@ import httpx
 import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from sqlalchemy import text
 
 from app.mcp import access, tools
 from app.services.user_provisioning import PREGRANT_MARKER
-from tests.test_access_groups_api import MODEL_INFO, FakeLiteLLMDB, _portal_db
+from tests.test_access_groups_api import a_litellm, three_people, value
+from tests.test_group_members import people
 
 UNIFIED = [
     {
@@ -38,37 +40,27 @@ UNIFIED = [
 
 
 @pytest.fixture
-def env(monkeypatch, mock_db, mock_litellm, super_user):
+async def env(monkeypatch, db, super_user):
     """Tools as the super user. LiteLLM users: USER001 has reasoning, USER002 gpt-oss, USER003 everything."""
-    litellm_db = FakeLiteLLMDB(
-        {"USER001": ["reasoning"], "USER002": ["gpt-oss"], "USER003": ["all-proxy-models", "reasoning"]}
-    )
+    await three_people(db)
+    litellm = a_litellm()
 
     @asynccontextmanager
-    async def portal_session():
-        yield mock_db
+    async def session():
+        yield db
 
-    @asynccontextmanager
-    async def litellm_session():
-        yield litellm_db
-
-    monkeypatch.setattr(tools, "async_session_factory", portal_session)
+    monkeypatch.setattr(tools, "async_session_factory", session)
     monkeypatch.setattr(tools, "require_mcp_super_user", AsyncMock(return_value=super_user))
-    monkeypatch.setattr(access, "get_litellm_client", lambda: mock_litellm)
-    monkeypatch.setattr(access, "litellm_session_factory", litellm_session)
-    _portal_db(mock_db)
-    mock_db.commit = AsyncMock()
-    mock_litellm.get_model_info = AsyncMock(return_value=MODEL_INFO)
-    for name in ("create_access_group", "update_access_group", "update_user", "create_user"):
-        setattr(mock_litellm, name, AsyncMock(return_value={}))
-    mock_litellm.list_unified_access_groups = AsyncMock(return_value=UNIFIED)
-    mock_litellm.update_unified_access_group = AsyncMock(
+    monkeypatch.setattr(access, "get_litellm_client", lambda: litellm)
+    monkeypatch.setattr(access, "litellm_session_factory", session)
+    litellm.list_unified_access_groups = AsyncMock(return_value=UNIFIED)
+    litellm.update_unified_access_group = AsyncMock(
         side_effect=lambda group_id, *, access_model_names: {
             **next(g for g in UNIFIED if g["access_group_id"] == group_id),
             "access_model_names": access_model_names,
         }
     )
-    return mock_litellm
+    return litellm
 
 
 # ─── model access groups (model_info.access_groups) ───────────────────────────
@@ -102,6 +94,15 @@ async def test_a_missing_group_is_created_only_when_asked(env):
 
     env.create_access_group.assert_awaited_once_with("coding", ["qwen"])
     assert result["status"] == "created"
+
+
+async def test_a_group_without_models_left_gets_one_without_being_made_again(env, db):
+    await value(db, "lost")
+
+    result = await tools.add_model_to_model_access_group("qwen", "lost")
+
+    env.create_access_group.assert_awaited_once_with("lost", ["qwen"])
+    assert result["status"] == "added" and result["models"] == ["qwen"]
 
 
 async def test_a_config_model_cannot_join_a_model_access_group(env):
@@ -229,8 +230,8 @@ async def test_an_unknown_user_is_granted_only_when_asked(env):
     assert result["status"] == "pregranted"
 
 
-async def test_a_signed_in_user_without_a_litellm_row_gets_one(env, mock_db):
-    _portal_db(mock_db, {"USER009": {"display_name": "새 사용자", "email": "u9@example.com"}})
+async def test_a_signed_in_user_without_a_litellm_row_gets_one(env, db):
+    await db.execute(text("INSERT INTO custom_users(user_id, email) VALUES ('USER009', 'u9@example.com')"))
 
     result = await tools.grant_model_to_user("USER009", "qwen")
 
@@ -284,7 +285,21 @@ async def test_model_access_shows_groups_users_and_unified_groups(env):
     assert result["unified_access_groups"] == [
         {"access_group_id": "ag-1", "access_group_name": "research", "assigned_teams": ["Team A"]}
     ]
-    assert result["teams"] == []
+    assert result["user_count"] == 2
+    # LiteLLM reads a team without a list of models as every model
+    assert [(t["team_id"], t["via"]) for t in result["teams"]] == [
+        ("team-x", ["all"]),
+        ("team-y", ["all"]),
+        ("team-z", ["all"]),
+    ]
+
+
+async def test_model_access_shows_the_first_of_many_people(env, db):
+    await people(db, **{f"P{i:03}": ["glm"] for i in range(150)})
+
+    result = await tools.get_model_access("glm")
+
+    assert result["user_count"] == 152 and len(result["users"]) == 100
 
 
 @pytest.mark.parametrize(

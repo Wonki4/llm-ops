@@ -2948,7 +2948,6 @@
     "deleteConfirm": "“{name}” 그룹을 삭제할까요? 모델에서 그룹이 빠지고, 사용자 {users}명의 개인 키 권한에서도 빠집니다.",
     "deleted": "“{name}” 그룹을 삭제했습니다 (사용자 {users}명 권한 회수)",
     "deleteFailed": "그룹을 삭제하지 못했습니다",
-    "revokeFailedUsers": "권한을 회수하지 못한 사용자: {users}",
     "modelsSection": "모델 ({count})",
     "editModels": "모델 편집",
     "usersSection": "권한 있는 사용자 ({count})",

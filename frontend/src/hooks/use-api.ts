@@ -1213,7 +1213,7 @@ export function useUpdateAccessGroup() {
 
 export function useDeleteAccessGroup() {
   return useAccessGroupMutation((group: string) =>
-    apiFetch<{ revoked_users: number; failed_users: string[] }>(accessGroupPath(group), { method: "DELETE" }),
+    apiFetch<{ revoked_users: number }>(accessGroupPath(group), { method: "DELETE" }),
   );
 }
 

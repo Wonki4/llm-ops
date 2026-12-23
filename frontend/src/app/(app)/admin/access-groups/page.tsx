@@ -121,7 +121,6 @@ function GroupDetail({
     del.mutate(group.name, {
       onSuccess: (r) => {
         toast.success(t("deleted", { name: group.name, users: r.revoked_users }));
-        if (r.failed_users.length) toast.error(t("revokeFailedUsers", { users: r.failed_users.join(", ") }));
         onDeleted();
       },
       onError: (e) => toast.error(e instanceof Error ? e.message : t("deleteFailed")),
