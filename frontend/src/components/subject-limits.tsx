@@ -63,7 +63,7 @@ function RowName({ row, table }: { row: LimitRow; table: LimitsTable }) {
       </>
     );
   return (
-    <p className="font-mono text-xs leading-5 break-all">
+    <p className="font-mono text-xs leading-5 wrap-anywhere">
       {row.model}
       {!row.priced && (
         <Badge variant="outline" className="ml-2 font-sans" title={t("noPriceHint")}>
@@ -136,7 +136,7 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
 function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: string; value: string; dollar?: boolean; bad: boolean; faint: boolean; disabled?: boolean; autoFocus?: boolean; onChange: (text: string) => void }) {
   const t = useTranslations("subjectLimits");
   return (
-    <div className="relative w-28 sm:w-32">
+    <div className="relative w-28 max-md:w-30 @4xl:w-32">
       {dollar && value && <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-sm font-normal text-muted-foreground">$</span>}
       <Input
         {...props}
@@ -146,7 +146,7 @@ function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: st
         placeholder={t("noLimit")}
         value={value}
         onChange={(e) => props.onChange(e.target.value)}
-        className={cn("h-8 text-right font-normal tabular-nums", faint && "text-muted-foreground")}
+        className={cn("h-8 px-2.5 text-right font-normal tabular-nums", faint && "text-muted-foreground")}
       />
     </div>
   );
@@ -178,7 +178,14 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   return (
     <TableRow className={cn("max-sm:block max-sm:py-2", total && "font-bold")}>
       <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1 sm:pt-3.5">
-        <RowName row={row} table={table} />
+        <div className="sm:min-w-28">
+          <RowName row={row} table={table} />
+          {!isDefault && !raised && canGiveUp(row) && (
+            <Button type="button" variant="ghost" size="sm" className="-ml-2 h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
+              {draft.reset ? tc("cancel") : resetName}
+            </Button>
+          )}
+        </div>
       </TableCell>
       {hasSpend && (
         <Cell name={t("spent")} className="sm:pt-3.5">
@@ -186,7 +193,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
         </Cell>
       )}
       <Cell name={t("budget")}>
-        <div className="grid grid-cols-[auto_auto] justify-end gap-1.5">
+        <div className="grid grid-cols-[auto_auto] justify-end justify-items-end gap-1.5 sm:@max-3xl:grid-cols-[auto]">
           {input("budget", t("budget"), row.other_budget, row.own_budget)}
           <PeriodInput
             name={name}
@@ -216,13 +223,6 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
           )}
         </Cell>
       ))}
-      <TableCell className="text-right align-top max-sm:block max-sm:py-1">
-        {!isDefault && !raised && canGiveUp(row) && (
-          <Button type="button" variant="ghost" size="sm" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
-            {draft.reset ? tc("cancel") : resetName}
-          </Button>
-        )}
-      </TableCell>
     </TableRow>
   );
 }
@@ -295,7 +295,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         )}
       </div>
       {models.length > MANY && <Input type="search" className="max-w-xs" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("searchModel")} aria-label={t("searchModel")} />}
-      <div className="rounded-lg border">
+      <div className="@container rounded-lg border">
         <Table className="max-sm:block">
           <TableHeader className="max-sm:hidden">
             <TableRow>
@@ -304,7 +304,6 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
                   {name}
                 </TableHead>
               ))}
-              {edit && <TableHead className="w-28" />}
             </TableRow>
           </TableHeader>
           <TableBody className="max-sm:block">

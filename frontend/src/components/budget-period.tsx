@@ -70,7 +70,7 @@ export function PeriodInput({ name, draft, before, other, disabled, faint, bad, 
         aria-label={t("label", { name })}
         value={choice || "other"}
         disabled={disabled}
-        className={cn(SMALL, "w-26 px-2.5 sm:w-27", color)}
+        className={cn(SMALL, "w-26 px-2.5 sm:w-28", color)}
         onValueChange={(value) => onChange({ ...draft, choice: value === "other" ? "" : (value as PeriodDraft["choice"]) })}
       >
         {!choice && <FormSelectItem value="other">{text.period(other)}</FormSelectItem>}
@@ -82,9 +82,9 @@ export function PeriodInput({ name, draft, before, other, disabled, faint, bad, 
         <FormSelectItem value="custom">{t("custom")}</FormSelectItem>
       </FormSelect>
       {choice === "custom" && (
-        <div className="col-span-full flex justify-end gap-1.5">
+        <div className="col-span-full flex justify-end gap-1.5 sm:@max-2xl:flex-col sm:@max-2xl:items-end">
           {unit === "h" ? (
-            <FormSelect size="sm" aria-label={t("countLabel", { name })} aria-invalid={bad || undefined} value={count} disabled={disabled} className={cn(SMALL, "w-20 tabular-nums", color)} onValueChange={(value) => onChange({ ...draft, count: value })}>
+            <FormSelect size="sm" aria-label={t("countLabel", { name })} aria-invalid={bad || undefined} value={count} disabled={disabled} className={cn(SMALL, "w-16 px-2.5 tabular-nums", color)} onValueChange={(value) => onChange({ ...draft, count: value })}>
               {HOURS.map((x) => (
                 <FormSelectItem key={x} value={x}>
                   {x}
@@ -92,14 +92,14 @@ export function PeriodInput({ name, draft, before, other, disabled, faint, bad, 
               ))}
             </FormSelect>
           ) : (
-            <Input aria-label={t("countLabel", { name })} aria-invalid={bad || undefined} inputMode="numeric" value={count} disabled={disabled} className={cn(SMALL, "w-20 text-right tabular-nums", color)} onChange={(e) => onChange({ ...draft, count: e.target.value })} />
+            <Input aria-label={t("countLabel", { name })} aria-invalid={bad || undefined} inputMode="numeric" value={count} disabled={disabled} className={cn(SMALL, "w-16 px-2.5 text-right tabular-nums", color)} onChange={(e) => onChange({ ...draft, count: e.target.value })} />
           )}
           <FormSelect
             size="sm"
             aria-label={t("unitLabel", { name })}
             value={unit}
             disabled={disabled}
-            className={cn(SMALL, "w-26 px-2.5 sm:w-27", color)}
+            className={cn(SMALL, "w-26 px-2.5", color)}
             onValueChange={(value) => onChange({ ...draft, unit: value as "h" | "d", count: value === "h" && !HOURS.includes(Number(count)) ? "" : count })}
           >
             <FormSelectItem value="h">{t("everyHours")}</FormSelectItem>
