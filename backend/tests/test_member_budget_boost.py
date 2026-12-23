@@ -139,7 +139,7 @@ async def test_apply_boost_updates_existing_active_preserving_original(mock_db):
     mock_db.refresh = AsyncMock()
     new_expiry = datetime.now(UTC) + timedelta(days=30)
     with patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=existing)), \
-         patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=999.0)) as reb:
+         patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=999.0)):
         boost = await apply_member_budget_boost(
             mock_db, litellm, MagicMock(),
             team_id="t", user_id="u", boost_max_budget=100.0,
@@ -153,7 +153,6 @@ async def test_apply_boost_updates_existing_active_preserving_original(mock_db):
     # ...but original_max_budget is PRESERVED (never re-snapshotted from the
     # already-boosted current budget), so revert still restores the true 10.
     assert boost.original_max_budget == 10.0
-    reb.assert_not_awaited()
     mock_db.add.assert_not_called()
     litellm.update_team_member.assert_awaited_once_with("t", "u", max_budget_in_team=100.0)
 
@@ -238,7 +237,8 @@ async def test_create_boost_updates_when_active_exists(super_user, mock_litellm,
     )
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
-        with patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=existing)):
+        with patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=existing)), \
+             patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=50.0)):
             resp = await client.post(
                 "/api/teams/team-1/members/user002/budget-boost",
                 json={"max_budget": 100.0, "expires_at": _future_iso()},
@@ -267,7 +267,8 @@ async def test_cancel_boost_restores_original(super_user, mock_litellm, mock_db)
     )
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
-        resp = await client.delete("/api/teams/team-1/members/user002/budget-boost")
+        with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=50.0)):
+            resp = await client.delete("/api/teams/team-1/members/user002/budget-boost")
     finally:
         from app.main import app
         app.dependency_overrides.clear()

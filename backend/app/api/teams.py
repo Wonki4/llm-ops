@@ -15,7 +15,9 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
-from app.services.member_budget_boost import apply_member_budget_boost, serialize_boost
+from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none
+from app.services.member_budget_boost import apply_member_budget_boost, serialize_boost, set_in_litellm
+from app.services.subject_limits import change_member_budget as set_member_budget
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
 
@@ -141,9 +143,9 @@ async def _get_default_member_limits(litellm_db: AsyncSession, team_id: str) -> 
     if not row:
         return empty
     return {
-        "budget": float(row["max_budget"]) if row["max_budget"] is not None else None,
-        "tpm": int(row["tpm_limit"]) if row["tpm_limit"] is not None else None,
-        "rpm": int(row["rpm_limit"]) if row["rpm_limit"] is not None else None,
+        "budget": limit_or_none(row["max_budget"], NO_BUDGET),
+        "tpm": limit_or_none(row["tpm_limit"], NO_RATE),
+        "rpm": limit_or_none(row["rpm_limit"], NO_RATE),
     }
 
 
@@ -436,11 +438,11 @@ async def get_team_detail(
         "is_admin": user.global_role == GlobalRole.SUPER_USER or user.user_id in all_admins,
         "my_membership": {
             "spend": float(membership_row["spend"]) if membership_row else 0,
-            "max_budget": membership_row["max_budget"] if membership_row else None,
+            "max_budget": limit_or_none(membership_row["max_budget"], NO_BUDGET) if membership_row else None,
             "budget_duration": membership_row["budget_duration"] if membership_row else None,
             "budget_reset_at": (membership_row["budget_reset_at"].isoformat() if membership_row and membership_row["budget_reset_at"] else None),
-            "tpm_limit": membership_row["tpm_limit"] if membership_row else None,
-            "rpm_limit": membership_row["rpm_limit"] if membership_row else None,
+            "tpm_limit": limit_or_none(membership_row["tpm_limit"], NO_RATE) if membership_row else None,
+            "rpm_limit": limit_or_none(membership_row["rpm_limit"], NO_RATE) if membership_row else None,
         },
     }
 
@@ -534,9 +536,9 @@ async def list_team_members(
     membership_budget = {
         r["user_id"]: {
             "spend": float(r["membership_spend"] or 0),
-            "max_budget": float(r["membership_max_budget"]) if r["membership_max_budget"] is not None else None,
-            "tpm_limit": int(r["membership_tpm_limit"]) if r["membership_tpm_limit"] is not None else None,
-            "rpm_limit": int(r["membership_rpm_limit"]) if r["membership_rpm_limit"] is not None else None,
+            "max_budget": limit_or_none(r["membership_max_budget"], NO_BUDGET),
+            "tpm_limit": limit_or_none(r["membership_tpm_limit"], NO_RATE),
+            "rpm_limit": limit_or_none(r["membership_rpm_limit"], NO_RATE),
         }
         for r in paged_rows
     }
@@ -899,6 +901,7 @@ async def change_member_budget(
     member_id: str,
     body: ChangeBudgetRequest,
     user: CustomUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
@@ -911,15 +914,18 @@ async def change_member_budget(
     implementation reused any budget row with a matching amount, so two members
     set to the same budget silently shared one row). The tpm/rpm limits are
     enforced on a per-(team, user) counter, so they hold across all of the
-    member's keys rather than multiplying per key. Requires team admin or super
-    user.
+    member's keys rather than multiplying per key. The gateway's budget over all
+    models follows where one applies. Requires team admin or super user.
     """
     await require_team_admin(user, team_id, litellm_db)
 
-    await litellm.update_team_member(
+    await set_member_budget(
+        db,
+        litellm,
         team_id,
         member_id,
-        max_budget_in_team=body.max_budget,
+        body.max_budget,
+        user.user_id,
         tpm_limit=body.tpm_limit,
         rpm_limit=body.rpm_limit,
     )
@@ -988,9 +994,7 @@ async def cancel_budget_boost(
         raise HTTPException(status_code=404, detail="No active boost for this member")
 
     try:
-        await litellm.update_team_member(
-            team_id, member_id, max_budget_in_team=boost.original_max_budget
-        )
+        await set_in_litellm(litellm, litellm_db, team_id, member_id, boost.original_max_budget)
     except Exception as e:  # noqa: BLE001 — leave active so the worker still reverts
         logger.exception("Boost cancel restore failed for %s/%s", team_id, member_id)
         raise HTTPException(status_code=502, detail=f"Failed to restore budget: {e}")
@@ -1148,39 +1152,13 @@ async def remove_team_member(
 
 
 class UpdateTeamSettingsRequest(BaseModel):
-    default_member_budget: float | None = None
-    # Per-member default TPM/RPM, stored on the team's shared default member
-    # budget (team_member scope). Distinct from default_tpm_limit/rpm_limit
-    # below, which seed a new KEY's limits at generation time.
-    default_member_tpm_limit: int | None = None
-    default_member_rpm_limit: int | None = None
     membership_duration: str | None = None  # e.g. "90d", "180d", "365d"
+    # These seed a new key's limits when it is made. What applies to each member is set in subject_limits.
     default_tpm_limit: int | None = None
     default_rpm_limit: int | None = None
     description: str | None = None
     budget_request_max_amount: float | None = None
     budget_request_allowed_days: list[str] | None = None
-
-
-def _changed_member_budget_kwargs(updates: dict, current: dict) -> dict:
-    """LiteLLM /team/update kwargs for ONLY the member-budget fields whose value
-    actually changed vs ``current`` ({"budget","tpm","rpm"}).
-
-    Returns {} when the member-budget group is unchanged. This is the guard that
-    stops a settings save that isn't touching the member budget (e.g. only the
-    description or TPM changed, while the frontend re-sends every field) from
-    forwarding ``team_member_budget``/tpm/rpm to LiteLLM — which would make it
-    rewrite ``metadata.team_member_budget_id`` and re-upsert the shared default
-    member budget row, releasing the team's default member budget.
-    """
-    kwargs: dict = {}
-    if "default_member_budget" in updates and updates["default_member_budget"] != current["budget"]:
-        kwargs["team_member_budget"] = updates["default_member_budget"]
-    if "default_member_tpm_limit" in updates and updates["default_member_tpm_limit"] != current["tpm"]:
-        kwargs["team_member_tpm_limit"] = updates["default_member_tpm_limit"]
-    if "default_member_rpm_limit" in updates and updates["default_member_rpm_limit"] != current["rpm"]:
-        kwargs["team_member_rpm_limit"] = updates["default_member_rpm_limit"]
-    return kwargs
 
 
 @router.put("/{team_id}/settings")
@@ -1189,7 +1167,6 @@ async def update_team_settings(
     body: UpdateTeamSettingsRequest,
     user: CustomUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    litellm: LiteLLMClient = Depends(get_litellm_client),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
     """Update team settings. Requires team admin or super user."""
@@ -1210,22 +1187,6 @@ async def update_team_settings(
     ]
     if _bad_presets:
         raise HTTPException(status_code=400, detail=f"Invalid period presets: {_bad_presets}")
-
-    # Default member budget + per-member TPM/RPM all live on the team's shared
-    # default member budget row (team_member scope, keyed off
-    # metadata.team_member_budget_id); they apply per-member (across all of a
-    # member's keys) to everyone without a dedicated override budget.
-    #
-    # Forward ONLY the member-budget fields that actually changed. The frontend
-    # re-sends every field on each save, so without this diff a save that doesn't
-    # touch the member budget (e.g. only the description or TPM changed) would
-    # still push team_member_budget to /team/update, making LiteLLM rewrite
-    # metadata.team_member_budget_id and re-upsert the shared budget row —
-    # releasing the team's default member budget.
-    current_member_limits = await _get_default_member_limits(litellm_db, team_id)
-    member_budget_kwargs = _changed_member_budget_kwargs(updates, current_member_limits)
-    if member_budget_kwargs:
-        await litellm.update_team(team_id, **member_budget_kwargs)
 
     # Store team-scoped portal settings (membership_duration, default TPM/RPM).
     portal_setting_keys = {

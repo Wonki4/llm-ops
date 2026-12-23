@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
 from app.db.models.custom_model_spend import CustomModelSpend as Spend
 from app.db.models.custom_model_spend import CustomSpendBatch
 from app.jobs.apply_cost_schedule import schedule_tz
@@ -68,6 +69,18 @@ def this_month(now: datetime) -> tuple[str, str]:
 
 def dollars(nanos: int | None) -> float | None:
     return None if nanos is None else nanos / DOLLAR
+
+
+async def raises(db: AsyncSession, team_id: str | None = None) -> dict[Subject, int]:
+    """The members whose budget over all models is raised for a time, with the raised amount.
+
+    A raise only lifts a budget: nobody gets one through it, and a higher one stays.
+    """
+    where = [Boost.status == "active", Boost.expires_at > datetime.now(UTC)]
+    if team_id is not None:
+        where.append(Boost.team_id == team_id)
+    rows = await db.execute(select(Boost.team_id, Boost.user_id, Boost.boost_max_budget).where(*where))
+    return {Subject("team_user", team, user): round(amount * DOLLAR) for team, user, amount in rows}
 
 
 # ─── Writing ──────────────────────────────────────────────────

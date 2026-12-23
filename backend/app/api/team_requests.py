@@ -19,9 +19,10 @@ from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.services.member_budget_boost import (
     apply_member_budget_boost,
-    resolve_effective_budget,
+    budget_to_raise,
     serialize_boost,
 )
+from app.services.subject_limits import change_member_budget
 
 router = APIRouter(prefix="/api/team-requests", tags=["team-requests"])
 
@@ -377,7 +378,7 @@ async def approve_request(
         )
     elif req.request_type == "budget":
         original = (
-            await resolve_effective_budget(litellm_db, req.team_id, req.requester_id)
+            await budget_to_raise(db, litellm_db, req.team_id, req.requester_id)
             if req.requested_duration_days
             else None
         )
@@ -396,10 +397,8 @@ async def approve_request(
             # (teams.change_member_budget) — LiteLLM clone-on-writes a
             # dedicated budget row for this member, so approving two requests
             # for the same amount never makes them share one row.
-            await litellm.update_team_member(
-                req.team_id,
-                req.requester_id,
-                max_budget_in_team=req.requested_budget,
+            await change_member_budget(
+                db, litellm, req.team_id, req.requester_id, req.requested_budget, user.user_id
             )
 
     req.status = JoinRequestStatus.APPROVED

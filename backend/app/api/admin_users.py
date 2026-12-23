@@ -13,7 +13,7 @@ from app.auth.deps import require_super_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.litellm_totals import write_user_row
+from app.services.litellm_totals import NO_BUDGET, limit_or_none, write_user_row
 from app.services.personal_access import (
     access_groups_from_model_info,
     grant_state,
@@ -218,7 +218,7 @@ async def get_user_detail(
             "team_alias": t["team_alias"],
             "is_admin": user_id in (t["admins"] or []),
             "spend": float(t["membership_spend"] or 0),
-            "max_budget": float(t["membership_max_budget"]) if t["membership_max_budget"] is not None else None,
+            "max_budget": limit_or_none(t["membership_max_budget"], NO_BUDGET),
         }
         for t in teams_result.mappings()
     ]

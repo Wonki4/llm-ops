@@ -15,6 +15,7 @@ from sqlalchemy import select, text
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.session import async_session_factory, litellm_session_factory
+from app.services.member_budget_boost import set_in_litellm
 
 logger = logging.getLogger(__name__)
 
@@ -50,10 +51,8 @@ async def revert_expired_boosts(now: datetime) -> int:
             for boost in expired:
                 try:
                     if await _membership_exists(litellm_db, boost.team_id, boost.user_id):
-                        await litellm.update_team_member(
-                            boost.team_id,
-                            boost.user_id,
-                            max_budget_in_team=boost.original_max_budget,
+                        await set_in_litellm(
+                            litellm, litellm_db, boost.team_id, boost.user_id, boost.original_max_budget
                         )
                     boost.status = "reverted"
                     boost.reverted_at = datetime.now(UTC)

@@ -24,6 +24,7 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
 from app.services.litellm_totals import (
+    MONTH,
     NO_BUDGET,
     NO_RATE,
     UNCHANGED,
@@ -42,6 +43,7 @@ from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_mo
 logger = logging.getLogger(__name__)
 
 _ALL_TEAM_MODELS = "all-team-models"
+_RAISED = "임시 증액 중에는 합계 예산을 고칠 수 없습니다. 증액을 먼저 취소하세요."
 
 
 class Change(BaseModel):
@@ -322,9 +324,7 @@ async def save_rows(
     if total and total.has_rate and not table["total_rate"]:
         raise HTTPException(status_code=422, detail="기본값에는 모든 모델 합계의 TPM, RPM을 정할 수 없습니다.")
     if total and table["boost"] and (total.reset or total.has_budget):
-        raise HTTPException(
-            status_code=409, detail="임시 증액 중에는 합계 예산을 고칠 수 없습니다. 증액을 먼저 취소하세요."
-        )
+        raise HTTPException(status_code=409, detail=_RAISED)
 
     stamp = {"updated_by": by}
     for model, change in changes.items():
@@ -369,6 +369,20 @@ def _for_litellm(subject: Subject, total: Change, row: dict) -> dict:
         if budget is None and subject.scope == "team_user" and subject.user_id and row["other_budget"] is not None:
             budget = NO_BUDGET
     return {"budget": budget, "rate": (total.tpm, total.rpm) if total.has_rate else UNCHANGED}
+
+
+async def change_member_budget(
+    db: AsyncSession, litellm: LiteLLMClient, team_id: str, user_id: str, budget: float, by: str, **rate: int | None
+) -> None:
+    """Set one member's budget in LiteLLM, and the new one with it where one applies. The caller commits."""
+    member = Subject("team_user", team_id, user_id)
+    if not await follow_litellm(db, member, budget, by):
+        await litellm.update_team_member(team_id, user_id, max_budget_in_team=budget, **rate)
+        return
+    if await active_boost(db, team_id, user_id):
+        raise HTTPException(status_code=409, detail=_RAISED)
+    given = {name: value for name, value in rate.items() if value is not None}
+    await litellm.patch_team_member(team_id, user_id, max_budget_in_team=budget, budget_duration=MONTH, **given)
 
 
 async def follow_litellm(db: AsyncSession, subject: Subject, budget: float | None, by: str) -> bool:

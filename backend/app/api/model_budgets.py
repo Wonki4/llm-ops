@@ -17,7 +17,7 @@ from app.auth.deps import get_current_user
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.model_budgets import ALL_MODELS, Subject, dollars, spend_of, this_month
+from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spend_of, this_month
 from app.services.model_rate_limits import Caller, pick, source_of, team_names
 
 router = APIRouter(tags=["model-budgets"])
@@ -36,7 +36,9 @@ class _Shown:
     key_alias: str | None = None
 
 
-async def _with_spend(db: AsyncSession, rules: Iterable[Budget], shown: list[_Shown]) -> dict:
+async def _with_spend(
+    db: AsyncSession, rules: Iterable[Budget], shown: list[_Shown], raised: dict[Subject, int] | None = None
+) -> dict:
     """What a page shows. Subjects without any budget are left out."""
     by_model = defaultdict(list)
     for rule in rules:
@@ -50,6 +52,9 @@ async def _with_spend(db: AsyncSession, rules: Iterable[Budget], shown: list[_Sh
     spent = await spend_of(db, month, {one.subject for one, _ in applied})
     subjects = []
     for one, budgets in applied:
+        amounts = {model: rule.nanos for model, rule in budgets.items()}
+        if amounts.get(ALL_MODELS) is not None:
+            amounts[ALL_MODELS] = max(amounts[ALL_MODELS], (raised or {}).get(one.subject, 0))
         of_subject = spent.get(one.subject, {})
         totals = of_subject | {ALL_MODELS: sum(of_subject.values())}
         models = sorted(budgets.keys() | of_subject.keys(), key=lambda model: (model != ALL_MODELS, model))
@@ -62,7 +67,7 @@ async def _with_spend(db: AsyncSession, rules: Iterable[Budget], shown: list[_Sh
                     {
                         "model": model,
                         "spent": dollars(totals.get(model, 0)),
-                        "budget": dollars(rule.nanos) if rule else None,
+                        "budget": dollars(amounts.get(model)),
                         "source": source_of(rule) if rule else None,
                         "rule_id": str(rule.id) if rule else None,
                     }
@@ -129,4 +134,4 @@ async def list_mine(
         _Shown(Subject("team", team_id), Caller(user_id="", team_id=team_id, key_hash=""), alias),
         _Shown(Subject("team_user", team_id, user_id), member, alias),
     ]
-    return await _with_spend(db, await _rules_for(db, user_id, [team_id], []), shown)
+    return await _with_spend(db, await _rules_for(db, user_id, [team_id], []), shown, await raises(db, team_id))

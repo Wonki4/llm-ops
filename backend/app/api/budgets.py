@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import require_super_user
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_litellm_db
+from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none
 
 router = APIRouter(prefix="/api/budgets", tags=["budgets"])
 
@@ -82,12 +83,12 @@ async def list_budgets(
     budgets = [
         {
             "budget_id": r["budget_id"],
-            "max_budget": r["max_budget"],
+            "max_budget": limit_or_none(r["max_budget"], NO_BUDGET),
             "soft_budget": r["soft_budget"],
             "budget_duration": r["budget_duration"],
             "budget_reset_at": r["budget_reset_at"].isoformat() if r["budget_reset_at"] else None,
-            "tpm_limit": r["tpm_limit"],
-            "rpm_limit": r["rpm_limit"],
+            "tpm_limit": limit_or_none(r["tpm_limit"], NO_RATE),
+            "rpm_limit": limit_or_none(r["rpm_limit"], NO_RATE),
             "created_at": r["created_at"].isoformat() if r["created_at"] else None,
             "created_by": r["created_by"],
             "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,

@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
+from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.services.litellm_totals import NO_BUDGET, limit_or_none
+from app.services.model_budgets import ALL_MODELS, dollars
+from app.services.model_rate_limits import Caller, pick
 
 
 async def _team_default_member_budget(litellm_db: AsyncSession, team_id: str) -> float | None:
@@ -55,8 +59,34 @@ async def resolve_effective_budget(
     )
     row = result.mappings().first()
     if row and row["max_budget"] is not None:
-        return float(row["max_budget"])
+        return limit_or_none(float(row["max_budget"]), NO_BUDGET)
     return await _team_default_member_budget(litellm_db, team_id)
+
+
+async def budget_to_raise(db: AsyncSession, litellm_db: AsyncSession, team_id: str, user_id: str) -> float | None:
+    """The budget a raise lifts for a time: LiteLLM's, or the gateway's where LiteLLM applies none."""
+    held = await resolve_effective_budget(litellm_db, team_id, user_id)
+    if held is not None:
+        return held
+    of_members = select(Budget).where(
+        Budget.scope == "team_user",
+        Budget.model == ALL_MODELS,
+        Budget.team_id.in_(["", team_id]),
+        Budget.user_id.in_(["", user_id]),
+    )
+    rule = pick(list(await db.scalars(of_members)), Caller(user_id, team_id, "")).get("team_user")
+    return rule and dollars(rule.nanos)
+
+
+async def set_in_litellm(
+    litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, user_id: str, budget: float
+) -> None:
+    """Raise or restore the budget LiteLLM applies to a member.
+
+    Where it applies none, one for the time of the raise would hold them at all they ever spent.
+    """
+    if await resolve_effective_budget(litellm_db, team_id, user_id) is not None:
+        await litellm.update_team_member(team_id, user_id, max_budget_in_team=budget)
 
 
 def serialize_boost(row: CustomMemberBudgetBoost) -> dict:
@@ -125,7 +155,7 @@ async def apply_member_budget_boost(
         boost = existing
         await db.flush()
     else:
-        original = await resolve_effective_budget(litellm_db, team_id, user_id)
+        original = await budget_to_raise(db, litellm_db, team_id, user_id)
         if original is None:
             raise HTTPException(
                 status_code=400,
@@ -148,7 +178,7 @@ async def apply_member_budget_boost(
             raise HTTPException(status_code=409, detail="An active boost already exists for this member")
 
     try:
-        await litellm.update_team_member(team_id, user_id, max_budget_in_team=boost_max_budget)
+        await set_in_litellm(litellm, litellm_db, team_id, user_id, boost_max_budget)
     except Exception as e:  # noqa: BLE001 — surfaced as 502; get_db rolls back the reserved row
         raise HTTPException(status_code=502, detail=f"Failed to apply boosted budget: {e}")
 
