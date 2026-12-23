@@ -101,6 +101,30 @@ async def test_personal_and_team_keys_have_their_own_budget(upstreams, redis):
     assert (await call(body=CHAT, headers=bearer("sk-personal-1"))).status_code == 200
 
 
+async def test_the_budget_of_a_group_is_for_each_person_in_it(upstreams, redis):
+    backend = upstreams.backend
+    backend.groups = ["developers", "everyone"]
+    backend.budgets = [
+        budget("user", 5 * DOLLAR),
+        budget("group", ON_A, team_id="everyone"),
+        budget("group", 2 * ON_A, team_id="developers"),
+    ]
+    hong, kim = hash_key("sk-hong"), hash_key("sk-kim")
+    backend.owners = {hong: ["HONG", "", ["everyone"]], kim: ["KIM", "", ["everyone"]]}
+
+    async def calls(key, times):
+        return [(await call(headers=bearer(key))).status_code for _ in range(times)]
+
+    assert await calls("sk-hong", 2) == [200, 429]
+    assert await calls("sk-kim", 1) == [200], "what HONG spent is not KIM's"
+    # In the next group HONG goes on with what was spent.
+    backend.owners[hong] = ["HONG", "", ["everyone", "developers"]]
+    limit_rules._owners.clear()
+    assert await calls("sk-hong", 2) == [200, 429]
+    blocked = await call(headers=bearer("sk-kim"))
+    assert f"${ON_A / DOLLAR:,.2f} per month per user (personal keys)" in blocked.json()["error"]["message"]
+
+
 async def test_the_answer_that_reaches_the_budget_is_the_last(upstreams, redis):
     upstreams.backend.budgets = [budget("user", DOLLAR)]
     assert [(await call()).status_code for _ in range(4)] == [200, 200, 429, 429]

@@ -98,7 +98,7 @@ async def add_spend(db: AsyncSession, litellm_db: AsyncSession, batch_id: str, r
     of_time: dict[type, dict[tuple, int]] = {table: defaultdict(int) for table in _KEPT}
     now = _now()
     for r in rows:
-        user, team = owners.get(r.key_hash, ("", "")) if r.key_hash in unknown else (r.user_id, r.team_id)
+        user, team = owners.get(r.key_hash, ("", ""))[:2] if r.key_hash in unknown else (r.user_id, r.team_id)
         user, team, model, deployment = map(_clean, (user, team, r.model, r.deployment_id))
         hour = datetime.fromtimestamp(r.at, schedule_tz()).replace(minute=0, second=0)
         numbers = sums[f"{hour:%Y-%m}", r.key_hash, user, team, model, deployment]

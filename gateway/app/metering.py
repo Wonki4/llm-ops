@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from app import rate_limit, spend
 from app.cost import Tokens, cost_of, tokens_of
-from app.limit_rules import ALL_MODELS, Limit, budgets_for, hash_key, known, owner_of, rules_for
+from app.limit_rules import ALL_MODELS, Limit, Owner, budgets_for, hash_key, known, owner_of, rules_for
 from app.rate_limit import Missing, Refusal, Reservation, Spent
 from app.usage import (
     Expected,
@@ -81,7 +81,7 @@ class Meter:
         self,
         path: str,
         key_hash: str,
-        owner: tuple[str, str] | None,
+        owner: Owner | None,
         models: list[str],
         per_call: Sequence[list[Limit]],
         expected: Expected,

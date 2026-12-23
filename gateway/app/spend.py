@@ -23,7 +23,7 @@ from redis.exceptions import RedisError
 from app import limit_rules, shards
 from app.batch import Batch
 from app.cost import Cost
-from app.limit_rules import ALL_MODELS, Budget, part_for
+from app.limit_rules import ALL_MODELS, Budget, Owner, part_for
 from app.rate_limit import total_key, total_of
 from app.shards import ANY_PART, PARTS, Lane, Script
 
@@ -129,14 +129,14 @@ _gateway = ""
 _outboxes: list[_Outbox] = []  # by part
 
 
-def charge(key_hash: str, owner: tuple[str, str] | None, cost: Cost, now: float) -> asyncio.Future[None]:
+def charge(key_hash: str, owner: Owner | None, cost: Cost, now: float) -> asyncio.Future[None]:
     """Add what an answer cost that ended ``now``.
 
     The answer comes when the next call will be held against it, or when Redis is away. A budget another
     gateway knows and this one does not yet gets its share from the portal, like all that arrives late.
     """
     model = cost.model.encode("utf-8", "ignore").decode()  # JSON may hold what Redis cannot take
-    user, team = owner or (None, None)
+    user, team = (owner.user, owner.team) if owner else (None, None)
     quarter = int(now // _QUARTER * _QUARTER)
     field = json.dumps([quarter, key_hash, user, team, model, cost.deployment], separators=(",", ":"))
     box = _outboxes[part_for(key_hash, owner)]

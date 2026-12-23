@@ -31,6 +31,7 @@ _RULES_TTL = 30.0  # seconds a changed rule needs to arrive
 _READ_AHEAD = 10.0  # rules are read this long before that, so that a busy gateway never waits for them
 _RULES_MAX_AGE = 600.0  # how old rules may get while the backend cannot answer
 _OWNER_TTL = 600.0  # a key hardly ever changes hands
+_PERSONAL_OWNER_TTL = 60.0  # but people come into groups and leave them. LiteLLM remembers what they may use as long.
 _UNKNOWN_TTL = 30.0  # for keys LiteLLM does not know
 _ASK_AGAIN = 5.0  # pause after the backend failed to answer
 PATIENCE = 2.0  # seconds a request waits for keys or totals, however many others wait too
@@ -62,6 +63,14 @@ class Limit:
     part: int  # where Redis has the counter
 
 
+class Owner(NamedTuple):
+    """Whose a key is. An empty string means it has none."""
+
+    user: str
+    team: str
+    groups: tuple[str, ...] = ()  # for a personal key what the person was given: access groups, single models too
+
+
 class Window(NamedTuple):
     """The time from one start of a budget to the next. The backend decides when that is."""
 
@@ -87,10 +96,9 @@ def hash_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def part_for(key_hash: str, owner: tuple[str, str] | None) -> int:
+def part_for(key_hash: str, owner: Owner | None) -> int:
     """Where Redis has all that a call is held against: with the team of its key, or with the person."""
-    user, team = owner or ("", "")
-    return part_of(team or user or key_hash)
+    return part_of(owner and (owner.team or owner.user) or key_hash)
 
 
 async def rules_for(key: str, name: str) -> list[Limit]:
@@ -108,8 +116,8 @@ async def rules_for(key: str, name: str) -> list[Limit]:
     limits, part = [], part_for(key_hash, owner)
     for model in models:
         of_model = rules.of_model[model]
-        for scope, subject, candidates in _subjects(key_hash, *owner):
-            rpm, tpm = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), (None, None))
+        for scope, subject, candidates in rules.subjects(key_hash, owner):
+            rpm, tpm = next((of_model[c] for c in candidates if c in of_model), (None, None))
             if rpm is not None or tpm is not None:
                 limits.append(Limit(scope, subject, model, rpm, tpm, part))
     return limits
@@ -127,27 +135,14 @@ async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     return rules.budgets_of(hash_key(key), owner, models, time())
 
 
-async def owner_of(key: str) -> tuple[str, str] | None:
-    """The user and the team of a key, an empty string for none. None when the key is unknown."""
+async def owner_of(key: str) -> Owner | None:
+    """None when the key is unknown."""
     return await _owner_of(hash_key(key))
 
 
 def known() -> "Rules | None":
     """What the backend said last, however long ago. Costs are worked out with it even when rules are too old."""
     return _rules
-
-
-def _subjects(key_hash: str, user: str, team: str) -> Iterator[tuple[str, str, list[tuple[str, str, str]]]]:
-    """What a call counts for: the scope, the subject its counter belongs to, and whose rule it takes as
-    (team, user, key), most specific first. The backend's ``pick`` does the same for the screens.
-    """
-    if user and not team:  # personal keys only
-        yield "user", user, [("", user, ""), _ANYONE]
-    if user and team:
-        yield "team_user", f"{team}:{user}", [(team, user, ""), (team, "", ""), _ANYONE]
-    yield "key", key_hash, [("", "", key_hash), _ANYONE]
-    if team:
-        yield "team", team, [(team, "", ""), _ANYONE]
 
 
 # ─── Asking the backend ───────────────────────────────────────
@@ -208,6 +203,7 @@ class Rules:
     # By deployment id: dollars per token for input, output, cache read and cache write.
     prices: dict[str, tuple[float, ...]]
     windows: dict[str, list[Window]]  # by cycle: this one and the next ones
+    groups: dict[str, int]  # the access groups that have rules, and which of them counts first
     takes_costs: bool  # a backend older than this gateway does not
     read_at: float
 
@@ -215,18 +211,32 @@ class Rules:
         """The one ``now`` is in. None when the backend has been away for too long to know."""
         return next((w for w in self.windows.get(cycle, []) if now < w.ends_at), None)
 
-    def budgets_of(
-        self, key_hash: str, owner: tuple[str, str] | None, models: Sequence[str], now: float
-    ) -> list[Budget]:
+    def subjects(self, key_hash: str, owner: Owner) -> Iterator[tuple[str, str, list[tuple[str, str, str, str]]]]:
+        """What a call counts for: the scope, the subject its counter belongs to, and whose rule it takes as
+        (scope, team, user, key), most specific first. The backend's ``pick`` does the same for the screens.
+        """
+        user, team = owner.user, owner.team
+        if user and not team:  # personal keys only
+            groups = sorted((g for g in owner.groups if g in self.groups), key=self.groups.__getitem__)
+            # A group's rule has the name of the group in the place of the team.
+            yield "user", user, [("user", "", user, ""), *(("group", g, "", "") for g in groups), ("user", *_ANYONE)]
+        if user and team:
+            of_team = ("team_user", team, user, ""), ("team_user", team, "", "")
+            yield "team_user", f"{team}:{user}", [*of_team, ("team_user", *_ANYONE)]
+        yield "key", key_hash, [("key", "", "", key_hash), ("key", *_ANYONE)]
+        if team:
+            yield "team", team, [("team", team, "", ""), ("team", *_ANYONE)]
+
+    def budgets_of(self, key_hash: str, owner: Owner | None, models: Sequence[str], now: float) -> list[Budget]:
         """The budgets of these models that hold whoever has the key. Without an owner those of the key alone."""
-        subjects = list(_subjects(key_hash, *(owner or ("", ""))))
+        subjects = list(self.subjects(key_hash, owner or Owner("", "")))
         budgets, part = [], part_for(key_hash, owner)
         for model in models:
             of_model = self.budgets.get(model, {})
             for scope, subject, candidates in subjects:
-                nanos, cycle = next((of_model[scope, *c] for c in candidates if (scope, *c) in of_model), (None, ""))
+                nanos, cycle = next((of_model[c] for c in candidates if c in of_model), (None, ""))
                 if nanos is not None and (window := self.window(cycle, now)):
-                    budgets.append(Budget(scope, subject, model, nanos, candidates[0], window, part))
+                    budgets.append(Budget(scope, subject, model, nanos, candidates[0][1:], window, part))
         return budgets
 
     def meant_by(self, name: str) -> list[str]:
@@ -296,7 +306,8 @@ async def _read_rules() -> None:
             cycle: [Window(name, float(start), float(end), says) for name, start, end, says in found]
             for cycle, found in answer.get("windows", {}).items()
         }
-        return Rules(dict(of_model), dict(budgets), *known, prices, windows, "budgets" in answer, asked_at)
+        groups = {name: place for place, name in enumerate(answer.get("groups", []))}
+        return Rules(dict(of_model), dict(budgets), *known, prices, windows, groups, "budgets" in answer, asked_at)
 
     try:
         _rules = await ask_backend("GET", "rate-limits", read) or _rules
@@ -306,12 +317,11 @@ async def _read_rules() -> None:
 
 # ─── Whose a key is ───────────────────────────────────────────
 
-# By key hash: the user, the team, and when to check again. None for a key LiteLLM does not know.
-_owners: OrderedDict[str, tuple[tuple[str, str] | None, float]] = OrderedDict()
+# By key hash: the owner, and when to check again. None for a key LiteLLM does not know.
+_owners: OrderedDict[str, tuple[Owner | None, float]] = OrderedDict()
 
 
-async def _owner_of(key_hash: str) -> tuple[str, str] | None:
-    """The user and the team of a key, an empty string for none. None when the key is unknown."""
+async def _owner_of(key_hash: str) -> Owner | None:
     if key_hash not in _owners:
         answer = _new_keys.ask(key_hash)
         if _ask_again_at:
@@ -325,18 +335,27 @@ async def _owner_of(key_hash: str) -> tuple[str, str] | None:
     return owner
 
 
-async def _read_owners(key_hashes: list[str]) -> list[tuple[str, str] | None]:
+def _ttl(owner: Owner | None) -> float:
+    if owner is None:
+        return _UNKNOWN_TTL
+    return _OWNER_TTL if owner.team else _PERSONAL_OWNER_TTL
+
+
+async def _read_owners(key_hashes: list[str]) -> list[Owner | None]:
     asked = list(dict.fromkeys(key_hashes))
 
-    def read(answer: dict) -> dict[str, tuple[str, str] | None]:
+    def one(user: str, team: str, groups: Sequence[str] = ()) -> Owner:  # an older backend sends no groups
+        return Owner(user, intern(team), tuple(map(intern, groups)))
+
+    def read(answer: dict) -> dict[str, Owner | None]:
         found = answer["owners"]
-        return {h: (found[h][0], intern(found[h][1])) if h in found else None for h in asked}
+        return {h: one(*found[h]) if h in found else None for h in asked}
 
     owners = await ask_backend("POST", "key-owners", read, json={"key_hashes": asked})
     if owners is None:
         return [None] * len(key_hashes)
     for key_hash, owner in owners.items():
-        _owners[key_hash] = owner, monotonic() + (_OWNER_TTL if owner else _UNKNOWN_TTL)
+        _owners[key_hash] = owner, monotonic() + _ttl(owner)
         _owners.move_to_end(key_hash)
     while len(_owners) > _MAX_OWNERS:
         _owners.popitem(last=False)  # the one checked longest ago

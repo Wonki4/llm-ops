@@ -1,7 +1,7 @@
 """Which per-model rate limits apply to a call.
 
 The screens show them through ``pick``. The inference gateway keeps a copy of all rules and
-picks in the same way (``_subjects`` in its ``limit_rules.py``).
+picks in the same way (``Rules.subjects`` in its ``limit_rules.py``).
 """
 
 import asyncio
@@ -10,12 +10,13 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Protocol, TypeVar
+from typing import NamedTuple, Protocol, TypeVar
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
+from app.services.personal_access import grant_entries
 
 logger = logging.getLogger(__name__)
 
@@ -102,13 +103,25 @@ async def keys_named(litellm_db: AsyncSession, hashes: set[str]) -> dict[str, tu
     return {r.token: (r.key_alias, r.user_id) for r in rows}
 
 
-async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, tuple[str, str]]:
-    """The user and the team of each key, an empty string for none. Keys LiteLLM does not know are left out."""
+class Owner(NamedTuple):
+    """Whose a key is. An empty string means it has none."""
+
+    user_id: str
+    team_id: str
+    groups: tuple[str, ...] = ()  # for a personal key what the person was given: access groups, single models too
+
+
+async def key_owners(litellm_db: AsyncSession, key_hashes: list[str]) -> dict[str, Owner]:
+    """The owner of each key. Keys LiteLLM does not know are left out."""
     rows = await litellm_db.execute(
-        text('SELECT token, user_id, team_id FROM "LiteLLM_VerificationToken" WHERE token = ANY(:tokens)'),
+        text(
+            'SELECT k.token, k.user_id, k.team_id, u.models FROM "LiteLLM_VerificationToken" k '
+            """LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = k.user_id AND coalesce(k.team_id, '') = '' """
+            "WHERE k.token = ANY(:tokens)"
+        ),
         {"tokens": key_hashes},
     )
-    return {r.token: (r.user_id or "", r.team_id or "") for r in rows}
+    return {r.token: Owner(r.user_id or "", r.team_id or "", tuple(grant_entries(r.models))) for r in rows}
 
 
 @dataclass(frozen=True)

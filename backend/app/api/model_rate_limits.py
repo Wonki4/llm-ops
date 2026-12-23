@@ -19,7 +19,7 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.access_group_settings import groups_of
+from app.services.access_group_settings import GROUP, group_order, groups_of
 from app.services.budget_periods import Window, cycle, windows
 from app.services.model_budgets import ALL_MODELS, Subject, raises
 from app.services.model_prices import current_prices
@@ -141,13 +141,14 @@ def _for_two_days(period: str, since: date | None, now: datetime) -> list[Window
 
 
 async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
-    """Every limit and budget, the names a call may use for a model, and what is needed to count money.
+    """Every limit and budget, the groups that have some in the order they count, the names a call may use for a
+    model, and what is needed to count money.
 
     Names and prices are None as long as LiteLLM never answered. The gateway then keeps those it has.
     """
-    rules = await db.execute(
-        select(Rule.model, Rule.scope, Rule.team_id, Rule.user_id, Rule.key_hash, Rule.rpm, Rule.tpm)
-    )
+    rules = (
+        await db.execute(select(Rule.model, Rule.scope, Rule.team_id, Rule.user_id, Rule.key_hash, Rule.rpm, Rule.tpm))
+    ).all()
     served = await served_models(litellm)
     now = datetime.now(UTC)
     prices = {
@@ -156,6 +157,7 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
         if (deployment_id := (deployment.get("model_info") or {}).get("id"))
     }
     budgets = await _budgets_now(db)
+    groups = {r.team_id for r in rules if r.scope == GROUP} | {s.team_id for _, s in budgets if s.scope == GROUP}
     cycles = {cycle(b.period, b.since): (b.period, b.since) for b in budgets.values()}
     return {
         "rules": [dict(r._mapping) for r in rules],
@@ -163,6 +165,7 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
             {"model": model, **subject._asdict(), "nanos": b.nanos, "cycle": cycle(b.period, b.since)}
             for (model, subject), b in budgets.items()
         ],
+        "groups": (await group_order(db)).sort(groups),
         "names": asdict(served.names) if served else None,
         "prices": prices if served else None,
         "windows": {

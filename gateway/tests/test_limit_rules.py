@@ -7,7 +7,7 @@ import pytest
 from limit_state import MONTH, budget, forget, rule
 
 from app import limit_rules
-from app.limit_rules import Limit, budgets_for, hash_key, known, owner_of, part_for, rules_for
+from app.limit_rules import Limit, Owner, budgets_for, hash_key, known, owner_of, part_for, rules_for
 from app.shards import part_of
 
 KEY = hash_key("sk-hong")
@@ -54,7 +54,7 @@ async def test_all_a_call_is_held_against_is_in_one_place(backend):
 
 
 def test_a_key_without_anybody_has_a_part_of_its_own():
-    assert part_for(KEY, None) == part_for(KEY, ("", "")) == part_of(KEY)
+    assert part_for(KEY, None) == part_for(KEY, Owner("", "")) == part_of(KEY)
 
 
 async def test_a_key_of_nobody_has_the_limits_of_its_team(backend):
@@ -88,6 +88,57 @@ async def test_a_person_wins_over_their_whole_team(backend):
     ]
     backend.owners = {KEY: ["HONG", "team-x"]}
     assert await applying() == {"team_user": ("team-x:HONG", 120)}
+
+
+async def test_a_group_sits_between_the_person_and_the_default(backend):
+    """The example of the backend's ``test_a_group_sits_between_the_person_and_the_default``."""
+    backend.rules = [
+        rule("user", 10),
+        rule("group", 50, team_id="developers"),
+        rule("group", 60, team_id="researchers"),
+        rule("user", 200, user_id="HONG"),
+    ]
+    backend.budgets = [
+        budget("user", 10),
+        budget("group", 50, team_id="developers"),
+        budget("group", 60, team_id="researchers"),
+        budget("user", 200, user_id="HONG"),
+    ]
+    backend.groups = ["researchers", "developers"]
+    given = {
+        "sk-0": ["KIM", "", []],
+        "sk-1": ["KIM", "", ["developers"]],
+        "sk-2": ["KIM", "", ["developers", "glm-5", "researchers"]],
+        "sk-3": ["KIM", "", ["without-a-value", "researchers"]],
+        "sk-4": ["HONG", "", ["developers"]],
+    }
+    backend.owners = {hash_key(key): owner for key, owner in given.items()}
+
+    async def shown():
+        limits = [(await applying(key))["user"] for key in given]
+        budgets = [[(b.subject, b.nanos, b.who) for b in await budgets_for(key, ["A"])] for key in given]
+        assert budgets == [[(who, rpm, ("", who, ""))] for who, rpm in limits]
+        return [rpm for _, rpm in limits]
+
+    assert await shown() == [10, 50, 60, 60, 200]
+    backend.groups = ["developers", "researchers"]
+    backend.now += 31
+    assert await shown() == [10, 50, 50, 60, 200]
+
+
+async def test_a_group_does_not_reach_a_team_of_its_name(backend):
+    backend.rules, backend.groups = [rule("group", 50, team_id="team-x")], ["team-x"]
+    backend.budgets = [budget("group", 50, team_id="team-x")]
+    backend.owners = {KEY: ["HONG", "team-x", ["team-x"]]}
+    assert await applying() == {}
+    assert await budgets_for("sk-hong", ["A"]) == []
+
+
+async def test_a_backend_from_before_the_groups(backend):
+    """It names no groups, and a rule of a group would not come from it either."""
+    backend.rules = [rule("user", 10), rule("group", 50, team_id="developers")]
+    backend.owners = {KEY: ["HONG", ""]}
+    assert await applying() == {"user": ("HONG", 10)}
 
 
 async def test_other_subjects_do_not_apply(backend):
@@ -220,17 +271,21 @@ async def test_busy_gateways_read_the_rules_beside_the_requests(backend):
     assert backend.asked_rules == 2
 
 
-async def test_the_owner_of_a_key_is_checked_again_without_waiting(backend):
-    await rules_for("sk-hong", "A")
-    backend.owners = {KEY: ["KIM", ""]}
-    backend.now += 599
+@pytest.mark.parametrize(("team", "scope", "seconds"), [("team-x", "team", 600), ("", "user", 60)])
+async def test_the_owner_of_a_key_is_checked_again_without_waiting(backend, team, scope, seconds):
+    """A person's groups change more often than a key changes hands."""
+    backend.rules = [rule(scope, 100)]
+    backend.owners = {KEY: ["HONG", team]}
+    before = await applying()
+    backend.owners = {KEY: ["KIM", team and "team-y"]}
+    backend.now += seconds - 1
     await rules_for("sk-hong", "A")
     await background()
     assert len(backend.asked_owners) == 1
     backend.now += 2
-    assert await applying() == {"user": ("HONG", 100)}
+    assert await applying() == before == {scope: (team or "HONG", 100)}
     await background()
-    assert await applying() == {"user": ("KIM", 100)}
+    assert await applying() == {scope: ("team-y" if team else "KIM", 100)}
     assert len(backend.asked_owners) == 2
 
 
@@ -345,7 +400,7 @@ async def test_without_budgets_nobody_waits_for_an_owner(backend):
 
 async def test_the_owner_of_a_key(backend):
     backend.owners = {hash_key("sk-team"): ["HONG", "team-x"], hash_key("sk-gone"): None}
-    assert await owner_of("sk-team") == ("HONG", "team-x")
+    assert await owner_of("sk-team") == Owner("HONG", "team-x")
     assert await owner_of("sk-gone") is None
 
 
@@ -356,9 +411,9 @@ async def test_a_cost_counts_for_the_budgets_of_whoever_has_the_key(backend):
     def subjects(owner):
         return [(b.scope, b.subject, b.model) for b in known().budgets_of("hash", owner, ["A", "*"], 0)]
 
-    assert subjects(("HONG", "")) == [("user", "HONG", "A"), ("key", "hash", "A"), ("user", "HONG", "*")]
+    assert subjects(Owner("HONG", "")) == [("user", "HONG", "A"), ("key", "hash", "A"), ("user", "HONG", "*")]
     of_team = [("team_user", "team-x:HONG", "A"), ("key", "hash", "A"), ("team", "team-x", "A")]
-    assert subjects(("HONG", "team-x")) == of_team
+    assert subjects(Owner("HONG", "team-x")) == of_team
     assert subjects(None) == [("key", "hash", "A")]
 
 
@@ -419,7 +474,7 @@ async def test_a_period_starts_again_without_the_backend(backend):
     windows = [known().window("1mo", now) for now in (1798729199, 1798729200, 1801407599, 1801407600)]
     assert [w and w.id for w in windows] == ["december", "january", "january", None]
     assert known().window("7d", 0) is None
-    assert known().budgets_of("hash", ("HONG", ""), ["A"], 1801407600) == [], "nobody knows when it started"
+    assert known().budgets_of("hash", Owner("HONG", ""), ["A"], 1801407600) == [], "nobody knows when it started"
 
 
 async def test_nobody_waits_long_for_the_owner_of_a_key(backend, monkeypatch):

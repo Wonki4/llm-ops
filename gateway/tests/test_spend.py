@@ -11,11 +11,11 @@ from redis.exceptions import TimeoutError as RedisTimeout
 
 from app import limit_rules, rate_limit, shards, spend
 from app.cost import Cost, Tokens
-from app.limit_rules import Budget, Window, hash_key, rules_for
+from app.limit_rules import Budget, Owner, Window, hash_key, rules_for
 from app.shards import PARTS, name, part_of
 
 AT = 1_798_000_200  # a quarter of an hour starts
-HONG = ("HONG", "")
+HONG = Owner("HONG", "")
 KEY = hash_key("sk-hong")
 LIST = name(part_of("HONG"), "spend")
 FIELD = json.dumps([AT, KEY, "HONG", "", "A", "a1"], separators=(",", ":"))
@@ -82,7 +82,7 @@ async def test_a_cost_is_added_to_every_total_that_exists(redis):
 async def test_a_team_key_costs_its_team_and_not_the_personal_total(redis):
     team = [total("team_user", "team-x:HONG"), total("team", "team-x"), total("key", KEY, whose="team-x")]
     await redis.mset(dict.fromkeys([total(), *team], 0))
-    await spend.charge(KEY, ("HONG", "team-x"), cost(5), AT + 7)
+    await spend.charge(KEY, Owner("HONG", "team-x"), cost(5), AT + 7)
     assert await redis.mget([total(), *team]) == ["0", "5", "5", "5"]
     assert await redis.keys("*}spend") == [name(part_of("team-x"), "spend")]
 
@@ -159,7 +159,7 @@ async def test_costs_wait_while_redis_is_away(redis, redis_fails):
     redis_fails(10**6)
     for _ in range(3):
         await asyncio.wait_for(spend.charge(KEY, HONG, cost(5), AT + 7), timeout=0.5)
-    await asyncio.wait_for(spend.charge(hash_key("sk-other"), ("KIM", ""), cost(1), AT + 7), timeout=0.5)
+    await asyncio.wait_for(spend.charge(hash_key("sk-other"), Owner("KIM", ""), cost(1), AT + 7), timeout=0.5)
     assert await redis.get(total()) == "100"
     redis_fails(0)
     await spend.close()
@@ -172,7 +172,7 @@ async def test_costs_of_others_arrive_while_a_shard_is_away(redis, redis_fails):
     redis_fails(10**6, whose="HONG")
     assert part_of("HONG") != part_of("KIM")
     waiting = spend.charge(KEY, HONG, cost(5), AT + 7)
-    await asyncio.wait_for(spend.charge(hash_key("sk-kim"), ("KIM", ""), cost(3), AT + 7), timeout=0.5)
+    await asyncio.wait_for(spend.charge(hash_key("sk-kim"), Owner("KIM", ""), cost(3), AT + 7), timeout=0.5)
     await asyncio.wait_for(waiting, timeout=0.5)
     assert await redis.mget(total(), total(subject="KIM")) == ["0", "3"]
     redis_fails(0)
@@ -194,17 +194,17 @@ async def test_an_outage_takes_memory_per_caller_and_not_per_call(redis, redis_f
 async def test_1000_costs_at_once_are_all_there(redis):
     keys = [hash_key(f"sk-{i}") for i in range(1000)]
     await redis.set(total("team", "team-x"), 0)
-    await asyncio.gather(*(spend.charge(k, (f"user-{i}", "team-x"), cost(i), AT + 7) for i, k in enumerate(keys)))
+    await asyncio.gather(*(spend.charge(k, Owner(f"user-{i}", "team-x"), cost(i), AT + 7) for i, k in enumerate(keys)))
     assert await redis.get(total("team", "team-x")) == str(sum(range(1000)))
     assert len(await lists(redis)) == 1000 and len(await redis.keys("*}spend")) == 1
-    await asyncio.gather(*(spend.charge(k, (f"user-{i}", ""), cost(i), AT + 7) for i, k in enumerate(keys)))
+    await asyncio.gather(*(spend.charge(k, Owner(f"user-{i}", ""), cost(i), AT + 7) for i, k in enumerate(keys)))
     assert len(await lists(redis)) == 2000 and len(await redis.keys("*}spend")) == PARTS
 
 
 async def test_a_stopping_gateway_sends_what_it_has(redis, redis_fails):
     redis_fails(3)
     for i in range(500):
-        spend.charge(hash_key(f"sk-{i}"), (f"user-{i}", ""), cost(1), AT + 7)
+        spend.charge(hash_key(f"sk-{i}"), Owner(f"user-{i}", ""), cost(1), AT + 7)
     await spend.close()
     assert len(await lists(redis)) == 500
 

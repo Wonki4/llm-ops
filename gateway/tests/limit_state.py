@@ -42,7 +42,8 @@ class PlayedBackend:
             "1d": [["1d@2026-12-23T00", 0, FOREVER, "2026-12-24"]],
             "6h": [["6h@2026-12-23T12", 0, FOREVER, "2026-12-23T18:00:00+09:00"]],
         }
-        self.owners: dict[str, list[str] | None] = {}
+        self.owners: dict[str, list | None] = {}  # user, team, and what the person was given
+        self.groups: list[str] | None = None  # those with values, in order. None is a backend from before them.
         self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model, or with the window first
         self.asked_totals: list[list[tuple[str, ...]]] = []
         self.asked_windows: list[set[str]] = []
@@ -71,6 +72,8 @@ class PlayedBackend:
         if (request.method, request.url.path) == ("GET", "/api/external/rate-limits"):
             self.asked_rules += 1
             answer = {"rules": self.rules, "names": self.names}
+            if self.groups is not None:
+                answer["groups"] = self.groups
             if self.windows is not None:  # otherwise a backend from before the budgets
                 answer |= {"budgets": self.budgets, "prices": self.prices, "windows": self.windows}
         elif (request.method, request.url.path) == ("POST", "/api/external/key-owners"):

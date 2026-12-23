@@ -8,7 +8,7 @@ import pytest
 
 from app import ledger, limit_rules, rate_limit, spend
 from app.cost import Cost, Tokens
-from app.limit_rules import hash_key, rules_for
+from app.limit_rules import Owner, hash_key, rules_for
 from app.main import app
 from app.shards import PARTS, name, part_of
 
@@ -19,7 +19,7 @@ ROW = [AT, KEY, "HONG", "", "A", "a1", 5, 1, 10, 20, 30, 40]
 
 
 async def use(key_hash=KEY, nanos=5, user="HONG"):
-    await spend.charge(key_hash, (user, ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), AT + 7)
+    await spend.charge(key_hash, Owner(user, ""), Cost("A", "a1", nanos, Tokens(10, 20, 30, 40)), AT + 7)
 
 
 async def left(redis):

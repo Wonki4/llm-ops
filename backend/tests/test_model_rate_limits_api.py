@@ -14,6 +14,7 @@ from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_user import GlobalRole
 from app.jobs.apply_cost_schedule import schedule_tz
 from app.main import app
+from app.services.access_group_settings import save_default, save_order
 from app.services.budget_periods import today
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
@@ -189,8 +190,33 @@ async def test_the_rules_still_come_when_litellm_cannot_list_its_models(gateway,
 async def test_the_gateway_gets_the_owners_of_many_keys_at_once(gateway, db):
     sign_in(person("nobody"), db)
     asked = {"key_hashes": [KEY1, KEY2, KEY3, "9" * 64]}
-    answer = await gateway.post("/api/external/key-owners", json=asked)
-    assert answer.json()["owners"] == {KEY1: ["HONG", "team-x"], KEY2: ["HONG", ""], KEY3: ["KIM", "team-x"]}
+
+    async def owners():
+        return (await gateway.post("/api/external/key-owners", json=asked)).json()["owners"]
+
+    of_teams = {KEY1: ["HONG", "team-x", []], KEY3: ["KIM", "team-x", []]}
+    assert await owners() == of_teams | {KEY2: ["HONG", "", []]}
+    # What a person was given comes with their personal keys, without the words that only mean all or nothing.
+    await db.execute(
+        text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES
+                ('HONG', '{all-proxy-models,vip,glm-5}'), ('KIM', '{vip}')""")
+    )
+    assert await owners() == of_teams | {KEY2: ["HONG", "", ["vip", "glm-5"]]}
+    await db.execute(text("""UPDATE "LiteLLM_UserTable" SET models = '{no-default-models}'"""))
+    assert await owners() == of_teams | {KEY2: ["HONG", "", []]}
+
+
+async def test_the_gateway_gets_the_groups_with_values_in_order(gateway, db):
+    sign_in(person("nobody"), db)
+    app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=[]))
+    assert (await gateway.get("/api/external/rate-limits")).json()["groups"] == []
+    await put(db, scope="group", team_id="b", rpm=1)
+    db.add(CustomModelBudget(model="A", scope="group", team_id="a", nanos=1))
+    db.add(CustomModelBudget(model="A", scope="group", team_id="everyone", nanos=1))
+    await db.commit()
+    await save_default(db, "everyone", "ADMIN")
+    await save_order(db, ["without-a-value", "b"], "ADMIN")
+    assert (await gateway.get("/api/external/rate-limits")).json()["groups"] == ["b", "a", "everyone"]
 
 
 @pytest.mark.parametrize("key_hashes", [["sk-a-raw-key"], [KEY1] * 1001])
