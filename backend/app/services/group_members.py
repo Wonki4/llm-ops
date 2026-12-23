@@ -6,12 +6,12 @@ LiteLLM remembers the access of a person for a minute, whichever way it was chan
 
 import json
 from collections.abc import Iterable, Iterator
+from typing import NamedTuple
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.personal_access import NO_DEFAULT_MODELS
-from app.services.user_provisioning import PREGRANT_MARKER
+from app.services.personal_access import ALL_PROXY_MODELS, NO_DEFAULT_MODELS, PREGRANT_MARKER
 
 CHUNK = 5000  # people in one transaction: LiteLLM writes what they spend into the same rows
 
@@ -21,6 +21,27 @@ _HAS = "CAST(:group AS text) = ANY(COALESCE(models, '{}'))"
 _WITH = f"array_append(array_remove(models, '{NO_DEFAULT_MODELS}'), CAST(:group AS text))"
 _REST, _NOTHING = "array_remove(models, CAST(:group AS text))", f"ARRAY['{NO_DEFAULT_MODELS}']"
 _WITHOUT = f"CASE WHEN {_REST} <@ {_NOTHING} THEN {_NOTHING} ELSE {_REST} END"
+# What the group for everybody means for a person: a field of Everyone, or None for LiteLLM's own user. LiteLLM
+# reads an empty list as every model, so a group would take models away from who has a key made outside the portal.
+_STANDING = f"""CASE
+    WHEN user_id = 'default_user_id' THEN NULL
+    WHEN {_HAS} THEN 'has_it'
+    WHEN '{ALL_PROXY_MODELS}' = ANY(models) THEN 'has_all'
+    WHEN cardinality(models) > 0 AND models <@ {_NOTHING} THEN 'has_none'
+    WHEN COALESCE(cardinality(models), 0) = 0
+         AND user_id IN (SELECT k.user_id FROM "LiteLLM_VerificationToken" k WHERE k.team_id IS NULL)
+    THEN 'outside_keys'
+    ELSE 'gives' END"""
+
+
+class Everyone(NamedTuple):
+    """How many people a group for everybody would be given to, and why the others are left as they are."""
+
+    gives: int = 0
+    has_it: int = 0
+    has_all: int = 0  # every model already
+    has_none: int = 0  # an admin set them to no access
+    outside_keys: int = 0  # never given access, but with a key made outside the portal
 
 
 def _chunks(user_ids: Iterable[str]) -> Iterator[list[str]]:
@@ -91,6 +112,25 @@ async def remove(litellm_db: AsyncSession, group: str, user_ids: Iterable[str] |
         for ids in _chunks(user_ids):
             removed += len(await _change(litellm_db, _WITHOUT, f"user_id = ANY(:ids) AND {_HAS}", group=group, ids=ids))
     return removed
+
+
+async def count_everyone(litellm_db: AsyncSession, group: str) -> Everyone:
+    rows = await litellm_db.execute(
+        text(f"SELECT {_STANDING} AS standing, count(*) AS people FROM {_USERS} GROUP BY 1"), {"group": group}
+    )
+    return Everyone(**{row.standing: row.people for row in rows if row.standing})
+
+
+async def give_everyone(litellm_db: AsyncSession, group: str) -> int:
+    """Put everybody in the group who gets it. Returns how many. When it breaks off, the next call goes on."""
+    given = 0
+    while changed := await _change(litellm_db, _WITH, f"{_STANDING} = 'gives'", group=group):
+        given += len(changed)
+    return given
+
+
+async def give_newcomer(litellm_db: AsyncSession, group: str, user_id: str) -> None:
+    await _change(litellm_db, _WITH, f"user_id = :user_id AND {_STANDING} = 'gives'", group=group, user_id=user_id)
 
 
 async def page_of(

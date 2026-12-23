@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import text
 
 from app.mcp import access, tools
-from app.services.user_provisioning import PREGRANT_MARKER
+from app.services.personal_access import PREGRANT_MARKER
 from tests.test_access_groups_api import a_litellm, three_people, value
 from tests.test_group_members import people
 

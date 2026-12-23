@@ -20,13 +20,13 @@ from app.clients.litellm import get_litellm_client
 from app.db.session import litellm_session_factory
 from app.services.personal_access import (
     ALL_PROXY_MODELS,
+    PREGRANT_MARKER,
     access_groups_from_model_info,
     add_grant_entry,
     grant_state,
     normalize_user_id,
     remove_grant_entry,
 )
-from app.services.user_provisioning import PREGRANT_MARKER
 
 # ─── model access groups ──────────────────────────────────────────────────────
 

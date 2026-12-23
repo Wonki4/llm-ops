@@ -20,6 +20,7 @@ from typing import Literal
 NO_DEFAULT_MODELS = "no-default-models"
 ALL_PROXY_MODELS = "all-proxy-models"
 PERSONAL_KEY_TYPE = "personal"  # metadata.key_type on personal keys (LiteLLM `tags` are Enterprise-only)
+PREGRANT_MARKER = "portal_pregrant"  # metadata flag on a LiteLLM user row made before the user's first login
 
 # Portal user ids are upper-cased Keycloak usernames.
 USER_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._@-]{0,127}$")
