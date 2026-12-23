@@ -6,13 +6,14 @@
 import { Fragment, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 
+import { usePeriodText } from "@/components/budget-period";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe, useModels, useMyTeams } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { useMyRateLimits } from "@/hooks/use-model-rate-limits";
 import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
-import { useLocaleTag } from "@/lib/locale";
+import { draftOf } from "@/lib/budget-periods";
 import { ALL_MODELS, hasBudget, isUsedUp, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
 import { limitsInTeam, limitsOfKey, limitsOfUser, type Rate } from "@/lib/model-rate-limits";
 import type { ApiKey, Team, User } from "@/types";
@@ -27,26 +28,26 @@ function Limit({ value, t }: { value: number | null; t: Texts }) {
   return value?.toLocaleString() ?? <span className="font-normal text-muted-foreground">{t("noLimit")}</span>;
 }
 
-function Budget({ value, t }: { value: number | null; t: Texts }) {
-  return value === null ? <Limit value={null} t={t} /> : money(value);
-}
-
 function Spent({ row, t }: { row: BudgetRow; t: BudgetTexts }) {
+  const text = usePeriodText();
   if (row.spent === null) return <span className="text-muted-foreground">-</span>;
-  if (!isUsedUp(row)) return money(row.spent);
+  if (!isUsedUp(row)) return text.spent(row.spent, row.window);
   return (
     <span className="text-destructive">
-      {money(row.spent)} <span className="text-xs whitespace-nowrap">{t("usedUp")}</span>
+      {text.spent(row.spent, row.window)} <span className="text-xs whitespace-nowrap">{t("usedUp")}</span>
     </span>
   );
 }
 
-/** "$12.00 / $20.00". Without a row nothing is known to be spent, and nothing is limited. */
+/** "Today $12.00 / $20.00". Without a row nothing is known to be spent, and nothing is limited. */
 function SpentOfBudget({ row, t, tb }: { row?: BudgetRow; t: Texts; tb: BudgetTexts }) {
-  if (!row) return <Budget value={null} t={t} />;
+  const text = usePeriodText();
+  if (!row || row.budget === null) return <Limit value={null} t={t} />;
   return (
     <span>
-      <Spent row={row} t={tb} /> <span className="font-normal text-muted-foreground">/</span> <Budget value={row.budget} t={t} />
+      <Spent row={row} t={tb} /> <span className="font-normal text-muted-foreground">/</span> {money(row.budget)}
+      {/* "Since December 20" alone would not say how long. */}
+      {draftOf(row.period).choice === "custom" && <span className="font-normal text-muted-foreground"> · {text.period(row.period)}</span>}
     </span>
   );
 }
@@ -145,22 +146,12 @@ export function KeyLimitsRow({ limits, colSpan }: { limits: KeyLimits | null; co
 export function KeyLimitsHint({ limits }: { limits: (KeyLimits | null)[] }) {
   const t = useTranslations("keys");
   const tb = useTranslations("modelBudgets");
-  const starts = useMyBudgets().data?.starts_again;
   if (!limits.some(Boolean)) return null;
   return (
-    <p className="text-xs text-muted-foreground">
-      {t("modelLimitsHint")} {starts && limits.some((x) => x?.budgets) && <BudgetHint text={tb("keyHint")} starts={starts} />}
+    <p className="text-xs break-keep text-muted-foreground">
+      {t("modelLimitsHint")}
+      {limits.some((x) => x?.budgets) && ` ${tb("keyHint")} ${tb("late")}`}
     </p>
-  );
-}
-
-function BudgetHint({ text, starts }: { text?: string; starts: string }) {
-  const t = useTranslations("modelBudgets");
-  const date = new Date(starts).toLocaleDateString(useLocaleTag(), { month: "long", day: "numeric", timeZone: "UTC" });
-  return (
-    <>
-      {text} {t("startsAgain", { date })} {t("late")}
-    </>
   );
 }
 
@@ -207,21 +198,24 @@ function NumbersTable({ columns, children }: { columns: string[]; children: Reac
   );
 }
 
-/** What was spent this month beside the budgets: over all models together, if there is such a row, then per model. */
+/** What was spent beside the budgets: over all models together, if there is such a row, then per model. */
 function BudgetTable({ rows }: { rows: BudgetRow[] }) {
   const t = useTranslations("modelBudgets");
   const shared = useTranslations("modelRateLimits");
+  const tp = useTranslations("budgetPeriods");
+  const text = usePeriodText();
   const total = rows.filter((x) => x.model === ALL_MODELS);
   return (
     <NumbersTable columns={[shared("model"), t("spent"), t("budget")]}>
       {[...total, ...rows.filter((x) => x.model !== ALL_MODELS)].map((x) => (
         <TableRow key={x.model} className={x.model === ALL_MODELS ? "font-bold" : undefined}>
-          {x.model === ALL_MODELS ? <TableCell className="whitespace-normal">{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
-          <TableCell>
+          {x.model === ALL_MODELS ? <TableCell className="break-keep whitespace-normal">{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
+          <TableCell className="break-keep whitespace-normal">
             <Spent row={x} t={t} />
           </TableCell>
-          <TableCell>
-            <Budget value={x.budget} t={shared} />
+          <TableCell className="break-keep whitespace-normal">
+            {x.budget === null ? <Limit value={null} t={shared} /> : text.budget(x.budget, x.period)}
+            {x.period && <div className="text-xs font-normal text-muted-foreground">{tp("againAt", { when: text.again(x.window) })}</div>}
           </TableCell>
         </TableRow>
       ))}
@@ -287,7 +281,7 @@ export function TeamLimits({
   team: Team;
   scope: "team" | "team_user";
   /** What LiteLLM applies to the same team or user. */
-  litellm: { max_budget: number | null; spend: number; tpm_limit?: number | null; rpm_limit?: number | null };
+  litellm: { max_budget: number | null; spend: number; budget_duration: string | null; tpm_limit?: number | null; rpm_limit?: number | null };
   litellmBudget: React.ReactNode;
   /** Below the budget that is shown first. */
   budgetRequest?: React.ReactNode;
@@ -302,7 +296,7 @@ export function TeamLimits({
   return (
     <SubjectCard testId={`limits-${scope}`} title={t(`title_${scope}`)} hint={t(`hint_${scope}`)}>
       {data && subject && old !== "only" && (
-        <Part title={tb("title")} hint={<BudgetHint starts={data.starts_again} />}>
+        <Part title={tb("title")} hint={tb("late")}>
           <BudgetTable rows={subject.models} />
           {budgetRequest}
         </Part>
@@ -328,7 +322,7 @@ export function MyRateLimits({ me }: { me: User }) {
   );
 }
 
-/** What the signed-in user's personal keys spent this month, beside the budgets for them. */
+/** What the signed-in user's personal keys spent, beside the budgets for them. */
 export function MyBudgets() {
   const t = useTranslations("modelBudgets");
   const query = useMyBudgets();
@@ -341,7 +335,7 @@ export function MyBudgets() {
   const mine = query.data?.subjects.find((x) => x.scope === "user");
   if (!query.data || !mine || !hasBudget(mine)) return null;
   return (
-    <SubjectCard testId="my-budgets" title={t("title")} hint={<BudgetHint text={t("mineHint")} starts={query.data.starts_again} />}>
+    <SubjectCard testId="my-budgets" title={t("title")} hint={`${t("mineHint")} ${t("late")}`}>
       <BudgetTable rows={mine.models} />
     </SubjectCard>
   );

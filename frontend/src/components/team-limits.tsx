@@ -8,6 +8,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Pager, SubjectLimits } from "@/components/subject-limits";
+import { usePeriodText } from "@/components/budget-period";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -62,10 +63,11 @@ function PickMember({ teamId, onPick, onClose }: { teamId: string; onPick: (user
 
 function MemberLine({ member }: { member: OwnMember }) {
   const t = useTranslations("subjectLimits");
+  const text = usePeriodText();
   const budget = member.boost?.budget ?? member.budget;
   const values = [
-    [t("spent"), money(member.spent)],
-    [t("budget"), budget === null ? t("noLimit") : money(budget)],
+    [t("spent"), text.spent(member.spent, member.window)],
+    [t("budget"), budget === null ? t("noLimit") : member.period ? text.budget(budget, member.period) : money(budget)],
     ["TPM", member.tpm?.toLocaleString() ?? t("noLimit")],
     ["RPM", member.rpm?.toLocaleString() ?? t("noLimit")],
   ];
@@ -81,7 +83,7 @@ function MemberLine({ member }: { member: OwnMember }) {
       </span>
       <dl className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-1 text-right max-sm:w-full max-sm:pl-6 sm:grid-cols-4">
         {values.map(([name, value]) => (
-          <div key={name} className="sm:w-24">
+          <div key={name} className="sm:w-28">
             <dt className="text-xs text-muted-foreground">{name}</dt>
             <dd className="tabular-nums">{value}</dd>
           </div>

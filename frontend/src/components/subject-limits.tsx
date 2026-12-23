@@ -8,13 +8,14 @@ import { useTranslations } from "next-intl";
 import { Loader2, Pencil } from "lucide-react";
 import { toast } from "sonner";
 
+import { PeriodInput, useDay, usePeriodText } from "@/components/budget-period";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
-import { useLocaleTag } from "@/lib/locale";
+import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
 import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, litellmBudget, startEdit, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
@@ -22,20 +23,14 @@ import { cn } from "@/lib/utils";
 const MANY = 10;
 const RATES = ["tpm", "rpm"] as const;
 
-function useDay() {
-  const tag = useLocaleTag();
-  /** "January 1". The first of a month comes as a date, the end of a raise as a moment. */
-  return (date: string) => new Date(date).toLocaleDateString(tag, { month: "long", day: "numeric", timeZone: date.length === 10 ? "UTC" : undefined });
-}
-
 /** On a phone a row is a list of its cells, each with the name of its column. */
 function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
   return (
     <TableCell
       data-label={name}
       className={cn(
-        "text-right align-top whitespace-normal tabular-nums",
-        "max-sm:flex max-sm:items-start max-sm:justify-between max-sm:gap-4 max-sm:py-1 max-sm:before:font-normal max-sm:before:text-muted-foreground max-sm:before:content-[attr(data-label)]",
+        "text-right align-top break-keep whitespace-normal tabular-nums",
+        "max-sm:flex max-sm:items-start max-sm:justify-between max-sm:gap-3 max-sm:py-1 max-sm:before:shrink-0 max-sm:before:font-normal max-sm:before:text-muted-foreground max-sm:before:content-[attr(data-label)]",
         className,
       )}
     >
@@ -87,17 +82,23 @@ function RowName({ row, table }: { row: LimitRow; table: LimitsTable }) {
 function BudgetNotes({ row, table }: { row: LimitRow; table: LimitsTable }) {
   const t = useTranslations("subjectLimits");
   const day = useDay();
+  const text = usePeriodText();
   const old = besideTotal(row);
   return (
     <>
       {row.model === ALL_MODELS && table.boost && <Note>{t("raised", { budget: money(table.boost.budget), date: day(table.boost.expires_at) })}</Note>}
-      {old && <Note>{old.spent === null ? t("oldBudget", { budget: money(old.budget) }) : t("oldBudgetSpent", { budget: money(old.budget), spent: money(old.spent) })}</Note>}
+      {old && <Note>{old.spent === null ? t("oldBudget", { budget: text.budget(old.budget, old.period) }) : t("oldBudgetSpent", { budget: text.budget(old.budget, old.period), spent: money(old.spent) })}</Note>}
     </>
   );
 }
 
+/** The period of a budget. One that only LiteLLM has may have another than can be chosen here, or none. */
+const periodOfRow = (row: LimitRow) => row.period ?? litellmBudget(row)?.period ?? null;
+
 function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable; hasSpend: boolean }) {
   const t = useTranslations("subjectLimits");
+  const tp = useTranslations("budgetPeriods");
+  const text = usePeriodText();
   const total = row.model === ALL_MODELS;
   const raised = total && table.boost && row.budget !== null ? Math.max(row.budget, table.boost.budget) : row.budget;
   const usedUp = isUsedUp({ spent: row.spent, budget: raised });
@@ -109,13 +110,16 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
       </TableCell>
       {hasSpend && (
         <Cell name={t("spent")} className={usedUp ? "text-destructive" : undefined}>
-          {money(row.spent ?? 0)}
+          {text.spent(row.spent ?? 0, row.window)}
           {usedUp && <span className="ml-1 text-xs whitespace-nowrap">{t("usedUp")}</span>}
         </Cell>
       )}
       <Cell name={t("budget")}>
-        <Value text={row.budget === null ? undefined : money(row.budget)} own={row.own_budget} />
+        <Value text={row.budget === null ? undefined : text.budget(row.budget, periodOfRow(row))} own={row.own_budget} />
         <BudgetNotes row={row} table={table} />
+      </Cell>
+      <Cell name={tp("again")} className="font-normal">
+        {row.period ? text.again(row.window) : <span className="text-muted-foreground">-</span>}
       </Cell>
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
@@ -132,7 +136,7 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
 function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: string; value: string; dollar?: boolean; bad: boolean; faint: boolean; disabled?: boolean; autoFocus?: boolean; onChange: (text: string) => void }) {
   const t = useTranslations("subjectLimits");
   return (
-    <div className="relative w-32">
+    <div className="relative w-28 sm:w-32">
       {dollar && value && <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-sm font-normal text-muted-foreground">$</span>}
       <Input
         {...props}
@@ -151,12 +155,13 @@ function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: st
 function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow; table: LimitsTable; draft: RowDraft; bad: string[]; hasSpend: boolean; change: (part: Partial<RowDraft>) => void }) {
   const t = useTranslations("subjectLimits");
   const tc = useTranslations("common");
-  const day = useDay();
+  const text = usePeriodText();
   const total = row.model === ALL_MODELS;
   const name = total ? t("allModels") : row.model;
   const isDefault = !table.team_id && !table.user_id && !table.key_hash;
   const raised = total && table.boost !== null;
   const resetName = t(table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
+  const samePeriod = (draft.reset ? row.other_period : periodOf(draft.period)) === row.period;
   const without = (value: number | null) => value?.toLocaleString() ?? "";
   const input = (cell: "budget" | "tpm" | "rpm", label: string, other: number | null, own: boolean) => (
     <NumberInput
@@ -167,7 +172,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       autoFocus={total && cell === "budget"}
       bad={bad.includes(`${row.model} ${cell}`)}
       faint={draft.reset || (!own && draft[cell] === without(row[cell]))}
-      onChange={(text) => change({ [cell]: text })}
+      onChange={(typed) => change({ [cell]: typed, ...(cell === "budget" && !draft.period.choice && { period: draftOf(MONTH) }) })}
     />
   );
   return (
@@ -177,16 +182,28 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       </TableCell>
       {hasSpend && (
         <Cell name={t("spent")} className="sm:pt-3.5">
-          {money(row.spent ?? 0)}
+          {text.spent(row.spent ?? 0, row.window)}
         </Cell>
       )}
       <Cell name={t("budget")}>
-        <div className="flex justify-end">{input("budget", t("budget"), row.other_budget, row.own_budget)}</div>
+        <div className="grid grid-cols-[auto_auto] justify-end gap-1.5">
+          {input("budget", t("budget"), row.other_budget, row.own_budget)}
+          <PeriodInput
+            name={name}
+            draft={draft.reset ? draftOf(row.other_budget === null ? MONTH : row.other_period) : draft.period}
+            before={row.period}
+            other={periodOfRow(row)}
+            disabled={draft.reset || raised}
+            faint={draft.reset || (!row.own_budget && periodOf(draft.period) === row.period) || (row.budget === null && !draft.budget)}
+            bad={bad.includes(`${row.model} period`)}
+            onChange={(period) => change({ period })}
+          />
+        </div>
         <BudgetNotes row={row} table={table} />
         {raised && <Note>{t("cancelRaiseFirst")}</Note>}
         {blockedUntilReset(row, draft, table.scope) && (
           <p role="status" className="ml-auto max-w-56 text-xs font-normal break-keep text-amber-700 dark:text-amber-400">
-            {t("blockedUntil", { spent: money(litellmBudget(row)?.spent ?? 0), date: day(table.starts_again) })}
+            {t(samePeriod ? "blockedUntil" : "blockedForPeriod", { spent: money(litellmBudget(row)?.spent ?? 0), date: text.again(row.window) })}
           </p>
         )}
       </Cell>
@@ -216,8 +233,8 @@ const says = (row: LimitRow) => !row.usable || !!row.spent || [row.budget, row.t
 
 function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEditing, onCancel }: { table: LimitsTable } & Omit<Props, "bare">) {
   const t = useTranslations("subjectLimits");
+  const tp = useTranslations("budgetPeriods");
   const tc = useTranslations("common");
-  const day = useDay();
   const editable = table.editable && !readOnly;
   const [edit, setEdit] = useState<Edit | null>(startEditing && editable ? startEdit(table.rows) : null);
   const [showBad, setShowBad] = useState(false);
@@ -259,14 +276,14 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
     save.mutate(changes);
   }
 
-  const columns = [t("model"), ...(hasSpend ? [t("spent")] : []), t("budget"), "TPM", "RPM"];
+  const columns = [t("model"), ...(hasSpend ? [t("spent")] : []), t("budget"), ...(edit ? [] : [tp("again")]), "TPM", "RPM"];
   return (
     <form onSubmit={submit} noValidate className="space-y-3" aria-label={title}>
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <h3 className="text-base leading-6 font-semibold">{title}</h3>
           <p className="text-sm break-keep text-muted-foreground">
-            {hint} {hasSpend && t("startsAgain", { date: day(table.starts_again) })} {edit ? t("emptyHint") : inherited && t(table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
+            {hint} {edit ? t("emptyHint") : inherited && t(table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
           </p>
           {!editable && readOnlyNote && <p className="text-sm break-keep text-muted-foreground">{readOnlyNote}</p>}
         </div>

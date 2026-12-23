@@ -14,6 +14,7 @@ import { InputTokens } from "@/components/input-tokens";
 import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
+import { usePeriodText } from "@/components/budget-period";
 import { ModelIcon } from "@/components/model-icon";
 import { KeyLimitsHint, KeyLimitsRow, TeamLimits, useKeyLimits } from "@/components/my-limits";
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
@@ -175,8 +176,16 @@ function DeleteKeyDialog({
   );
 }
 
-function BudgetRequestDialog({ teamId, currentBudget, maxAmount, allowedDays }: {
-  teamId: string; currentBudget: number | null;
+/** The budget that applies to a member, "$50.00 / 1 month". */
+function BudgetNow({ budget, period }: { budget: number | null; period: string | null }) {
+  const t = useTranslations("teamDetail");
+  const text = usePeriodText();
+  if (budget === null) return t("unlimited");
+  return period ? text.budget(budget, period) : `$${budget.toFixed(2)}`;
+}
+
+function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, allowedDays }: {
+  teamId: string; currentBudget: number | null; currentPeriod: string | null;
   maxAmount: number | null; allowedDays: string[] | null;
 }) {
   const t = useTranslations("teamDetail");
@@ -211,12 +220,12 @@ function BudgetRequestDialog({ teamId, currentBudget, maxAmount, allowedDays }: 
           <div className="rounded-md bg-muted p-3 text-sm">
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t("currentBudget")}</span>
-              <span className="font-medium">{currentBudget === null ? t("unlimited") : `$${currentBudget.toFixed(2)}`}</span>
+              <span className="font-medium"><BudgetNow budget={currentBudget} period={currentPeriod} /></span>
             </div>
             {amount && Number(amount) > 0 && (
               <div className="flex justify-between mt-1 pt-1 border-t border-border">
                 <span className="text-muted-foreground">{t("newBudget")}</span>
-                <span className="font-medium text-primary">${Number(amount).toFixed(2)}</span>
+                <span className="font-medium text-primary"><BudgetNow budget={Number(amount)} period={currentPeriod} /></span>
               </div>
             )}
           </div>
@@ -414,6 +423,7 @@ function OverviewTab({
             <BudgetRequestDialog
               teamId={team.team_id}
               currentBudget={myMembership.applied_budget}
+              currentPeriod={myMembership.applied_period}
               maxAmount={budgetRequestMaxAmount}
               allowedDays={budgetRequestAllowedDays}
             />
@@ -944,7 +954,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
   const [tpmInput, setTpmInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ userId: string; currentIsAdmin: boolean } | null>(null);
-  const [budgetChangeTarget, setBudgetChangeTarget] = useState<{ userId: string; currentBudget: number | null; currentTpm: number | null; currentRpm: number | null } | null>(null);
+  const [budgetChangeTarget, setBudgetChangeTarget] = useState<{ userId: string; currentBudget: number | null; currentPeriod: string | null; currentTpm: number | null; currentRpm: number | null } | null>(null);
   const [budgetAmount, setBudgetAmount] = useState("");
   const [budgetTpm, setBudgetTpm] = useState("");
   const [budgetRpm, setBudgetRpm] = useState("");
@@ -954,7 +964,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const createBoost = useCreateBudgetBoost();
   const cancelBoost = useCancelBudgetBoost();
-  const [boostTarget, setBoostTarget] = useState<{ userId: string; currentBudget: number | null } | null>(null);
+  const [boostTarget, setBoostTarget] = useState<{ userId: string; currentBudget: number | null; currentPeriod: string | null } | null>(null);
   const [boostAmount, setBoostAmount] = useState("");
   const [boostExpires, setBoostExpires] = useState("");
 
@@ -1122,7 +1132,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                               className="h-6 px-2 text-xs text-muted-foreground"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setBudgetChangeTarget({ userId: member.user_id, currentBudget: member.total_max_budget, currentTpm: member.total_tpm_limit, currentRpm: member.total_rpm_limit });
+                                setBudgetChangeTarget({ userId: member.user_id, currentBudget: member.total_max_budget, currentPeriod: member.total_budget_period, currentTpm: member.total_tpm_limit, currentRpm: member.total_rpm_limit });
                                 setBudgetAmount(member.total_max_budget != null ? String(member.total_max_budget) : "");
                                 setBudgetTpm(member.total_tpm_limit != null ? String(member.total_tpm_limit) : "");
                                 setBudgetRpm(member.total_rpm_limit != null ? String(member.total_rpm_limit) : "");
@@ -1164,7 +1174,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                 title={member.total_max_budget === null ? t("boostUnlimitedDisabled") : undefined}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setBoostTarget({ userId: member.user_id, currentBudget: member.total_max_budget });
+                                  setBoostTarget({ userId: member.user_id, currentBudget: member.total_max_budget, currentPeriod: member.total_budget_period });
                                   setBoostAmount("");
                                   setBoostExpires("");
                                 }}
@@ -1176,7 +1186,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                         </TableCell>
                         <TableCell className="hidden sm:table-cell">
                           <span className="text-sm text-muted-foreground">
-                            {member.total_max_budget === null ? t("unlimited") : `$${member.total_max_budget.toFixed(2)}`}
+                            <BudgetNow budget={member.total_max_budget} period={member.total_budget_period} />
                           </span>
                         </TableCell>
                         <TableCell className="hidden md:table-cell">
@@ -1362,13 +1372,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
               <div className="flex justify-between">
                 <span className="text-muted-foreground">{t("currentBudget")}</span>
                 <span className="font-medium">
-                  {budgetChangeTarget?.currentBudget === null ? t("unlimited") : `$${budgetChangeTarget?.currentBudget?.toFixed(2)}`}
+                  {budgetChangeTarget && <BudgetNow budget={budgetChangeTarget.currentBudget} period={budgetChangeTarget.currentPeriod} />}
                 </span>
               </div>
               {budgetAmount && Number(budgetAmount) > 0 && (
                 <div className="flex justify-between mt-1 pt-1 border-t border-border">
                   <span className="text-muted-foreground">{t("newBudget")}</span>
-                  <span className="font-medium text-primary">${Number(budgetAmount).toFixed(2)}</span>
+                  <span className="font-medium text-primary"><BudgetNow budget={Number(budgetAmount)} period={budgetChangeTarget?.currentPeriod ?? null} /></span>
                 </div>
               )}
             </div>
@@ -1451,6 +1461,20 @@ export function MembersTab({ teamId }: { teamId: string }) {
             <DialogTitle>{t("boostDialogTitle")}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">{t("boostDialogDesc")}</p>
+          {boostTarget && (
+            <div className="rounded-md bg-muted p-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">{t("currentBudget")}</span>
+                <span className="font-medium"><BudgetNow budget={boostTarget.currentBudget} period={boostTarget.currentPeriod} /></span>
+              </div>
+              {Number(boostAmount) > 0 && (
+                <div className="flex justify-between mt-1 pt-1 border-t border-border">
+                  <span className="text-muted-foreground">{t("newBudget")}</span>
+                  <span className="font-medium text-primary"><BudgetNow budget={Number(boostAmount)} period={boostTarget.currentPeriod} /></span>
+                </div>
+              )}
+            </div>
+          )}
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">{t("boostAmountLabel")}</label>

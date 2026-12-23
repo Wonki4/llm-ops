@@ -1,3 +1,4 @@
+import { draftOf, isShorter, MONTH, periodOf, type PeriodDraft, type Window } from "./budget-periods";
 import { ALL_MODELS, parseMoney } from "./model-budgets";
 import { parseLimit, type RateLimitScope, type RateLimitSubject } from "./model-rate-limits";
 
@@ -11,9 +12,14 @@ export interface LimitRow {
   /** null where there is no single spend, as for each member of a team. */
   spent: number | null;
   budget: number | null;
+  /** How often the budget starts again. null without a budget, and for one of LiteLLM with none that can be chosen here. */
+  period: string | null;
+  /** What the spend adds up over: a month where there is no budget. */
+  window: Window;
   /** Whether the budget is the subject's own, and what applies without it. */
   own_budget: boolean;
   other_budget: number | null;
+  other_period: string | null;
   tpm: number | null;
   rpm: number | null;
   own_rate: boolean;
@@ -26,6 +32,8 @@ export interface LimitRow {
 export interface LitellmBudget {
   budget: number | null;
   spent: number | null;
+  /** In LiteLLM's own words where it cannot be chosen here. null never starts again. */
+  period: string | null;
   /** "only": no new budget applies, so this is the budget. "differs": it can block apart from the new one. */
   state: "none" | "only" | "same" | "differs";
   /** Whether it is the subject's own, so that giving up the own values removes it. */
@@ -39,9 +47,6 @@ export interface LimitsTable {
   user_id: string;
   key_hash: string;
   name: string;
-  month: string;
-  /** The day the next month starts. */
-  starts_again: string;
   editable: boolean;
   /** Whether TPM and RPM over all models can be set. */
   total_rate: boolean;
@@ -57,6 +62,8 @@ export interface OwnMember {
   spent: number;
   /** Over all models, as TPM and RPM are. */
   budget: number | null;
+  period: string | null;
+  window: Window;
   tpm: number | null;
   rpm: number | null;
   /** How many models have a value of their own. */
@@ -87,6 +94,8 @@ export function settingsOf({ scope, team_id, user_id, key_owner }: Pick<OwnSubje
 export interface LimitChange {
   model: string;
   budget?: number | null;
+  /** Only with a budget that is an amount. */
+  period?: string;
   tpm?: number | null;
   rpm?: number | null;
   reset?: true;
@@ -94,6 +103,7 @@ export interface LimitChange {
 
 export interface RowDraft {
   budget: string;
+  period: PeriodDraft;
   tpm: string;
   rpm: string;
   /** Give up the subject's own values. */
@@ -108,7 +118,14 @@ export interface Edit {
 
 const asText = (value: number | null) => value?.toLocaleString("en-US") ?? "";
 
-const startOf = (row: LimitRow): RowDraft => ({ budget: asText(row.budget), tpm: asText(row.tpm), rpm: asText(row.rpm), reset: false });
+/** A budget that is new here is for a month until someone chooses. */
+const startOf = (row: LimitRow): RowDraft => ({
+  budget: asText(row.budget),
+  period: draftOf(row.budget === null ? MONTH : row.period),
+  tpm: asText(row.tpm),
+  rpm: asText(row.rpm),
+  reset: false,
+});
 
 export function startEdit(rows: LimitRow[]): Edit {
   return { rows, values: Object.fromEntries(rows.map((row) => [row.model, startOf(row)])) };
@@ -117,8 +134,12 @@ export function startEdit(rows: LimitRow[]): Edit {
 /** What the inputs of a row say. A cell nobody typed in keeps its value, also one that could not be typed. undefined is no number. */
 function typed(row: LimitRow, draft: RowDraft) {
   const start = startOf(row);
+  const budget = draft.budget === start.budget ? row.budget : parseMoney(draft.budget);
+  const period = periodOf(draft.period);
   return {
-    budget: draft.budget === start.budget ? row.budget : parseMoney(draft.budget),
+    budget,
+    // Nothing starts again without a budget. One that never did does so every month once its amount changes.
+    period: budget === null ? null : period === null && budget !== row.budget ? MONTH : period,
     tpm: draft.tpm === start.tpm ? row.tpm : parseLimit(draft.tpm),
     rpm: draft.rpm === start.rpm ? row.rpm : parseLimit(draft.rpm),
   };
@@ -136,9 +157,9 @@ export function badCells({ rows, values }: Edit): string[] {
 export function changesOf({ rows, values }: Edit): LimitChange[] {
   return rows.flatMap((row): LimitChange[] => {
     if (values[row.model].reset) return [{ model: row.model, reset: true }];
-    const { budget, tpm, rpm } = typed(row, values[row.model]);
+    const { budget, period, tpm, rpm } = typed(row, values[row.model]);
     const change = {
-      ...(budget !== row.budget && { budget }),
+      ...((budget !== row.budget || period !== row.period) && { budget, ...(period && { period }) }),
       ...((tpm !== row.tpm || rpm !== row.rpm) && { tpm, rpm }),
     };
     return Object.keys(change).length ? [{ model: row.model, ...change }] : [];
@@ -155,16 +176,18 @@ export function canGiveUp(row: LimitRow): boolean {
 }
 
 /** LiteLLM's budget where it says something the total does not: another amount, or another spend of the same one. */
-export function besideTotal(row: LimitRow): { budget: number; spent: number | null } | null {
+export function besideTotal(row: LimitRow): { budget: number; spent: number | null; period: string | null } | null {
   const old = litellmBudget(row);
   if (!old || old.budget === null || old.state === "same") return null;
   if (old.state === "only" && (old.spent === null || Math.abs(old.spent - (row.spent ?? 0)) < 0.01)) return null;
-  return { budget: old.budget, spent: old.spent };
+  return { budget: old.budget, spent: old.spent, period: old.period };
 }
 
-/** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there. A person's stays as it is there. */
+/** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there.
+ *  Only for a shorter period it starts again, within minutes. A person's budget stays as it is there, and defaults are not kept there. */
 export function blockedUntilReset(row: LimitRow, draft: RowDraft, scope: RateLimitScope): boolean {
-  const spent = scope === "user" ? null : litellmBudget(row)?.spent;
-  const budget = draft.reset ? row.other_budget : parseMoney(draft.budget);
-  return !!spent && !!budget && budget !== row.budget && spent >= budget;
+  const old = scope === "user" || (draft.reset && scope !== "team_user") ? null : litellmBudget(row);
+  const next = draft.reset ? { budget: row.other_budget, period: row.other_period } : typed(row, draft);
+  if (!old?.spent || !next.budget || !next.period || old.spent < next.budget) return false;
+  return (next.budget !== row.budget || next.period !== row.period) && !isShorter(next.period, old.period);
 }

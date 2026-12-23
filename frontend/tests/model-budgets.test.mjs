@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
 
-const source = await readFile(new URL("../src/lib/model-budgets.ts", import.meta.url), "utf8");
+// The module uses another. It is put in front, without the imports.
+const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
+const source = (await Promise.all(["budget-periods", "model-budgets"].map(read))).map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
 const { hasBudget, isUsedUp, money, oldBudget, parseMoney } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
@@ -29,7 +31,7 @@ test("what is just below the budget does not look like all of it", () => {
   assert.equal(money(1.15), "$1.15");
 });
 
-const row = (more) => ({ model: "A", spent: 0, budget: null, source: null, rule_id: null, ...more });
+const row = (more) => ({ model: "A", spent: 0, budget: null, period: "1mo", source: null, rule_id: null, ...more });
 
 test("a budget is used up when the gateway blocks: at the amount, and from the start at $0", () => {
   assert.equal(isUsedUp(row({ spent: 49.99, budget: 50 })), false);
@@ -47,7 +49,7 @@ test("a subject with only unlimited rules has no budget to show", () => {
   assert.equal(hasBudget(subject("user", [row({ spent: 3 }), row({ model: "B", budget: 0 })])), true);
 });
 
-const litellm = (max_budget, spend = 0) => ({ max_budget, spend });
+const litellm = (max_budget, spend = 0, budget_duration = "1mo") => ({ max_budget, spend, budget_duration });
 
 test('LiteLLM\'s "unlimited" is not shown beside a new budget, and its budget is called the old one', () => {
   const limited = subject("team", [row({ budget: 5 })]);
@@ -65,6 +67,9 @@ test("the same budget in LiteLLM is not shown a second time, unless only LiteLLM
   assert.equal(oldBudget(litellm(50, 50), total(50, 10)), "beside");
   assert.equal(oldBudget(litellm(50, 51), total(50, 50)), "hidden");
   assert.equal(oldBudget(litellm(60, 12), total(50, 10)), "beside");
+  assert.equal(oldBudget(litellm(50, 12, "30d"), total(50, 10)), "hidden");
+  assert.equal(oldBudget(litellm(50, 12, "1d"), total(50, 10)), "beside");
+  assert.equal(oldBudget(litellm(50, 12, null), total(50, 10)), "beside");
 });
 
 test("LiteLLM's budget of a person counts their team keys too, so it is shown even with the same amount", () => {

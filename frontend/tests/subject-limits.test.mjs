@@ -3,21 +3,21 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
 
-// The module uses two others. They are put in front of it, without their imports and exports.
+// The module uses three others. They are put in front of it, without their imports and exports.
 const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
-const parts = await Promise.all(["model-rate-limits", "model-budgets", "subject-limits"].map(read));
+const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
 const { badCells, besideTotal, blockedUntilReset: blocks, canGiveUp, changesOf, settingsOf, startEdit } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
-  budget: null, own_budget: false, other_budget: null,
+  budget: null, own_budget: false, other_budget: null, period: more?.budget == null ? null : "1mo", other_period: null,
   tpm: null, rpm: null, own_rate: false, other_tpm: null, other_rpm: null,
   litellm: null, ...more,
 });
 const rows = [
-  row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, litellm: { budget: 50, spent: 45, state: "same" } }),
+  row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, other_period: "1d", litellm: { budget: 50, spent: 45, period: "1mo", state: "same" } }),
   row("A", { budget: 20, other_budget: 20 }),
   row("B", { tpm: 1200, rpm: null, own_rate: true }),
 ];
@@ -33,15 +33,15 @@ test("nothing typed is nothing to save", () => {
 });
 
 test("only the changed row is sent, and the budget apart from TPM and RPM", () => {
-  assert.deepEqual(changesOf(edit("A", { budget: "35.5" })), [{ model: "A", budget: 35.5 }]);
+  assert.deepEqual(changesOf(edit("A", { budget: "35.5" })), [{ model: "A", budget: 35.5, period: "1mo" }]);
   assert.deepEqual(changesOf(edit("A", { budget: "" })), [{ model: "A", budget: null }]);
-  assert.deepEqual(changesOf(edit("A", { budget: "0" })), [{ model: "A", budget: 0 }]);
+  assert.deepEqual(changesOf(edit("A", { budget: "0" })), [{ model: "A", budget: 0, period: "1mo" }]);
 });
 
 test("TPM and RPM are one limit and go together", () => {
   assert.deepEqual(changesOf(edit("*", { rpm: "20" })), [{ model: "*", tpm: 1000, rpm: 20 }]);
   assert.deepEqual(changesOf(edit("B", { tpm: "" })), [{ model: "B", tpm: null, rpm: null }]);
-  assert.deepEqual(changesOf(edit("A", { rpm: "5", budget: "1" })), [{ model: "A", budget: 1, tpm: null, rpm: 5 }]);
+  assert.deepEqual(changesOf(edit("A", { rpm: "5", budget: "1" })), [{ model: "A", budget: 1, period: "1mo", tpm: null, rpm: 5 }]);
 });
 
 test("an old budget with more decimals stays as it is until someone types another", () => {
@@ -49,6 +49,37 @@ test("an old budget with more decimals stays as it is until someone types anothe
   assert.deepEqual(badCells(startEdit(old)), []);
   assert.deepEqual(changesOf(startEdit(old)), []);
   assert.deepEqual(changesOf(typing(old, "*", { rpm: "5" })), [{ model: "*", tpm: null, rpm: 5 }]);
+});
+
+const named = (choice) => ({ choice, count: "", unit: "d" });
+const custom = (count, unit) => ({ choice: "custom", count, unit });
+
+test("another period is a change too, and goes with the amount", () => {
+  assert.deepEqual(changesOf(edit("A", { period: named("1d") })), [{ model: "A", budget: 20, period: "1d" }]);
+  assert.deepEqual(changesOf(edit("A", { period: custom("6", "h"), budget: "2" })), [{ model: "A", budget: 2, period: "6h" }]);
+  assert.deepEqual(changesOf(edit("A", { period: named("1mo") })), []);
+});
+
+test("without an amount there is no period to save, whatever is chosen", () => {
+  assert.deepEqual(changesOf(edit("B", { period: named("1d") })), []);
+  assert.deepEqual(changesOf(edit("A", { budget: "", period: named("1d") })), [{ model: "A", budget: null }]);
+  assert.deepEqual(badCells(edit("B", { period: custom("7", "d") })), []);
+  // The first budget of a row is for a month until someone chooses.
+  assert.deepEqual(changesOf(edit("B", { budget: "5" })), [{ model: "B", budget: 5, period: "1mo" }]);
+});
+
+test("a period that cannot be chosen is named", () => {
+  assert.deepEqual(badCells(edit("A", { period: custom("7", "d") })), ["A period"]);
+  assert.deepEqual(badCells(edit("A", { period: custom("5", "h"), budget: "x" })), ["A budget", "A period"]);
+  assert.deepEqual(badCells(edit("A", { period: custom("", "d"), reset: true })), []);
+});
+
+test("a budget that never starts again keeps doing so until someone changes it", () => {
+  const never = [row("*", { budget: 50, own_budget: true, period: null, litellm: { budget: 50, spent: 45, period: null, state: "only" } })];
+  assert.deepEqual(changesOf(startEdit(never)), []);
+  assert.deepEqual(changesOf(typing(never, "*", { rpm: "5" })), [{ model: "*", tpm: null, rpm: 5 }]);
+  assert.deepEqual(changesOf(typing(never, "*", { period: named("1mo") })), [{ model: "*", budget: 50, period: "1mo" }]);
+  assert.deepEqual(changesOf(typing(never, "*", { budget: "60" })), [{ model: "*", budget: 60, period: "1mo" }]);
 });
 
 test("back to the default sends that alone, whatever was typed", () => {
@@ -67,7 +98,7 @@ test("an edit is about the values it was started with, whatever the table became
   const started = edit("A", { budget: "35" });
   // Someone else saves another budget for B, and a model is added.
   const now = [rows[0], rows[1], { ...rows[2], budget: 9, own_budget: true }, row("C")];
-  assert.deepEqual(changesOf(started), [{ model: "A", budget: 35 }]);
+  assert.deepEqual(changesOf(started), [{ model: "A", budget: 35, period: "1mo" }]);
   assert.deepEqual(started.rows.map((x) => x.model), ["*", "A", "B"]);
   assert.deepEqual(changesOf(startEdit(now)), []);
 });
@@ -80,7 +111,7 @@ test("own values can be given up, also a budget only LiteLLM has", () => {
   assert.deepEqual([canGiveUp(total(true)), canGiveUp(total(false))], [true, false]);
 });
 
-test("an amount LiteLLM has already counted past blocks until the month is over", () => {
+test("an amount LiteLLM has already counted past blocks until its count starts again", () => {
   const total = rows[0];
   const draft = (part) => ({ ...startEdit(rows).values["*"], ...part });
   const blockedUntilReset = (row, draft, scope = "team_user") => blocks(row, draft, scope);
@@ -89,7 +120,15 @@ test("an amount LiteLLM has already counted past blocks until the month is over"
   assert.equal(blockedUntilReset(total, draft({ budget: "46" })), false);
   assert.equal(blockedUntilReset(total, draft({ budget: "" })), false);
   assert.equal(blockedUntilReset(total, draft({ budget: "x" })), false);
-  assert.equal(blockedUntilReset(total, draft({ reset: true })), true); // the common budget is 30
+  // The common budget is 30 a day. LiteLLM starts again for a shorter period, within minutes.
+  assert.equal(blockedUntilReset(total, draft({ reset: true })), false);
+  assert.equal(blockedUntilReset({ ...total, other_period: "1mo" }, draft({ reset: true })), true);
+  assert.equal(blockedUntilReset({ ...total, other_period: "1mo" }, draft({ reset: true }), "team"), false); // no default is kept there
+  assert.equal(blockedUntilReset(total, draft({ budget: "40", period: named("1d") })), false);
+  assert.equal(blockedUntilReset(total, draft({ budget: "40", period: custom("60", "d") })), true);
+  assert.equal(blockedUntilReset(total, draft({ budget: "40", period: custom("7", "d") })), false); // cannot be saved
+  assert.equal(blockedUntilReset({ ...total, litellm: { ...total.litellm, period: null } }, draft({ budget: "40" })), false);
+  assert.equal(blockedUntilReset(total, draft({ period: custom("60", "d") })), false); // 45 of 50
   assert.equal(blockedUntilReset(total, draft({})), false); // nothing changes
   assert.equal(blockedUntilReset(total, draft({ budget: "0" })), false); // $0 always blocks
   assert.equal(blockedUntilReset({ ...total, litellm: { budget: null, spent: null, state: "none" } }, draft({ budget: "1" })), false);
@@ -102,11 +141,11 @@ test("LiteLLM's budget is shown beside the total only when it says something els
   const total = (spent, budget, litellm) => besideTotal(row("*", { spent, budget, litellm }));
   assert.equal(total(45, 50, { budget: 50, spent: 45, state: "same" }), null);
   assert.equal(total(0, null, { budget: null, spent: 45, state: "none" }), null);
-  assert.deepEqual(total(3, 50, { budget: 40, spent: 3, state: "differs" }), { budget: 40, spent: 3 });
+  assert.deepEqual(total(3, 50, { budget: 40, spent: 3, period: "1d", state: "differs" }), { budget: 40, spent: 3, period: "1d" });
   // Only LiteLLM has a budget: it is the one shown, and its spend counts.
   assert.equal(total(45, 50, { budget: 50, spent: 45.0000001, state: "only" }), null);
   assert.equal(total(null, 50, { budget: 50, spent: null, state: "only" }), null);
-  assert.deepEqual(total(0, 50, { budget: 50, spent: 45, state: "only" }), { budget: 50, spent: 45 });
+  assert.deepEqual(total(0, 50, { budget: 50, spent: 45, period: null, state: "only" }), { budget: 50, spent: 45, period: null });
   assert.equal(besideTotal(row("A", { litellm: { tpm: 5, rpm: null } })), null);
 });
 

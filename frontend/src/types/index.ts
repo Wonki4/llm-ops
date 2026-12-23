@@ -74,6 +74,8 @@ export interface TeamMembership {
   max_budget: number | null;
   /** What holds the member, from LiteLLM or only the gateway. */
   applied_budget: number | null;
+  /** How often that one starts again. null without a budget, and where only LiteLLM knows how often. */
+  applied_period: string | null;
   budget_duration: string | null;
   budget_reset_at: string | null;
   tpm_limit: number | null;
@@ -334,6 +336,7 @@ export interface TeamMember {
   key_count: number;
   total_spend: number;
   total_max_budget: number | null;
+  total_budget_period: string | null;
   total_tpm_limit: number | null;
   total_rpm_limit: number | null;
   expires_at: string | null;
