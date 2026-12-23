@@ -34,26 +34,26 @@
 - `send(calls) -> list` with errors as answers, `run(calls) -> list` raising the first one, `Lane(size).ask(call)`
 - `layout() -> list[list[int]]` parts by shard, `neighbours(part) -> list[int]`, `is_away(error) -> bool`, `forget()`
 
-- [ ] Tests: names are pinned; 3 to 8 shards get the same number of parts, give or take one; 100,000 people spread evenly; scripts of all parts arrive; a wrong map is corrected after `MOVED`; one shard away leaves the others alone; hosts `None`, `""` and `"?"` mean the asked one; user, password, TLS and options stay in the address of every node; a master that became a replica is left.
-- [ ] Implement, run on both kinds of Redis, commit.
+- [x] Tests: names are pinned; 3 to 8 shards get the same number of parts, give or take one; 100,000 people spread evenly; scripts of all parts arrive; a wrong map is corrected after `MOVED`; one shard away leaves the others alone; hosts `None`, `""` and `"?"` mean the asked one; user, password, TLS and options stay in the address of every node; a master that became a replica is left.
+- [x] Implement, run on both kinds of Redis, commit.
 
 ### Task 2: Counting by part
 
 **Files:** modify `gateway/app/limit_rules.py` (`Limit.part`, `Budget.part`, `part_for(key_hash, owner)`), `gateway/app/rate_limit.py`, their tests.
 
-- [ ] Tests: all limits and budgets of a team key have the part of the team, those of a personal key the part of the person; a part that cannot be counted pauses alone, a shard that is away pauses all its parts, one line in the log each.
-- [ ] Implement, commit.
+- [x] Tests: all limits and budgets of a team key have the part of the team, those of a personal key the part of the person; a part that cannot be counted pauses alone, a shard that is away pauses all its parts, one line in the log each.
+- [x] Implement, commit.
 
 ### Task 3: Costs by part
 
 **Files:** modify `gateway/app/spend.py`, `gateway/app/ledger.py`, their tests.
 
-- [ ] Tests: costs of one part wait while those of another arrive; a key without a known owner is written down and added to no total; totals are caught up shard by shard at the rate of one; a list of 12,000 rows goes to the portal in pieces, and again under the same numbers after a failure.
-- [ ] Implement, commit.
+- [x] Tests: costs of one part wait while those of another arrive; a key without a known owner is written down and added to no total; totals are caught up shard by shard at the rate of one; a list of 12,000 rows goes to the portal in pieces, and again under the same numbers after a failure.
+- [x] Implement, commit.
 
 ### Task 4: Proof and guide
 
-- [ ] The whole gateway suite on a single Redis and on a cluster of 3 masters and 3 replicas.
-- [ ] Under load: stop a master, move slots, restart a node. Every cost arrives once, limits hold again.
-- [ ] CPU per request on a single Redis before and after, throughput of a cluster.
-- [ ] `docs/gateway-model-limits.md`: how to use a cluster, `cluster-require-full-coverage no`, new numbers.
+- [x] The whole gateway suite on a single Redis and on a cluster of 3 masters and 3 replicas.
+- [x] Under load: stop a master, move slots, restart a node. Every cost arrives once, limits hold again.
+- [x] CPU per request on a single Redis before and after, throughput of a cluster.
+- [x] `docs/gateway-model-limits.md`: how to use a cluster, `cluster-require-full-coverage no`, new numbers.
