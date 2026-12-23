@@ -5,9 +5,9 @@ import time
 from collections import Counter
 
 import pytest
-from redis.asyncio import Redis
+from redis.asyncio import ConnectionPool, Redis
 from redis.crc import key_slot
-from redis.exceptions import ClusterDownError, ReadOnlyError, ResponseError
+from redis.exceptions import ClusterDownError, ReadOnlyError, RedisError, ResponseError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeout
 
@@ -212,6 +212,42 @@ async def test_an_unreachable_redis_is_an_answer_and_not_an_error(redis, monkeyp
             assert isinstance(answer, RedisConnectionError | ValueError)
 
 
+async def test_an_address_of_something_else_is_an_answer_and_not_an_error(redis, monkeypatch):
+    async def web_server(reader, writer):
+        await reader.read(10)
+        writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+        writer.close()
+
+    async with await asyncio.start_server(web_server, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(settings, "redis_url", f"redis://127.0.0.1:{port}/0")
+        shards.forget()
+        for _ in range(2):
+            [answer] = await shards.send([write(0)])
+            assert isinstance(answer, RedisError)
+
+
+async def test_a_connection_that_does_not_close_is_no_error(cluster, monkeypatch):
+    await shards.run([write(0)])
+
+    async def stuck(self, *args, **kwargs):
+        raise RedisTimeout("cannot say goodbye")
+
+    monkeypatch.setattr(ConnectionPool, "disconnect", stuck)
+    shards._shards["127.0.0.1", 1] = shards._Shard(("127.0.0.1", 1))  # one that is gone
+    shards._home.reverse()
+    assert await shards.run([write(part, part) for part in range(PARTS)]) == [str(part) for part in range(PARTS)]
+
+
+async def test_whatever_goes_wrong_is_an_answer_to_those_who_wait(monkeypatch):
+    async def broken(calls):
+        raise KeyError("nobody thought of this")
+
+    monkeypatch.setattr(shards, "send", broken)
+    answers = await asyncio.wait_for(asyncio.gather(*(Lane(2).ask(write(0)) for _ in range(3))), timeout=1)
+    assert all(isinstance(answer, KeyError) for answer in answers)
+
+
 @pytest.mark.parametrize("later", [0, 1.1])
 async def test_a_redis_that_was_away_at_the_start_is_found_later(redis, monkeypatch, later):
     find = Redis.execute_command
@@ -242,6 +278,13 @@ async def test_a_master_that_became_a_replica_is_left(redis, single):
         await redis.replicaof("NO", "ONE")
     assert await shards.run([write(0)]) == ["x"]
     assert {c["id"] for c in await redis.client_list()} - before, "a new connection"
+
+
+async def test_redis_6_says_it_in_other_words(redis):
+    """It wraps the error of a command into one of the script."""
+    words = "ERR Error running script (call to f_1): @user_script:1: @user_script: 1: -READONLY You can't write."
+    [answer] = await shards.send([Script(0, "return redis.error_reply(ARGV[1])", ["test"], [words])])
+    assert isinstance(answer, ReadOnlyError)
 
 
 # ─── What a cluster says about itself ─────────────────────────
@@ -289,6 +332,14 @@ async def test_a_part_that_no_shard_has_is_away(says):
     assert isinstance(answer, ClusterDownError) and "0" in str(answer)
 
 
+async def test_a_part_that_no_shard_had_is_looked_for_again(cluster):
+    await shards.run([write(0)])
+    shards._home[0] = None  # as while the cluster is being put together
+    assert isinstance((await shards.send([write(0)]))[0], ClusterDownError)
+    await shards._looking
+    assert await shards.run([write(0)]) == ["x"]
+
+
 async def test_a_node_that_knows_no_slots_is_not_believed(says, monkeypatch):
     """One that restarted without its memory, while the others go on."""
     says([[0, SLOTS - 1, ["10.0.0.1", 7001, "id-1"]]])
@@ -302,3 +353,47 @@ async def test_a_node_that_knows_no_slots_is_not_believed(says, monkeypatch):
     monkeypatch.setattr(Redis, "execute_command", execute)
     assert await shards._find_shards(forgetful) is None
     assert shards._home == [knowing] * PARTS
+
+
+@pytest.fixture
+async def two_masters(says, monkeypatch):
+    """Each has half of the slots. ``answers[port]`` is what one says about the cluster, or its error."""
+    both = [[0, HALF - 1, ["10.0.0.1", 7001, "id-1"]], [HALF, SLOTS - 1, ["10.0.0.2", 7002, "id-2"]]]
+    says(both)
+    assert await shards._find_shards() is None
+    answers = {7001: both, 7002: both}
+
+    async def execute(self, *command):
+        answer = answers[self.connection_pool.connection_kwargs["port"]]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(Redis, "execute_command", execute)
+    return answers
+
+
+async def test_a_master_that_was_cut_off_is_not_believed(two_masters, monkeypatch):
+    """The others gave its slots to a replica. It does not know, but it knows that it is alone."""
+    two_masters[7002] = [[0, HALF - 1, ["10.0.0.3", 7003, "id-3"]], [HALF, SLOTS - 1, ["10.0.0.2", 7002, "id-2"]]]
+
+    async def alone(self, calls):
+        return [ClusterDownError("The cluster is down")] * len(calls)
+
+    monkeypatch.setattr(shards._Shard, "_evaluate", alone)
+    await shards.send([write(0)])
+    await shards._looking
+    assert {shard.address for shard in shards._home} == {("10.0.0.2", 7002), ("10.0.0.3", 7003)}
+
+
+async def test_an_odd_answer_of_one_node_does_not_mean_that_there_is_no_cluster(two_masters):
+    two_masters[7001] = ResponseError("max number of clients + cluster connections reached")
+    assert await shards._find_shards() is None
+    assert sorted(map(len, shards.layout())) == [PARTS // 2, PARTS // 2]
+
+
+async def test_a_node_that_knows_a_part_is_believed_more_than_one_that_knows_nothing(two_masters):
+    two_masters[7001] = []
+    two_masters[7002] = two_masters[7000] = [[HALF, SLOTS - 1, ["10.0.0.2", 7002, "id-2"]]]
+    assert await shards._find_shards() is None
+    assert [part for part, shard in enumerate(shards._home) if shard] == list(range(PARTS // 2, PARTS))

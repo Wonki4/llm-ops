@@ -46,8 +46,11 @@ redis.call('ZADD', KEYS[1], now, late or ARGV[1])
 return late or ARGV[1]
 """
 
-# KEYS: a list on its way. ARGV: where to go on. Nobody changes it any more, so this shows all of it.
-_READ = f"return redis.call('HSCAN', KEYS[1], ARGV[1], 'COUNT', {_FIELDS_AT_ONCE})"
+# KEYS: a list on its way. ARGV: where to go on. Returns how long it is, where to go on next, and some of it.
+_READ = f"""
+local found = redis.call('HSCAN', KEYS[1], ARGV[1], 'COUNT', {_FIELDS_AT_ONCE})
+return {{redis.call('HLEN', KEYS[1]), found[1], found[2]}}
+"""
 
 # KEYS: the lists on their way, and one that arrived. ARGV: its number.
 _ARRIVED = """
@@ -77,10 +80,13 @@ async def _read(part: int, number: str) -> list[list]:
     """The rows of a list, always in the same order."""
     found, cursor = {}, "0"
     while True:
-        cursor, some = await run_one(Script(part, _READ, [f"{_CLAIMED}:{number}"], [cursor]))
+        length, cursor, some = await run_one(Script(part, _READ, [f"{_CLAIMED}:{number}"], [cursor]))
         found |= zip(some[::2], some[1::2], strict=True)
-        if cursor == "0":
+        if cursor != "0":
+            continue
+        if len(found) == length:
             return [[*json.loads(field), *map(int, numbers.split())] for field, numbers in sorted(found.items())]
+        found = {}  # A replica took over meanwhile. It goes through the list in another order, so this was not all
 
 
 async def run() -> None:

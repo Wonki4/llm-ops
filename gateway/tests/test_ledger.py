@@ -146,6 +146,25 @@ async def test_a_long_list_goes_in_pieces(backend, redis, monkeypatch):
     assert await left(redis) == []
 
 
+async def test_a_replica_that_takes_over_while_a_list_is_read_loses_nothing(backend, redis, monkeypatch):
+    """Every server goes through a list in an order of its own, so what the last one said does not lead on."""
+    fields = {json.dumps([AT, hash_key(f"sk-{i}"), f"user-{i}", "", "A", "a1"]): f"{i} 1 0 0 0 0" for i in range(5000)}
+    await redis.hset(name(PART, "spend"), mapping=fields)
+    run_one, asked = ledger.run_one, []
+
+    async def with_a_change(script):
+        if script.lua == ledger._READ:
+            asked.append(script)
+            if len(asked) == 2:  # the page it should have been is not seen
+                script = script._replace(args=(await run_one(script))[1][:1])
+        return await run_one(script)
+
+    monkeypatch.setattr(ledger, "run_one", with_a_change)
+    await ledger.hand_over(PART)
+    [rows] = backend.written.values()
+    assert sorted(row[6] for row in rows) == list(range(5000))
+
+
 async def test_a_portal_that_was_away_gets_the_lists_of_all_parts(backend, redis):
     backend.failing = {"spend"}
     for i in range(200):

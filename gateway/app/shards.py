@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 from binascii import crc32
 from collections import defaultdict
+from contextlib import suppress
 from functools import cache
 from itertools import count
 from time import monotonic
@@ -101,6 +102,7 @@ class _Shard:
         self.address = address
         self._error: Exception | None = None  # why it did not answer, until ``_back_at``
         self._back_at = 0.0
+        self.is_cut_off = False  # it hears nothing from the other masters. A replica may have its slots by now
         self._loaded: set[str] = set()
         self.redis = Redis.from_url(
             _url_of(address),
@@ -130,11 +132,13 @@ class _Shard:
                 self._loaded.clear()
                 for i, answer in zip(lost, await self._evaluate([calls[i] for i in lost]), strict=True):
                     answers[i] = answer
-            if any(isinstance(answer, ReadOnlyError) for answer in answers):
-                await self.hang_up()  # the address may lead to another server by now
         except (RedisError, OSError) as e:
             self.leave_alone(e)
-            answers = [e] * len(calls)
+            _look_soon()
+            return [e] * len(calls)
+        self.is_cut_off = any(isinstance(answer, ClusterDownError) for answer in answers)
+        if any(isinstance(answer, ReadOnlyError) for answer in answers):
+            await self.hang_up()  # the address may lead to another server by now
         if any(isinstance(answer, _AWAY) for answer in answers):
             _look_soon()
         return answers
@@ -147,11 +151,16 @@ class _Shard:
         for part, lua, keys, args in calls:
             tag = _TAGS[part]
             pipe.evalsha(_sha(lua), len(keys), *[tag + key for key in keys], *args)
-        return await pipe.execute(raise_on_error=False)
+        answers = await pipe.execute(raise_on_error=False)
+        # Redis 6 wraps the error of a command into one of the script.
+        return [
+            ReadOnlyError(str(x)) if isinstance(x, ResponseError) and "-READONLY " in str(x) else x for x in answers
+        ]
 
     async def hang_up(self) -> None:
         """Close the connections nobody uses right now."""
-        await self.redis.connection_pool.disconnect(inuse_connections=False)
+        with suppress(RedisError, OSError):  # those to a server that is gone may not close in time
+            await self.redis.connection_pool.disconnect(inuse_connections=False)
 
 
 def _url_of(address: tuple[str, int] | None) -> str:
@@ -195,17 +204,18 @@ async def _find_shards(first: _Shard | None = None) -> Exception | None:
     error: Exception | None = None
     seed: _Shard | None = None
     incomplete: list[_Shard | None] = []
-    for shard in [*sorted(_shards.values(), key=lambda x: (x is not first, x.is_away)), None]:
+    for shard in [*sorted(_shards.values(), key=lambda x: (x is not first, x.is_away, x.is_cut_off)), None]:
         if shard is None and None in _shards:
             break  # it was asked already
         try:
             shard = shard or (seed := _Shard())
             slots = await shard.redis.execute_command("CLUSTER", "SLOTS")
-        except (*_AWAY, ValueError) as e:  # that is an address nobody can read
+        except (RedisError, OSError, ValueError) as e:  # the last is an address nobody can read
+            # A node of a cluster may refuse as well. So only the address in the settings can lead to a single Redis.
+            if isinstance(e, ResponseError) and not isinstance(e, _AWAY) and shard.address is None:
+                await _settle_in([shard] * PARTS)
+                return None
             error = e
-        except ResponseError:  # it is no cluster
-            await _settle_in([shard] * PARTS)
-            return None
         else:
             homes = _homes(slots, shard)
             if shard.address is None:
@@ -213,7 +223,8 @@ async def _find_shards(first: _Shard | None = None) -> Exception | None:
             if all(homes):
                 await _settle_in(homes)
                 return None
-            incomplete = incomplete or homes  # a node that has just started knows little, or a shard is lost
+            if not any(incomplete):
+                incomplete = homes  # a node that has just started knows little, or a shard is lost
     if any(incomplete):
         await _settle_in(incomplete)
         return None
@@ -279,6 +290,8 @@ async def _to_their_shards(calls: list[Script]) -> list:
         of_shard[_home[call.part]].append(i)
     if len(of_shard) == 1 and (shard := next(iter(of_shard))):
         return await shard.evaluate(calls)
+    if None in of_shard:
+        _look_soon()
     answers: list[Any] = [ClusterDownError(f"No shard has the slot of part {call.part}") for call in calls]
     asked = [(shard, at) for shard, at in of_shard.items() if shard]
     for (_, at), found in zip(
@@ -309,7 +322,13 @@ class Lane:
     """
 
     def __init__(self, size: int):
-        self._queues = defaultdict(lambda: Batch(lambda calls: send(calls), size))
+        self._queues = defaultdict(lambda: Batch(self._send, size))
+
+    async def _send(self, calls: list[Script]) -> list:
+        try:
+            return await send(calls)
+        except Exception as e:  # no request may fail because of Redis
+            return [e] * len(calls)
 
     def ask(self, call: Script) -> asyncio.Future:
         shard = _home[call.part] if _home else None

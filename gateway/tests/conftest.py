@@ -71,7 +71,7 @@ async def redis(monkeypatch):
     """An empty Redis, or an empty cluster, with the limits switched on. Name it after ``upstreams`` or ``backend``."""
     url = os.environ.get("RATE_LIMIT_TEST_REDIS_URL")
     if not url:
-        pytest.skip("Set RATE_LIMIT_TEST_REDIS_URL to a throwaway Redis, or cluster, to exercise the limits")
+        pytest.skip("Set RATE_LIMIT_TEST_REDIS_URL to a throwaway Redis, or cluster of 3 masters, for these tests")
     monkeypatch.setattr(settings, "redis_url", url)
     monkeypatch.setattr(settings, "backend_base_url", "http://backend:8000")
     monkeypatch.setattr(settings, "backend_api_key", "shared")
