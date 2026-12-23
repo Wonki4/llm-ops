@@ -111,7 +111,7 @@ export function DefaultLimits() {
   const [scope, setScope] = usePageTab(SCOPES, "user", "for");
   return (
     <Tabs value={scope} onValueChange={setScope} className="space-y-4">
-      <TabsList>
+      <TabsList className="h-auto! max-w-full flex-wrap">
         {SCOPES.map((x) => (
           <TabsTrigger key={x} value={x}>
             {t(`each_${x}`)}

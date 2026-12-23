@@ -28,6 +28,8 @@ export interface LitellmBudget {
   spent: number | null;
   /** "only": no new budget applies, so this is the budget. "differs": it can block apart from the new one. */
   state: "none" | "only" | "same" | "differs";
+  /** Whether it is the subject's own, so that giving up the own values removes it. */
+  own: boolean;
 }
 
 /** The budgets and limits of one subject. All three ids empty is the default of its kind. */
@@ -98,14 +100,18 @@ export interface RowDraft {
   reset: boolean;
 }
 
-export type Draft = Record<string, RowDraft>;
+/** What is typed, with the rows it was started from. The table may be read again meanwhile, and only what was typed is saved. */
+export interface Edit {
+  rows: LimitRow[];
+  values: Record<string, RowDraft>;
+}
 
 const asText = (value: number | null) => value?.toLocaleString("en-US") ?? "";
 
 const startOf = (row: LimitRow): RowDraft => ({ budget: asText(row.budget), tpm: asText(row.tpm), rpm: asText(row.rpm), reset: false });
 
-export function draftOf(rows: LimitRow[]): Draft {
-  return Object.fromEntries(rows.map((row) => [row.model, startOf(row)]));
+export function startEdit(rows: LimitRow[]): Edit {
+  return { rows, values: Object.fromEntries(rows.map((row) => [row.model, startOf(row)])) };
 }
 
 /** What the inputs of a row say. A cell nobody typed in keeps its value, also one that could not be typed. undefined is no number. */
@@ -119,18 +125,18 @@ function typed(row: LimitRow, draft: RowDraft) {
 }
 
 /** The cells that hold no number, as "model cell". */
-export function badCells(rows: LimitRow[], draft: Draft): string[] {
+export function badCells({ rows, values }: Edit): string[] {
   return rows.flatMap((row) => {
-    const cells = draft[row.model].reset ? {} : typed(row, draft[row.model]);
+    const cells = values[row.model].reset ? {} : typed(row, values[row.model]);
     return Object.entries(cells).flatMap(([cell, value]) => (value === undefined ? [`${row.model} ${cell}`] : []));
   });
 }
 
 /** The rows to save, once there are no bad cells. A value nobody changed keeps following the default. */
-export function changesOf(rows: LimitRow[], draft: Draft): LimitChange[] {
+export function changesOf({ rows, values }: Edit): LimitChange[] {
   return rows.flatMap((row): LimitChange[] => {
-    if (draft[row.model].reset) return [{ model: row.model, reset: true }];
-    const { budget, tpm, rpm } = typed(row, draft[row.model]);
+    if (values[row.model].reset) return [{ model: row.model, reset: true }];
+    const { budget, tpm, rpm } = typed(row, values[row.model]);
     const change = {
       ...(budget !== row.budget && { budget }),
       ...((tpm !== row.tpm || rpm !== row.rpm) && { tpm, rpm }),
@@ -143,6 +149,11 @@ export function litellmBudget(row: LimitRow): LitellmBudget | null {
   return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
 }
 
+/** Whether the row has values of the subject's own, here or only in LiteLLM. */
+export function canGiveUp(row: LimitRow): boolean {
+  return row.own_budget || row.own_rate || !!litellmBudget(row)?.own;
+}
+
 /** LiteLLM's budget where it says something the total does not: another amount, or another spend of the same one. */
 export function besideTotal(row: LimitRow): { budget: number; spent: number | null } | null {
   const old = litellmBudget(row);
@@ -151,9 +162,9 @@ export function besideTotal(row: LimitRow): { budget: number; spent: number | nu
   return { budget: old.budget, spent: old.spent };
 }
 
-/** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there. */
-export function blockedUntilReset(row: LimitRow, draft: RowDraft): boolean {
-  const spent = litellmBudget(row)?.spent;
+/** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there. A person's stays as it is there. */
+export function blockedUntilReset(row: LimitRow, draft: RowDraft, scope: RateLimitScope): boolean {
+  const spent = scope === "user" ? null : litellmBudget(row)?.spent;
   const budget = draft.reset ? row.other_budget : parseMoney(draft.budget);
   return !!spent && !!budget && budget !== row.budget && spent >= budget;
 }

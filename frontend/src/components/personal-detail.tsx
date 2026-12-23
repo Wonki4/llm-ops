@@ -404,7 +404,7 @@ export default function PersonalDetail() {
       {header}
       <Separator />
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="h-auto max-w-full flex-wrap">
+        <TabsList className="h-auto! max-w-full flex-wrap">
           <TabsTrigger value="overview">{t("tabOverview")}</TabsTrigger>
           <TabsTrigger value="keys">{t("tabKeys")}</TabsTrigger>
           <TabsTrigger value="usage">{t("tabUsage")}</TabsTrigger>

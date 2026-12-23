@@ -263,7 +263,7 @@ function AdminUserDetailPage({
 
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="teams">{t("tabTeams", { count: teams.length })}</TabsTrigger>
             <TabsTrigger value="personal">{t("tabPersonal")}</TabsTrigger>

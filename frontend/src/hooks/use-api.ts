@@ -7,6 +7,7 @@ import { scopeQuery, type ScopedItem, type ServingScope } from "@/lib/serving-sc
 import { apiFetch } from "@/lib/api";
 import type { RegistrationState } from "@/lib/serving-registrations";
 import { runSequential } from "@/lib/bulk-review";
+import { LIMITS } from "@/hooks/use-subject-limits";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import type {
   User,
@@ -273,6 +274,8 @@ export function useCreateBudgetBoost() {
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "budget-boosts"] });
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "members"] });
+      qc.invalidateQueries({ queryKey: queryKeys.teamDetail(v.teamId) });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -287,6 +290,8 @@ export function useCancelBudgetBoost() {
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "budget-boosts"] });
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "members"] });
+      qc.invalidateQueries({ queryKey: queryKeys.teamDetail(v.teamId) });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -301,6 +306,7 @@ export function useRemoveTeamMember() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.teamDetail(variables.teamId) });
       qc.invalidateQueries({ queryKey: ["teams", variables.teamId, "members"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -331,6 +337,7 @@ export function useChangeMemberBudget() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.teamDetail(variables.teamId) });
       qc.invalidateQueries({ queryKey: ["teams", variables.teamId, "members"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -506,6 +513,7 @@ export function useApproveRequest() {
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["join-requests"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -551,6 +559,7 @@ export function useBulkReview() {
       );
     } finally {
       qc.invalidateQueries({ queryKey: ["join-requests"] });
+      qc.invalidateQueries(LIMITS);
     }
   };
   return { run };

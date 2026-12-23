@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
 import { useLocaleTag } from "@/lib/locale";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideTotal, blockedUntilReset, changesOf, draftOf, litellmBudget, type Draft, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, litellmBudget, startEdit, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -184,7 +184,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
         <div className="flex justify-end">{input("budget", t("budget"), row.other_budget, row.own_budget)}</div>
         <BudgetNotes row={row} table={table} />
         {raised && <Note>{t("cancelRaiseFirst")}</Note>}
-        {blockedUntilReset(row, draft) && (
+        {blockedUntilReset(row, draft, table.scope) && (
           <p role="status" className="ml-auto max-w-56 text-xs font-normal break-keep text-amber-700 dark:text-amber-400">
             {t("blockedUntil", { spent: money(litellmBudget(row)?.spent ?? 0), date: day(table.starts_again) })}
           </p>
@@ -200,7 +200,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
         </Cell>
       ))}
       <TableCell className="text-right align-top max-sm:block max-sm:py-1">
-        {!isDefault && !raised && (row.own_budget || row.own_rate) && (
+        {!isDefault && !raised && canGiveUp(row) && (
           <Button type="button" variant="ghost" size="sm" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
             {draft.reset ? tc("cancel") : resetName}
           </Button>
@@ -219,30 +219,32 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
   const tc = useTranslations("common");
   const day = useDay();
   const editable = table.editable && !readOnly;
-  const [draft, setDraft] = useState<Draft | null>(startEditing && editable ? draftOf(table.rows) : null);
+  const [edit, setEdit] = useState<Edit | null>(startEditing && editable ? startEdit(table.rows) : null);
   const [showBad, setShowBad] = useState(false);
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);
-  const save = useSaveLimits(path);
+  const close = () => {
+    setEdit(null);
+    setShowBad(false);
+  };
+  const save = useSaveLimits(path, () => {
+    toast.success(t("saved"));
+    close();
+  });
 
-  const [total, ...models] = table.rows;
+  const [total, ...models] = edit?.rows ?? table.rows;
   const hasSpend = total.spent !== null;
-  const bad = draft ? badCells(table.rows, draft) : [];
-  const changes = draft && !bad.length ? changesOf(table.rows, draft) : [];
+  const bad = edit ? badCells(edit) : [];
+  const changes = edit && !bad.length ? changesOf(edit) : [];
   const asked = search.trim().toLowerCase();
   const found = models.filter((x) => x.model.toLowerCase().includes(asked));
-  const few = models.length > MANY && !draft && !asked && !all;
+  const few = models.length > MANY && !edit && !asked && !all;
   const shown = few ? found.filter(says) : found;
   const inherited = table.rows.some((x) => (!x.own_budget && x.budget !== null) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
 
-  function close() {
-    setDraft(null);
-    setShowBad(false);
-    save.reset();
-  }
-
   function cancel() {
     close();
+    save.reset();
     onCancel?.();
   }
 
@@ -254,12 +256,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
       return;
     }
     if (!changes.length) return close();
-    save.mutate(changes, {
-      onSuccess: () => {
-        toast.success(t("saved"));
-        close();
-      },
-    });
+    save.mutate(changes);
   }
 
   const columns = [t("model"), ...(hasSpend ? [t("spent")] : []), t("budget"), "TPM", "RPM"];
@@ -269,12 +266,12 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         <div className="space-y-1">
           <h3 className="text-base leading-6 font-semibold">{title}</h3>
           <p className="text-sm break-keep text-muted-foreground">
-            {hint} {hasSpend && t("startsAgain", { date: day(table.starts_again) })} {draft ? t("emptyHint") : inherited && t(table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
+            {hint} {hasSpend && t("startsAgain", { date: day(table.starts_again) })} {edit ? t("emptyHint") : inherited && t(table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
           </p>
           {!editable && readOnlyNote && <p className="text-sm break-keep text-muted-foreground">{readOnlyNote}</p>}
         </div>
-        {editable && !draft && (
-          <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => setDraft(draftOf(table.rows))}>
+        {editable && !edit && (
+          <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => setEdit(startEdit(table.rows))}>
             <Pencil className="size-3.5" />
             {tc("edit")}
           </Button>
@@ -290,20 +287,20 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
                   {name}
                 </TableHead>
               ))}
-              {draft && <TableHead className="w-28" />}
+              {edit && <TableHead className="w-28" />}
             </TableRow>
           </TableHeader>
           <TableBody className="max-sm:block">
             {[total, ...shown].map((row) =>
-              draft ? (
+              edit ? (
                 <EditedRow
                   key={row.model}
                   row={row}
                   table={table}
-                  draft={draft[row.model]}
+                  draft={edit.values[row.model]}
                   bad={showBad ? bad : []}
                   hasSpend={hasSpend}
-                  change={(part) => setDraft((d) => d && { ...d, [row.model]: { ...d[row.model], ...part } })}
+                  change={(part) => setEdit((e) => e && { ...e, values: { ...e.values, [row.model]: { ...e.values[row.model], ...part } } })}
                 />
               ) : (
                 <ShownRow key={row.model} row={row} table={table} hasSpend={hasSpend} />
@@ -313,12 +310,12 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         </Table>
       </div>
       {asked && !found.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
-      {models.length > MANY && !draft && !asked && (all || shown.length < models.length) && (
+      {models.length > MANY && !edit && !asked && (all || shown.length < models.length) && (
         <button type="button" className="text-sm text-primary hover:underline" onClick={() => setAll(!all)}>
           {all ? t("fewerModels") : t("moreModels", { count: models.length - shown.length })}
         </button>
       )}
-      {draft && (
+      {edit && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           {(save.isError || (showBad && bad.length > 0)) && (
             <p role="alert" className="mr-auto text-sm break-keep text-destructive">

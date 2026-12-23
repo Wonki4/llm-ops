@@ -216,7 +216,7 @@ function BudgetTable({ rows }: { rows: BudgetRow[] }) {
     <NumbersTable columns={[shared("model"), t("spent"), t("budget")]}>
       {[...total, ...rows.filter((x) => x.model !== ALL_MODELS)].map((x) => (
         <TableRow key={x.model} className={x.model === ALL_MODELS ? "font-bold" : undefined}>
-          {x.model === ALL_MODELS ? <TableCell>{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
+          {x.model === ALL_MODELS ? <TableCell className="whitespace-normal">{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
           <TableCell>
             <Spent row={x} t={t} />
           </TableCell>

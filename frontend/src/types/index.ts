@@ -70,7 +70,10 @@ export interface DiscoverTeam extends Team {
 
 export interface TeamMembership {
   spend: number;
+  /** What LiteLLM applies. */
   max_budget: number | null;
+  /** What holds the member, from LiteLLM or only the gateway. */
+  applied_budget: number | null;
   budget_duration: string | null;
   budget_reset_at: string | null;
   tpm_limit: number | null;

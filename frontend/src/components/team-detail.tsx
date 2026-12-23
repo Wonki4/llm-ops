@@ -68,7 +68,7 @@ import {
   Check,
   X,
 } from "lucide-react";
-import type { ApiKey, Team, TeamMember, ModelWithCatalog, ModelStatus } from "@/types";
+import type { ApiKey, Team, TeamMember, TeamMembership, ModelWithCatalog, ModelStatus } from "@/types";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
 const BUDGET_PRESETS = ["7", "30", "90", "365", "permanent"] as const;
@@ -357,7 +357,7 @@ function OverviewTab({
   team: Team;
   isAdmin: boolean;
   myKeys: ApiKey[];
-  myMembership: { spend: number; max_budget: number | null; budget_duration: string | null; budget_reset_at: string | null; tpm_limit: number | null; rpm_limit: number | null };
+  myMembership: TeamMembership;
   modelRows: ModelTableRow[];
   modelsMessage: string | null;
   assignedGroups: string[];
@@ -413,7 +413,7 @@ function OverviewTab({
           budgetRequest={
             <BudgetRequestDialog
               teamId={team.team_id}
-              currentBudget={myMembership.max_budget}
+              currentBudget={myMembership.applied_budget}
               maxAmount={budgetRequestMaxAmount}
               allowedDays={budgetRequestAllowedDays}
             />
@@ -1795,7 +1795,7 @@ export default function TeamDetailPage({
       <Separator />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="h-auto max-w-full flex-wrap">
+        <TabsList className="h-auto! max-w-full flex-wrap">
           <TabsTrigger value="overview">{t("tabOverview")}</TabsTrigger>
           <TabsTrigger value="keys">{t("tabMyKeys")}</TabsTrigger>
           <TabsTrigger value="models">{t("tabModels")}</TabsTrigger>
