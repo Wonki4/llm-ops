@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { usePortalSettings, useUpdatePortalSettings, useDefaultTeamRules, useUpdateDefaultTeamRules, useDiscoverTeams } from "@/hooks/use-api";
+import { DefaultLimits } from "@/components/default-limits";
 import { PageTabs, usePageTab } from "@/components/page-tabs";
 import type { PortalSettings, DefaultTeamRule } from "@/hooks/use-api";
 import { Badge } from "@/components/ui/badge";
@@ -22,13 +23,29 @@ import {
 } from "@/components/ui/card";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
+const TABS = ["teams", "keys", "limits"];
+
 export function AllocationPolicies() {
-  const [tab]=usePageTab(["teams","keys"],"teams");const params=useSearchParams();const t=useTranslations("portalPolicies");
-  const query=usePortalSettings();
-  if(query.isError)return <p role="alert">{query.error.message}</p>;
-  if(!query.data)return <p aria-busy="true">…</p>;
-  return <div className="max-w-3xl space-y-6"><h1 className="text-2xl font-bold">{t("title")}</h1><PageTabs label={t("title")} active={tab} tabs={["teams","keys"].map(id=>{const q=new URLSearchParams(params.toString());q.set("tab",id);return {id,label:t(id),href:`?${q}`};})} /><PolicyFields key={`${tab}-${JSON.stringify(query.data)}`} tab={tab} settings={query.data} /></div>;
+  const [tab] = usePageTab(TABS, "teams");
+  const params = useSearchParams();
+  const t = useTranslations("portalPolicies");
+  const query = usePortalSettings();
+  if (query.isError) return <p role="alert">{query.error.message}</p>;
+  if (!query.data) return <p aria-busy="true">…</p>;
+  const href = (id: string) => {
+    const q = new URLSearchParams(params.toString());
+    q.set("tab", id);
+    return `?${q}`;
+  };
+  return (
+    <div className={`${tab === "limits" ? "max-w-5xl" : "max-w-3xl"} space-y-6`}>
+      <h1 className="text-2xl font-bold">{t("title")}</h1>
+      <PageTabs label={t("title")} active={tab} tabs={TABS.map((id) => ({ id, label: t(id), href: href(id) }))} />
+      {tab === "limits" ? <DefaultLimits /> : <PolicyFields key={`${tab}-${JSON.stringify(query.data)}`} tab={tab} settings={query.data} />}
+    </div>
+  );
 }
+
 function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
   const t = useTranslations("settings");
   const tc = useTranslations("common");

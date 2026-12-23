@@ -81,7 +81,9 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
   const t = useTranslations("personal");
   const tb = useTranslations("modelBudgets");
   const budget = personalBudget(me);
-  const old = oldBudget(budget.maxBudget, useMyBudgets().data?.subjects.find((x) => x.scope === "user"));
+  const mine = useMyBudgets();
+  // Until the new budgets are known, LiteLLM's would look like the only one.
+  const old = mine.isPending ? "hidden" : oldBudget({ max_budget: budget.maxBudget, spend: budget.spend }, mine.data?.subjects.find((x) => x.scope === "user"));
   const reset = spendWindow(me);
   const limit = budget.maxBudget === null ? t("unlimited") : money(budget.maxBudget);
   const grant = grantEntries(me.models ?? []);
@@ -196,7 +198,7 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   const limitsOf = useKeyLimits();
   const rows = keys.map((key) => {
     const limits = limitsOf(key);
-    return { key, limits, old: oldBudget(key.max_budget, limits?.budgets) };
+    return { key, limits, old: oldBudget(key, limits?.budgets) };
   });
   const [deleting, setDeleting] = useState<string | null>(null);
 

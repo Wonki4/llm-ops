@@ -3,19 +3,6 @@ import type { RateLimitScope, RateLimitSubject } from "./model-rate-limits";
 /** Stands in place of a model for the budget over all models together. */
 export const ALL_MODELS = "*";
 
-/** A monthly budget in dollars. Without an amount it is unlimited. */
-export interface ModelBudget extends RateLimitSubject {
-  id: string;
-  model: string;
-  scope: RateLimitScope;
-  team_alias: string | null;
-  key_alias: string | null;
-  key_owner: string | null;
-  budget: number | null;
-  updated_by: string | null;
-  updated_at: string | null;
-}
-
 /** What a subject spent on a model this month, and the budget for it if there is one. */
 export interface BudgetRow {
   model: string;
@@ -65,20 +52,19 @@ export function isUsedUp({ spent, budget }: Pick<BudgetRow, "spent" | "budget">)
   return budget !== null && spent !== null && spent >= budget;
 }
 
-/** The budgets on a page, each with its model and subject. */
-export function rulesOf(subjects: BudgetSubject[]) {
-  return subjects.flatMap(({ scope, team_id, user_id, key_hash, models }) =>
-    models.filter((x) => x.rule_id).map(({ model, budget }) => ({ model, scope, team_id, user_id, key_hash, budget })),
-  );
-}
-
 /** Whether anything is limited. A subject can also have nothing but "unlimited" exceptions. */
 export function hasBudget(subject?: BudgetSubject): boolean {
   return !!subject?.models.some((x) => x.budget !== null);
 }
 
-/** How LiteLLM's own budget is shown: as ever, as the old one beside a new one, or not at all, since "unlimited" beside a budget would confuse. */
-export function oldBudget(max: number | null, subject?: BudgetSubject): "only" | "beside" | "hidden" {
-  if (!hasBudget(subject)) return "only";
-  return max === null ? "hidden" : "beside";
+/** How LiteLLM's own budget is shown: as ever, as the old one beside a new one, or not at all.
+ *  "Unlimited" beside a budget would confuse, and so would the same amount twice, as long as it does not block by itself. */
+export function oldBudget(litellm: { max_budget: number | null; spend: number }, subject?: BudgetSubject): "only" | "beside" | "hidden" {
+  if (!subject || !hasBudget(subject)) return "only";
+  const max = litellm.max_budget;
+  if (max === null) return "hidden";
+  // A person's budget is not kept the same in LiteLLM, which counts their team keys too.
+  const total = subject.scope === "user" ? undefined : subject.models.find((x) => x.model === ALL_MODELS);
+  const same = total !== undefined && total.budget !== null && Math.abs(total.budget - max) < 0.005;
+  return same && (litellm.spend < max || isUsedUp(total)) ? "hidden" : "beside";
 }

@@ -1,5 +1,5 @@
 import { ALL_MODELS, parseMoney } from "./model-budgets";
-import { parseLimit, type RateLimitScope } from "./model-rate-limits";
+import { parseLimit, type RateLimitScope, type RateLimitSubject } from "./model-rate-limits";
 
 /** One model of a subject, or `*` for all of them together. */
 export interface LimitRow {
@@ -60,6 +60,26 @@ export interface OwnMember {
   /** How many models have a value of their own. */
   models: number;
   boost: LimitsTable["boost"];
+}
+
+/** Someone with new budgets or limits of their own. A team member without a user is each member alike. */
+export interface OwnSubject extends RateLimitSubject {
+  scope: RateLimitScope;
+  team_alias: string | null;
+  /** Of the person. */
+  name: string | null;
+  key_alias: string | null;
+  key_owner: string | null;
+  /** How many models have a value of their own, and whether there is a budget over all of them. */
+  models: number;
+  total: boolean;
+}
+
+/** The page where the values of a subject are changed. The key of a system has none. */
+export function settingsOf({ scope, team_id, user_id, key_owner }: Pick<OwnSubject, "scope" | "team_id" | "user_id" | "key_owner">): string | null {
+  if (scope === "team" || scope === "team_user") return `/admin/teams/${encodeURIComponent(team_id)}?tab=budget`;
+  const person = scope === "key" ? key_owner : user_id;
+  return person && `/admin/users/${encodeURIComponent(person)}?tab=${scope === "key" ? "keys" : "personal"}`;
 }
 
 export interface LimitChange {

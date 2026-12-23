@@ -6,18 +6,19 @@
 import { Fragment, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 
-import { Spent, useStartsAgain, type Texts as BudgetTexts } from "@/components/model-budgets";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe, useModels, useMyTeams } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { useMyRateLimits } from "@/hooks/use-model-rate-limits";
 import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
-import { ALL_MODELS, hasBudget, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
+import { useLocaleTag } from "@/lib/locale";
+import { ALL_MODELS, hasBudget, isUsedUp, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
 import { limitsInTeam, limitsOfKey, limitsOfUser, type Rate } from "@/lib/model-rate-limits";
 import type { ApiKey, Team, User } from "@/types";
 
 type Texts = ReturnType<typeof useTranslations<"modelRateLimits">>;
+type BudgetTexts = ReturnType<typeof useTranslations<"modelBudgets">>;
 
 const totalOf = (x?: { rpm_limit?: number | null; tpm_limit?: number | null }): Rate => ({ rpm: x?.rpm_limit ?? null, tpm: x?.tpm_limit ?? null });
 const NO_RATE: Rate = { rpm: null, tpm: null };
@@ -28,6 +29,16 @@ function Limit({ value, t }: { value: number | null; t: Texts }) {
 
 function Budget({ value, t }: { value: number | null; t: Texts }) {
   return value === null ? <Limit value={null} t={t} /> : money(value);
+}
+
+function Spent({ row, t }: { row: BudgetRow; t: BudgetTexts }) {
+  if (row.spent === null) return <span className="text-muted-foreground">-</span>;
+  if (!isUsedUp(row)) return money(row.spent);
+  return (
+    <span className="text-destructive">
+      {money(row.spent)} <span className="text-xs whitespace-nowrap">{t("usedUp")}</span>
+    </span>
+  );
 }
 
 /** "$12.00 / $20.00". Without a row nothing is known to be spent, and nothing is limited. */
@@ -145,10 +156,10 @@ export function KeyLimitsHint({ limits }: { limits: (KeyLimits | null)[] }) {
 
 function BudgetHint({ text, starts }: { text?: string; starts: string }) {
   const t = useTranslations("modelBudgets");
-  const startsAgain = useStartsAgain();
+  const date = new Date(starts).toLocaleDateString(useLocaleTag(), { month: "long", day: "numeric", timeZone: "UTC" });
   return (
     <>
-      {text} {t("startsAgain", { date: startsAgain(starts) })} {t("late")}
+      {text} {t("startsAgain", { date })} {t("late")}
     </>
   );
 }
@@ -271,28 +282,35 @@ export function TeamLimits({
   scope,
   litellm,
   litellmBudget,
+  budgetRequest,
 }: {
   team: Team;
   scope: "team" | "team_user";
   /** What LiteLLM applies to the same team or user. */
-  litellm: { max_budget: number | null; tpm_limit?: number | null; rpm_limit?: number | null };
+  litellm: { max_budget: number | null; spend: number; tpm_limit?: number | null; rpm_limit?: number | null };
   litellmBudget: React.ReactNode;
+  /** Below the budget that is shown first. */
+  budgetRequest?: React.ReactNode;
 }) {
   const t = useTranslations("modelRateLimits");
   const tb = useTranslations("modelBudgets");
-  const data = useMyBudgets(team.team_id).data;
+  const query = useMyBudgets(team.team_id);
+  const data = query.data;
   const subject = data?.subjects.find((x) => x.scope === scope);
-  const old = oldBudget(litellm.max_budget, subject);
+  // Until the new budgets are known, LiteLLM's would look like the only one.
+  const old = query.isPending ? "hidden" : oldBudget(litellm, subject);
   return (
     <SubjectCard testId={`limits-${scope}`} title={t(`title_${scope}`)} hint={t(`hint_${scope}`)}>
       {data && subject && old !== "only" && (
         <Part title={tb("title")} hint={<BudgetHint starts={data.starts_again} />}>
           <BudgetTable rows={subject.models} />
+          {budgetRequest}
         </Part>
       )}
       {old !== "hidden" && (
         <Part title={old === "beside" ? tb("old") : tb("title")} hint={old === "beside" && tb("oldHint")}>
           {litellmBudget}
+          {old === "only" && budgetRequest}
         </Part>
       )}
       <RateParts total={totalOf(litellm)} models={limitsInTeam(useMyRateLimits().data ?? [], team, scope)} />

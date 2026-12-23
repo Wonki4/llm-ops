@@ -2,7 +2,8 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
-import type { LimitChange, LimitsTable, OwnMember } from "@/lib/subject-limits";
+import type { RateLimitScope } from "@/lib/model-rate-limits";
+import type { LimitChange, LimitsTable, OwnMember, OwnSubject } from "@/lib/subject-limits";
 
 const KEY = "subject-limits";
 
@@ -15,6 +16,12 @@ export function useLimitsTable(path: string) {
 export function useOwnMembers(teamId: string, search: string, page: number, pageSize: number) {
   const path = `/api/teams/${teamId}/limits/members?${new URLSearchParams({ search, page: String(page), page_size: String(pageSize) })}`;
   return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<{ total: number; items: OwnMember[] }>(path), placeholderData: keepPreviousData });
+}
+
+/** Everyone of one kind whom a change of the defaults does not reach. */
+export function useOwnSubjects(scope: RateLimitScope, search: string, page: number, pageSize: number) {
+  const path = `/api/admin/limits/own?${new URLSearchParams({ scope, search, page: String(page), page_size: String(pageSize) })}`;
+  return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<{ total: number; items: OwnSubject[] }>(path), placeholderData: keepPreviousData });
 }
 
 export function useSaveLimits(path: string) {

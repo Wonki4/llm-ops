@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-budgets.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { hasBudget, isUsedUp, money, oldBudget, parseMoney, rulesOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { hasBudget, isUsedUp, money, oldBudget, parseMoney } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 test("an amount is dollars with at most two decimals, empty means unlimited", () => {
   assert.equal(parseMoney(""), null);
@@ -39,12 +39,6 @@ test("a budget is used up when the gateway blocks: at the amount, and from the s
   assert.equal(isUsedUp(row({ spent: null, budget: 50 })), false);
 });
 
-test("a new exception can start from the budgets of a page, not from models that only cost money", () => {
-  const subject = { scope: "team", team_id: "x", user_id: "", key_hash: "", team_alias: null, key_alias: null };
-  const rules = rulesOf([{ ...subject, models: [row({ model: "*", budget: 50, rule_id: "r", source: "default" }), row({ spent: 3 })] }]);
-  assert.deepEqual(rules, [{ model: "*", scope: "team", team_id: "x", user_id: "", key_hash: "", budget: 50 }]);
-});
-
 const subject = (scope, models) => ({ scope, team_id: "", user_id: "", key_hash: "", team_alias: null, key_alias: null, models });
 
 test("a subject with only unlimited rules has no budget to show", () => {
@@ -53,12 +47,26 @@ test("a subject with only unlimited rules has no budget to show", () => {
   assert.equal(hasBudget(subject("user", [row({ spent: 3 }), row({ model: "B", budget: 0 })])), true);
 });
 
+const litellm = (max_budget, spend = 0) => ({ max_budget, spend });
+
 test('LiteLLM\'s "unlimited" is not shown beside a new budget, and its budget is called the old one', () => {
-  const limited = subject("user", [row({ budget: 5 })]);
-  const open = subject("user", [row({ rule_id: "r", source: "exception" })]);
-  assert.equal(oldBudget(null, undefined), "only");
-  assert.equal(oldBudget(100, open), "only");
-  assert.equal(oldBudget(null, limited), "hidden");
-  assert.equal(oldBudget(100, limited), "beside");
-  assert.equal(oldBudget(0, limited), "beside");
+  const limited = subject("team", [row({ budget: 5 })]);
+  const open = subject("team", [row({ rule_id: "r", source: "exception" })]);
+  assert.equal(oldBudget(litellm(null), undefined), "only");
+  assert.equal(oldBudget(litellm(100), open), "only");
+  assert.equal(oldBudget(litellm(null), limited), "hidden");
+  assert.equal(oldBudget(litellm(100), limited), "beside");
+  assert.equal(oldBudget(litellm(0), limited), "beside");
+});
+
+test("the same budget in LiteLLM is not shown a second time, unless only LiteLLM blocks", () => {
+  const total = (budget, spent) => subject("team", [row({ model: "*", budget, spent })]);
+  assert.equal(oldBudget(litellm(50, 12), total(50, 10)), "hidden");
+  assert.equal(oldBudget(litellm(50, 50), total(50, 10)), "beside");
+  assert.equal(oldBudget(litellm(50, 51), total(50, 50)), "hidden");
+  assert.equal(oldBudget(litellm(60, 12), total(50, 10)), "beside");
+});
+
+test("LiteLLM's budget of a person counts their team keys too, so it is shown even with the same amount", () => {
+  assert.equal(oldBudget(litellm(50, 12), subject("user", [row({ model: "*", budget: 50, spent: 10 })])), "beside");
 });

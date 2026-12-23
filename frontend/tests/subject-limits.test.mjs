@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { badCells, besideTotal, blockedUntilReset, changesOf, draftOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { badCells, besideTotal, blockedUntilReset, changesOf, draftOf, settingsOf } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -87,4 +87,14 @@ test("LiteLLM's budget is shown beside the total only when it says something els
   assert.equal(total(null, 50, { budget: 50, spent: null, state: "only" }), null);
   assert.deepEqual(total(0, 50, { budget: 50, spent: 45, state: "only" }), { budget: 50, spent: 45 });
   assert.equal(besideTotal(row("A", { litellm: { tpm: 5, rpm: null } })), null);
+});
+
+test("the values of a subject are changed on its own page", () => {
+  const own = (scope, more) => settingsOf({ scope, team_id: "", user_id: "", key_hash: "", key_owner: null, ...more });
+  assert.equal(own("user", { user_id: "HONG" }), "/admin/users/HONG?tab=personal");
+  assert.equal(own("team", { team_id: "x" }), "/admin/teams/x?tab=budget");
+  assert.equal(own("team_user", { team_id: "x" }), "/admin/teams/x?tab=budget");
+  assert.equal(own("team_user", { team_id: "x", user_id: "HONG" }), "/admin/teams/x?tab=budget");
+  assert.equal(own("key", { key_hash: "k", key_owner: "a/b" }), "/admin/users/a%2Fb?tab=keys");
+  assert.equal(own("key", { key_hash: "k" }), null, "the key of a system belongs to nobody's page");
 });

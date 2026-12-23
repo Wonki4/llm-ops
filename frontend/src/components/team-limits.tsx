@@ -7,7 +7,7 @@ import { useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { SubjectLimits } from "@/components/subject-limits";
+import { Pager, SubjectLimits } from "@/components/subject-limits";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -160,19 +160,7 @@ function OwnMembers({ teamId }: { teamId: string }) {
           </ul>
         )}
         {query.data && !items.length && !isNew && <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t(settled ? "noMember" : "noOwnMembers")}</p>}
-        {total > PAGE && (
-          <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              {t("previous")}
-            </Button>
-            <span className="text-sm text-muted-foreground tabular-nums">
-              {page} / {Math.ceil(total / PAGE)}
-            </span>
-            <Button type="button" variant="outline" size="sm" disabled={page * PAGE >= total} onClick={() => setPage(page + 1)}>
-              {t("next")}
-            </Button>
-          </div>
-        )}
+        <Pager page={page} size={PAGE} total={total} onPage={setPage} />
         {picking && (
           <PickMember
             teamId={teamId}

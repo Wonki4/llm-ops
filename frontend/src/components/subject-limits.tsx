@@ -64,6 +64,7 @@ function RowName({ row, table }: { row: LimitRow; table: LimitsTable }) {
       <>
         <p>{t("allModels")}</p>
         {table.scope === "user" && table.user_id && <Note>{t("countsTeamKeys")}</Note>}
+        {!table.total_rate && <Note>{t("noTotalRate")}</Note>}
       </>
     );
   return (
@@ -376,5 +377,24 @@ export function SubjectLimits({ bare, ...props }: Props) {
     <Card data-testid="subject-limits">
       <CardContent>{content}</CardContent>
     </Card>
+  );
+}
+
+/** Shown only when there is more than one page. */
+export function Pager({ page, size, total, onPage }: { page: number; size: number; total: number; onPage: (page: number) => void }) {
+  const t = useTranslations("subjectLimits");
+  if (total <= size) return null;
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+        {t("previous")}
+      </Button>
+      <span className="text-sm text-muted-foreground tabular-nums">
+        {page} / {Math.ceil(total / size)}
+      </span>
+      <Button type="button" variant="outline" size="sm" disabled={page * size >= total} onClick={() => onPage(page + 1)}>
+        {t("next")}
+      </Button>
+    </div>
   );
 }

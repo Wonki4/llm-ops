@@ -409,16 +409,14 @@ function OverviewTab({
           team={team}
           scope="team_user"
           litellm={myMembership}
-          litellmBudget={
-            <>
-              <LitellmBudget of={myMembership} />
-              <BudgetRequestDialog
-                teamId={team.team_id}
-                currentBudget={myMembership.max_budget}
-                maxAmount={budgetRequestMaxAmount}
-                allowedDays={budgetRequestAllowedDays}
-              />
-            </>
+          litellmBudget={<LitellmBudget of={myMembership} />}
+          budgetRequest={
+            <BudgetRequestDialog
+              teamId={team.team_id}
+              currentBudget={myMembership.max_budget}
+              maxAmount={budgetRequestMaxAmount}
+              allowedDays={budgetRequestAllowedDays}
+            />
           }
         />
       </div>
