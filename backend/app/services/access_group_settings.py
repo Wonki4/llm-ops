@@ -71,6 +71,12 @@ async def groups_with_values(db: AsyncSession) -> set[str]:
     return set(await db.scalars(union(*(select(t.team_id).where(t.scope == GROUP) for t in (Budget, RateLimit)))))
 
 
+async def groups_kept_here(db: AsyncSession) -> set[str]:
+    """The groups there is something to see of even when LiteLLM does not have them any more."""
+    default = (await group_order(db)).default
+    return await groups_with_values(db) | ({default} if default else set())
+
+
 async def forget_group(db: AsyncSession, group: str) -> None:
     """Without its rules and its place a new group of that name starts with nothing."""
     for table in (Budget, RateLimit):

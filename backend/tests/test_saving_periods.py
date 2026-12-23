@@ -525,7 +525,7 @@ async def test_raises_are_told_with_the_period_litellm_has(db, litellm):  # noqa
     from app.services.member_budget_boost import applied_budgets
 
     async def applied():
-        return {who: tuple(b) for who, b in (await applied_budgets(db, db, "team-x", ["HONG", "KIM"])).items()}
+        return {who: tuple(b[:2]) for who, b in (await applied_budgets(db, db, "team-x", ["HONG", "KIM"])).items()}
 
     assert await applied() == {"HONG": (None, None), "KIM": (None, None)}
     await budget(db, Subject("team_user"), "*", 5, period="1d")

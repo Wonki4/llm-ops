@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from app.services.budget_periods import known_period, window
-from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none, totals_of, write_totals
+from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none, members_totals, totals_of, write_totals
 from app.services.model_budgets import Subject
 from tests.conftest import KEY1, KEY2
 
@@ -127,6 +127,16 @@ def like_litellm(client, db):
     async def key_update(key, **sent):
         await write("LiteLLM_VerificationToken", "token", key, {n: sent[n] for n in _OF_THEMSELVES if n in sent})
 
+    async def user_new(user_id, email, **sent):
+        new = {"id": user_id, "m": sent.pop("models")}
+        await db.execute(text('INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES (:id, :m)'), new)
+        await write("LiteLLM_UserTable", "user_id", user_id, sent)
+
+    async def user_update(user_id, **sent):
+        await write("LiteLLM_UserTable", "user_id", user_id, {n: v for n, v in sent.items() if v is not None})
+
+    client.create_user.side_effect = user_new
+    client.update_user.side_effect = user_update
     client.patch_team_member.side_effect = member_update
     client.update_team_member.side_effect = leaving_out_null
     client.update_team.side_effect = team_update
@@ -226,6 +236,38 @@ async def test_each_member(db, litellm):
         team_member_tpm_limit=1000,
         team_member_rpm_limit=10,
     )
+
+
+async def test_members_without_a_rate_of_their_own_get_the_new_common_one(db, litellm):
+    """LiteLLM gives a member with an own budget a copy of the common rate, which would stay the old one."""
+    await common(db, tpm=1000, rpm=10)
+    await own(db, "HONG", budget=80, tpm=1000, rpm=10)
+    await own(db, "KIM", tpm=5, rpm=10)
+
+    async def rates():
+        found = await members_totals(db, "team-x", ["HONG", "KIM"])
+        return {user_id: now.rate for user_id, now in found.items()}
+
+    like_litellm(litellm, db)
+    await write(litellm, db, EACH, rate=(2000, None))
+    assert await rates() == {"HONG": (2000, None), "KIM": (5, 10)}
+    await write(litellm, db, EACH, rate=(3000, None), own_rates=["HONG"])
+    assert await rates() == {"HONG": (2000, None), "KIM": (5, 10)}
+
+
+async def test_a_row_that_members_share_stays_as_it_is(db, litellm):
+    """Older versions gave several people one row. What changes for one team must not change for another."""
+    await common(db, tpm=1000, rpm=10)
+    await own(db, "HONG", budget=80, tpm=1000, rpm=10)
+    await db.execute(
+        text(
+            """INSERT INTO "LiteLLM_TeamMembership"(user_id, team_id, budget_id)
+               VALUES ('LEE', 'team-y', 'own-HONG')"""
+        )
+    )
+    like_litellm(litellm, db)
+    await write(litellm, db, EACH, rate=(2000, None))
+    assert (await totals_of(db, HONG)).rate == (1000, 10)
 
 
 async def test_one_member(db, litellm):

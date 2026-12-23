@@ -16,8 +16,9 @@ from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLi
 from app.services import model_rate_limits
 from app.services.access_group_settings import save_order
 from app.services.budget_periods import window
+from app.services.litellm_totals import members_totals
 from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend
-from app.services.subject_limits import Change, follow_litellm, read_table, save_rows
+from app.services.subject_limits import Change, follow_litellm, follow_rate, read_table, save_rows
 from tests.conftest import KEY1, KEY2
 from tests.test_litellm_totals import common, like_litellm, own, row_of
 
@@ -246,7 +247,8 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     row = (await rows(db, litellm, TEAM))["*"]
     assert (row["budget"], row["own_budget"], row["other_budget"]) == (1000, True, None)
     del row["litellm"]["restarts"]
-    assert row["litellm"] == {"budget": 1000, "spent": 640, "period": "1mo", "state": "only", "own": True}
+    no_rate = {"tpm": None, "rpm": None}
+    assert row["litellm"] == {"budget": 1000, "spent": 640, "period": "1mo", "state": "only", "own": True} | no_rate
     await budget(db, TEAM, "*", 1000)
     assert (await rows(db, litellm, TEAM))["*"]["litellm"]["state"] == "same"
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET spend = 1000"""))
@@ -257,7 +259,7 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET max_budget = NULL"""))
     row = (await rows(db, litellm, TEAM))["*"]
     nothing = {"budget": None, "spent": 0, "period": "1mo", "state": "none", "own": False}
-    assert row["litellm"] == nothing | {"restarts": []}
+    assert row["litellm"] == nothing | no_rate | {"restarts": []}
 
 
 async def test_the_total_of_a_member(db, litellm):
@@ -277,14 +279,44 @@ async def test_a_persons_old_budget_is_never_the_new_one(db, litellm):
     )
     row = (await rows(db, litellm, PERSON))["*"]
     assert (row["budget"], row["own_budget"], row["tpm"], row["own_rate"]) == (None, False, 9, True)
-    old = {"budget": 100, "spent": 40, "period": None, "state": "differs", "own": False}
+    old = {"budget": 100, "spent": 40, "period": None, "state": "differs", "own": True, "tpm": 9, "rpm": None}
     assert row["litellm"] == old | {"restarts": []}
 
 
-async def test_defaults_have_no_rate_over_all_models(db, litellm):
-    answer = await table(db, litellm, Subject("key"))
-    assert (answer["total_rate"], (await table(db, litellm, KEY))["total_rate"]) == (False, True)
-    assert answer["rows"][0]["litellm"] is None
+async def test_a_total_rate_is_litellms_until_a_new_one_applies(db, litellm):
+    like_litellm(litellm, db)
+    await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET tpm_limit = 500, rpm_limit = 5 WHERE team_id = 'team-x'"""))
+
+    async def shown():
+        row = (await rows(db, litellm, TEAM))["*"]
+        old = row["litellm"]
+        return (row["tpm"], row["rpm"], row["own_rate"], row["other_tpm"]), (old["tpm"], old["rpm"], old["own"])
+
+    assert await shown() == ((500, 5, True, None), (500, 5, True))
+    await limit(db, Subject("team"), "*", tpm=100)
+    assert await shown() == ((100, None, False, 100), (500, 5, True)), "both hold the team, so both are shown"
+    await save(db, litellm, TEAM, {"model": "*", "tpm": 900, "rpm": None})
+    assert await shown() == ((900, None, True, 100), (900, None, True))
+    await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET tpm_limit = 7"""))
+    assert await shown() == ((900, None, True, 100), (7, None, True))
+    await save(db, litellm, TEAM, {"model": "*", "reset": True})
+    assert await shown() == ((100, None, False, 100), (None, None, False))
+
+
+async def test_the_total_rate_of_a_member_comes_from_the_closest_rule(db, litellm):
+    await common(db, budget=None, tpm=1000, rpm=10)
+    await limit(db, EACH, "*", tpm=2000)
+
+    async def shown():
+        row = (await rows(db, litellm, HONG))["*"]
+        old = row["litellm"]
+        return (row["tpm"], row["rpm"], row["own_rate"], row["other_tpm"]), (old["tpm"], old["rpm"], old["own"])
+
+    assert await shown() == ((2000, None, False, 2000), (1000, 10, False))
+    await own(db, budget=80, tpm=1000, rpm=10)
+    assert (await shown())[1] == (1000, 10, True), "the budget is their own, the rate a copy"
+    await limit(db, HONG, "*", rpm=7)
+    assert (await shown())[0] == (None, 7, True, 2000)
 
 
 # ─── Saving ───────────────────────────────────────────────────
@@ -340,10 +372,72 @@ async def test_a_budget_only_litellm_has_for_a_member_can_be_given_up(db, litell
 async def test_a_total_is_saved_in_both(db, litellm):
     await save(db, litellm, TEAM, {"model": "*", "budget": 500, "tpm": 1000, "rpm": None})
     assert await budgets(db) == {("team", "team-x", "", "*"): 500}
-    assert await limits(db) == {}
+    assert await limits(db) == {("team", "team-x", "", "*"): (1000, None)}
     litellm.update_team.assert_awaited_once_with(
         "team-x", max_budget=500.0, budget_duration="1mo", tpm_limit=1000, rpm_limit=None
     )
+
+
+@pytest.mark.parametrize("subject", [TEAM, EACH, HONG, KEY, PERSON])
+async def test_a_total_rate_is_saved_in_both(db, litellm, subject):
+    await common(db, budget=50, tpm=None, rpm=None)
+    like_litellm(litellm, db)
+
+    async def shown():
+        row = (await rows(db, litellm, subject))["*"]
+        return (row["tpm"], row["rpm"], row["own_rate"]), (row["litellm"]["tpm"], row["litellm"]["rpm"])
+
+    await save(db, litellm, subject, {"model": "*", "tpm": 1000, "rpm": None})
+    assert await limits(db) == {(*subject[:3], "*"): (1000, None)}
+    assert await shown() == ((1000, None, True), (1000, None))
+    assert await budgets(db) == {}
+    await save(db, litellm, subject, {"model": "*", "tpm": None, "rpm": None})
+    assert await limits(db) == {}
+    assert await shown() == ((None, None, False), (None, None))
+
+
+@pytest.mark.parametrize("subject", [*map(Subject, ("user", "team", "team_user", "key")), Subject("group", "vip")])
+async def test_a_total_for_many_subjects_is_only_here(db, litellm, subject):
+    await save(db, litellm, subject, {"model": "*", "budget": 5, "tpm": 1000, "rpm": None})
+    row = (await rows(db, litellm, subject))["*"]
+    assert (row["budget"], row["tpm"], row["rpm"], row["own_rate"], row["litellm"]) == (5, 1000, None, True, None)
+    assert await limits(db) == {(*subject[:3], "*"): (1000, None)}
+    await save(db, litellm, subject, {"model": "*", "reset": True})
+    assert (await budgets(db), await limits(db)) == ({}, {})
+    assert {c[0] for c in litellm.mock_calls} == {"get_model_info"}
+
+
+async def test_no_rate_for_one_member_is_kept_against_litellms_common_one(db, litellm):
+    await common(db, budget=None, tpm=1000, rpm=None)
+    like_litellm(litellm, db)
+    await save(db, litellm, HONG, {"model": "*", "tpm": None, "rpm": None})
+    assert await limits(db) == {("team_user", "team-x", "HONG", "*"): (None, None)}
+    row = (await rows(db, litellm, HONG))["*"]
+    assert (row["tpm"], row["own_rate"], row["other_tpm"], row["litellm"]["tpm"]) == (None, True, 1000, None)
+
+
+async def test_members_with_a_rate_in_litellm_keep_it_when_each_member_gets_one(db, litellm):
+    await common(db, budget=50, tpm=None, rpm=100)
+    await own(db, "HONG", rpm=200)
+    await own(db, "KIM", budget=80, rpm=100)  # only the budget is their own
+    like_litellm(litellm, db)
+    await save(db, litellm, EACH, {"model": "*", "tpm": None, "rpm": 50})
+    each, hong = ("team_user", "team-x", "", "*"), ("team_user", "team-x", "HONG", "*")
+    assert await limits(db) == {each: (None, 50), hong: (None, 200)}
+    held = {user_id: now.rate for user_id, now in (await members_totals(db, "team-x", ["HONG", "KIM"])).items()}
+    assert held == {"HONG": (None, 200), "KIM": (None, 50)}
+    assert await budgets(db) == {}, "a rate says nothing about budgets"
+    # From now on the list of rules says who has an own one.
+    await db.execute(text("DELETE FROM custom_model_rate_limit WHERE user_id = 'HONG'"))
+    await save(db, litellm, EACH, {"model": "*", "tpm": None, "rpm": 40})
+    assert await limits(db) == {each: (None, 40)}
+
+
+async def test_a_member_without_a_limit_in_litellm_keeps_that_too(db, litellm):
+    await common(db, budget=50, tpm=100, rpm=None)
+    await own(db, "HONG", budget=80)
+    await save(db, litellm, EACH, {"model": "*", "tpm": 50, "rpm": None})
+    assert (await limits(db))["team_user", "team-x", "HONG", "*"] == (None, None)
 
 
 async def test_no_limit_for_one_member_against_a_default_only_the_portal_knows(db, litellm):
@@ -421,9 +515,9 @@ async def test_a_refusal_of_litellm_changes_nothing(db, litellm):
         "bad", request=httpx.Request("POST", "http://litellm"), response=httpx.Response(400, text="soft_budget")
     )
     with pytest.raises(HTTPException) as refused:
-        await save(db, litellm, TEAM, {"model": "*", "budget": 5}, {"model": "glm-5", "budget": 5})
+        await save(db, litellm, TEAM, {"model": "*", "budget": 5, "tpm": 5, "rpm": 5}, {"model": "glm-5", "budget": 5})
     assert refused.value.status_code == 502
-    assert await budgets(db) == {("team", "team-x", "", "*"): 100}
+    assert (await budgets(db), await limits(db)) == ({("team", "team-x", "", "*"): 100}, {})
 
 
 @pytest.mark.parametrize(
@@ -448,7 +542,6 @@ def test_bad_changes_are_refused(bad):
 
 async def test_changes_that_do_not_fit_the_table_are_refused(db, litellm):
     for subject, changes in (
-        (Subject("key"), [{"model": "*", "tpm": 5, "rpm": 5}]),
         (TEAM, [{"model": "glm-5", "budget": 1}, {"model": "glm-5", "budget": 2}]),
         (TEAM, [{"model": "made-up", "budget": 1}]),
     ):
@@ -456,6 +549,48 @@ async def test_changes_that_do_not_fit_the_table_are_refused(db, litellm):
             await save(db, litellm, subject, *changes)
         assert refused.value.status_code == 422
     assert await budgets(db) == {}
+
+
+# ─── An access group ──────────────────────────────────────────
+
+VIP, EVERYONE = Subject("group", "vip"), Subject("group", "everyone")
+
+
+async def test_the_table_of_a_group(db, litellm):
+    """Its models, and what still has a value. Without the group's own the default of a person applies."""
+    await budget(db, Subject("user"), "glm-5", 10)
+    await budget(db, Subject("team"), "glm-5", 99)
+    await limit(db, VIP, "old", tpm=5)
+    await budget(db, Subject("team", "vip"), "glm-5", 7)  # a team of that name
+    answer = await table(db, litellm, VIP)
+    assert (answer["scope"], answer["team_id"], answer["name"], answer["boost"]) == ("group", "vip", "vip", None)
+    assert [(r["model"], r["usable"], r["spent"]) for r in answer["rows"]] == [
+        ("*", True, None),
+        ("glm-5", True, None),
+        ("old", False, None),
+    ]
+    row = answer["rows"][1]
+    assert (row["budget"], row["own_budget"], row["other_budget"], row["budget_from"]) == (10, False, 10, None)
+    await save(db, litellm, VIP, {"model": "glm-5", "budget": 50, "tpm": 5, "rpm": None})
+    row = (await rows(db, litellm, VIP))["glm-5"]
+    assert (row["budget"], row["own_budget"], row["other_budget"], row["tpm"]) == (50, True, 10, 5)
+
+
+async def test_an_emptied_value_of_a_group_stays_only_where_another_would_apply(db, litellm):
+    """Someone may be in two groups: no limit in the first must not become the value of the second."""
+    nothing = {"budget": None, "tpm": None, "rpm": None}
+    await save(db, litellm, VIP, {"model": "*", **nothing}, {"model": "glm-5", **nothing})
+    assert (await budgets(db), await limits(db)) == ({}, {})
+    await budget(db, EVERYONE, "glm-5", 5)
+    await limit(db, EVERYONE, "*", tpm=5)
+    await save(db, litellm, VIP, {"model": "*", **nothing}, {"model": "glm-5", **nothing})
+    assert await budgets(db) == {(*EVERYONE[:3], "glm-5"): 5, (*VIP[:3], "glm-5"): None}
+    assert await limits(db) == {(*EVERYONE[:3], "*"): (5, None), (*VIP[:3], "*"): (None, None)}
+    await save(db, litellm, VIP, {"model": "*", "reset": True}, {"model": "glm-5", "reset": True})
+    assert (await budgets(db)).keys() == {(*EVERYONE[:3], "glm-5")}
+    await db.execute(text("UPDATE custom_model_budget SET nanos = NULL"))
+    await save(db, litellm, VIP, {"model": "glm-5", "budget": None})
+    assert (*VIP[:3], "glm-5") not in await budgets(db), "no limit there either"
 
 
 # ─── A raise for a time ───────────────────────────────────────
@@ -507,3 +642,32 @@ async def test_a_budget_removed_in_litellm(db):
     # An own "no limit" is a value of the new kind too.
     assert await follow_litellm(db, TEAM, "SYSTEM", budget=5)
     assert (await budgets(db))["team", "team-x", "", "*"] == 5
+
+
+async def test_a_rate_changed_in_litellm_is_followed_only_where_a_new_one_applies(db):
+    of_hong = ("team_user", "team-x", "HONG", "*")
+    await follow_rate(db, HONG, "SYSTEM", {"tpm_limit": 70, "rpm_limit": 7})
+    await limit(db, Subject("team_user"), "*")  # "no limit"
+    await follow_rate(db, HONG, "SYSTEM", {"tpm_limit": 70})
+    assert of_hong not in await limits(db)
+    await limit(db, EACH, "*", tpm=30, rpm=3)
+    await follow_rate(db, HONG, "SYSTEM", {"max_budget": 5})
+    assert of_hong not in await limits(db)
+    await follow_rate(db, HONG, "SYSTEM", {"tpm_limit": 70})
+    assert (await limits(db))[of_hong] == (70, 3), "what was not changed stays what applied"
+    await follow_rate(db, HONG, "SYSTEM", {"rpm_limit": None})
+    assert (await limits(db))[of_hong] == (70, None)
+    await follow_rate(db, HONG, "SYSTEM", {"tpm_limit": 10**12})
+    assert (await limits(db))[of_hong] == (None, None), "no limit, against the one for each member"
+    await db.execute(text("DELETE FROM custom_model_rate_limit WHERE user_id = ''"))
+    await follow_rate(db, HONG, "SYSTEM", {"rpm_limit": None})
+    assert await limits(db) == {}
+
+
+async def test_a_rate_changed_in_litellm_counts_against_the_persons_groups(db):
+    await limit(db, VIP, "*", tpm=30, rpm=3)
+    await follow_rate(db, PERSON, "SYSTEM", {"tpm_limit": 70})
+    await follow_rate(db, PERSON, "SYSTEM", {"tpm_limit": 70}, groups=["everyone"])
+    assert await limits(db) == {(*VIP[:3], "*"): (30, 3)}
+    await follow_rate(db, PERSON, "SYSTEM", {"tpm_limit": 70}, groups=["everyone", "vip"])
+    assert (await limits(db))[*PERSON[:3], "*"] == (70, 3)

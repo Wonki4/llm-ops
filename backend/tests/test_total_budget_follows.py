@@ -77,6 +77,17 @@ async def test_the_new_budget_of_a_member_follows(portal, db, litellm):  # noqa:
     )
 
 
+async def test_the_new_rate_of_a_member_follows(portal, db, litellm):  # noqa: F811
+    assert (await change(portal, tpm_limit=5)).status_code == 200
+    assert await limits(db) == {}
+    await limit(db, EACH, "*", tpm=30, rpm=3)
+    assert (await change(portal)).status_code == 200
+    assert OF_HONG not in await limits(db)
+    assert (await change(portal, tpm_limit=5)).status_code == 200
+    assert (await limits(db))[OF_HONG] == (5, 3)
+    assert await budgets(db) == {}
+
+
 async def test_a_refusal_of_litellm_keeps_the_new_budget(portal, db, litellm):  # noqa: F811
     await budget(db, HONG, "*", 30)
     litellm.patch_team_member.side_effect = RuntimeError("down")
@@ -125,6 +136,21 @@ async def test_the_budget_that_applies_to_each_member(db):
     assert await shown() == {"HONG": 60, "KIM": 50}
 
 
+async def test_the_rate_that_applies_to_each_member(db):
+    """Both hold them, so it is the smaller one."""
+
+    async def shown():
+        found = await applied_budgets(db, db, "team-x", ["HONG", "KIM"])
+        return {user_id: (applied.tpm, applied.rpm) for user_id, applied in found.items()}
+
+    assert await shown() == {"HONG": (None, None), "KIM": (None, None)}
+    await limit(db, Subject("team_user"), "*", tpm=30)
+    await limit(db, HONG, "*", tpm=40, rpm=4)
+    assert await shown() == {"HONG": (40, 4), "KIM": (30, None)}  # only the gateway has one
+    await common(db, tpm=35, rpm=NO_RATE)
+    assert await shown() == {"HONG": (35, 4), "KIM": (30, None)}
+
+
 async def test_the_member_list_shows_the_budget_that_applies(portal, db):
     await db.execute(
         text("CREATE TEMP TABLE custom_team_membership(user_id text, team_id text, expires_at timestamp, status text)")
@@ -135,6 +161,12 @@ async def test_the_member_list_shows_the_budget_that_applies(portal, db):
     members = (await portal.get("/api/teams/team-x/members")).json()["members"]
     shown = {m["user_id"]: (m["total_max_budget"], m["total_budget_period"]) for m in members}
     assert shown == {"HONG": (50, "1mo"), "KIM": (50, "1mo")}
+    await limit(db, EACH, "*", tpm=7)
+    members = (await portal.get("/api/teams/team-x/members")).json()["members"]
+    assert {m["user_id"]: (m["total_tpm_limit"], m["total_rpm_limit"]) for m in members} == {
+        "HONG": (5, None),
+        "KIM": (7, 10),
+    }
 
 
 async def test_my_budget_in_a_team(client, db):
@@ -150,6 +182,9 @@ async def test_my_budget_in_a_team(client, db):
     await budget(db, EACH, "*", 30)
     await db.execute(text("UPDATE custom_model_budget SET period = '1d'"))
     assert await shown() == (None, 30, "1d")
+    await limit(db, HONG, "*", rpm=4)
+    mine = (await client.get("/api/teams/team-x")).json()["my_membership"]
+    assert (mine["tpm_limit"], mine["rpm_limit"]) == (None, 4)
     await common(db, budget=50)
     await own(db, budget=None, tpm=5)
     assert await shown() == (50, 50, "1mo")
@@ -211,6 +246,21 @@ async def test_the_new_budget_of_a_team_follows_the_external_api(portal, db):
     assert await budgets(db) == {}
 
 
+async def test_the_new_rate_of_a_team_follows_the_external_api(portal, db):
+    by_id, by_name = "/api/external/teams/team-x/budget", "/api/external/teams/by-name/X/budget"
+    of_team = ("team", "team-x", "", "*")
+    assert (await portal.put(by_id, json={"tpm_limit": 5})).status_code == 200
+    assert await limits(db) == {}
+    await limit(db, Subject("team", "team-x"), "*", tpm=30, rpm=3)
+    assert (await portal.put(by_id, json={"max_budget": 5})).status_code == 200
+    assert await limits(db) == {of_team: (30, 3)}
+    # The rate has no period, so an odd one of the budget changes nothing about it.
+    assert (await portal.put(by_id, json={"tpm_limit": 40, "budget_duration": "2mo"})).status_code == 200
+    assert await limits(db) == {of_team: (40, 3)}
+    assert (await portal.put(by_name, json={"tpm_limit": None, "rpm_limit": None})).status_code == 200
+    assert (await budgets(db), await limits(db)) == ({}, {})
+
+
 async def test_an_amount_for_a_period_nobody_can_choose_here_is_only_litellms(portal, db):
     await budget(db, Subject("team", "team-x"), "*", 30)
     body = {"max_budget": 5, "budget_duration": "2mo"}
@@ -220,10 +270,12 @@ async def test_an_amount_for_a_period_nobody_can_choose_here_is_only_litellms(po
 
 async def test_a_team_made_by_the_external_api_is_not_held_by_the_default(portal, db, litellm):  # noqa: F811
     await budget(db, Subject("team"), "*", 30)
+    await limit(db, Subject("team"), "*", tpm=30, rpm=3)
     litellm.create_team.return_value = {"team_id": "new"}
-    body = {"max_budget": 500, "create_if_missing": True}
+    body = {"max_budget": 500, "tpm_limit": 500, "create_if_missing": True}
     assert (await portal.put("/api/external/teams/by-name/New/budget", json=body)).json()["status"] == "created"
     assert (await budgets(db))["team", "new", "", "*"] == 500
+    assert (await limits(db))["team", "new", "", "*"] == (500, 3)
 
 
 # ─── A raise for a time ───────────────────────────────────────

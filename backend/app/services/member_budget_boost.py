@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
 from app.services.budget_periods import window
 from app.services.litellm_totals import (
     NO_BUDGET,
@@ -25,6 +26,8 @@ from app.services.litellm_totals import (
 )
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises
 from app.services.model_rate_limits import Caller, pick
+
+R = TypeVar("R", Budget, RateLimit)
 
 
 async def _team_default_member_budget(litellm_db: AsyncSession, team_id: str) -> float | None:
@@ -80,51 +83,72 @@ async def budget_to_raise(db: AsyncSession, litellm_db: AsyncSession, team_id: s
     return await _gateway_budget(db, team_id, user_id) if held is None else held
 
 
-async def _rules(db: AsyncSession, team_id: str, user_ids: list[str]) -> list[Budget]:
-    """The gateway's budgets over all models that can apply to these members."""
+async def _rules(db: AsyncSession, table: type[R], team_id: str, user_ids: list[str]) -> list[R]:
+    """The gateway's budgets, or its limits, over all models that can apply to these members."""
     return list(
         await db.scalars(
-            select(Budget).where(
-                Budget.scope == "team_user",
-                Budget.model == ALL_MODELS,
-                Budget.team_id.in_(["", team_id]),
-                Budget.user_id.in_(["", *user_ids]),
+            select(table).where(
+                table.scope == "team_user",
+                table.model == ALL_MODELS,
+                table.team_id.in_(["", team_id]),
+                table.user_id.in_(["", *user_ids]),
             )
         )
     )
 
 
 class Applied(NamedTuple):
-    """The budget that holds somebody. None is no limit, and a period nobody can choose here."""
+    """What holds somebody over all models. None is no limit, and a period nobody can choose here."""
 
     budget: float | None = None
     period: str | None = None
+    tpm: int | None = None
+    rpm: int | None = None
+
+
+def _rule_for(rules: list[R], team_id: str, user_id: str) -> R | None:
+    return pick(rules, Caller(user_id, team_id, "")).get("team_user")
 
 
 def _picked(rules: list[Budget], team_id: str, user_id: str) -> Applied:
-    rule = pick(rules, Caller(user_id, team_id, "")).get("team_user")
+    rule = _rule_for(rules, team_id, user_id)
     return Applied(dollars(rule.nanos), rule.period) if rule and rule.nanos is not None else Applied()
 
 
+def _smaller(one: int | None, other: int | None) -> int | None:
+    return min((value for value in (one, other) if value is not None), default=None)
+
+
 async def _gateway_budget(db: AsyncSession, team_id: str, user_id: str) -> float | None:
-    return _picked(await _rules(db, team_id, [user_id]), team_id, user_id).budget
+    return _picked(await _rules(db, Budget, team_id, [user_id]), team_id, user_id).budget
 
 
 async def applied_budgets(
     db: AsyncSession, litellm_db: AsyncSession, team_id: str, user_ids: list[str]
 ) -> dict[str, Applied]:
-    """The budget over all models that holds each of these members now, raised or not."""
+    """The budget over all models that holds each of these members now, raised or not, and the TPM and RPM.
+
+    LiteLLM and the gateway both hold them to a rate, so it is the smaller one.
+    """
     totals, at = await members_totals(litellm_db, team_id, user_ids), datetime.now(UTC)
+    if not totals:
+        return {}
     found = {}
     for user_id, now in totals.items():
         counts = now.applied.window(at)
         found[user_id] = Applied(now.applied_budget, counts and counts.period)
     if only_gateway := [user_id for user_id, applied in found.items() if applied.budget is None]:
-        rules, raised = await _rules(db, team_id, only_gateway), await raises(db, team_id)
+        rules, raised = await _rules(db, Budget, team_id, only_gateway), await raises(db, team_id)
         for user_id in only_gateway:
             applied = _picked(rules, team_id, user_id)
             lifted = dollars(raised.get(Subject("team_user", team_id, user_id), 0))
             found[user_id] = applied if applied.budget is None else applied._replace(budget=max(applied.budget, lifted))
+    limits = await _rules(db, RateLimit, team_id, list(found))
+    for user_id, now in totals.items():
+        limit, (tpm, rpm) = _rule_for(limits, team_id, user_id), now.rate
+        if limit:
+            tpm, rpm = _smaller(tpm, limit.tpm), _smaller(rpm, limit.rpm)
+        found[user_id] = found[user_id]._replace(tpm=tpm, rpm=rpm)
     return found
 
 
@@ -141,7 +165,7 @@ async def end_raise(
     if now is None:
         return  # they left the team
     team = now.common or Totals("")
-    rules = await _rules(db, team_id, [user_id])
+    rules = await _rules(db, Budget, team_id, [user_id])
     of_team = {rule.user_id: rule for rule in rules if rule.team_id}
     own, each = of_team.get(user_id), of_team.get("")
     # What LiteLLM applied was the team's, or the team's has been set again since.

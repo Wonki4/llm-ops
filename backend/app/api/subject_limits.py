@@ -1,4 +1,4 @@
-"""Budgets and limits where the subject is: a person, a team, its members, a key, and the defaults.
+"""Budgets and limits where the subject is: a person, a team, its members, a key, an access group, the defaults.
 
 A team's admins set the values of its members. Everything else is for super users. The team
 always comes from the path, never from what is sent.
@@ -16,9 +16,11 @@ from app.auth.permissions import require_team_admin
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
+from app.services.access_group_settings import GROUP, groups_kept_here
 from app.services.model_budgets import Subject
 from app.services.own_limits import list_members, list_own
-from app.services.subject_limits import Change, read_table, save_rows
+from app.services.personal_access import access_groups_from_model_info
+from app.services.subject_limits import Change, models_served, read_table, save_rows
 
 router = APIRouter(tags=["subject-limits"])
 
@@ -72,6 +74,14 @@ class _Tables:
         if known is None:
             raise HTTPException(status_code=404, detail="User not found")
         return Subject("user", user_id=user_id), None
+
+    async def group(self, name: str) -> Subject:
+        """An access group. With its last model LiteLLM forgets it, while its values are still here."""
+        served = await models_served(self.litellm, fresh=True)
+        in_litellm = access_groups_from_model_info(served.deployments)
+        if name not in in_litellm and name not in await groups_kept_here(self.db):
+            raise HTTPException(status_code=404, detail="Access group not found")
+        return Subject(GROUP, name)
 
 
 async def _team_admin(team_id: str, tables: Annotated[_Tables, Depends()]) -> _Tables:
@@ -158,6 +168,16 @@ async def read_key(key_hash: KeyHash, tables: OfAdmin) -> dict:
 @router.put("/api/admin/limits/keys/{key_hash}")
 async def save_key(key_hash: KeyHash, body: Changes, tables: OfAdmin) -> dict:
     return await tables.save(Subject("key", key_hash=key_hash), body)
+
+
+@router.get("/api/admin/limits/groups/{group}")
+async def read_group(group: str, tables: OfAdmin) -> dict:
+    return await tables.read(await tables.group(group))
+
+
+@router.put("/api/admin/limits/groups/{group}")
+async def save_group(group: str, body: Changes, tables: OfAdmin) -> dict:
+    return await tables.save(await tables.group(group), body)
 
 
 @router.get("/api/admin/limits/defaults/{scope}")

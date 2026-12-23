@@ -9,11 +9,21 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import GlobalRole
 from app.main import app
+from app.services.access_group_settings import save_default
 from app.services.budget_periods import window
 from app.services.model_budgets import Subject
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 from tests.test_litellm_totals import common, own
-from tests.test_subject_limits import budget, budgets, limit, litellm, raise_for_a_time, spend  # noqa: F401
+from tests.test_subject_limits import (  # noqa: F401
+    budget,
+    budgets,
+    limit,
+    limits,
+    litellm,
+    raise_for_a_time,
+    served,
+    spend,
+)
 
 TEAM = "/api/teams/team-x/limits/team"
 EACH = "/api/teams/team-x/limits/each-member"
@@ -22,6 +32,7 @@ MEMBER = "/api/teams/team-x/limits/members/HONG"
 USER = "/api/admin/limits/users/HONG"
 KEY = f"/api/admin/limits/keys/{KEY1}"
 DEFAULT = "/api/admin/limits/defaults/team"
+GROUP = "/api/admin/limits/groups/vip"
 OWN = "/api/admin/limits/own"
 
 ADMIN = person("ADMIN", GlobalRole.SUPER_USER)
@@ -51,7 +62,11 @@ async def put(client, path, *rows):
 @pytest.mark.parametrize(
     ("user", "reads", "changes"),
     [
-        (ADMIN, {TEAM, EACH, MEMBERS, MEMBER, USER, KEY, DEFAULT, OWN}, {TEAM, EACH, MEMBER, USER, KEY, DEFAULT}),
+        (
+            ADMIN,
+            {TEAM, EACH, MEMBERS, MEMBER, USER, KEY, DEFAULT, GROUP, OWN},
+            {TEAM, EACH, MEMBER, USER, KEY, DEFAULT, GROUP},
+        ),
         (LEAD, {TEAM, EACH, MEMBERS, MEMBER}, {EACH, MEMBER}),
         (person("OTHER"), set(), set()),
         (person("HONG"), set(), set()),
@@ -61,12 +76,12 @@ async def put(client, path, *rows):
 )
 async def test_who_may_read_and_change_what(portal, db, user, reads, changes):
     sign_in(user, db)
-    for path in (TEAM, EACH, MEMBERS, MEMBER, USER, KEY, DEFAULT, OWN):
+    for path in (TEAM, EACH, MEMBERS, MEMBER, USER, KEY, DEFAULT, GROUP, OWN):
         read = await portal.get(path)
         assert read.status_code == (200 if path in reads else 403), path
         if path in reads - {MEMBERS, OWN}:
             assert read.json()["editable"] is (path in changes), path
-    for path in (TEAM, EACH, MEMBER, USER, KEY, DEFAULT):
+    for path in (TEAM, EACH, MEMBER, USER, KEY, DEFAULT, GROUP):
         saved = await put(portal, path, {"model": "*", "budget": 5})
         assert saved.status_code == (200 if path in changes else 403), path
     assert len(await budgets(db)) == len(changes)
@@ -96,10 +111,35 @@ async def test_subjects_that_do_not_exist(portal, db):
         "/api/teams/nowhere/limits/members",
         "/api/admin/limits/users/NOBODY",
         f"/api/admin/limits/keys/{'9' * 64}",
+        "/api/admin/limits/groups/nobody-knows",
+        "/api/admin/limits/groups/glm-5",  # a model
     ):
         assert (await portal.get(path)).status_code == 404, path
     assert (await portal.get("/api/admin/limits/defaults/organization")).status_code == 422
     assert (await portal.get("/api/admin/limits/keys/sk-a-raw-key")).status_code == 422
+
+
+async def test_a_group_litellm_does_not_have_any_more(portal, db, litellm):  # noqa: F811
+    """With its last model it is gone there. Its values are still here, to be seen and removed."""
+    sign_in(ADMIN, db)
+    gone, default = "/api/admin/limits/groups/gone", "/api/admin/limits/groups/everyone"
+    assert (await portal.get(gone)).status_code == (await portal.get(default)).status_code == 404
+    await budget(db, Subject("group", "gone"), "glm-5", 5)
+    await save_default(db, "everyone", "ADMIN")
+    rows = (await portal.get(gone)).json()["rows"]
+    assert [(r["model"], r["usable"]) for r in rows] == [("*", True), ("glm-5", False)]
+    assert (await portal.get(default)).status_code == 200
+    assert (await put(portal, gone, {"model": "glm-5", "reset": True})).status_code == 200
+    assert await budgets(db) == {}
+    assert (await portal.get(gone)).status_code == 404, "nothing is left of it"
+
+
+async def test_a_group_that_was_just_made(portal, db, litellm):  # noqa: F811
+    sign_in(ADMIN, db)
+    assert (await portal.get(GROUP)).status_code == 200
+    litellm.get_model_info.return_value = [served("qwen", groups=["new"])]
+    rows = (await portal.get("/api/admin/limits/groups/new")).json()["rows"]
+    assert [r["model"] for r in rows] == ["*", "qwen"], "not what was known of LiteLLM until now"
 
 
 async def test_a_person_under_another_id_in_litellm(portal, db, litellm):  # noqa: F811
@@ -176,7 +216,11 @@ async def test_members_with_values_of_their_own(portal, db):
         "boost": None,
     }  # fmt: skip
     await budget(db, kim, "*", 80)
-    assert (await listed(portal))["items"][1]["budget"] == 80
+    await limit(db, Subject("team_user", "team-x"), "*", tpm=700)
+    await limit(db, kim, "*", rpm=7)
+    first, second = (await listed(portal))["items"]
+    assert (first["budget"], first["tpm"], first["rpm"]) == (30, 700, None)
+    assert (second["budget"], second["tpm"], second["rpm"]) == (80, None, 7)
 
 
 async def test_the_list_of_members_is_searched_and_in_pages(portal, db):
@@ -204,6 +248,8 @@ async def test_everyone_with_values_of_their_own(portal, db):
     await budget(db, Subject("team_user", "team-x", "KIM"), "*", 5)
     await budget(db, Subject("key", key_hash=KEY2), "*", 5)
     await budget(db, Subject("key", key_hash="9" * 64), "*", 5)
+    await budget(db, Subject("group", "vip"), "*", 5)  # has a screen of its own
+    await limit(db, Subject("group", "team-x"), "*", 5)
     found = await listed(portal, OWN)
     fields = ("scope", "team_alias", "user_id", "name", "key_alias", "key_owner", "models", "total")
     assert [tuple(i[f] for f in fields) for i in found["items"]] == [
@@ -220,11 +266,43 @@ async def test_everyone_with_values_of_their_own(portal, db):
     assert [i["scope"] for i in (await listed(portal, OWN, page=2, page_size=4))["items"]] == ["key"]
 
 
-async def test_the_old_limits_of_a_key_change_without_its_total(portal, db, litellm):  # noqa: F811
-    sign_in(person("ADMIN", GlobalRole.SUPER_USER), db)
-    path = f"/api/admin/users/HONG/keys/{KEY1}/limits"
-    limits = {"model_tpm_limit": {"glm-5": 5}, "model_rpm_limit": {}}
-    assert (await portal.patch(path, json=limits)).status_code == 200
-    litellm.update_key.assert_awaited_once_with(KEY1, **limits)
+# ─── TPM and RPM that other screens change in LiteLLM ─────────
+
+
+async def test_the_limits_of_a_key_follow_its_edit(portal, db, litellm):  # noqa: F811
+    path, of_key = f"/api/admin/users/HONG/keys/{KEY1}/limits", ("key", "", "", "*")
+    sign_in(ADMIN, db)
+    limits_of_models = {"model_tpm_limit": {"glm-5": 5}, "model_rpm_limit": {}}
+    assert (await portal.patch(path, json=limits_of_models)).status_code == 200
+    litellm.update_key.assert_awaited_once_with(KEY1, **limits_of_models)
     assert (await portal.patch(path, json={"tpm_limit": None, "rpm_limit": 7})).status_code == 200
     litellm.update_key.assert_awaited_with(KEY1, tpm_limit=None, rpm_limit=7)
+    assert await limits(db) == {}, "nobody gets a value here unasked"
+    await limit(db, Subject("key", key_hash=KEY1), "*", tpm=1, rpm=1)
+    assert (await portal.patch(path, json=limits_of_models)).status_code == 200
+    assert await limits(db) == {of_key: (1, 1)}
+    assert (await portal.patch(path, json={"rpm_limit": 8})).status_code == 200
+    assert await limits(db) == {of_key: (1, 8)}
+    sign_in(LEAD, db)
+    path = f"/api/teams/team-x/members/HONG/keys/{KEY1}/limits"
+    assert (await portal.patch(path, json={"tpm_limit": 9, "rpm_limit": None})).status_code == 200
+    assert await limits(db) == {of_key: (9, None)}
+
+
+async def test_the_limits_of_a_person_follow_the_ones_beside_their_access(portal, db, litellm):  # noqa: F811
+    sign_in(ADMIN, db)
+    path, of_hong = "/api/admin/users/HONG/personal-access", ("user", "", "HONG", "*")
+
+    async def access(**limits):
+        answer = await portal.patch(path, json={"access": "custom", "models": ["vip"], **limits})
+        assert answer.status_code == 200, answer.text
+
+    await access(tpm_limit=5, rpm_limit=None)
+    assert await limits(db) == {}
+    await limit(db, Subject("group", "vip"), "*", tpm=100, rpm=1)
+    await access()
+    assert of_hong not in await limits(db)
+    await access(tpm_limit=5, rpm_limit=None)
+    assert (await limits(db))[of_hong] == (5, None), "the group they are in now holds them, so their own value counts"
+    await access(tpm_limit=None, rpm_limit=None)
+    assert (await limits(db))[of_hong] == (None, None)

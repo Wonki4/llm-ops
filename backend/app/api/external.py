@@ -23,7 +23,7 @@ from app.services.litellm_totals import start_with, totals_of
 from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spent_in
 from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
-from app.services.subject_limits import follow_litellm
+from app.services.subject_limits import follow_litellm, follow_rate
 from app.services.user_provisioning import (
     IdentityMismatchError,
     auto_provision_user,
@@ -119,8 +119,9 @@ def _to_follow(updates: dict) -> dict:
 async def _save_team_budget(
     db: AsyncSession, litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, updates: dict
 ) -> None:
-    """Save in LiteLLM what was given. The gateway's budget over all models follows, where one applies to the team."""
+    """Save in LiteLLM what was given. The gateway's values over all models follow, where some apply to the team."""
     team, at = Subject("team", team_id), datetime.now(UTC)
+    await follow_rate(db, team, "external-api", updates)
     before, of_time = await totals_of(litellm_db, team), None
     if before and (given := _to_follow(updates)):
         of_time = await follow_litellm(db, team, "external-api", held=before.window(at), at=at, **given)
@@ -222,6 +223,7 @@ async def update_team_budget_by_name(
         new_team_id = new_team.get("team_id", "")
         if given := _to_follow(update_fields):
             await follow_litellm(db, Subject("team", new_team_id), "external-api", held=None, **given)
+        await follow_rate(db, Subject("team", new_team_id), "external-api", update_fields)
         logger.info(
             "External API: created team %s (%s) via create_if_missing with %s",
             new_team_id,

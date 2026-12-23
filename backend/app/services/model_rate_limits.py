@@ -155,10 +155,13 @@ def _read(rows: list[dict]) -> Names:
     return Names(sorted({r["model_name"] for r in rows}), by_id, {t: sorted(m) for t, m in by_target.items()})
 
 
-async def served_models(litellm: LiteLLMClient) -> Served | None:
-    """None until LiteLLM has answered once, so that nobody takes that for an empty list."""
+async def served_models(litellm: LiteLLMClient, *, fresh: bool = False) -> Served | None:
+    """None until LiteLLM has answered once, so that nobody takes that for an empty list.
+
+    ``fresh`` is for a screen where they may have changed a moment ago.
+    """
     global _served, _read_again_at
-    if monotonic() >= _read_again_at:
+    if fresh or monotonic() >= _read_again_at:
         ttl = _SERVED_TTL
         try:
             # The gateway may hold calls back until it has this answer.

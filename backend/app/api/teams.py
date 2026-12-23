@@ -18,7 +18,7 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
-from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none
+from app.services.litellm_totals import NO_BUDGET
 from app.services.member_budget_boost import (
     Applied,
     applied_budgets,
@@ -27,7 +27,9 @@ from app.services.member_budget_boost import (
     resolve_effective_budget,
     serialize_boost,
 )
+from app.services.model_budgets import Subject
 from app.services.subject_limits import change_member_budget as set_member_budget
+from app.services.subject_limits import follow_rate
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
 
@@ -363,11 +365,10 @@ async def get_team_detail(
         for k in keys_result.mappings()
     ]
 
-    # The user's row in the team (spend, and duration/reset/TPM/RPM from BudgetTable)
+    # The user's row in the team (spend, and duration/reset from BudgetTable)
     membership_result = await litellm_db.execute(
         text(
-            "SELECT m.spend, b.budget_duration, b.budget_reset_at, "
-            "       b.tpm_limit, b.rpm_limit "
+            "SELECT m.spend, b.budget_duration, b.budget_reset_at "
             'FROM "LiteLLM_TeamMembership" m '
             'LEFT JOIN "LiteLLM_BudgetTable" b ON m.budget_id = b.budget_id '
             "WHERE m.user_id = :user_id AND m.team_id = :team_id"
@@ -411,8 +412,8 @@ async def get_team_detail(
             "applied_period": applied.period,
             "budget_duration": membership_row["budget_duration"] if membership_row else None,
             "budget_reset_at": (membership_row["budget_reset_at"].isoformat() if membership_row and membership_row["budget_reset_at"] else None),
-            "tpm_limit": limit_or_none(membership_row["tpm_limit"], NO_RATE) if membership_row else None,
-            "rpm_limit": limit_or_none(membership_row["rpm_limit"], NO_RATE) if membership_row else None,
+            "tpm_limit": applied.tpm,
+            "rpm_limit": applied.rpm,
         },
     }
 
@@ -483,8 +484,6 @@ async def list_team_members(
     membership_result = await litellm_db.execute(
         text(f"""
             SELECT tm.user_id, tm.spend AS membership_spend,
-                   b.tpm_limit AS membership_tpm_limit,
-                   b.rpm_limit AS membership_rpm_limit,
                    COALESCE(kc.key_count, 0) AS key_count
             FROM "LiteLLM_TeamMembership" tm
             LEFT JOIN "LiteLLM_BudgetTable" b ON tm.budget_id = b.budget_id
@@ -508,8 +507,8 @@ async def list_team_members(
             "spend": float(r["membership_spend"] or 0),
             "max_budget": budgets.get(r["user_id"], Applied()).budget,
             "period": budgets.get(r["user_id"], Applied()).period,
-            "tpm_limit": limit_or_none(r["membership_tpm_limit"], NO_RATE),
-            "rpm_limit": limit_or_none(r["membership_rpm_limit"], NO_RATE),
+            "tpm_limit": budgets.get(r["user_id"], Applied()).tpm,
+            "rpm_limit": budgets.get(r["user_id"], Applied()).rpm,
         }
         for r in paged_rows
     }
@@ -1028,6 +1027,7 @@ async def update_member_key_limits(
     token: str,
     body: UpdateMemberKeyLimitsRequest,
     user: CustomUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
@@ -1050,7 +1050,9 @@ async def update_member_key_limits(
     if owner_row["user_id"] != member_id or owner_row["team_id"] != team_id:
         raise HTTPException(status_code=400, detail="Key does not belong to this team/member")
 
-    await litellm.update_key(token, tpm_limit=body.tpm_limit, rpm_limit=body.rpm_limit)
+    limits = {"tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
+    await follow_rate(db, Subject("key", key_hash=token), user.user_id, limits)
+    await litellm.update_key(token, **limits)
     return {"status": "updated", "tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
 
 

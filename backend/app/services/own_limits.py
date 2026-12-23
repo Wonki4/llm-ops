@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
+from app.services.access_group_settings import GROUP
 from app.services.litellm_totals import members_totals, members_with_own_values, totals_of
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, spent_in
 from app.services.model_rate_limits import keys_named, team_names
@@ -18,7 +19,7 @@ from app.services.subject_limits import Found, rules_of, shown_boost, total_budg
 
 class _Own(NamedTuple):
     models: int  # single models with a value
-    total: bool  # a budget over all models
+    total: bool  # a value over all models
 
 
 async def _subjects(db: AsyncSession, *where: Callable) -> dict[Subject, _Own]:
@@ -66,6 +67,7 @@ async def list_members(
     found = sorted(user_id for user_id in totals if _matches(search, user_id, names.get(user_id)))
     shown = {user_id: Subject("team_user", team_id, user_id) for user_id in found[(page - 1) * page_size :][:page_size]}
     rules, at = await rules_of(db, Budget, shown.values(), ALL_MODELS), datetime.now(UTC)
+    rates = await rules_of(db, RateLimit, shown.values(), ALL_MODELS)
     budgets = {
         user_id: total_budget(
             subject, totals[user_id], rules[subject].get(ALL_MODELS, Found()), boosts.get(user_id), at
@@ -75,7 +77,8 @@ async def list_members(
     spent = await spent_in(db, [(subject, budgets[user_id]["window"]) for user_id, subject in shown.items()])
     items = []
     for user_id, subject in shown.items():
-        budget, rate = budgets[user_id], total_rate(totals[user_id])
+        budget = budgets[user_id]
+        rate = total_rate(totals[user_id], rates[subject].get(ALL_MODELS, Found()))
         items.append(
             {
                 "user_id": user_id,
@@ -96,8 +99,11 @@ async def list_members(
 async def list_own(
     db: AsyncSession, litellm_db: AsyncSession, scope: str | None, search: str, page: int, page_size: int
 ) -> dict:
-    """Every subject with new budgets or limits of its own. Teams and keys that are gone are left out."""
-    where = [lambda t: or_(t.team_id != "", t.user_id != "", t.key_hash != "")]
+    """Every subject with new budgets or limits of its own. Teams and keys that are gone are left out.
+
+    So are access groups: they are few, and have a screen of their own.
+    """
+    where = [lambda t: or_(t.team_id != "", t.user_id != "", t.key_hash != ""), lambda t: t.scope != GROUP]
     if scope:
         where.append(lambda t: t.scope == scope)
     subjects = await _subjects(db, *where)

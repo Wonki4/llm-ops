@@ -1,8 +1,7 @@
 """LiteLLM's own budget, TPM and RPM of a subject.
 
-LiteLLM keeps applying them next to the gateway's. A budget over all models is therefore saved in
-both, so that the two never tell a person different things. TPM and RPM over all models are only
-LiteLLM's.
+LiteLLM keeps applying them next to the gateway's. What is set over all models is therefore saved in
+both, so that the two never tell a person different things.
 
 LiteLLM starts a budget again when its reset date is over, and works out the next date from now
 each time it is given a period. It therefore gets a period only when that changes, and a date that
@@ -20,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
+from app.services.access_group_settings import GROUP
 from app.services.budget_periods import Window, counts_days, known_period, window_until
 from app.services.model_budgets import BUDGET_BOUND, Subject
 from app.services.personal_access import NO_DEFAULT_MODELS
@@ -70,8 +70,18 @@ class Totals:
 
     @property
     def _row(self) -> "Totals":
-        """Where the period comes from: a member with any value of their own has a row of their own."""
+        """Where the period and the rate come from: a member with any value of their own has a row of their own."""
         return self if self.own or not self.common else self.common
+
+    @property
+    def rate(self) -> Rate:
+        """The TPM and RPM that apply. In a member's own row nothing means no limit, unlike with a budget."""
+        return self._row.tpm, self._row.rpm
+
+    @property
+    def own_rate(self) -> bool:
+        """Whether that is the subject's own. The own row of a member may only hold a copy of the team's rate."""
+        return self.rate != (self.common.rate if self.common else (None, None))
 
     def window(self, now: datetime) -> Window | None:
         """What LiteLLM adds the spend up over. None when that never starts again, or cannot be chosen here."""
@@ -92,12 +102,17 @@ class Totals:
         return self.spent != 0 and (is_over or held is None or held.start < window.start)
 
 
+def in_litellm(subject: Subject) -> bool:
+    """Whether LiteLLM knows the subject. Nothing there applies to everyone, or to each person of a group."""
+    return subject.scope != GROUP and any(subject[1:])
+
+
 def keeps_budget(subject: Subject) -> bool:
     """Whether LiteLLM has a place for this budget that means the same.
 
-    A person's budget there also counts their team keys, and nothing there applies to everyone.
+    A person's budget there also counts their team keys. So does their rate, but that is saved there all the same.
     """
-    return subject.scope != "user" and any(subject[1:])
+    return subject.scope != "user" and in_litellm(subject)
 
 
 # ─── Reading ──────────────────────────────────────────────────
@@ -451,10 +466,12 @@ async def write_totals(
     reset: bool = False,
     email: str | None = None,
     raised: Iterable[str] = (),
+    own_rates: Iterable[str] = (),
 ) -> None:
     """Save the values over all models in LiteLLM. None is no limit, ``reset`` removes the subject's own values.
 
-    ``window`` is what the budget counts over now, ``raised`` are the members who follow the team's but for a raise.
+    ``window`` is what the budget counts over now, ``raised`` are the members who follow the team's but for a raise,
+    ``own_rates`` those who have a TPM and RPM of their own here.
     """
     if subject.scope == "team_user" and subject.user_id:
         return await _write_member(litellm, litellm_db, subject, now, budget, window, rate, reset)
@@ -480,4 +497,39 @@ async def write_totals(
         await litellm.update_team(subject.team_id, **fields)
     if period:
         await start_with(litellm_db, subject, now, window, at, raised)
+    if subject.scope == "team_user" and rate is not UNCHANGED:
+        await _pass_on_rate(litellm_db, subject.team_id, now.rate, rate, own_rates)
     return None
+
+
+async def _pass_on_rate(
+    litellm_db: AsyncSession, team_id: str, before: Rate, rate: Rate, own_rates: Iterable[str]
+) -> None:
+    """Members with an own budget have a copy of the common rate in their row. Without this it stays the old one.
+
+    A row that several people share, as older versions left them, may belong to another team too and is not changed.
+    """
+    await litellm_db.execute(
+        text(
+            """
+            WITH theirs AS (
+                SELECT m.budget_id FROM "LiteLLM_TeamMembership" m JOIN "LiteLLM_TeamTable" t USING (team_id)
+                WHERE m.team_id = :team AND m.user_id <> ALL(:own)
+                  AND m.budget_id IS DISTINCT FROM t.metadata->>'team_member_budget_id'
+            ), alone AS (
+                SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE budget_id IN (SELECT budget_id FROM theirs)
+                GROUP BY budget_id HAVING count(*) = 1
+            )
+            UPDATE "LiteLLM_BudgetTable" b SET tpm_limit = :tpm, rpm_limit = :rpm FROM alone
+            WHERE b.budget_id = alone.budget_id
+              AND b.tpm_limit IS NOT DISTINCT FROM :old_tpm AND b.rpm_limit IS NOT DISTINCT FROM :old_rpm
+            """
+        ),
+        {
+            "team": team_id,
+            "own": list(own_rates),
+            **dict(zip(("tpm", "rpm"), rate, strict=True)),
+            **dict(zip(("old_tpm", "old_rpm"), before, strict=True)),
+        },
+    )
+    await litellm_db.commit()
