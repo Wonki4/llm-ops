@@ -213,11 +213,12 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
 
 const says = (row: LimitRow) => !row.usable || !!row.spent || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null) || row.own_budget || row.own_rate;
 
-function LimitsForm({ table, path, title, hint, readOnlyNote, startEditing, onCancel }: { table: LimitsTable } & Omit<Props, "bare">) {
+function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEditing, onCancel }: { table: LimitsTable } & Omit<Props, "bare">) {
   const t = useTranslations("subjectLimits");
   const tc = useTranslations("common");
   const day = useDay();
-  const [draft, setDraft] = useState<Draft | null>(startEditing && table.editable ? draftOf(table.rows) : null);
+  const editable = table.editable && !readOnly;
+  const [draft, setDraft] = useState<Draft | null>(startEditing && editable ? draftOf(table.rows) : null);
   const [showBad, setShowBad] = useState(false);
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);
@@ -269,9 +270,9 @@ function LimitsForm({ table, path, title, hint, readOnlyNote, startEditing, onCa
           <p className="text-sm break-keep text-muted-foreground">
             {hint} {hasSpend && t("startsAgain", { date: day(table.starts_again) })} {draft ? t("emptyHint") : inherited && t(table.scope === "team_user" && table.user_id ? "grayIsCommon" : "grayIsDefault")}
           </p>
-          {!table.editable && readOnlyNote && <p className="text-sm break-keep text-muted-foreground">{readOnlyNote}</p>}
+          {!editable && readOnlyNote && <p className="text-sm break-keep text-muted-foreground">{readOnlyNote}</p>}
         </div>
-        {table.editable && !draft && (
+        {editable && !draft && (
           <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => setDraft(draftOf(table.rows))}>
             <Pencil className="size-3.5" />
             {tc("edit")}
@@ -341,8 +342,10 @@ interface Props {
   path: string;
   title: string;
   hint?: string;
-  /** Said to those who may only read it. */
-  readOnlyNote?: string;
+  /** For looking at, whoever may change it elsewhere. */
+  readOnly?: boolean;
+  /** Said where it can only be read. */
+  readOnlyNote?: React.ReactNode;
   /** Without a card around it, as in a dialog. */
   bare?: boolean;
   startEditing?: boolean;

@@ -572,8 +572,6 @@ export interface PersonalAccessBody {
   models?: string[];
   max_budget?: number | null;
   budget_duration?: string | null;
-  tpm_limit?: number | null;
-  rpm_limit?: number | null;
   delete_personal_keys?: boolean;
 }
 

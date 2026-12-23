@@ -22,7 +22,7 @@ const STATES: PersonalAccess[] = ["none", "all", "custom"];
 
 /**
  * Admin card for one user's personal-key access (Beta): the grant state,
- * the expanded scope, personal budget and the account-wide TPM/RPM, with an
+ * the expanded scope and the personal budget LiteLLM may still have, with an
  * editor dialog that writes through `/api/admin/users/{id}/personal-access`.
  */
 export function PersonalAccessCard({
@@ -86,15 +86,14 @@ export function PersonalAccessCard({
           </p>
         )}
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-          <Field label={t("personalBudget")}>
-            {profile.max_budget != null ? `$${profile.max_budget}` : t("unlimited")}
-            {profile.budget_duration ? <span className="ml-1 text-xs text-muted-foreground">/ {profile.budget_duration}</span> : null}
-          </Field>
-          <Field label="TPM">{profile.tpm_limit?.toLocaleString() ?? "-"}</Field>
-          <Field label="RPM">{profile.rpm_limit?.toLocaleString() ?? "-"}</Field>
-          <Field label={t("colPersonal")}>{personalKeyCount}</Field>
+          <Field label={t("colPersonal")}>{t("countUnit", { count: personalKeyCount })}</Field>
+          {profile.max_budget != null && (
+            <Field label={t("personalBudget")}>
+              ${profile.max_budget.toFixed(2)}
+              {profile.budget_duration ? <span className="ml-1 text-xs text-muted-foreground">/ {profile.budget_duration}</span> : null}
+            </Field>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground">{t("userLimitsHint")}</p>
       </CardContent>
       {open && (
         <PersonalAccessDialog
@@ -133,10 +132,9 @@ function PersonalAccessDialog({
 
   const [state, setState] = useState<PersonalAccess>(grantState(profile.models));
   const [selected, setSelected] = useState<string[]>(grantEntries(profile.models));
-  const [maxBudget, setMaxBudget] = useState(profile.max_budget != null ? String(profile.max_budget) : "");
+  const hasBudget = profile.max_budget != null;
+  const [maxBudget, setMaxBudget] = useState(hasBudget ? String(profile.max_budget) : "");
   const [duration, setDuration] = useState(profile.budget_duration ?? "");
-  const [tpm, setTpm] = useState(profile.tpm_limit != null ? String(profile.tpm_limit) : "");
-  const [rpm, setRpm] = useState(profile.rpm_limit != null ? String(profile.rpm_limit) : "");
   const [deleteKeys, setDeleteKeys] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -165,10 +163,7 @@ function PersonalAccessDialog({
     const body: PersonalAccessBody = {
       access: state,
       models: state === "custom" ? selected : undefined,
-      max_budget: maxBudget.trim() === "" ? null : Number(maxBudget),
-      budget_duration: duration.trim() || null,
-      tpm_limit: tpm.trim() === "" ? null : Number(tpm),
-      rpm_limit: rpm.trim() === "" ? null : Number(rpm),
+      ...(hasBudget && { max_budget: maxBudget.trim() === "" ? null : Number(maxBudget), budget_duration: duration.trim() || null }),
       delete_personal_keys: state === "none" && deleteKeys,
     };
     update.mutate(body, {
@@ -275,25 +270,21 @@ function PersonalAccessDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="space-y-1">
-              <Label htmlFor="pa-budget">{t("personalBudget")}</Label>
-              <Input id="pa-budget" type="number" min={0} step="0.01" placeholder="∞" value={maxBudget} onChange={(e) => setMaxBudget(e.target.value)} />
+          {hasBudget && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="pa-budget">{t("personalBudget")}</Label>
+                  <Input id="pa-budget" type="number" min={0} step="0.01" placeholder="∞" value={maxBudget} onChange={(e) => setMaxBudget(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="pa-duration">{t("personalBudgetDuration")}</Label>
+                  <Input id="pa-duration" placeholder={t("personalBudgetDurationPlaceholder")} value={duration} onChange={(e) => setDuration(e.target.value)} />
+                </div>
+              </div>
+              <p className="text-xs break-keep text-muted-foreground">{t("personalBudgetHint")}</p>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="pa-duration">{t("personalBudgetDuration")}</Label>
-              <Input id="pa-duration" placeholder={t("personalBudgetDurationPlaceholder")} value={duration} onChange={(e) => setDuration(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="pa-tpm">TPM</Label>
-              <Input id="pa-tpm" type="number" min={0} step={1} placeholder="∞" value={tpm} onChange={(e) => setTpm(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="pa-rpm">RPM</Label>
-              <Input id="pa-rpm" type="number" min={0} step={1} placeholder="∞" value={rpm} onChange={(e) => setRpm(e.target.value)} />
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("userLimits")}: {t("userLimitsHint")}</p>
+          )}
 
           {state === "none" && personalKeyCount > 0 && (
             <label className="flex items-center gap-2 text-sm">

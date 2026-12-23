@@ -1235,38 +1235,34 @@ export function useRemoveAccessGroupUsers() {
   );
 }
 
+/** Only the limits per model. TPM and RPM over all models are set with the key's budgets. */
 export function useAdminUpdateKeyLimits() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({
       userId,
       token,
-      tpmLimit,
-      rpmLimit,
       modelTpmLimit,
       modelRpmLimit,
     }: {
       userId: string;
       token: string;
-      tpmLimit: number | null;
-      rpmLimit: number | null;
-      modelTpmLimit?: Record<string, number>;
-      modelRpmLimit?: Record<string, number>;
+      modelTpmLimit: Record<string, number>;
+      modelRpmLimit: Record<string, number>;
     }) =>
       apiFetch<{ status: string }>(
         `/api/admin/users/${encodeURIComponent(userId)}/keys/${encodeURIComponent(token)}/limits`,
         {
           method: "PATCH",
           body: JSON.stringify({
-            tpm_limit: tpmLimit,
-            rpm_limit: rpmLimit,
-            ...(modelTpmLimit !== undefined ? { model_tpm_limit: modelTpmLimit } : {}),
-            ...(modelRpmLimit !== undefined ? { model_rpm_limit: modelRpmLimit } : {}),
+            model_tpm_limit: modelTpmLimit,
+            model_rpm_limit: modelRpmLimit,
           }),
         },
       ),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["admin-users", variables.userId, "detail"] });
+      qc.invalidateQueries({ queryKey: ["subject-limits"] });
     },
   });
 }
