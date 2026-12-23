@@ -1,7 +1,8 @@
 """LiteLLM's own budget, TPM and RPM of a subject: reading them, and saving a total there too."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
+import httpx
 import pytest
 from sqlalchemy import text
 
@@ -42,6 +43,76 @@ async def own(db, user_id="HONG", budget=None, tpm=None, rpm=None, spend=0.0):
             "WHERE team_id = 'team-x' AND user_id = :u"
         ),
         {"id": f"own-{user_id}", "s": spend, "u": user_id},
+    )
+
+
+_OF_MEMBER = {"max_budget_in_team": "max_budget"}
+_OF_EACH = {
+    "team_member_budget": "max_budget",
+    "team_member_tpm_limit": "tpm_limit",
+    "team_member_rpm_limit": "rpm_limit",
+}
+_COLUMNS = ("max_budget", "tpm_limit", "rpm_limit", "budget_duration")
+
+
+def like_litellm(client, db):
+    """Make ``client`` change the rows of team members the way LiteLLM 1.102.0 does."""
+
+    async def member_update(team_id, user_id, **sent):
+        who = {"team": team_id, "user": user_id}
+        member = "WHERE team_id = :team AND user_id = :user"
+        now = await db.scalar(text(f'SELECT budget_id FROM "LiteLLM_TeamMembership" {member}'), who)
+        base = {}
+        if now:
+            found = await db.execute(
+                text(f'SELECT {", ".join(_COLUMNS)} FROM "LiteLLM_BudgetTable" WHERE budget_id = :id'), {"id": now}
+            )
+            base = dict(found.mappings().one())
+        merged = dict.fromkeys(_COLUMNS) | base | {_OF_MEMBER.get(name, name): value for name, value in sent.items()}
+        if not any(value is not None for value in merged.values()):
+            # Nothing is left to apply: the member gives the row up, and gets no other.
+            await db.execute(text(f'UPDATE "LiteLLM_TeamMembership" SET budget_id = NULL {member}'), who)
+        elif now and now != "common":
+            values = ", ".join(f"{name} = :{name}" for name in _COLUMNS)
+            await db.execute(
+                text(f'UPDATE "LiteLLM_BudgetTable" SET {values} WHERE budget_id = :id'), merged | {"id": now}
+            )
+        else:
+            # The row of the team is shared, so the member gets a copy.
+            copy = f"copy-{user_id}"
+            await db.execute(text('DELETE FROM "LiteLLM_BudgetTable" WHERE budget_id = :id'), {"id": copy})
+            await db.execute(
+                text(
+                    f'INSERT INTO "LiteLLM_BudgetTable"(budget_id, {", ".join(_COLUMNS)}) '
+                    f"VALUES (:id, {', '.join(f':{name}' for name in _COLUMNS)})"
+                ),
+                merged | {"id": copy},
+            )
+            await db.execute(
+                text(f'UPDATE "LiteLLM_TeamMembership" SET budget_id = :id {member}'), who | {"id": copy}
+            )
+
+    async def leaving_out_null(team_id, user_id, **sent):
+        await member_update(team_id, user_id, **{name: value for name, value in sent.items() if value is not None})
+
+    async def team_update(team_id, **sent):
+        for name, column in _OF_EACH.items():
+            if name in sent:
+                await db.execute(
+                    text(f"UPDATE \"LiteLLM_BudgetTable\" SET {column} = :v WHERE budget_id = 'common'"),
+                    {"v": sent[name]},
+                )
+
+    client.patch_team_member.side_effect = member_update
+    client.update_team_member.side_effect = leaving_out_null
+    client.update_team.side_effect = team_update
+
+
+async def row_of(db, user_id="HONG"):
+    """The row LiteLLM applies to a member of team-x."""
+    return await db.scalar(
+        text("SELECT budget_id FROM \"LiteLLM_TeamMembership\" WHERE team_id = 'team-x' AND user_id = :u"),
+        {"u": user_id},
     )
 
 
@@ -170,14 +241,23 @@ async def test_a_member_with_only_their_own_rate_still_follows_the_common_budget
 async def test_a_member_back_on_the_common_value(db, litellm):
     await common(db)
     await own(db, budget=80, tpm=1)
+    like_litellm(litellm, db)
     await write(litellm, db, HONG, reset=True)
     litellm.patch_team_member.assert_awaited_once_with(
         "team-x", "HONG", max_budget_in_team=None, budget_duration=None, tpm_limit=None, rpm_limit=None
     )
     # LiteLLM leaves such a member without any TPM and RPM unless the row points at the common value.
-    found = await db.scalar(text("""SELECT budget_id FROM "LiteLLM_TeamMembership" WHERE user_id = 'HONG'
-                                    AND team_id = 'team-x'"""))
-    assert found == "common"
+    assert await row_of(db) == "common"
+
+
+async def test_a_member_keeps_the_limits_the_portal_does_not_know(db, litellm):
+    """LiteLLM lets them keep their row while it says anything else, such as which models they may call."""
+    await common(db)
+    await own(db, budget=80, tpm=1)
+    await write(litellm, db, HONG, reset=True)
+    assert await row_of(db) == "own-HONG"
+    # Such a row without TPM and RPM is no limit, so it says the common ones.
+    assert litellm.patch_team_member.await_args_list[1:] == [call("team-x", "HONG", tpm_limit=1000, rpm_limit=10)]
 
 
 async def test_a_key(db, litellm):
@@ -194,8 +274,27 @@ async def test_a_person_has_only_their_rate_there(db, litellm):
     assert not litellm.mock_calls
     await write(litellm, db, PERSON, budget=5.0, rate=(None, 7))
     # LiteLLM leaves out what is null, so that is cleared in its table.
-    litellm.update_user.assert_awaited_once_with("HONG", rpm_limit=7)
+    # The second call makes it read the row again.
+    assert litellm.update_user.await_args_list == [call("HONG", rpm_limit=7), call("HONG", rpm_limit=7)]
     assert (await db.execute(text('SELECT tpm_limit, rpm_limit FROM "LiteLLM_UserTable"'))).one() == (None, 9)
+
+
+async def test_a_persons_rate_stays_when_litellm_does_not_answer(db, litellm):
+    await db.execute(text("""INSERT INTO "LiteLLM_UserTable"(user_id, tpm_limit, rpm_limit) VALUES ('HONG', 9, 9)"""))
+    await db.commit()
+    litellm.update_user.side_effect = httpx.ConnectError("down")
+    with pytest.raises(httpx.ConnectError):
+        await write(litellm, db, PERSON, rate=(None, 7))
+    await db.rollback()
+    assert (await db.execute(text('SELECT tpm_limit, rpm_limit FROM "LiteLLM_UserTable"'))).one() == (9, 9)
+
+
+async def test_a_persons_rate_is_saved_once_it_is_cleared(db, litellm):
+    """LiteLLM reads the row again by itself after a while, so this is no reason to say that nothing changed."""
+    await db.execute(text("""INSERT INTO "LiteLLM_UserTable"(user_id, tpm_limit, rpm_limit) VALUES ('HONG', 9, 9)"""))
+    litellm.update_user.side_effect = [{}, httpx.ConnectError("down")]
+    await write(litellm, db, PERSON, rate=(None, None))
+    assert (await db.execute(text('SELECT tpm_limit, rpm_limit FROM "LiteLLM_UserTable"'))).one() == (None, None)
 
 
 async def test_a_person_litellm_does_not_know_yet(db, litellm):

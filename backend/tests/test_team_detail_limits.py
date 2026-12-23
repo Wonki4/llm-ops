@@ -1,5 +1,7 @@
 """The team page shows the TPM and RPM LiteLLM applies to the whole team."""
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from httpx import AsyncClient
 
@@ -52,7 +54,8 @@ class _FakeSession:
 async def test_team_detail_has_the_limits_of_the_whole_team(user_client: AsyncClient):
     app.dependency_overrides[get_litellm_db] = lambda: _FakeSession()
     app.dependency_overrides[get_db] = lambda: _FakeSession()
-    resp = await user_client.get("/api/teams/team-1")
+    with patch("app.api.teams.applied_budgets", AsyncMock(return_value={})):
+        resp = await user_client.get("/api/teams/team-1")
     assert resp.status_code == 200
     team = resp.json()["team"]
     assert (team["tpm_limit"], team["rpm_limit"]) == (900_000, 600)

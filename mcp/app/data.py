@@ -9,6 +9,9 @@ import json
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# LiteLLM cannot say "no limit" for one member, so the portal stores this many dollars.
+NO_BUDGET = 1_000_000_000
+
 
 async def _strict_hidden(portal_db: AsyncSession) -> set[str]:
     """team_ids strictly hidden from members (portal setting hidden_teams_strict)."""
@@ -49,8 +52,8 @@ async def list_visible_teams(portal_db: AsyncSession, litellm_db: AsyncSession, 
 async def member_budget_usage(litellm_db: AsyncSession, team_id: str, user_id: str) -> dict | None:
     """The caller's own in-team budget + spend for a team, or None if not a member.
 
-    budget = the member's effective team_member budget row (their dedicated
-    TeamMembership.budget_id, else the team default metadata.team_member_budget_id).
+    budget = the member's effective team_member budget (the one of their dedicated
+    TeamMembership.budget_id, else the team default's, metadata.team_member_budget_id).
     spend = TeamMembership.spend. remaining = max_budget - spend (None if unlimited).
     """
     membership = (
@@ -73,12 +76,12 @@ async def member_budget_usage(litellm_db: AsyncSession, team_id: str, user_id: s
     ).mappings().first()
     team_alias = team["team_alias"] if team else team_id
 
-    budget_id = membership["budget_id"]
-    if not budget_id and team and isinstance(team["metadata"], dict):
-        budget_id = team["metadata"].get("team_member_budget_id")
+    budget_ids = [membership["budget_id"]]
+    if team and isinstance(team["metadata"], dict):
+        budget_ids.append(team["metadata"].get("team_member_budget_id"))
 
     max_budget = budget_duration = reset_at = None
-    if budget_id:
+    for budget_id in dict.fromkeys(filter(None, budget_ids)):
         row = (
             await litellm_db.execute(
                 text(
@@ -88,10 +91,13 @@ async def member_budget_usage(litellm_db: AsyncSession, team_id: str, user_id: s
                 {"bid": budget_id},
             )
         ).mappings().first()
-        if row:
-            max_budget = float(row["max_budget"]) if row["max_budget"] is not None else None
-            budget_duration = row["budget_duration"]
-            reset_at = row["budget_reset_at"].isoformat() if row["budget_reset_at"] else None
+        # A dedicated row may hold only TPM and RPM: the team's budget applies then.
+        if row and row["max_budget"] is not None:
+            if row["max_budget"] < NO_BUDGET:
+                max_budget = float(row["max_budget"])
+                budget_duration = row["budget_duration"]
+                reset_at = row["budget_reset_at"].isoformat() if row["budget_reset_at"] else None
+            break
 
     spend = float(membership["spend"]) if membership["spend"] is not None else 0.0
     remaining = (max_budget - spend) if max_budget is not None else None

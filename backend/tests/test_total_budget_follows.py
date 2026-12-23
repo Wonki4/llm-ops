@@ -11,14 +11,26 @@ from app.api.model_rate_limits import rules_for_gateway
 from app.clients.litellm import get_litellm_client
 from app.config import settings
 from app.db.models.custom_user import GlobalRole
+from app.jobs import expire_budget_boosts as boost_job
 from app.jobs import reset_team_membership_budget as reset_job
 from app.main import app
-from app.services.litellm_totals import NO_BUDGET, NO_RATE
-from app.services.member_budget_boost import apply_member_budget_boost, resolve_effective_budget
+from app.services.litellm_totals import NO_BUDGET, NO_RATE, totals_of
+from app.services.member_budget_boost import applied_budgets, apply_member_budget_boost, resolve_effective_budget
 from app.services.model_budgets import DOLLAR, Subject
+from app.services.team_membership import remove_member_from_team
 from tests.conftest import person, sign_in
-from tests.test_litellm_totals import common, own
-from tests.test_subject_limits import budget, budgets, litellm, raise_for_a_time, spend  # noqa: F401
+from tests.test_litellm_totals import common, like_litellm, own, row_of
+from tests.test_subject_limits import (  # noqa: F401
+    budget,
+    budgets,
+    limit,
+    limits,
+    litellm,
+    raise_for_a_time,
+    rows,
+    save,
+    spend,
+)
 
 EACH = Subject("team_user", "team-x")
 HONG = Subject("team_user", "team-x", "HONG")
@@ -75,6 +87,81 @@ async def test_a_new_budget_cannot_change_while_it_is_raised(portal, db, litellm
     litellm.reset_mock()
     assert (await change(portal)).status_code == 409
     assert not litellm.patch_team_member.called and not litellm.update_team_member.called
+
+
+async def test_only_a_member_can_get_a_budget(portal, db, litellm):  # noqa: F811
+    await budget(db, EACH, "*", 50)
+    answer = await portal.put("/api/teams/team-x/members/STRANGER/budget", json={"max_budget": 70})
+    assert answer.status_code == 404
+    assert not litellm.patch_team_member.called and not litellm.update_team_member.called
+    await db.rollback()  # what get_db does
+    assert await budgets(db) == {("team_user", "team-x", "", "*"): 50}
+
+
+# ─── The budget that applies ──────────────────────────────────
+
+
+async def test_the_budget_that_applies_to_each_member(db):
+    async def shown():
+        return await applied_budgets(db, db, "team-x", ["HONG", "KIM", "STRANGER"])
+
+    assert await shown() == {"HONG": None, "KIM": None}
+    await budget(db, Subject("team_user"), "*", 30)
+    await budget(db, HONG, "*", 40)
+    assert await shown() == {"HONG": 40, "KIM": 30}  # only the gateway has one
+    await raise_for_a_time(db, 45)
+    assert await shown() == {"HONG": 45, "KIM": 30}
+    await common(db, budget=50)
+    await own(db, budget=None, tpm=5)
+    assert await shown() == {"HONG": 50, "KIM": 50}  # a rate of their own hides no budget
+    await db.execute(text("UPDATE \"LiteLLM_BudgetTable\" SET max_budget = 60 WHERE budget_id = 'own-HONG'"))
+    assert await shown() == {"HONG": 60, "KIM": 50}
+
+
+async def test_the_member_list_shows_the_budget_that_applies(portal, db):
+    await db.execute(
+        text("CREATE TEMP TABLE custom_team_membership(user_id text, team_id text, expires_at timestamp, status text)")
+    )
+    await db.execute(text('ALTER TABLE "LiteLLM_VerificationToken" ADD key_name text, ADD created_at timestamp'))
+    await common(db, budget=50)
+    await own(db, budget=None, tpm=5)
+    members = (await portal.get("/api/teams/team-x/members")).json()["members"]
+    assert {m["user_id"]: m["total_max_budget"] for m in members} == {"HONG": 50, "KIM": 50}
+
+
+async def test_my_budget_in_a_team(client, db):
+    """LiteLLM's stands beside the one that applies, wherever that comes from."""
+    await db.execute(text("CREATE TEMP TABLE custom_portal_settings(key text, value text)"))
+    for column in ("key_name text", "expires timestamp", "created_at timestamp"):
+        await db.execute(text(f'ALTER TABLE "LiteLLM_VerificationToken" ADD {column}'))
+    sign_in(person("HONG"), db)
+
+    async def shown():
+        mine = (await client.get("/api/teams/team-x")).json()["my_membership"]
+        return mine["max_budget"], mine["applied_budget"]
+
+    await budget(db, EACH, "*", 30)
+    assert await shown() == (None, 30)
+    await common(db, budget=50)
+    await own(db, budget=None, tpm=5)
+    assert await shown() == (50, 50)
+
+
+# ─── Leaving a team ───────────────────────────────────────────
+
+
+async def test_nothing_waits_for_someone_who_left_the_team(db, litellm):  # noqa: F811
+    await db.execute(
+        text("CREATE TEMP TABLE custom_team_membership(user_id text, team_id text, expires_at timestamp, status text)")
+    )
+    other_team, other_member = Subject("team_user", "team-y", "HONG"), Subject("team_user", "team-x", "KIM")
+    stay = [EACH, other_team, other_member, Subject("user", user_id="HONG")]
+    for subject in [HONG, *stay]:
+        await budget(db, subject, "*", 5)
+        await limit(db, subject, tpm=5)
+    await remove_member_from_team(litellm, db, db, team_id="team-x", user_id="HONG")
+    left = {tuple(subject)[:3] for subject in stay}
+    assert {key[:3] for key in await budgets(db)} == {key[:3] for key in await limits(db)} == left
 
 
 # ─── The budget of a team ─────────────────────────────────────
@@ -201,6 +288,95 @@ async def test_the_end_of_a_raise_puts_the_budget_back_even_if_litellm_lost_it(p
     await raise_for_a_time(db, 150)
     assert (await portal.delete("/api/teams/team-x/members/HONG/budget-boost")).status_code == 200
     litellm.update_team_member.assert_awaited_once_with("team-x", "HONG", max_budget_in_team=50)
+
+
+async def end_by_hand(portal, *_):
+    assert (await portal.delete("/api/teams/team-x/members/HONG/budget-boost")).status_code == 200
+
+
+async def end_by_time(_, db, litellm, monkeypatch):  # noqa: F811
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    monkeypatch.setattr(boost_job, "async_session_factory", session)
+    monkeypatch.setattr(boost_job, "litellm_session_factory", session)
+    monkeypatch.setattr(boost_job, "LiteLLMClient", lambda: litellm)
+    assert await boost_job.revert_expired_boosts(datetime.now(UTC) + timedelta(days=9)) == 1
+
+
+async def start_raise(portal, amount=200):
+    until = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    path = "/api/teams/team-x/members/HONG/budget-boost"
+    assert (await portal.post(path, json={"max_budget": amount, "expires_at": until})).status_code == 201
+
+
+@pytest.mark.parametrize("end", [end_by_hand, end_by_time])
+async def test_a_member_follows_the_team_again_after_a_raise(portal, db, litellm, monkeypatch, end):  # noqa: F811
+    await common(db, budget=100)
+    await budget(db, EACH, "*", 100)
+    like_litellm(litellm, db)
+    await start_raise(portal)
+    assert await resolve_effective_budget(db, "team-x", "HONG") == 200
+    await end(portal, db, litellm, monkeypatch)
+    assert await row_of(db) == "common"
+    await save(db, litellm, EACH, {"model": "*", "budget": 300})
+    assert await resolve_effective_budget(db, "team-x", "HONG") == 300
+    hong = (await rows(db, litellm, HONG))["*"]
+    assert (hong["budget"], hong["litellm"]["state"]) == (300, "same")
+    assert not (hong["own_budget"] or hong["own_rate"] or hong["litellm"]["own"])
+
+
+async def test_the_teams_budget_may_change_while_a_member_is_raised(portal, db, litellm, monkeypatch):  # noqa: F811
+    await common(db, budget=100)
+    like_litellm(litellm, db)
+    await start_raise(portal)
+    # The first new budget of the team keeps members' own ones. A raise is not one.
+    await save(db, litellm, EACH, {"model": "*", "budget": 300})
+    assert OF_HONG not in await budgets(db)
+    await end_by_hand(portal)
+    assert (await row_of(db), await resolve_effective_budget(db, "team-x", "HONG")) == ("common", 300)
+
+
+async def test_without_new_budgets_a_raise_leaves_nothing_behind_either(portal, db, litellm):  # noqa: F811
+    await common(db, budget=100)
+    like_litellm(litellm, db)
+    await start_raise(portal)
+    await end_by_hand(portal)
+    assert await row_of(db) == "common"
+
+
+@pytest.mark.parametrize("new", [True, False])
+async def test_a_budget_of_their_own_comes_back_after_a_raise(portal, db, litellm, new):  # noqa: F811
+    await common(db, budget=100)
+    await own(db, budget=120, tpm=7, rpm=7)
+    if new:
+        await budget(db, EACH, "*", 100)
+        await budget(db, HONG, "*", 120)
+    like_litellm(litellm, db)
+    await start_raise(portal)
+    await end_by_hand(portal)
+    now = await totals_of(db, HONG)
+    assert (now.own, now.budget, now.tpm, now.rpm) == (True, 120, 7, 7)
+
+
+async def test_a_rate_of_their_own_outlives_a_raise(portal, db, litellm):  # noqa: F811
+    await common(db, budget=100)
+    await budget(db, EACH, "*", 100)
+    like_litellm(litellm, db)
+    await save(db, litellm, HONG, {"model": "*", "tpm": 7, "rpm": 7})
+    await start_raise(portal)
+    await end_by_hand(portal)
+    now = await totals_of(db, HONG)
+    assert (now.budget, now.applied_budget, now.tpm, now.rpm) == (None, 100, 7, 7)
+
+
+async def test_a_member_litellm_already_put_back_needs_nothing(portal, db, litellm):  # noqa: F811
+    await common(db, budget=100)
+    await budget(db, EACH, "*", 100)
+    await raise_for_a_time(db, 150)
+    await end_by_hand(portal)
+    assert not litellm.update_team_member.called and not litellm.patch_team_member.called
 
 
 # ─── "No limit" of one member ─────────────────────────────────

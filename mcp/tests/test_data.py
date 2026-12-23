@@ -82,6 +82,28 @@ async def test_member_budget_unlimited_when_no_budget():
     assert out["max_budget"] is None and out["remaining"] is None and out["spend"] == 5.0
 
 
+async def test_member_budget_said_to_be_no_limit():
+    """LiteLLM cannot say "no limit" for one member, so the portal stores a huge number."""
+    litellm = FakeSession([
+        FakeResult(one={"budget_id": "b-ded", "spend": 7.0}),
+        FakeResult(one={"team_alias": "Alpha", "metadata": {"team_member_budget_id": "b-def"}}),
+        FakeResult(one={"max_budget": 1e9, "budget_duration": "1mo", "budget_reset_at": None}),
+    ])
+    out = await member_budget_usage(litellm, "t1", "E1")
+    assert out["max_budget"] is None and out["remaining"] is None
+
+
+async def test_a_dedicated_row_without_a_budget_leaves_the_team_default():
+    litellm = FakeSession([
+        FakeResult(one={"budget_id": "b-ded", "spend": 7.0}),
+        FakeResult(one={"team_alias": "Alpha", "metadata": {"team_member_budget_id": "b-def"}}),
+        FakeResult(one={"max_budget": None, "budget_duration": None, "budget_reset_at": None}),
+        FakeResult(one={"max_budget": 10.0, "budget_duration": "1mo", "budget_reset_at": None}),
+    ])
+    out = await member_budget_usage(litellm, "t1", "E1")
+    assert (out["max_budget"], out["remaining"], out["budget_duration"]) == (10.0, 3.0, "1mo")
+
+
 async def test_non_member_returns_none():
     litellm = FakeSession([FakeResult(one=None)])
     assert await member_budget_usage(litellm, "t1", "E1") is None

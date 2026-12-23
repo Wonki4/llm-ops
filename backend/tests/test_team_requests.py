@@ -125,9 +125,10 @@ async def test_approve_budget_request_delegates_to_member_update(
     app.dependency_overrides[get_litellm_db] = lambda: mock_db
     mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
 
-    resp = await admin_client.post(
-        "/api/team-requests/00000000-0000-0000-0000-000000000001/approve"
-    )
+    with patch("app.services.subject_limits.totals_of", AsyncMock()):
+        resp = await admin_client.post(
+            "/api/team-requests/00000000-0000-0000-0000-000000000001/approve"
+        )
 
     assert resp.status_code == 200, resp.text
     mock_litellm.update_team_member.assert_awaited_once_with(
@@ -223,7 +224,8 @@ async def test_approve_budget_request_without_duration_is_permanent(
     app.dependency_overrides[get_litellm_db] = lambda: mock_db
     mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
 
-    with patch("app.api.team_requests.apply_member_budget_boost", AsyncMock()) as m:
+    with patch("app.api.team_requests.apply_member_budget_boost", AsyncMock()) as m, \
+         patch("app.services.subject_limits.totals_of", AsyncMock()):
         resp = await admin_client.post(
             "/api/team-requests/00000000-0000-0000-0000-000000000001/approve"
         )

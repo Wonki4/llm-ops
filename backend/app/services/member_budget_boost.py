@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
-from app.services.litellm_totals import NO_BUDGET, limit_or_none
-from app.services.model_budgets import ALL_MODELS, dollars
+from app.services.litellm_totals import NO_BUDGET, Totals, limit_or_none, members_totals, totals_of, write_totals
+from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises
 from app.services.model_rate_limits import Caller, pick
 
 
@@ -69,27 +69,73 @@ async def budget_to_raise(db: AsyncSession, litellm_db: AsyncSession, team_id: s
     return await _gateway_budget(db, team_id, user_id) if held is None else held
 
 
-async def _gateway_budget(db: AsyncSession, team_id: str, user_id: str) -> float | None:
-    of_members = select(Budget).where(
-        Budget.scope == "team_user",
-        Budget.model == ALL_MODELS,
-        Budget.team_id.in_(["", team_id]),
-        Budget.user_id.in_(["", user_id]),
+async def _rules(db: AsyncSession, team_id: str, user_ids: list[str]) -> list[Budget]:
+    """The gateway's budgets over all models that can apply to these members."""
+    return list(
+        await db.scalars(
+            select(Budget).where(
+                Budget.scope == "team_user",
+                Budget.model == ALL_MODELS,
+                Budget.team_id.in_(["", team_id]),
+                Budget.user_id.in_(["", *user_ids]),
+            )
+        )
     )
-    rule = pick(list(await db.scalars(of_members)), Caller(user_id, team_id, "")).get("team_user")
+
+
+def _picked(rules: list[Budget], team_id: str, user_id: str) -> float | None:
+    rule = pick(rules, Caller(user_id, team_id, "")).get("team_user")
     return rule and dollars(rule.nanos)
 
 
-async def set_in_litellm(
-    db: AsyncSession, litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, user_id: str, budget: float
-) -> None:
-    """Raise or restore the budget LiteLLM applies to a member.
+async def _gateway_budget(db: AsyncSession, team_id: str, user_id: str) -> float | None:
+    return _picked(await _rules(db, team_id, [user_id]), team_id, user_id)
 
-    Where only the gateway has one, LiteLLM's would hold them at all they ever spent, so it gets none.
+
+async def applied_budgets(
+    db: AsyncSession, litellm_db: AsyncSession, team_id: str, user_ids: list[str]
+) -> dict[str, float | None]:
+    """The budget over all models that holds each of these members now, raised or not. None is no limit."""
+    totals = await members_totals(litellm_db, team_id, user_ids)
+    found = {user_id: now.applied_budget for user_id, now in totals.items()}
+    if only_gateway := [user_id for user_id, budget in found.items() if budget is None]:
+        rules, raised = await _rules(db, team_id, only_gateway), await raises(db, team_id)
+        for user_id in only_gateway:
+            budget = _picked(rules, team_id, user_id)
+            lifted = dollars(raised.get(Subject("team_user", team_id, user_id), 0))
+            found[user_id] = budget if budget is None else max(budget, lifted)
+    return found
+
+
+async def end_raise(
+    db: AsyncSession, litellm: LiteLLMClient, litellm_db: AsyncSession, boost: CustomMemberBudgetBoost
+) -> None:
+    """Give the member the budget in LiteLLM that applies without the raise.
+
+    Someone without a budget of their own follows the team's again, which may have changed meanwhile.
     """
-    held = await resolve_effective_budget(litellm_db, team_id, user_id)
-    if held is not None or await _gateway_budget(db, team_id, user_id) is None:
-        await litellm.update_team_member(team_id, user_id, max_budget_in_team=budget)
+    team_id, user_id, before = boost.team_id, boost.user_id, boost.original_max_budget
+    member = Subject("team_user", team_id, user_id)
+    now = await totals_of(litellm_db, member)
+    if now is None:
+        return  # they left the team
+    team = now.common or Totals("")
+    rules = await _rules(db, team_id, [user_id])
+    of_team = {rule.user_id: rule for rule in rules if rule.team_id}
+    own = of_team.get(user_id)
+    follows = own is None and ("" in of_team or before == team.budget)
+    if follows:
+        if now.own and (now.tpm, now.rpm) == (team.tpm, team.rpm):
+            await write_totals(litellm, litellm_db, member, now, reset=True)
+        elif now.own:
+            # Their own TPM and RPM stay.
+            await litellm.patch_team_member(team_id, user_id, max_budget_in_team=None, budget_duration=None)
+    elif now.applied_budget is None and _picked(rules, team_id, user_id) is not None:
+        pass  # only the gateway has a budget, so LiteLLM was left alone
+    elif own:
+        await write_totals(litellm, litellm_db, member, now, budget=dollars(own.nanos))
+    else:
+        await litellm.update_team_member(team_id, user_id, max_budget_in_team=before)
 
 
 def serialize_boost(row: CustomMemberBudgetBoost) -> dict:
@@ -136,8 +182,8 @@ async def apply_member_budget_boost(
 
     If the member already has an active boost, that row is UPDATED to the new
     amount/expiry in place — its ``original_max_budget`` is preserved (never
-    re-snapshotted from the already-boosted current budget), so revert still
-    restores the true pre-boost budget. Otherwise the current effective budget
+    re-snapshotted from the already-boosted current budget), so its end still
+    knows the true pre-boost budget. Otherwise the current effective budget
     is snapshotted and a new row is reserved before the LiteLLM apply (so a
     race yields 409 and a LiteLLM failure rolls the reserved row back).
     Raises 400 (non-positive / non-future / no revertable budget for a first
@@ -181,7 +227,10 @@ async def apply_member_budget_boost(
             raise HTTPException(status_code=409, detail="An active boost already exists for this member")
 
     try:
-        await set_in_litellm(db, litellm, litellm_db, team_id, user_id, boost_max_budget)
+        # Where only the gateway has a budget, LiteLLM's would hold them at all they ever spent, so it gets none.
+        held = await resolve_effective_budget(litellm_db, team_id, user_id)
+        if held is not None or await _gateway_budget(db, team_id, user_id) is None:
+            await litellm.update_team_member(team_id, user_id, max_budget_in_team=boost_max_budget)
     except Exception as e:  # noqa: BLE001 — surfaced as 502; get_db rolls back the reserved row
         raise HTTPException(status_code=502, detail=f"Failed to apply boosted budget: {e}")
 

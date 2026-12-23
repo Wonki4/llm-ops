@@ -17,7 +17,7 @@ from app.services import model_rate_limits
 from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend, months
 from app.services.subject_limits import Change, follow_litellm, read_table, save_rows
 from tests.conftest import KEY1, KEY2
-from tests.test_litellm_totals import common, own
+from tests.test_litellm_totals import common, like_litellm, own, row_of
 
 TEAM = Subject("team", "team-x")
 EACH = Subject("team_user", "team-x")
@@ -204,7 +204,7 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET max_budget = 1000, spend = 640 WHERE team_id = 'team-x'"""))
     row = (await rows(db, litellm, TEAM))["*"]
     assert (row["budget"], row["own_budget"], row["other_budget"]) == (1000, True, None)
-    assert row["litellm"] == {"budget": 1000, "spent": 640, "state": "only"}
+    assert row["litellm"] == {"budget": 1000, "spent": 640, "state": "only", "own": True}
     await budget(db, TEAM, "*", 1000)
     assert (await rows(db, litellm, TEAM))["*"]["litellm"]["state"] == "same"
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET spend = 1000"""))
@@ -213,7 +213,8 @@ async def test_the_total_is_litellms_until_a_new_one_applies(db, litellm):
     row = (await rows(db, litellm, TEAM))["*"]
     assert (row["budget"], row["litellm"]["state"]) == (1000, "differs")
     await db.execute(text("""UPDATE "LiteLLM_TeamTable" SET max_budget = NULL"""))
-    assert (await rows(db, litellm, TEAM))["*"]["litellm"] == {"budget": None, "spent": 0, "state": "none"}
+    row = (await rows(db, litellm, TEAM))["*"]
+    assert row["litellm"] == {"budget": None, "spent": 0, "state": "none", "own": False}
 
 
 async def test_the_total_of_a_member(db, litellm):
@@ -233,7 +234,7 @@ async def test_a_persons_old_budget_is_never_the_new_one(db, litellm):
     )
     row = (await rows(db, litellm, PERSON))["*"]
     assert (row["budget"], row["own_budget"], row["tpm"], row["own_rate"]) == (None, False, 9, True)
-    assert row["litellm"] == {"budget": 100, "spent": 40, "state": "differs"}
+    assert row["litellm"] == {"budget": 100, "spent": 40, "state": "differs", "own": False}
 
 
 async def test_defaults_have_no_rate_over_all_models(db, litellm):
@@ -277,6 +278,19 @@ async def test_back_to_what_applies_without_the_own_value(db, litellm):
     await save(db, litellm, HONG, {"model": "glm-5", "reset": True})
     assert (await budgets(db), await limits(db)) == ({("team_user", "team-x", "", "glm-5"): 9}, {})
     assert not litellm.patch_team_member.called
+
+
+async def test_a_budget_only_litellm_has_for_a_member_can_be_given_up(db, litellm):
+    await common(db, budget=50)
+    await budget(db, EACH, "*", 50)
+    await own(db, budget=80)
+    like_litellm(litellm, db)
+    row = (await rows(db, litellm, HONG))["*"]
+    assert (row["budget"], row["own_budget"]) == (50, False)
+    assert (row["litellm"]["state"], row["litellm"]["own"]) == ("differs", True)
+    await save(db, litellm, HONG, {"model": "*", "reset": True})
+    row = (await rows(db, litellm, HONG))["*"]
+    assert (await row_of(db), row["litellm"]["state"], row["litellm"]["own"]) == ("common", "same", False)
 
 
 async def test_a_total_is_saved_in_both(db, litellm):

@@ -16,7 +16,13 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.services.litellm_totals import NO_BUDGET, NO_RATE, limit_or_none
-from app.services.member_budget_boost import apply_member_budget_boost, serialize_boost, set_in_litellm
+from app.services.member_budget_boost import (
+    applied_budgets,
+    apply_member_budget_boost,
+    end_raise,
+    resolve_effective_budget,
+    serialize_boost,
+)
 from app.services.subject_limits import change_member_budget as set_member_budget
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
@@ -110,43 +116,6 @@ def _parse_duration(duration_str: str) -> "timedelta | None":
     elif unit == "m":
         return timedelta(days=value * 30)
     return None
-
-
-async def _get_default_member_limits(litellm_db: AsyncSession, team_id: str) -> dict:
-    """Default member budget + TPM/RPM from TeamTable metadata -> BudgetTable.
-
-    These live on the team's shared default member budget row (the budget_id
-    stored in metadata.team_member_budget_id). They are enforced at the
-    team_member scope ({team_id}:{user_id}), so they apply per-member — across
-    all of a member's keys, not per key — to every member without a dedicated
-    override budget. Returns {"budget", "tpm", "rpm"} with None for unset.
-    """
-    empty = {"budget": None, "tpm": None, "rpm": None}
-    result = await litellm_db.execute(
-        text("SELECT metadata FROM \"LiteLLM_TeamTable\" WHERE team_id = :team_id"),
-        {"team_id": team_id},
-    )
-    metadata = result.scalar()
-    if not metadata or not isinstance(metadata, dict):
-        return empty
-    budget_id = metadata.get("team_member_budget_id")
-    if not budget_id:
-        return empty
-    budget_result = await litellm_db.execute(
-        text(
-            "SELECT max_budget, tpm_limit, rpm_limit "
-            "FROM \"LiteLLM_BudgetTable\" WHERE budget_id = :budget_id"
-        ),
-        {"budget_id": budget_id},
-    )
-    row = budget_result.mappings().first()
-    if not row:
-        return empty
-    return {
-        "budget": limit_or_none(row["max_budget"], NO_BUDGET),
-        "tpm": limit_or_none(row["tpm_limit"], NO_RATE),
-        "rpm": limit_or_none(row["rpm_limit"], NO_RATE),
-    }
 
 
 async def _get_hidden_team_settings(db: AsyncSession) -> tuple[set[str], set[str]]:
@@ -394,10 +363,10 @@ async def get_team_detail(
         for k in keys_result.mappings()
     ]
 
-    # Fetch user's team membership budget (spend + max_budget/duration/reset from BudgetTable)
+    # The user's row in the team (spend, and duration/reset/TPM/RPM from BudgetTable)
     membership_result = await litellm_db.execute(
         text(
-            "SELECT m.spend, b.max_budget, b.budget_duration, b.budget_reset_at, "
+            "SELECT m.spend, b.budget_duration, b.budget_reset_at, "
             "       b.tpm_limit, b.rpm_limit "
             'FROM "LiteLLM_TeamMembership" m '
             'LEFT JOIN "LiteLLM_BudgetTable" b ON m.budget_id = b.budget_id '
@@ -429,16 +398,15 @@ async def get_team_detail(
             "model_rpm_limit": team_metadata.get("model_rpm_limit") or None,
         },
         "my_keys": my_keys,
-        "default_member_budget": (_dml := await _get_default_member_limits(litellm_db, team_id))["budget"],
-        "default_member_tpm_limit": _dml["tpm"],
-        "default_member_rpm_limit": _dml["rpm"],
         "membership_duration": await _get_membership_duration(db, team_id),
         **(await _get_team_default_limits(db, team_id)),
         **(await _get_budget_request_policy(db, team_id)),
         "is_admin": user.global_role == GlobalRole.SUPER_USER or user.user_id in all_admins,
         "my_membership": {
             "spend": float(membership_row["spend"]) if membership_row else 0,
-            "max_budget": limit_or_none(membership_row["max_budget"], NO_BUDGET) if membership_row else None,
+            # What LiteLLM applies, and what holds them wherever it comes from.
+            "max_budget": await resolve_effective_budget(litellm_db, team_id, user.user_id) if membership_row else None,
+            "applied_budget": (await applied_budgets(db, litellm_db, team_id, [user.user_id])).get(user.user_id),
             "budget_duration": membership_row["budget_duration"] if membership_row else None,
             "budget_reset_at": (membership_row["budget_reset_at"].isoformat() if membership_row and membership_row["budget_reset_at"] else None),
             "tpm_limit": limit_or_none(membership_row["tpm_limit"], NO_RATE) if membership_row else None,
@@ -513,7 +481,6 @@ async def list_team_members(
     membership_result = await litellm_db.execute(
         text(f"""
             SELECT tm.user_id, tm.spend AS membership_spend,
-                   b.max_budget AS membership_max_budget,
                    b.tpm_limit AS membership_tpm_limit,
                    b.rpm_limit AS membership_rpm_limit,
                    COALESCE(kc.key_count, 0) AS key_count
@@ -533,10 +500,11 @@ async def list_team_members(
     )
     paged_rows = list(membership_result.mappings())
     paged_ids = [r["user_id"] for r in paged_rows]
+    budgets = await applied_budgets(db, litellm_db, team_id, paged_ids) if paged_ids else {}
     membership_budget = {
         r["user_id"]: {
             "spend": float(r["membership_spend"] or 0),
-            "max_budget": limit_or_none(r["membership_max_budget"], NO_BUDGET),
+            "max_budget": budgets.get(r["user_id"]),
             "tpm_limit": limit_or_none(r["membership_tpm_limit"], NO_RATE),
             "rpm_limit": limit_or_none(r["membership_rpm_limit"], NO_RATE),
         }
@@ -922,6 +890,7 @@ async def change_member_budget(
     await set_member_budget(
         db,
         litellm,
+        litellm_db,
         team_id,
         member_id,
         body.max_budget,
@@ -957,8 +926,8 @@ async def create_budget_boost(
     """Temporarily raise a member's budget until expires_at.
 
     Snapshots the member's effective budget, applies max_budget via LiteLLM,
-    and records the boost. A worker restores the snapshot at expiry. Requires
-    team admin or super user.
+    and records the boost. A worker takes it back at expiry. Requires team admin
+    or super user.
     """
     await require_team_admin(user, team_id, litellm_db)
     boost = await apply_member_budget_boost(
@@ -979,7 +948,7 @@ async def cancel_budget_boost(
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
-    """Cancel an active boost early, restoring the snapshotted budget."""
+    """Cancel an active boost early: the budget that applies without it comes back."""
     await require_team_admin(user, team_id, litellm_db)
     boost = (
         await db.execute(
@@ -994,7 +963,7 @@ async def cancel_budget_boost(
         raise HTTPException(status_code=404, detail="No active boost for this member")
 
     try:
-        await set_in_litellm(db, litellm, litellm_db, team_id, member_id, boost.original_max_budget)
+        await end_raise(db, litellm, litellm_db, boost)
     except Exception as e:  # noqa: BLE001 — leave active so the worker still reverts
         logger.exception("Boost cancel restore failed for %s/%s", team_id, member_id)
         raise HTTPException(status_code=502, detail=f"Failed to restore budget: {e}")

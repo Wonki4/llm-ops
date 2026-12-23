@@ -14,10 +14,12 @@ import logging
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
+from app.db.models.custom_model_budget import CustomModelBudget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +40,8 @@ async def remove_member_from_team(
     user's ``teams`` array, and lets the proxy refresh its cache. It leaves the
     ``members`` / ``admins`` ``String[]`` columns the portal reads and the
     portal's own ``custom_team_membership`` expiry row untouched — this helper
-    syncs both afterward.
+    syncs both afterward, and removes the budgets and limits the gateway has
+    for this member.
 
     If LiteLLM reports the member is already gone (400/404), the portal cleanup
     still runs: repairing that drift is the point. Any other LiteLLM failure
@@ -80,4 +83,6 @@ async def remove_member_from_team(
         text("DELETE FROM custom_team_membership WHERE user_id = :user_id AND team_id = :team_id"),
         {"user_id": user_id, "team_id": team_id},
     )
+    for table in (CustomModelBudget, CustomModelRateLimit):
+        await db.execute(delete(table).filter_by(scope="team_user", team_id=team_id, user_id=user_id))
     await db.commit()

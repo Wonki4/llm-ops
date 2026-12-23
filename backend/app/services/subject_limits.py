@@ -226,7 +226,9 @@ def total_budget(subject: Subject, now: Totals, found: Found, boost: CustomMembe
         state = "same"
     else:
         state = "differs"
-    return row | {"litellm": {"budget": held, "spent": now.spent, "state": state}}
+    # Whether giving up the subject's own values changes anything there.
+    own = keeps_budget(subject) and (now.budget is not None or now.unlimited)
+    return row | {"litellm": {"budget": held, "spent": now.spent, "state": state, "own": own}}
 
 
 def shown_boost(boost: CustomMemberBudgetBoost | None) -> dict | None:
@@ -380,9 +382,12 @@ async def _keep_members_budgets(db: AsyncSession, litellm_db: AsyncSession, each
     boosts = {boost.user_id: boost for boost in await db.scalars(raised)}
     rules = await rules_of(db, Budget, members, ALL_MODELS)
     for member, now in members.items():
-        if rules[member].get(ALL_MODELS, Found()) != Found():
+        boost = boosts.get(member.user_id)
+        # Someone who is only raised for a time follows the team's again after that.
+        only_raised = boost and now.common and boost.original_max_budget == now.common.budget
+        if only_raised or rules[member].get(ALL_MODELS, Found()) != Found():
             continue
-        held = total_budget(member, now, Found(), boosts.get(member.user_id))
+        held = total_budget(member, now, Found(), boost)
         if held["own_budget"]:
             nanos = None if held["budget"] is None else round(held["budget"] * DOLLAR)
             await _put(db, Budget, member, ALL_MODELS, {"nanos": nanos, "updated_by": by})
@@ -401,10 +406,19 @@ def _for_litellm(subject: Subject, total: Change, row: dict) -> dict:
 
 
 async def change_member_budget(
-    db: AsyncSession, litellm: LiteLLMClient, team_id: str, user_id: str, budget: float, by: str, **rate: int | None
+    db: AsyncSession,
+    litellm: LiteLLMClient,
+    litellm_db: AsyncSession,
+    team_id: str,
+    user_id: str,
+    budget: float,
+    by: str,
+    **rate: int | None,
 ) -> None:
     """Set one member's budget in LiteLLM, and the new one with it where one applies. The caller commits."""
     member = Subject("team_user", team_id, user_id)
+    if await totals_of(litellm_db, member) is None:
+        raise HTTPException(status_code=404, detail="이 팀의 팀원이 아닙니다.")
     if not await follow_litellm(db, member, budget, by):
         await litellm.update_team_member(team_id, user_id, max_budget_in_team=budget, **rate)
         return

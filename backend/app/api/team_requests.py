@@ -399,7 +399,7 @@ async def approve_request(
             # dedicated budget row for this member, so approving two requests
             # for the same amount never makes them share one row.
             await change_member_budget(
-                db, litellm, req.team_id, req.requester_id, req.requested_budget, user.user_id
+                db, litellm, litellm_db, req.team_id, req.requester_id, req.requested_budget, user.user_id
             )
 
     req.status = JoinRequestStatus.APPROVED

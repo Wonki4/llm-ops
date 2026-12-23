@@ -41,41 +41,39 @@ def _litellm_db(membership_exists=True):
     return db
 
 
-async def test_revert_restores_original_and_marks_reverted():
+async def test_revert_ends_the_boost_and_marks_reverted():
     b = _boost()
-    portal_db = _portal_db([b])
+    portal_db, litellm_db = _portal_db([b]), _litellm_db()
     litellm = MagicMock()
-    litellm.update_team_member = AsyncMock()
     with patch("app.jobs.expire_budget_boosts.async_session_factory", _ctx(portal_db)), \
-         patch("app.jobs.expire_budget_boosts.litellm_session_factory", _ctx(_litellm_db())), \
-         patch("app.jobs.expire_budget_boosts.LiteLLMClient", return_value=litellm):
+         patch("app.jobs.expire_budget_boosts.litellm_session_factory", _ctx(litellm_db)), \
+         patch("app.jobs.expire_budget_boosts.LiteLLMClient", return_value=litellm), \
+         patch("app.jobs.expire_budget_boosts.end_raise", AsyncMock()) as ended:
         n = await revert_expired_boosts(NOW)
     assert n == 1
-    litellm.update_team_member.assert_awaited_once_with("t", "u", max_budget_in_team=10.0)
+    ended.assert_awaited_once_with(portal_db, litellm, litellm_db, b)
     assert b.status == "reverted" and b.reverted_at is not None
     portal_db.commit.assert_awaited()
 
 
 async def test_revert_marks_reverted_without_api_when_membership_gone():
     b = _boost()
-    litellm = MagicMock()
-    litellm.update_team_member = AsyncMock()
     with patch("app.jobs.expire_budget_boosts.async_session_factory", _ctx(_portal_db([b]))), \
          patch("app.jobs.expire_budget_boosts.litellm_session_factory", _ctx(_litellm_db(membership_exists=False))), \
-         patch("app.jobs.expire_budget_boosts.LiteLLMClient", return_value=litellm):
+         patch("app.jobs.expire_budget_boosts.LiteLLMClient", return_value=MagicMock()), \
+         patch("app.jobs.expire_budget_boosts.end_raise", AsyncMock()) as ended:
         n = await revert_expired_boosts(NOW)
     assert n == 1
-    litellm.update_team_member.assert_not_awaited()
+    ended.assert_not_awaited()
     assert b.status == "reverted"
 
 
 async def test_revert_leaves_active_on_litellm_failure():
     b = _boost()
-    litellm = MagicMock()
-    litellm.update_team_member = AsyncMock(side_effect=RuntimeError("boom"))
     with patch("app.jobs.expire_budget_boosts.async_session_factory", _ctx(_portal_db([b]))), \
          patch("app.jobs.expire_budget_boosts.litellm_session_factory", _ctx(_litellm_db())), \
-         patch("app.jobs.expire_budget_boosts.LiteLLMClient", return_value=litellm):
+         patch("app.jobs.expire_budget_boosts.LiteLLMClient", return_value=MagicMock()), \
+         patch("app.jobs.expire_budget_boosts.end_raise", AsyncMock(side_effect=RuntimeError("boom"))):
         n = await revert_expired_boosts(NOW)
     assert n == 0
     assert b.status == "active" and b.reverted_at is None

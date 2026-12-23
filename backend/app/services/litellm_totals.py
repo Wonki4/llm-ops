@@ -5,15 +5,19 @@ both, so that the two never tell a person different things. TPM and RPM over all
 LiteLLM's.
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
 from app.services.model_budgets import BUDGET_BOUND, Subject
 from app.services.personal_access import NO_DEFAULT_MODELS
+
+logger = logging.getLogger(__name__)
 
 # LiteLLM reads an empty value of one member as "the team's value for each member". These say "no limit".
 NO_BUDGET = BUDGET_BOUND
@@ -219,6 +223,8 @@ async def write_user_row(
         # Someone who never made a key has no row yet. Without models LiteLLM would allow every one.
         await litellm.create_user(user_id, email, **{"models": [NO_DEFAULT_MODELS], **given})
         return
+    # First, also with nothing to set: when LiteLLM does not answer, nothing may have changed.
+    await litellm.update_user(user_id, **given)
     if cleared := [name for name in fields if name not in given]:
         # /user/update leaves out what is null. The names come from the code, never from a request.
         columns = ", ".join(f"{name} = NULL" for name in cleared)
@@ -226,8 +232,10 @@ async def write_user_row(
             text(f'UPDATE "LiteLLM_UserTable" SET {columns} WHERE user_id = :uid'), {"uid": user_id}
         )
         await litellm_db.commit()
-    # Also when there is nothing left to set: it makes LiteLLM read the row again.
-    await litellm.update_user(user_id, **given)
+        try:
+            await litellm.update_user(user_id, **given)  # makes LiteLLM read the row again
+        except httpx.HTTPError:
+            logger.warning("LiteLLM reads the cleared values of a person only once its copy is old", exc_info=True)
 
 
 def _values(budget_name: str, duration_name: str, rate_names: tuple[str, str], budget: Any, rate: Any) -> dict:
@@ -244,6 +252,7 @@ def _values(budget_name: str, duration_name: str, rate_names: tuple[str, str], b
 async def _write_member(
     litellm: LiteLLMClient, litellm_db: AsyncSession, subject: Subject, now: Totals, budget: Any, rate: Any, reset: bool
 ) -> None:
+    common = now.common or Totals("")
     if reset:
         await litellm.patch_team_member(
             subject.team_id,
@@ -253,18 +262,22 @@ async def _write_member(
             tpm_limit=None,
             rpm_limit=None,
         )
-        # Without this LiteLLM applies the team's budget to them, but not its TPM and RPM.
-        await litellm_db.execute(
+        # Without a row LiteLLM applies the team's budget to them, but not its TPM and RPM.
+        back = await litellm_db.execute(
             text(
                 'UPDATE "LiteLLM_TeamMembership" SET budget_id = c.id FROM '
                 "(SELECT metadata->>'team_member_budget_id' AS id FROM \"LiteLLM_TeamTable\" WHERE team_id = :team) c "
-                "WHERE team_id = :team AND user_id = :user AND c.id IS NOT NULL"
+                "WHERE team_id = :team AND user_id = :user AND budget_id IS NULL AND c.id IS NOT NULL"
             ),
             {"team": subject.team_id, "user": subject.user_id},
         )
         await litellm_db.commit()
+        if now.own and not back.rowcount and (common.tpm or common.rpm):
+            # Their row says something the portal does not know, so they keep it. It gets the team's TPM and RPM.
+            await litellm.patch_team_member(
+                subject.team_id, subject.user_id, tpm_limit=common.tpm, rpm_limit=common.rpm
+            )
         return
-    common = now.common or Totals("")
     if budget is None and common.budget is not None:
         budget = NO_BUDGET
     if rate is not UNCHANGED:
