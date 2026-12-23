@@ -70,6 +70,7 @@ import type {
   ServingRecipe,
   CapacityScenario,
   RecipeDefaultTarget,
+  RecipeMeasuredThroughput,
   SavedRecipeCapacity,
   SavedRecipeThroughput,
   ThroughputScenario,
@@ -2113,6 +2114,15 @@ export function useSavedRecipeCapacity(recipe: ServingRecipe, body: {
   // that follow wait for that read instead of asking for another.
   const recalculate = () => qc.fetchQuery({ queryKey, queryFn: () => load(true), staleTime: 0, retry: false });
   return { ...query, recalculate };
+}
+
+/** What validations measured with the recipe's current settings. Saving other settings asks again. */
+export function useRecipeMeasuredThroughput(recipe: ServingRecipe) {
+  return useQuery({
+    queryKey: ["recipe-measured-throughput", recipe.id, recipe.updated_at],
+    queryFn: () => apiFetch<RecipeMeasuredThroughput>(`/api/admin/serving-recipes/${recipe.id}/measured-throughput`),
+    retry: false,
+  });
 }
 
 export function useSavedRecipeThroughput(recipe: ServingRecipe, clusterId: string | null, namespace: string | null,
