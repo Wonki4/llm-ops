@@ -293,15 +293,26 @@ async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm
     assert (await access(db))["KIM"] == ["glm"] and "lost" not in await names(client)
 
 
-async def test_deleting_goes_on_where_it_broke_off(client, litellm, db):
+async def test_deleting_goes_on_where_it_broke_off(client, litellm, db, monkeypatch):
     """LiteLLM deleted the group, but people still have its name: they would be in a new group of that name."""
-    await people(db, KIM=["half-gone", "glm"])
-    resp = await client.delete(f"{URL}/half-gone")
-    assert resp.status_code == 200 and resp.json()["revoked_users"] == 1, resp.text
-    assert (await access(db))["KIM"] == ["glm"]
-    assert (await client.delete(f"{URL}/half-gone")).status_code == 404
-    assert (await client.delete(f"{URL}/gpt-oss")).status_code == 404, "a model people were given is no group"
-    assert (await access(db))["USER002"] == ["gpt-oss"]
+    monkeypatch.setattr("app.api.access_groups.remove", AsyncMock(side_effect=RuntimeError("connection lost")))
+    with pytest.raises(RuntimeError):
+        await client.delete(f"{URL}/reasoning")
+    monkeypatch.undo()
+    litellm.get_model_info.return_value = [row for row in MODEL_INFO if row["model_name"] not in ("glm", "gpt-oss")]
+    resp = await client.delete(f"{URL}/reasoning")
+    assert resp.status_code == 200 and resp.json()["revoked_users"] == 2, resp.text
+    litellm.delete_access_group.assert_awaited_once()
+    assert (await access(db))["USER001"] == ["no-default-models"]
+    assert (await client.delete(f"{URL}/reasoning")).status_code == 404
+
+
+@pytest.mark.parametrize("name", ["all-proxy-models", "no-default-models", "gpt-oss", "old-model"])
+async def test_what_people_were_given_is_no_group_to_delete(client, litellm, db, name):
+    await people(db, KIM=["no-default-models"], LEE=["old-model"])
+    before = await access(db)
+    assert (await client.delete(f"{URL}/{name}")).status_code == 404
+    assert await access(db) == before
 
 
 async def test_the_group_for_everybody_is_not_deleted(client, litellm, db):

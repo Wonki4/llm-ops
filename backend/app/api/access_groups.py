@@ -355,7 +355,7 @@ async def update_access_group(
 @router.delete("/{group}")
 async def delete_access_group(
     group: str,
-    _admin: CustomUser = Depends(require_super_user),
+    admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
@@ -363,10 +363,10 @@ async def delete_access_group(
     """Remove the group from its models, then from every user's grant, then its budgets and limits: what is
     left of a deleted name would come back to life if a group of that name were created again."""
     catalog = await _catalog(litellm)
-    still_named = 'SELECT 1 FROM "LiteLLM_UserTable" WHERE :group = ANY(models) LIMIT 1'
-    if group in catalog.models or not await _fetch(litellm_db, still_named, {"group": group}):
-        await _models_of(db, catalog, group)  # or people are left of a deletion that broke off
-    if group == (await group_order(db)).default:
+    order = await group_order(db)
+    if group not in order.listed:  # one that is but LiteLLM does not have: its deletion may have broken off
+        await _models_of(db, catalog, group)
+    if group == order.default:
         raise HTTPException(409, "This group is given to everyone; choose another default group first")
     if catalog.locked(group):
         raise HTTPException(
@@ -378,6 +378,8 @@ async def delete_access_group(
     if assigned_teams:
         raise HTTPException(409, "Remove this group's team assignments before deleting it")
     if group in catalog.groups:
+        await save_order(db, [name for name in await _in_order(db, catalog) if name != order.default], admin.user_id)
+        await db.commit()
         try:
             await litellm.delete_access_group(group)
         except httpx.HTTPStatusError as e:
