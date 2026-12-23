@@ -339,10 +339,13 @@ async def db():
             "allowed_models text[] DEFAULT '{}', model_max_budget jsonb)",
             'ALTER TABLE "LiteLLM_BudgetTable" DROP COLUMN spend',
             'CREATE TEMP TABLE "LiteLLM_UserTable"'
-            f"(user_id text, user_email text, models text[], teams text[], {_LITELLM_LIMITS})",
+            "(user_id text PRIMARY KEY, user_email text, models text[], teams text[], metadata jsonb,"
+            f" {_LITELLM_LIMITS})",
             'CREATE TEMP TABLE "LiteLLM_AccessGroupTable"'
             "(access_group_id text, access_group_name text, access_model_names text[])",
             "CREATE TEMP TABLE custom_users(user_id text, email text, display_name text, litellm_user_id text)",
+            "CREATE TEMP TABLE custom_portal_settings"
+            "(key varchar(128) PRIMARY KEY, value text, updated_at timestamptz DEFAULT now(), updated_by text)",
             """INSERT INTO "LiteLLM_TeamTable" VALUES ('team-x','X','{"model_rpm_limit": {"org/A": 700}}'),
                ('team-y','Y','{}'), ('team-z','Z',NULL)""",
             """INSERT INTO "LiteLLM_TeamMembership" VALUES ('HONG','team-x'),('HONG','team-y'),('KIM','team-x')""",

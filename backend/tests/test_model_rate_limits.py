@@ -1,12 +1,13 @@
 """Which per-model rate limit applies to a call."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.services import model_rate_limits as service
-from app.services.model_rate_limits import Caller, pick, served_models
+from app.services.model_rate_limits import Caller, pick, served_models, source_of
 
 KEY = "a" * 64
 HONG = Caller(user_id="HONG", team_id="team-x", key_hash=KEY)
@@ -82,6 +83,38 @@ def test_a_call_without_a_team_or_a_user_skips_those_limits():
     rules = [rule("user", 100), rule("team_user", 60), rule("key", 30), rule("team", 500)]
     assert set(rpms(rules, PERSONAL)) == {"user", "key"}
     assert set(rpms(rules, Caller("", "team-x", KEY))) == {"key", "team"}
+
+
+def test_a_group_sits_between_the_person_and_the_default():
+    rules = [
+        rule("user", 10),
+        rule("group", 50, team_id="developers"),
+        rule("group", 60, team_id="researchers"),
+        rule("user", 200, user_id="HONG"),
+    ]
+    kim = Caller("KIM", "", KEY)
+    assert rpms(rules, kim) == {"user": 10}
+    assert rpms(rules, replace(kim, groups=("developers",))) == {"user": 50}
+    assert rpms(rules, replace(kim, groups=("researchers", "developers"))) == {"user": 60}
+    assert rpms(rules, replace(kim, groups=("developers", "researchers"))) == {"user": 50}
+    assert rpms(rules, replace(kim, groups=("without-a-value", "researchers"))) == {"user": 60}
+    assert rpms(rules, replace(PERSONAL, groups=("developers",))) == {"user": 200}
+
+
+def test_a_group_does_not_reach_a_team_of_its_name():
+    rules = [rule("group", 50, team_id="team-x")]
+    assert pick(rules, replace(HONG, groups=("team-x",))) == {}
+    assert rpms([*rules, rule("team", 7, team_id="team-x")], replace(PERSONAL, groups=("team-x",))) == {"user": 50}
+
+
+def test_where_a_rule_comes_from():
+    rules = [
+        rule("user"),
+        rule("group", team_id="developers"),
+        rule("team_user", team_id="team-x"),
+        rule("key", key_hash=KEY),
+    ]
+    assert [source_of(r) for r in rules] == ["default", "group", "team", "exception"]
 
 
 async def test_the_names_of_models_are_kept_and_a_failed_read_is_repeated_soon(monkeypatch):

@@ -19,6 +19,7 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
+from app.services.access_group_settings import groups_of
 from app.services.budget_periods import Window, cycle, windows
 from app.services.model_budgets import ALL_MODELS, Subject, raises
 from app.services.model_prices import current_prices
@@ -37,11 +38,11 @@ _AWAY = timedelta(days=2)
 # ─── What applies to one user ─────────────────────────────────
 
 
-def _applied(rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None) -> dict:
+def _applied(scope: str, rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None) -> dict:
     return {
         "rule_id": str(rule.id),
         "model": rule.model,
-        "scope": rule.scope,
+        "scope": scope,  # what is counted: a group's rule counts for the person
         "team_id": team_id,
         "team_alias": team_alias,
         "user_id": user_id,
@@ -74,26 +75,29 @@ async def applied_to_user(db: AsyncSession, litellm_db: AsyncSession, user_id: s
     teams = sorted({r.team_id for r in memberships} | {k.team_id for k in keys if k.team_id})
     names = await team_names(litellm_db, set(teams))
     aliases = {k.token: k.key_alias for k in keys}
+    groups = (await groups_of(db, litellm_db, [user_id]))[user_id]
     rules = await _by_model(
         db,
-        Rule.team_id.in_(["", *teams]),
+        Rule.team_id.in_(["", *teams, *groups]),
         Rule.user_id.in_(["", user_id]),
         Rule.key_hash.in_(["", *aliases]),
     )
     rows = []
     for of_model in rules.values():
-        alone = pick(of_model, Caller(user_id=user_id, team_id="", key_hash=""))
+        alone = pick(of_model, Caller(user_id=user_id, team_id="", key_hash="", groups=groups))
         if "user" in alone:
-            rows.append(_applied(alone["user"], user_id=user_id))
+            rows.append(_applied("user", alone["user"], user_id=user_id))
         for team in teams:
             picked = pick(of_model, Caller(user_id=user_id, team_id=team, key_hash=""))
             for scope in ("team_user", "team"):
                 if scope in picked:
-                    person = user_id if scope == "team_user" else ""
-                    rows.append(_applied(picked[scope], team_id=team, team_alias=names.get(team), user_id=person))
+                    whose = {"team_id": team, "team_alias": names.get(team)}
+                    if scope == "team_user":
+                        whose["user_id"] = user_id
+                    rows.append(_applied(scope, picked[scope], **whose))
         for rule in of_model:
             if rule.scope == "key":
-                rows.append(_applied(rule, key_hash=rule.key_hash, key_alias=aliases.get(rule.key_hash)))
+                rows.append(_applied("key", rule, key_hash=rule.key_hash, key_alias=aliases.get(rule.key_hash)))
     return rows
 
 

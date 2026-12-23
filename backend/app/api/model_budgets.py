@@ -17,6 +17,7 @@ from app.auth.deps import get_current_user
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
+from app.services.access_group_settings import groups_of
 from app.services.budget_periods import MONTH, window
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spent_in
 from app.services.model_rate_limits import Caller, pick, source_of, team_names
@@ -105,10 +106,12 @@ async def _keys_and_teams(litellm_db: AsyncSession, user_id: str) -> tuple[dict[
     return {k.token: k.key_alias for k in keys}, {team: aliases.get(team) for team in teams}
 
 
-async def _rules_for(db: AsyncSession, user_id: str, teams: Iterable[str], keys: Iterable[str]) -> list[Budget]:
+async def _rules_for(
+    db: AsyncSession, user_id: str, teams_or_groups: Iterable[str], keys: Iterable[str]
+) -> list[Budget]:
     where = (
         Budget.user_id.in_(["", user_id]),
-        Budget.team_id.in_(["", *teams]),
+        Budget.team_id.in_(["", *teams_or_groups]),
         Budget.key_hash.in_(["", *keys]),
     )
     return list(await db.scalars(select(Budget).where(*where)))
@@ -128,11 +131,13 @@ async def list_mine(
     user_id = user.litellm_user_id or user.user_id
     keys, teams = await _keys_and_teams(litellm_db, user_id)
     if team_id is None:
-        shown = [_Shown(Subject("user", user_id=user_id), Caller(user_id=user_id, team_id="", key_hash=""))]
+        groups = (await groups_of(db, litellm_db, [user_id]))[user_id]
+        person = Caller(user_id=user_id, team_id="", key_hash="", groups=groups)
+        shown = [_Shown(Subject("user", user_id=user_id), person)]
         for key, alias in keys.items():
             caller = Caller(user_id="", team_id="", key_hash=key)
             shown.append(_Shown(Subject("key", key_hash=key), caller, key_alias=alias))
-        return await _with_spend(db, await _rules_for(db, user_id, [], keys), shown)
+        return await _with_spend(db, await _rules_for(db, user_id, groups, keys), shown)
     if team_id not in teams:
         raise HTTPException(status_code=403, detail="You are not a member of this team")
     alias = teams[team_id]

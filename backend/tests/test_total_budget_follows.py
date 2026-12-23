@@ -139,7 +139,6 @@ async def test_the_member_list_shows_the_budget_that_applies(portal, db):
 
 async def test_my_budget_in_a_team(client, db):
     """LiteLLM's stands beside the one that applies, wherever that comes from."""
-    await db.execute(text("CREATE TEMP TABLE custom_portal_settings(key text, value text)"))
     for column in ("key_name text", "expires timestamp", "created_at timestamp"):
         await db.execute(text(f'ALTER TABLE "LiteLLM_VerificationToken" ADD {column}'))
     sign_in(person("HONG"), db)

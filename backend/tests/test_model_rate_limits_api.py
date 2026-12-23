@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import text
 
 from app.clients.litellm import get_litellm_client
 from app.config import settings
@@ -83,6 +84,18 @@ async def test_a_user_sees_their_own_limits_only(client, db):
     mine = await client.get(ME)
     assert ("user", 100, "default") in rows(mine, "scope", "rpm", "source")
     assert KEY3 not in mine.text and "KIM" not in mine.text
+
+
+async def test_a_user_in_a_group_has_the_limit_of_the_group(client, db):
+    """It counts for the person, and their screen says nothing of a group."""
+    await seed_example(db)
+    await put(db, scope="group", team_id="developers", rpm=250)
+    await put(db, scope="group", team_id="team-x", rpm=1)
+    await db.execute(text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{developers}')"""))
+    sign_in(person("HONG"), db)
+    mine = await client.get(ME)
+    assert ("user", "", "HONG", 250, "group") in rows(mine, "scope", "team_id", "user_id", "rpm", "source")
+    assert [r for r in mine.json()["limits"] if r["scope"] == "group" or r["rpm"] == 1] == []
 
 
 # ─── What the gateway is told ─────────────────────────────────

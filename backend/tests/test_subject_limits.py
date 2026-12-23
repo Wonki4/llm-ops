@@ -14,6 +14,7 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
 from app.services import model_rate_limits
+from app.services.access_group_settings import save_order
 from app.services.budget_periods import window
 from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend
 from app.services.subject_limits import Change, follow_litellm, read_table, save_rows
@@ -189,6 +190,38 @@ async def test_a_row_says_what_applies_without_the_own_value(db, litellm):
     assert (row["tpm"], row["rpm"], row["own_rate"], row["other_tpm"], row["other_rpm"]) == (None, 7, True, 100, 1)
     row = (await rows(db, litellm, EACH))["glm-5"]
     assert (row["budget"], row["own_budget"], row["other_budget"], row["spent"]) == (20, True, 10, None)
+
+
+async def test_a_row_of_a_person_says_which_group_it_comes_from(db, litellm):
+    """Budget and TPM, RPM are picked apart, each from the first group that has one."""
+    await db.execute(
+        text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{vip,developers,researchers}')""")
+    )
+    await save_order(db, ["researchers", "developers"], "ADMIN")
+    await budget(db, Subject("user"), "glm-5", 10)
+    await limit(db, Subject("user"), "glm-5", tpm=100, rpm=1)
+
+    async def shown():
+        row = (await rows(db, litellm, PERSON))["glm-5"]
+        fields = ("budget", "own_budget", "other_budget", "budget_from", "tpm", "own_rate", "other_tpm", "rate_from")
+        return tuple(row[field] for field in fields)
+
+    assert await shown() == (10, False, 10, None, 100, False, 100, None)
+    await budget(db, Subject("group", "developers"), "glm-5", 50)
+    assert await shown() == (50, False, 50, "developers", 100, False, 100, None)
+    await budget(db, Subject("group", "researchers"), "glm-5", 80)
+    await limit(db, Subject("group", "developers"), "glm-5", tpm=500, rpm=5)
+    assert await shown() == (80, False, 80, "researchers", 500, False, 500, "developers")
+    await budget(db, PERSON, "glm-5", 200)
+    assert await shown() == (200, True, 80, None, 500, False, 500, "developers")
+
+
+async def test_a_group_reaches_no_team_and_no_other_person(db, litellm):
+    await db.execute(text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{vip}')"""))
+    await budget(db, Subject("group", "team-x"), "glm-5", 50)
+    for subject in (TEAM, EACH, HONG, KEY, PERSON):
+        row = (await rows(db, litellm, subject))["glm-5"]
+        assert (row["budget"], row["budget_from"]) == (None, None), subject
 
 
 async def test_spend_of_this_month(db, litellm):

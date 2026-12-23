@@ -29,19 +29,23 @@ class Caller:
     user_id: str
     team_id: str
     key_hash: str
+    groups: tuple[str, ...] = ()  # the person's access groups, the one that counts most first
 
 
-def _candidates(scope: str, caller: Caller) -> list[tuple[str, str, str]]:
-    """Subjects as (team_id, user_id, key_hash), most specific first. Empty when the scope has no subject here."""
+def _candidates(scope: str, caller: Caller) -> list[tuple[str, str, str, str]]:
+    """Whose rules may count, as (scope, team_id, user_id, key_hash), most specific first. Empty when the scope
+    has no subject here. A group's rule is about one person, with the name of the group in the team_id.
+    """
     team, user, key = caller.team_id, caller.user_id, caller.key_hash
-    default = ("", "", "")
+    default = (scope, "", "", "")
     if scope == "user":  # Personal keys only. A team key has the limits of its team.
-        return [("", user, ""), default] if user and not team else []
+        groups = [("group", name, "", "") for name in caller.groups]
+        return [(scope, "", user, ""), *groups, default] if user and not team else []
     if scope == "team_user":
-        return [(team, user, ""), (team, "", ""), default] if team and user else []
+        return [(scope, team, user, ""), (scope, team, "", ""), default] if team and user else []
     if scope == "key":
-        return [("", "", key), default] if key else []
-    return [(team, "", ""), default] if team else []
+        return [(scope, "", "", key), default] if key else []
+    return [(scope, team, "", ""), default] if team else []
 
 
 class Rule(Protocol):
@@ -62,14 +66,16 @@ def pick(rules: Iterable[R], caller: Caller) -> dict[str, R]:
     picked = {}
     for scope in SCOPES:
         for subject in _candidates(scope, caller):
-            if rule := by_subject.get((scope, *subject)):
+            if rule := by_subject.get(subject):
                 picked[scope] = rule
                 break
     return picked
 
 
 def source_of(rule: Rule) -> str:
-    """Why this rule applies: it is the default, the team's own for its members, or made for this subject."""
+    """Why this rule applies: it is the default, a group's, the team's own for its members, or for this subject."""
+    if rule.scope == "group":
+        return "group"
     if rule.scope == "team_user" and rule.team_id and not rule.user_id:
         return "team"
     return "exception" if rule.team_id or rule.user_id or rule.key_hash else "default"
