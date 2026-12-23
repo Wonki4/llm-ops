@@ -122,8 +122,9 @@ async def end_raise(
     team = now.common or Totals("")
     rules = await _rules(db, team_id, [user_id])
     of_team = {rule.user_id: rule for rule in rules if rule.team_id}
-    own = of_team.get(user_id)
-    follows = own is None and ("" in of_team or before == team.budget)
+    own, each = of_team.get(user_id), of_team.get("")
+    # What LiteLLM applied was the team's, or the team's has been set again since.
+    follows = own is None and (before == team.budget or (each is not None and each.updated_at > boost.created_at))
     if follows:
         if now.own and (now.tpm, now.rpm) == (team.tpm, team.rpm):
             await write_totals(litellm, litellm_db, member, now, reset=True)

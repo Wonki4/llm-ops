@@ -329,7 +329,9 @@ async def db():
             f" members text[], admins text[], access_group_ids text[], {_LITELLM_LIMITS})",
             'CREATE TEMP TABLE "LiteLLM_TeamMembership"'
             "(user_id text, team_id text, spend float8 DEFAULT 0, budget_id text)",
-            f'CREATE TEMP TABLE "LiteLLM_BudgetTable"(budget_id text, {_LITELLM_LIMITS}, updated_at timestamp)',
+            f'CREATE TEMP TABLE "LiteLLM_BudgetTable"(budget_id text, {_LITELLM_LIMITS}, updated_at timestamp, '
+            "allowed_models text[] DEFAULT '{}', model_max_budget jsonb)",
+            'ALTER TABLE "LiteLLM_BudgetTable" DROP COLUMN spend',
             'CREATE TEMP TABLE "LiteLLM_UserTable"'
             f"(user_id text, user_email text, models text[], teams text[], {_LITELLM_LIMITS})",
             'CREATE TEMP TABLE "LiteLLM_AccessGroupTable"'

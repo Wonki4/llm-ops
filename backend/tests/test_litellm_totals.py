@@ -243,21 +243,32 @@ async def test_a_member_back_on_the_common_value(db, litellm):
     await own(db, budget=80, tpm=1)
     like_litellm(litellm, db)
     await write(litellm, db, HONG, reset=True)
+    # The common TPM and RPM, because LiteLLM reads an empty one as no limit.
     litellm.patch_team_member.assert_awaited_once_with(
-        "team-x", "HONG", max_budget_in_team=None, budget_duration=None, tpm_limit=None, rpm_limit=None
+        "team-x", "HONG", max_budget_in_team=None, budget_duration=None, tpm_limit=1000, rpm_limit=10
     )
-    # LiteLLM leaves such a member without any TPM and RPM unless the row points at the common value.
     assert await row_of(db) == "common"
 
 
 async def test_a_member_keeps_the_limits_the_portal_does_not_know(db, litellm):
-    """LiteLLM lets them keep their row while it says anything else, such as which models they may call."""
+    """Their row may say which models they may call. It stays, with the common TPM and RPM."""
     await common(db)
     await own(db, budget=80, tpm=1)
+    await db.execute(
+        text("UPDATE \"LiteLLM_BudgetTable\" SET allowed_models = '{glm-5}' WHERE budget_id = 'own-HONG'")
+    )
+    like_litellm(litellm, db)
     await write(litellm, db, HONG, reset=True)
-    assert await row_of(db) == "own-HONG"
-    # Such a row without TPM and RPM is no limit, so it says the common ones.
-    assert litellm.patch_team_member.await_args_list[1:] == [call("team-x", "HONG", tpm_limit=1000, rpm_limit=10)]
+    now = await totals_of(db, HONG)
+    assert (await row_of(db), now.budget, now.tpm, now.rpm) == ("own-HONG", None, 1000, 10)
+
+
+async def test_back_on_the_common_value_where_that_has_no_tpm_and_rpm(db, litellm):
+    await common(db, tpm=None, rpm=None)
+    await own(db, budget=80, tpm=1)
+    like_litellm(litellm, db)
+    await write(litellm, db, HONG, reset=True)
+    assert await row_of(db) == "common"
 
 
 async def test_a_key(db, litellm):

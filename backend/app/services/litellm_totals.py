@@ -249,34 +249,43 @@ def _values(budget_name: str, duration_name: str, rate_names: tuple[str, str], b
     return fields
 
 
+# What a row of LiteLLM_BudgetTable says about itself, and the limits the portal sets.
+_KNOWN = [
+    *("budget_id", "budget_reset_at", "created_at", "created_by", "updated_at", "updated_by"),
+    *("max_budget", "budget_duration", "tpm_limit", "rpm_limit"),
+]
+
+
 async def _write_member(
     litellm: LiteLLMClient, litellm_db: AsyncSession, subject: Subject, now: Totals, budget: Any, rate: Any, reset: bool
 ) -> None:
     common = now.common or Totals("")
     if reset:
+        # LiteLLM reads an empty TPM and RPM of a member as no limit, unlike an empty budget.
         await litellm.patch_team_member(
             subject.team_id,
             subject.user_id,
             max_budget_in_team=None,
             budget_duration=None,
-            tpm_limit=None,
-            rpm_limit=None,
+            tpm_limit=common.tpm,
+            rpm_limit=common.rpm,
         )
-        # Without a row LiteLLM applies the team's budget to them, but not its TPM and RPM.
-        back = await litellm_db.execute(
+        # From here they follow the team's own row, unless theirs says something the portal does not know.
+        await litellm_db.execute(
             text(
-                'UPDATE "LiteLLM_TeamMembership" SET budget_id = c.id FROM '
-                "(SELECT metadata->>'team_member_budget_id' AS id FROM \"LiteLLM_TeamTable\" WHERE team_id = :team) c "
-                "WHERE team_id = :team AND user_id = :user AND budget_id IS NULL AND c.id IS NOT NULL"
+                """
+                UPDATE "LiteLLM_TeamMembership" m SET budget_id = c.id
+                FROM (SELECT metadata->>'team_member_budget_id' AS id FROM "LiteLLM_TeamTable" WHERE team_id = :team) c
+                WHERE m.team_id = :team AND m.user_id = :user AND c.id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM "LiteLLM_BudgetTable" b, jsonb_each(to_jsonb(b)) v
+                    WHERE b.budget_id = m.budget_id AND v.key <> ALL(:known)
+                      AND v.value NOT IN ('null'::jsonb, '[]'::jsonb, '{}'::jsonb)
+                )
+                """
             ),
-            {"team": subject.team_id, "user": subject.user_id},
+            {"team": subject.team_id, "user": subject.user_id, "known": _KNOWN},
         )
         await litellm_db.commit()
-        if now.own and not back.rowcount and (common.tpm or common.rpm):
-            # Their row says something the portal does not know, so they keep it. It gets the team's TPM and RPM.
-            await litellm.patch_team_member(
-                subject.team_id, subject.user_id, tpm_limit=common.tpm, rpm_limit=common.rpm
-            )
         return
     if budget is None and common.budget is not None:
         budget = NO_BUDGET

@@ -15,7 +15,12 @@ from app.jobs import expire_budget_boosts as boost_job
 from app.jobs import reset_team_membership_budget as reset_job
 from app.main import app
 from app.services.litellm_totals import NO_BUDGET, NO_RATE, totals_of
-from app.services.member_budget_boost import applied_budgets, apply_member_budget_boost, resolve_effective_budget
+from app.services.member_budget_boost import (
+    active_boost,
+    applied_budgets,
+    apply_member_budget_boost,
+    resolve_effective_budget,
+)
 from app.services.model_budgets import DOLLAR, Subject
 from app.services.team_membership import remove_member_from_team
 from tests.conftest import person, sign_in
@@ -159,9 +164,11 @@ async def test_nothing_waits_for_someone_who_left_the_team(db, litellm):  # noqa
     for subject in [HONG, *stay]:
         await budget(db, subject, "*", 5)
         await limit(db, subject, tpm=5)
+    await raise_for_a_time(db, 150)
     await remove_member_from_team(litellm, db, db, team_id="team-x", user_id="HONG")
     left = {tuple(subject)[:3] for subject in stay}
     assert {key[:3] for key in await budgets(db)} == {key[:3] for key in await limits(db)} == left
+    assert await active_boost(db, "team-x", "HONG") is None  # should they come back before it ends
 
 
 # ─── The budget of a team ─────────────────────────────────────
@@ -331,6 +338,7 @@ async def test_the_teams_budget_may_change_while_a_member_is_raised(portal, db, 
     await common(db, budget=100)
     like_litellm(litellm, db)
     await start_raise(portal)
+    await db.execute(text("UPDATE custom_member_budget_boost SET created_at = now() - interval '1 hour'"))
     # The first new budget of the team keeps members' own ones. A raise is not one.
     await save(db, litellm, EACH, {"model": "*", "budget": 300})
     assert OF_HONG not in await budgets(db)
@@ -346,18 +354,18 @@ async def test_without_new_budgets_a_raise_leaves_nothing_behind_either(portal, 
     assert await row_of(db) == "common"
 
 
-@pytest.mark.parametrize("new", [True, False])
+@pytest.mark.parametrize("new", [(EACH, HONG), (EACH,), ()])
 async def test_a_budget_of_their_own_comes_back_after_a_raise(portal, db, litellm, new):  # noqa: F811
+    """Also one that only LiteLLM knows."""
     await common(db, budget=100)
-    await own(db, budget=120, tpm=7, rpm=7)
-    if new:
-        await budget(db, EACH, "*", 100)
-        await budget(db, HONG, "*", 120)
+    await own(db, budget=80, tpm=7, rpm=7)
+    for subject in new:
+        await budget(db, subject, "*", 80 if subject.user_id else 100)
     like_litellm(litellm, db)
     await start_raise(portal)
     await end_by_hand(portal)
     now = await totals_of(db, HONG)
-    assert (now.own, now.budget, now.tpm, now.rpm) == (True, 120, 7, 7)
+    assert (now.own, now.budget, now.tpm, now.rpm) == (True, 80, 7, 7)
 
 
 async def test_a_rate_of_their_own_outlives_a_raise(portal, db, litellm):  # noqa: F811
@@ -374,7 +382,8 @@ async def test_a_rate_of_their_own_outlives_a_raise(portal, db, litellm):  # noq
 async def test_a_member_litellm_already_put_back_needs_nothing(portal, db, litellm):  # noqa: F811
     await common(db, budget=100)
     await budget(db, EACH, "*", 100)
-    await raise_for_a_time(db, 150)
+    await start_raise(portal)  # nothing happens in LiteLLM, so the member still follows the team
+    litellm.reset_mock()
     await end_by_hand(portal)
     assert not litellm.update_team_member.called and not litellm.patch_team_member.called
 
