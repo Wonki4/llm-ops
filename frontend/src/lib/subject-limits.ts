@@ -18,18 +18,26 @@ export interface LimitRow {
   window: Window;
   /** Whether the budget is the subject's own, and what applies without it. */
   own_budget: boolean;
+  /** The access group it comes from. null for an own one and for the default. */
+  budget_from: string | null;
   other_budget: number | null;
   other_period: string | null;
   tpm: number | null;
   rpm: number | null;
   own_rate: boolean;
+  rate_from: string | null;
   other_tpm: number | null;
   other_rpm: number | null;
-  /** What LiteLLM applies besides: a budget for all models, TPM and RPM for one. */
-  litellm: LitellmBudget | { tpm: number | null; rpm: number | null } | null;
+  /** What LiteLLM applies besides: TPM and RPM, and a budget for all models. null for defaults and groups. */
+  litellm: LitellmBudget | LitellmRate | null;
 }
 
-export interface LitellmBudget {
+export interface LitellmRate {
+  tpm: number | null;
+  rpm: number | null;
+}
+
+export interface LitellmBudget extends LitellmRate {
   budget: number | null;
   spent: number | null;
   /** In LiteLLM's own words where it cannot be chosen here. null never starts again. */
@@ -42,16 +50,14 @@ export interface LitellmBudget {
   restarts: string[];
 }
 
-/** The budgets and limits of one subject. All three ids empty is the default of its kind. */
+/** The budgets and limits of one subject. All three ids empty is the default of its kind. The name of a group is in team_id. */
 export interface LimitsTable {
-  scope: RateLimitScope;
+  scope: RateLimitScope | "group";
   team_id: string;
   user_id: string;
   key_hash: string;
   name: string;
   editable: boolean;
-  /** Whether TPM and RPM over all models can be set. */
-  total_rate: boolean;
   /** A raise for a time of the budget over all models. */
   boost: { budget: number; expires_at: string } | null;
   rows: LimitRow[];
@@ -195,9 +201,15 @@ export function besideTotal(row: LimitRow): { budget: number; spent: number | nu
   return { budget: old.budget, spent: old.spent, period: old.period };
 }
 
+/** TPM or RPM of LiteLLM that count apart from the ones here. Over all models it has the same ones, unless they were changed elsewhere. */
+export function besideRate(row: LimitRow, kind: "tpm" | "rpm"): number | null {
+  const old = row.litellm?.[kind] ?? null;
+  return row.model === ALL_MODELS && old === row[kind] ? null : old;
+}
+
 /** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there.
  *  It starts again when the new period began later than its own. A person's budget stays as it is there, and defaults are not kept there. */
-export function blockedUntilReset(row: LimitRow, draft: RowDraft, scope: RateLimitScope): boolean {
+export function blockedUntilReset(row: LimitRow, draft: RowDraft, scope: LimitsTable["scope"]): boolean {
   const old = scope === "user" || (draft.reset && scope !== "team_user") ? null : litellmBudget(row);
   const next = draft.reset ? { budget: row.other_budget, period: row.other_period } : typed(row, draft);
   if (!old?.spent || !next.budget || !next.period || old.spent < next.budget) return false;

@@ -18,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideTotal, blockedUntilReset, canGiveUp, changesOf, listedRows, litellmBudget, startEdit, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, changesOf, listedRows, litellmBudget, startEdit, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -60,7 +60,6 @@ function RowName({ row, table }: { row: LimitRow; table: LimitsTable }) {
       <>
         <p>{t("allModels")}</p>
         {table.scope === "user" && table.user_id && <Note>{t("countsTeamKeys")}</Note>}
-        {!table.total_rate && <Note>{t("noTotalRate")}</Note>}
       </>
     );
   return (
@@ -93,6 +92,12 @@ function BudgetNotes({ row, table }: { row: LimitRow; table: LimitsTable }) {
   );
 }
 
+function RateNote({ row, kind }: { row: LimitRow; kind: (typeof RATES)[number] }) {
+  const t = useTranslations("subjectLimits");
+  const old = besideRate(row, kind);
+  return old !== null && <Note>{t("oldRate", { value: old.toLocaleString() })}</Note>;
+}
+
 /** The period of a budget. One that only LiteLLM has may have another than can be chosen here, or none. */
 const periodOfRow = (row: LimitRow) => row.period ?? litellmBudget(row)?.period ?? null;
 
@@ -103,7 +108,6 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
   const total = row.model === ALL_MODELS;
   const raised = total && table.boost && row.budget !== null ? Math.max(row.budget, table.boost.budget) : row.budget;
   const usedUp = isUsedUp({ spent: row.spent, budget: raised });
-  const old = total ? null : (row.litellm as { tpm: number | null; rpm: number | null } | null);
   return (
     <TableRow className={cn("max-sm:block max-sm:py-2", total && "font-bold")}>
       <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1">
@@ -124,8 +128,8 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
       </Cell>
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
-          {total && !table.total_rate ? <span className="font-normal text-muted-foreground">-</span> : <Value text={row[kind]?.toLocaleString()} own={row.own_rate} />}
-          {old?.[kind] != null && <Note>{t("oldRate", { value: old[kind].toLocaleString() })}</Note>}
+          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} />
+          <RateNote row={row} kind={kind} />
         </Cell>
       ))}
     </TableRow>
@@ -134,8 +138,7 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
 
 // ─── Editing ──────────────────────────────────────────────────
 
-function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: string; value: string; dollar?: boolean; bad: boolean; faint: boolean; disabled?: boolean; autoFocus?: boolean; onChange: (text: string) => void }) {
-  const t = useTranslations("subjectLimits");
+function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: string; value: string; placeholder: string; dollar?: boolean; bad: boolean; faint: boolean; disabled?: boolean; autoFocus?: boolean; onChange: (text: string) => void }) {
   return (
     <div className="relative w-28 max-md:w-30 @4xl:w-32">
       {dollar && value && <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-sm font-normal text-muted-foreground">$</span>}
@@ -144,7 +147,6 @@ function NumberInput({ label, value, dollar, bad, faint, ...props }: { label: st
         aria-label={label}
         aria-invalid={bad || undefined}
         inputMode={dollar ? "decimal" : "numeric"}
-        placeholder={t("noLimit")}
         value={value}
         onChange={(e) => props.onChange(e.target.value)}
         className={cn("h-8 px-2.5 text-right font-normal tabular-nums", faint && "text-muted-foreground")}
@@ -161,13 +163,15 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   const name = total ? t("allModels") : row.model;
   const isDefault = !table.team_id && !table.user_id && !table.key_hash;
   const raised = total && table.boost !== null;
-  const resetName = t(table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
+  const isGroup = table.scope === "group";
+  const resetName = t(isGroup ? "resetGroup" : table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
   const samePeriod = (draft.reset ? row.other_period : periodOf(draft.period)) === row.period;
   const without = (value: number | null) => value?.toLocaleString() ?? "";
   const input = (cell: "budget" | "tpm" | "rpm", label: string, other: number | null, own: boolean) => (
     <NumberInput
       label={`${name} ${label}`}
       dollar={cell === "budget"}
+      placeholder={draft.reset && isGroup ? "-" : t("noLimit")}
       value={draft.reset ? without(other) : draft[cell]}
       disabled={draft.reset || (raised && cell === "budget")}
       autoFocus={total && cell === "budget"}
@@ -186,6 +190,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
               {draft.reset ? tc("cancel") : resetName}
             </Button>
           )}
+          {isGroup && draft.reset && <Note>{t("resetGroupHint")}</Note>}
         </div>
       </TableCell>
       {hasSpend && (
@@ -217,11 +222,8 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       </Cell>
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
-          {total && !table.total_rate ? (
-            <span className="font-normal text-muted-foreground">-</span>
-          ) : (
-            <div className="flex justify-end">{input(kind, kind.toUpperCase(), row[`other_${kind}`], row.own_rate)}</div>
-          )}
+          <div className="flex justify-end">{input(kind, kind.toUpperCase(), row[`other_${kind}`], row.own_rate)}</div>
+          <RateNote row={row} kind={kind} />
         </Cell>
       ))}
     </TableRow>
@@ -350,6 +352,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
             </FormSelect>
           )}
           {table.scope === "user" && table.user_id && <Note>{t("onlyAllowedModels")}</Note>}
+          {table.scope === "group" && <Note>{t("onlyGroupModels")}</Note>}
         </div>
       )}
       {edit && (

@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { badCells, besideTotal, blockedUntilReset: blocks, canGiveUp, changesOf, listedRows, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changesOf, listedRows, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -174,6 +174,22 @@ test("LiteLLM's budget is shown beside the total only when it says something els
   assert.equal(total(null, 50, { budget: 50, spent: null, state: "only" }), null);
   assert.deepEqual(total(0, 50, { budget: 50, spent: 45, period: null, state: "only" }), { budget: 50, spent: 45, period: null });
   assert.equal(besideTotal(row("A", { litellm: { tpm: 5, rpm: null } })), null);
+});
+
+test("LiteLLM's TPM and RPM are shown beside the total only when they say something else", () => {
+  const total = (rate, litellm) => ["tpm", "rpm"].map((kind) => besideRate(row("*", { ...rate, litellm: litellm && { budget: null, spent: 0, state: "none", ...litellm } }), kind));
+  assert.deepEqual(total({ tpm: 1000, rpm: 10 }, { tpm: 1000, rpm: 10 }), [null, null]);
+  assert.deepEqual(total({ tpm: 1000, rpm: 10 }, { tpm: 800, rpm: null }), [800, null]);
+  assert.deepEqual(total({ tpm: null, rpm: null }, { tpm: null, rpm: 5 }), [null, 5]);
+  assert.deepEqual(total({ tpm: 1000, rpm: 10 }, null), [null, null], "defaults and groups are not kept there");
+  // Those of one model count on their own, whatever is set here.
+  assert.equal(besideRate(row("A", { tpm: 5, litellm: { tpm: 5, rpm: null } }), "tpm"), 5);
+});
+
+test("TPM and RPM over all models are saved wherever the total is", () => {
+  const start = startEdit([row("*")]);
+  start.values["*"].tpm = "50,000";
+  assert.deepEqual(changesOf(start), [{ model: "*", tpm: 50000, rpm: null }]);
 });
 
 test("the values of a subject are changed on its own page", () => {

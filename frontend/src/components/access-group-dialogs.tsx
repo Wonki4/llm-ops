@@ -9,6 +9,7 @@ import {
   useAddAccessGroupUsers,
   useAdminUsers,
   useCreateAccessGroup,
+  useMembersAmong,
   usePreviewAccessGroupUsers,
   useUpdateAccessGroup,
 } from "@/hooks/use-api";
@@ -178,12 +179,11 @@ type Picked = { display_name: string | null; logged_in: boolean };
  * nobody has signed in with yet can be picked too (granted ahead of the first login).
  */
 export function AddUsersDialog({
-  open, onOpenChange, group, memberIds,
+  open, onOpenChange, group,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   group: string;
-  memberIds: Set<string>;
 }) {
   const t = useTranslations("accessGroups");
   return (
@@ -193,13 +193,15 @@ export function AddUsersDialog({
           <DialogTitle>{t("addUsersTitle", { name: group })}</DialogTitle>
           <DialogDescription>{t("addUsersHint")}</DialogDescription>
         </DialogHeader>
-        <AddUsersForm group={group} memberIds={memberIds} onDone={() => onOpenChange(false)} />
+        <AddUsersForm group={group} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function AddUsersForm({ group, memberIds, onDone }: { group: string; memberIds: Set<string>; onDone: () => void }) {
+const NAMED = 20;
+
+function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) {
   const t = useTranslations("accessGroups");
   const tc = useTranslations("common");
   const [searchInput, setSearchInput] = useState("");
@@ -230,8 +232,13 @@ function AddUsersForm({ group, memberIds, onDone }: { group: string; memberIds: 
   // the results are for what is in the box, so a stale search never offers the wrong id.
   const settled = search === searchInput.trim() && !isFetching;
   const typedId = settled ? normalizeUserId(search) : null;
-  const typedIsNew =
-    !!typedId && !results.some((u) => u.user_id === typedId) && !picked.has(typedId) && !memberIds.has(typedId);
+  const typedIsUnknown = !!typedId && !results.some((u) => u.user_id === typedId);
+  const among = useMembersAmong(group, [...results.map((u) => u.user_id), ...(typedIsUnknown ? [typedId] : [])]);
+  const isMember = (userId: string) => !!among.data?.includes(userId);
+  const typedIsNew = typedIsUnknown && !among.isFetching && !picked.has(typedId) && !isMember(typedId);
+  /** The first of many, and how many more there are. */
+  const few = (ids: (string | null)[]) =>
+    ids.slice(0, NAMED).join(", ") + (ids.length > NAMED ? ` ${t("andMore", { count: ids.length - NAMED })}` : "");
 
   function loadPaste() {
     const ids = splitPastedIds(pasteText);
@@ -260,7 +267,7 @@ function AddUsersForm({ group, memberIds, onDone }: { group: string; memberIds: 
         const count = (s: AccessGroupGrantResult["status"]) => rows.filter((r) => r.status === s).length;
         const failed = rows.filter((r) => r.status === "error").map((r) => r.user_id ?? r.input);
         toast.success(t("addedSummary", { added: count("added") + count("pregranted"), pregranted: count("pregranted") }));
-        if (failed.length) toast.error(t("addFailedUsers", { users: failed.join(", ") }));
+        if (failed.length) toast.error(t("addFailedUsers", { users: few(failed) }));
         onDone();
       },
       onError: (e) => toast.error(errorText(e, t("saveFailed"))),
@@ -286,7 +293,7 @@ function AddUsersForm({ group, memberIds, onDone }: { group: string; memberIds: 
         </div>
         <div className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border p-1">
           {results.map((u) => {
-            const member = memberIds.has(u.user_id);
+            const member = isMember(u.user_id);
             const chosen = picked.has(u.user_id);
             return (
               <div key={u.user_id} className="flex items-center gap-2 rounded px-2 py-1 text-sm" data-testid="access-group-user-result">
@@ -353,10 +360,10 @@ function AddUsersForm({ group, memberIds, onDone }: { group: string; memberIds: 
               <p>✔ {t("pastePicked", { count: byStatus("added").length + byStatus("pregranted").length })}</p>
             )}
             {byStatus("already").length > 0 && (
-              <p className="text-muted-foreground">· {t("pasteAlready", { users: byStatus("already").map((r) => r.user_id).join(", ") })}</p>
+              <p className="text-muted-foreground">· {t("pasteAlready", { users: few(byStatus("already").map((r) => r.user_id)) })}</p>
             )}
             {byStatus("invalid").length > 0 && (
-              <p className="text-destructive">✕ {t("pasteInvalid", { inputs: byStatus("invalid").map((r) => r.input).join(", ") })}</p>
+              <p className="text-destructive">✕ {t("pasteInvalid", { inputs: few(byStatus("invalid").map((r) => r.input)) })}</p>
             )}
           </div>
         )}
@@ -367,7 +374,7 @@ function AddUsersForm({ group, memberIds, onDone }: { group: string; memberIds: 
         {picked.size === 0 ? (
           <p className="text-xs text-muted-foreground">{t("pickedEmpty")}</p>
         ) : (
-          <div className="flex flex-wrap gap-1.5" data-testid="access-group-picked">
+          <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto" data-testid="access-group-picked">
             {[...picked.entries()].map(([id, info]) => (
               <Badge key={id} variant="outline" className="gap-1 font-mono">
                 {id}

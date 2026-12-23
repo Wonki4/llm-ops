@@ -92,6 +92,7 @@ import type {
   AccessGroupGrantResult,
   AccessGroupRevokeResult,
   ModelPersonalUser,
+  PeoplePage,
 } from "@/types";
 
 // ─── Query Keys ──────────────────────────────────────────────
@@ -1164,24 +1165,25 @@ export function useAccessGroups() {
   });
 }
 
-export function useAccessGroupMembers(group: string | null) {
+/** People on one page. */
+export const PEOPLE_PAGE = 50;
+const peoplePath = (path: string, search: string, page: number, more?: Record<string, string>) =>
+  `${path}?${new URLSearchParams({ ...more, search, page: String(page), page_size: String(PEOPLE_PAGE) })}`;
+
+export function useAccessGroupMembers(group: string, search: string, page: number) {
   return useQuery({
-    queryKey: ["access-groups", group, "users"],
-    queryFn: () =>
-      apiFetch<{ group: string; users: AccessGroupMember[] }>(`${accessGroupPath(group ?? "")}/users`).then((r) => r.users),
-    enabled: !!group,
+    queryKey: ["access-groups", group, "users", search, page],
+    queryFn: () => apiFetch<PeoplePage<AccessGroupMember>>(peoplePath(`${accessGroupPath(group)}/users`, search, page)),
+    placeholderData: keepPreviousData,
   });
 }
 
 /** Users whose personal-key grant reaches `model` (directly, via a group, or "all"). */
-export function useModelPersonalUsers(model: string, enabled = true) {
+export function useModelPersonalUsers(model: string, search: string, page: number) {
   return useQuery({
-    queryKey: ["access-groups", "model-users", model],
-    queryFn: () =>
-      apiFetch<{ users: ModelPersonalUser[] }>(`${ACCESS_GROUPS_URL}/model-users?model=${encodeURIComponent(model)}`).then(
-        (r) => r.users,
-      ),
-    enabled: enabled && !!model,
+    queryKey: ["access-groups", "model-users", model, search, page],
+    queryFn: () => apiFetch<PeoplePage<ModelPersonalUser>>(peoplePath(`${ACCESS_GROUPS_URL}/model-users`, search, page, { model })),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -1217,15 +1219,34 @@ export function useDeleteAccessGroup() {
   );
 }
 
-/** Classify ids against a group without writing (the add dialog's paste preview). */
+/** Classify ids against a group without writing. */
+const previewUsers = (group: string, user_ids: string[]) =>
+  apiFetch<{ results: AccessGroupGrantResult[] }>(`${accessGroupPath(group)}/users`, {
+    method: "POST",
+    body: JSON.stringify({ user_ids, dry_run: true }),
+  }).then((r) => r.results);
+
+/** For the add dialog's pasted roster. */
 export function usePreviewAccessGroupUsers() {
   return useMutation({
-    mutationFn: ({ group, user_ids }: { group: string; user_ids: string[] }) =>
-      apiFetch<{ results: AccessGroupGrantResult[] }>(`${accessGroupPath(group)}/users`, {
-        method: "POST",
-        body: JSON.stringify({ user_ids, dry_run: true }),
-      }).then((r) => r.results),
+    mutationFn: ({ group, user_ids }: { group: string; user_ids: string[] }) => previewUsers(group, user_ids),
   });
+}
+
+/** Which of these people are in the group already. */
+export function useMembersAmong(group: string, userIds: string[]) {
+  return useQuery({
+    queryKey: ["access-groups", group, "among", userIds],
+    queryFn: () => previewUsers(group, userIds).then((rows) => rows.filter((r) => r.status === "already").map((r) => r.user_id)),
+    enabled: userIds.length > 0,
+  });
+}
+
+/** The first group that sets a budget or a limit counts for someone in several. */
+export function useSaveAccessGroupOrder() {
+  return useAccessGroupMutation((names: string[]) =>
+    apiFetch<{ names: string[] }>("/api/admin/access-group-order", { method: "PUT", body: JSON.stringify({ names }) }),
+  );
 }
 
 export function useAddAccessGroupUsers() {

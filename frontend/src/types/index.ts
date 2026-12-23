@@ -501,11 +501,16 @@ export interface AccessGroupModel {
 
 export interface AccessGroup {
   name: string;
+  /** None are left when LiteLLM lost the group with its last model, while it has budgets or limits or is the default. */
   models: AccessGroupModel[];
   /** Some member is locked: the group cannot be deleted from the portal. */
   locked: boolean;
   /** Users whose personal-key grant names the group. */
   user_count: number;
+  /** Everybody gets it. It is the last one and cannot be deleted. */
+  is_default: boolean;
+  /** It has budgets or limits. */
+  has_limits: boolean;
 }
 
 /** A model as the group editor sees it; `editable` = it has a DB deployment LiteLLM can tag. */
@@ -515,6 +520,7 @@ export interface AccessGroupCatalogModel {
   access_groups: string[];
 }
 
+/** In the order their budgets and limits count for someone in several. */
 export interface AccessGroupList {
   groups: AccessGroup[];
   models: AccessGroupCatalogModel[];
@@ -526,6 +532,13 @@ export interface AccessGroupPerson {
   email: string | null;
   /** Has signed in to the portal at least once. */
   logged_in: boolean;
+}
+
+export interface PeoplePage<T extends AccessGroupPerson> {
+  total: number;
+  page: number;
+  page_size: number;
+  users: T[];
 }
 
 export interface AccessGroupMember extends AccessGroupPerson {

@@ -25,6 +25,14 @@ export function accessGroupsOf(model: ModelWithCatalog | null | undefined): stri
   return Array.isArray(raw) ? raw.filter((g): g is string => typeof g === "string" && g.length > 0) : [];
 }
 
+/** The names with one of them a place further up or down. `last` is the group everybody gets, which stays at the end. */
+export function moved(names: string[], name: string, by: -1 | 1, last: string | null): string[] {
+  const from = names.indexOf(name);
+  const other = names[from + by];
+  if (from < 0 || other === undefined || [name, other].includes(last ?? "")) return names;
+  return names.map((x) => (x === name ? other : x === other ? name : x));
+}
+
 /** group name → models in that group (sorted by model name). */
 export type AccessGroupIndex = Map<string, ModelWithCatalog[]>;
 

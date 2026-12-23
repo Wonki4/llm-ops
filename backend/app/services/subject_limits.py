@@ -374,7 +374,6 @@ async def _table(
     return {
         **subject._asdict(),
         "name": now.name,
-        "total_rate": True,
         "boost": shown_boost(boost),
         "rows": rows,
     }
