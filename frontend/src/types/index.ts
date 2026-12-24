@@ -326,8 +326,12 @@ export interface MemberKey {
   budget_reset_at: string | null;
   models: string[];
   created_at: string;
+  /** What LiteLLM has for the key. */
   tpm_limit: number | null;
   rpm_limit: number | null;
+  /** The default of every key, where it holds this one besides. */
+  default_tpm: number | null;
+  default_rpm: number | null;
 }
 
 export interface TeamMember {
@@ -501,7 +505,7 @@ export interface AccessGroupModel {
 
 export interface AccessGroup {
   name: string;
-  /** None are left when LiteLLM lost the group with its last model, while it has budgets or limits or is the default. */
+  /** None are left when LiteLLM lost the group with its last model. It stays here until it is deleted. */
   models: AccessGroupModel[];
   /** Some member is locked: the group cannot be deleted from the portal. */
   locked: boolean;

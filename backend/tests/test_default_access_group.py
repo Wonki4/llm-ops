@@ -128,6 +128,22 @@ async def test_only_a_super_user_chooses_a_group_there_is(client, litellm, every
         assert answer.status_code == 403
 
 
+async def test_a_group_without_models_is_not_given_to_everyone(client, litellm, everybody):  # noqa: F811
+    """Who has only that group can call nothing, and has a group nobody can use."""
+    before = await access(everybody)
+    await save_order(everybody, ["empty"], "ADMIN")
+    for answer in (
+        await client.get(f"{URL}/preview", params={"group": "empty"}),
+        await client.put(URL, json={"group": "empty", "give_now": True}),
+    ):
+        assert answer.status_code == 400 and "has no models" in answer.text, answer.text
+    assert (await client.get(URL)).json() == {"group": None} and await access(everybody) == before
+    # One that lost its models later stays chosen until an admin chooses again.
+    await save_default(everybody, "empty", "ADMIN")
+    assert (await client.put(URL, json={"group": "empty", "give_now": True})).status_code == 400
+    assert (await client.put(URL, json={"group": None})).status_code == 200
+
+
 async def test_the_choice_is_kept_when_giving_breaks_off(client, litellm, everybody, monkeypatch):  # noqa: F811
     async def broken(*_):
         raise RuntimeError("connection lost")

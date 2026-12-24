@@ -72,9 +72,12 @@ async def groups_with_values(db: AsyncSession) -> set[str]:
 
 
 async def groups_kept_here(db: AsyncSession) -> set[str]:
-    """The groups there is something to see of even when LiteLLM does not have them any more."""
-    default = (await group_order(db)).default
-    return await groups_with_values(db) | ({default} if default else set())
+    """The groups that stay until an admin deletes them, even when LiteLLM does not have them any more.
+
+    A deletion that broke off leaves such a group: people may still have its name.
+    """
+    listed, default = await group_order(db)
+    return await groups_with_values(db) | {*listed, *([default] if default else [])}
 
 
 async def forget_group(db: AsyncSession, group: str) -> None:

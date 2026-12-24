@@ -19,9 +19,9 @@ from app.services.group_members import count_everyone, give_everyone
 router = APIRouter(prefix="/api/admin/default-access-group", tags=["access-groups"])
 
 
-async def _known(db: AsyncSession, litellm: LiteLLMClient, group: str) -> None:
-    if group not in await access_groups._in_order(db, await access_groups._catalog(litellm)):
-        raise HTTPException(status_code=404, detail=f"access group {group!r} not found")
+async def _check(db: AsyncSession, litellm: LiteLLMClient, group: str) -> None:
+    if not await access_groups._models_of(db, await access_groups._catalog(litellm), group):
+        raise HTTPException(status_code=400, detail=f"access group {group!r} has no models; add one first")
 
 
 @router.get("")
@@ -40,7 +40,7 @@ async def preview_default_group(
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
     """How many of the people there are would get the group now, and how many are left as they are."""
-    await _known(db, litellm, group)
+    await _check(db, litellm, group)
     return (await count_everyone(litellm_db, group))._asdict()
 
 
@@ -59,7 +59,7 @@ async def save_default_group(
 ) -> dict:
     """The group given before stays with those who have it."""
     if body.group is not None:
-        await _known(db, litellm, body.group)
+        await _check(db, litellm, body.group)
     await save_default(db, body.group, admin.user_id)
     await db.commit()  # first: who signs in while the others are given it gets it too
     given = await give_everyone(litellm_db, body.group) if body.group is not None and body.give_now else 0

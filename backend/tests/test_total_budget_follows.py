@@ -24,7 +24,7 @@ from app.services.member_budget_boost import (
 )
 from app.services.model_budgets import DOLLAR, Subject
 from app.services.team_membership import remove_member_from_team
-from tests.conftest import person, sign_in
+from tests.conftest import KEY1, KEY3, person, sign_in
 from tests.test_litellm_totals import common, like_litellm, own, row_of
 from tests.test_subject_limits import (  # noqa: F401
     budget,
@@ -167,6 +167,26 @@ async def test_the_member_list_shows_the_budget_that_applies(portal, db):
         "HONG": (5, None),
         "KIM": (7, 10),
     }
+
+
+async def test_the_member_list_shows_the_default_that_holds_a_key(portal, db):
+    """Beside what LiteLLM has for the key, unless the key has a value of its own."""
+    await db.execute(
+        text("CREATE TEMP TABLE custom_team_membership(user_id text, team_id text, expires_at timestamp, status text)")
+    )
+    await db.execute(text('ALTER TABLE "LiteLLM_VerificationToken" ADD key_name text, ADD created_at timestamp'))
+    await db.execute(text('UPDATE "LiteLLM_VerificationToken" SET tpm_limit = 500 WHERE token = :key'), {"key": KEY1})
+
+    async def shown():
+        members = (await portal.get("/api/teams/team-x/members")).json()["members"]
+        names = ("tpm_limit", "rpm_limit", "default_tpm", "default_rpm")
+        return {key["token"]: tuple(key[name] for name in names) for m in members for key in m["keys"]}
+
+    assert await shown() == {KEY1: (500, None, None, None), KEY3: (None, None, None, None)}
+    await limit(db, Subject("key"), "*", tpm=100, rpm=6)
+    await limit(db, Subject("key"), "glm-5", tpm=1)
+    await limit(db, Subject("key", key_hash=KEY3), "*", tpm=900)
+    assert await shown() == {KEY1: (500, None, 100, 6), KEY3: (None, None, None, None)}
 
 
 async def test_my_budget_in_a_team(client, db):

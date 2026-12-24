@@ -617,6 +617,14 @@ async def follow_litellm(
     return None if nanos is None else of_time
 
 
+async def default_rates(db: AsyncSession, keys: list[str]) -> dict[str, tuple[int | None, int | None]]:
+    """TPM and RPM over all models that hold each key by default, beside what LiteLLM has for it."""
+    of_keys = RateLimit.scope == "key", RateLimit.model == ALL_MODELS, RateLimit.key_hash.in_(["", *keys])
+    rules = {rule.key_hash: rule for rule in await db.scalars(select(RateLimit).where(*of_keys))}
+    default = (rules[""].tpm, rules[""].rpm) if "" in rules else (None, None)
+    return {key: (None, None) if key in rules else default for key in keys}
+
+
 async def follow_rate(
     db: AsyncSession,
     subject: Subject,
@@ -629,8 +637,8 @@ async def follow_rate(
     """The same for TPM and RPM over all models. ``changed`` is what LiteLLM was given, whatever else is in it.
 
     What was not changed there stays as it applied here, and who is given just what already applies gets no value of
-    their own. ``groups`` are those of a person, the first one first. ``only_own`` is for a screen that does not show
-    the default: it changes the value the subject has of its own, and never replaces the default by one.
+    their own. ``groups`` are those of a person, the first one first. ``only_own`` is for who may not replace the
+    default: it changes the value the subject has of its own, and never makes one.
     """
     names = ("tpm_limit", "rpm_limit")
     if not any(name in changed for name in names):

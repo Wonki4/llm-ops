@@ -20,7 +20,7 @@ import { KeyLimitsHint, KeyLimitsRow, TeamLimits, useKeyLimits } from "@/compone
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
-import { changedRate } from "@/lib/subject-limits";
+import { changedRate, lowerRate } from "@/lib/subject-limits";
 import { TeamBoostHistory } from "@/components/team-boost-history";
 import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
@@ -951,7 +951,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
     keyAlias: string | null;
     currentTpm: number | null;
     currentRpm: number | null;
+    defaultTpm: number | null;
+    defaultRpm: number | null;
   } | null>(null);
+  const keyDefault = [
+    keyLimitsTarget?.defaultTpm != null && `TPM ${keyLimitsTarget.defaultTpm.toLocaleString()}`,
+    keyLimitsTarget?.defaultRpm != null && `RPM ${keyLimitsTarget.defaultRpm.toLocaleString()}`,
+  ].filter(Boolean).join(" / ");
   const [tpmInput, setTpmInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ userId: string; currentIsAdmin: boolean } | null>(null);
@@ -1241,13 +1247,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                       <div>
                                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">TPM</div>
                                         <div className="font-medium tabular-nums">
-                                          {key.tpm_limit != null ? key.tpm_limit.toLocaleString() : t("unlimited")}
+                                          {lowerRate(key.tpm_limit, key.default_tpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                       <div>
                                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">RPM</div>
                                         <div className="font-medium tabular-nums">
-                                          {key.rpm_limit != null ? key.rpm_limit.toLocaleString() : t("unlimited")}
+                                          {lowerRate(key.rpm_limit, key.default_rpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                     </div>
@@ -1261,8 +1267,10 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                           userId: member.user_id,
                                           token: key.token,
                                           keyAlias: key.key_alias,
-                                          currentTpm: key.tpm_limit,
-                                          currentRpm: key.rpm_limit,
+                                          currentTpm: lowerRate(key.tpm_limit, key.default_tpm),
+                                          currentRpm: lowerRate(key.rpm_limit, key.default_rpm),
+                                          defaultTpm: key.default_tpm,
+                                          defaultRpm: key.default_rpm,
                                         });
                                         setTpmInput(key.tpm_limit != null ? String(key.tpm_limit) : "");
                                         setRpmInput(key.rpm_limit != null ? String(key.rpm_limit) : "");
@@ -1401,7 +1409,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   step="1"
                   min="0"
-                  placeholder={t("memberRateLimitPlaceholder")}
+                  placeholder={budgetChangeTarget?.currentTpm?.toLocaleString() ?? t("memberRateLimitPlaceholder")}
                   value={budgetTpm}
                   onChange={(e) => setBudgetTpm(e.target.value)}
                 />
@@ -1412,13 +1420,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   step="1"
                   min="0"
-                  placeholder={t("memberRateLimitPlaceholder")}
+                  placeholder={budgetChangeTarget?.currentRpm?.toLocaleString() ?? t("memberRateLimitPlaceholder")}
                   value={budgetRpm}
                   onChange={(e) => setBudgetRpm(e.target.value)}
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">{t("memberRateLimitHint")}</p>
+            <p className="text-xs break-keep text-muted-foreground">{t("memberRateLimitHint")}</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => { setBudgetChangeTarget(null); setBudgetAmount(""); setBudgetTpm(""); setBudgetRpm(""); }}>
@@ -1643,7 +1651,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder={t("unlimited")}
+                  placeholder={keyLimitsTarget?.defaultTpm?.toLocaleString() ?? t("unlimited")}
                   value={tpmInput}
                   onChange={(e) => setTpmInput(e.target.value)}
                 />
@@ -1654,12 +1662,15 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder={t("unlimited")}
+                  placeholder={keyLimitsTarget?.defaultRpm?.toLocaleString() ?? t("unlimited")}
                   value={rpmInput}
                   onChange={(e) => setRpmInput(e.target.value)}
                 />
               </div>
             </div>
+            <p className="text-xs break-keep text-muted-foreground">
+              {keyDefault ? t("keyLimitsDefault", { limits: keyDefault }) : t("keyLimitsEmpty")}
+            </p>
           </div>
           <DialogFooter>
             <Button

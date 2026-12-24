@@ -84,7 +84,7 @@ async def _catalog(litellm: LiteLLMClient) -> _Catalog:
 
 
 async def _in_order(db: AsyncSession, catalog: _Catalog) -> list[str]:
-    """Every group: LiteLLM's, and those it lost with their last model while there is something to see of them here."""
+    """Every group: LiteLLM's, and those it lost with their last model."""
     return (await group_order(db)).sort({*catalog.groups, *await groups_kept_here(db)})
 
 
@@ -364,8 +364,7 @@ async def delete_access_group(
     left of a deleted name would come back to life if a group of that name were created again."""
     catalog = await _catalog(litellm)
     order = await group_order(db)
-    if group not in order.listed:  # one that is but LiteLLM does not have: its deletion may have broken off
-        await _models_of(db, catalog, group)
+    await _models_of(db, catalog, group)
     if group == order.default:
         raise HTTPException(409, "This group is given to everyone; choose another default group first")
     if catalog.locked(group):

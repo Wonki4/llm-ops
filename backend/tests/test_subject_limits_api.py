@@ -291,7 +291,7 @@ async def test_the_limits_of_a_key_follow_its_edit(portal, db, litellm):  # noqa
 
 @pytest.mark.parametrize("who", [LEAD, ADMIN])
 async def test_the_limits_of_a_key_in_the_list_of_members_never_replace_the_default(portal, db, litellm, who):  # noqa: F811
-    """That dialog does not show the default, so whoever types a TPM would lift its RPM unasked."""
+    """Whoever types a TPM there would lift the RPM of the default unasked, and a team admin may not."""
     await limit(db, Subject("key"), "*", rpm=60)
     sign_in(who, db)
     for rate in ({"tpm_limit": 50000, "rpm_limit": None}, {"tpm_limit": None, "rpm_limit": None}):

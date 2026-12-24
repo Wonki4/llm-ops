@@ -29,7 +29,7 @@ from app.services.member_budget_boost import (
 )
 from app.services.model_budgets import Subject
 from app.services.subject_limits import change_member_budget as set_member_budget
-from app.services.subject_limits import follow_rate
+from app.services.subject_limits import default_rates, follow_rate
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
 
@@ -531,7 +531,10 @@ async def list_team_members(
 
     # 5. Group keys by user_id
     keys_by_user: dict[str, list[dict]] = {uid: [] for uid in paged_ids}
-    for k in keys_result.mappings():
+    keys = list(keys_result.mappings())
+    defaults = await default_rates(db, [k["token"] for k in keys])
+    for k in keys:
+        default_tpm, default_rpm = defaults[k["token"]]
         keys_by_user[k["user_id"]].append(
             {
                 "token": k["token"],
@@ -545,6 +548,8 @@ async def list_team_members(
                 "created_at": k["created_at"].isoformat() if k["created_at"] else None,
                 "tpm_limit": k["tpm_limit"],
                 "rpm_limit": k["rpm_limit"],
+                "default_tpm": default_tpm,
+                "default_rpm": default_rpm,
             }
         )
 
@@ -1035,7 +1040,7 @@ async def update_member_key_limits(
 
     Propagates the change to LiteLLM's VerificationToken via /key/update so the
     proxy's in-memory cache and DB stay in sync. The gateway's default for each
-    key goes on beside it: only a super user may replace that.
+    key goes on beside it, and the screen says so: only a super user may replace it.
     """
     await require_team_admin(user, team_id, litellm_db)
 

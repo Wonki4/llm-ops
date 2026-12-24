@@ -117,9 +117,9 @@ async def test_groups_come_in_their_order_and_the_one_for_everybody_last(client,
     ]
 
 
-async def test_a_group_litellm_lost_is_listed_while_there_is_something_to_see_of_it(client, litellm, db):
+async def test_a_group_litellm_lost_is_listed_until_it_is_deleted(client, litellm, db):
     await value(db, "lost")
-    await save_order(db, ["lost", "forgotten"], "ADMIN")
+    await save_order(db, ["lost", "empty"], "ADMIN")
     await people(db, KIM=["lost"])
     first = (await client.get(URL)).json()["groups"][0]
     assert first == {
@@ -130,8 +130,10 @@ async def test_a_group_litellm_lost_is_listed_while_there_is_something_to_see_of
         "is_default": False,
         "has_limits": True,
     }
-    assert "forgotten" not in await names(client)
     assert (await client.get(f"{URL}/lost/users")).json()["total"] == 1
+    assert (await names(client))[1] == "empty"
+    assert (await client.delete(f"{URL}/empty")).status_code == 200
+    assert "empty" not in await names(client)
 
 
 async def test_saving_the_order(client, litellm, db):
@@ -300,6 +302,8 @@ async def test_deleting_goes_on_where_it_broke_off(client, litellm, db, monkeypa
         await client.delete(f"{URL}/reasoning")
     monkeypatch.undo()
     litellm.get_model_info.return_value = [row for row in MODEL_INFO if row["model_name"] not in ("glm", "gpt-oss")]
+    left = next(group for group in (await client.get(URL)).json()["groups"] if group["name"] == "reasoning")
+    assert (left["models"], left["user_count"]) == ([], 2), "an admin has to see it to delete it again"
     resp = await client.delete(f"{URL}/reasoning")
     assert resp.status_code == 200 and resp.json()["revoked_users"] == 2, resp.text
     litellm.delete_access_group.assert_awaited_once()

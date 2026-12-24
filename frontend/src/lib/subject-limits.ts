@@ -194,6 +194,11 @@ export function changedRate(typed: string, now: number | null): number | null {
   return text === "" || Number(text) === now ? null : Number(text);
 }
 
+/** What holds where LiteLLM and the gateway each have a rate. Null is no limit. */
+export function lowerRate(one: number | null, other: number | null): number | null {
+  return one === null || other === null ? (one ?? other) : Math.min(one, other);
+}
+
 /** Whether the row has values of the subject's own, here or only in LiteLLM. */
 export function canGiveUp(row: LimitRow): boolean {
   return row.own_budget || row.own_rate || !!litellmBudget(row)?.own;

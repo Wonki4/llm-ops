@@ -39,13 +39,15 @@ function WhoGetsIt({ group }: { group: string }) {
   );
 }
 
+/** `names` are the groups with a model. The saved one may have lost its models since. */
 function DefaultGroupForm({ saved, names }: { saved: string | null; names: string[] }) {
   const t = useTranslations("defaultAccess");
   const tc = useTranslations("common");
   const save = useSaveDefaultAccessGroup();
   const [group, setGroup] = useState(saved);
   const [ticked, setTicked] = useState(false);
-  const giveNow = group !== null && ticked;
+  const empty = group !== null && !names.includes(group);
+  const giveNow = group !== null && !empty && ticked;
 
   function submit() {
     save.mutate(
@@ -77,7 +79,7 @@ function DefaultGroupForm({ saved, names }: { saved: string | null; names: strin
           }}
         >
           <FormSelectItem value="">{t("none")}</FormSelectItem>
-          {names.map((name) => (
+          {(saved === null || names.includes(saved) ? names : [...names, saved]).map((name) => (
             <FormSelectItem key={name} value={name}>
               {name}
             </FormSelectItem>
@@ -86,7 +88,7 @@ function DefaultGroupForm({ saved, names }: { saved: string | null; names: strin
         <div className="space-y-1 text-xs text-muted-foreground">
           {group === null && <p>{t("noneHint")}</p>}
           {group !== null && (
-            <p>{t.rich("changeModels", { link: (text) => <Link className="underline" href={groupsPage(group)}>{text}</Link> })}</p>
+            <p>{t.rich(empty ? "emptyGroup" : "changeModels", { link: (text) => <Link className="underline" href={groupsPage(group)}>{text}</Link> })}</p>
           )}
           {saved !== null && group !== saved && <p>{t("keepsOld", { name: saved })}</p>}
           {!names.length && (
@@ -94,7 +96,7 @@ function DefaultGroupForm({ saved, names }: { saved: string | null; names: strin
           )}
         </div>
       </div>
-      {group !== null && (
+      {group !== null && !empty && (
         <div className="flex items-start gap-3">
           <input id="give-now" type="checkbox" className="mt-1" checked={ticked} disabled={save.isPending} onChange={(e) => setTicked(e.target.checked)} />
           <div className="space-y-1">
@@ -138,7 +140,7 @@ export function DefaultGroupCard() {
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </CardContent>
       )}
-      {saved.data && groups.data && <DefaultGroupForm key={saved.data.group ?? ""} saved={saved.data.group} names={groups.data.groups.map((g) => g.name)} />}
+      {saved.data && groups.data && <DefaultGroupForm key={saved.data.group ?? ""} saved={saved.data.group} names={groups.data.groups.filter((g) => g.models.length).map((g) => g.name)} />}
     </Card>
   );
 }
