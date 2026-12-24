@@ -303,6 +303,7 @@ Budget reached for model glm-5: $50.00 per month per user (personal keys). It st
 - 실패한 요청은 RPM에는 세고 토큰은 돌려줍니다. 토큰 수가 없는 응답에는 RPM만 적용됩니다.
 - 요청에 적은 모델 이름으로 셉니다. LiteLLM에 별칭이 있으면 별칭에도 규칙을 만들어야 합니다. 배포 ID, 배포의 `litellm_params.model`, Claude Code가 쓰는 `claude-router-…`와 `[1m]`이 붙은 이름은 원래 모델로 셉니다. 한 배포 이름을 여러 모델이 같이 쓰면 그 모델들의 한도를 모두 지켜야 합니다.
 - 한 요청에 여러 모델을 적거나 `fallbacks`에 다른 모델을 적으면 적힌 모델마다 셉니다. 모든 모델 합계에는 실제로 부른 만큼만 셉니다. `fallbacks`에 적은 모델은 대신 부르는 것이라 합계에 더하지 않습니다. 한 요청에는 모델을 16개까지 적을 수 있습니다.
+- 주소의 `?model=`과 본문의 `model`이 서로 다른 모델이면 400으로 거절합니다. LiteLLM이 어느 쪽을 부를지 경로마다 달라서 정확히 셀 수 없습니다. 둘이 같거나 한쪽에만 적으면 괜찮습니다.
 - `/v1/batches`로 나중에 처리되는 요청은 세지 않습니다. `/v1/responses`의 `background: true` 요청은 RPM에는 세고, 토큰은 예상치만 셉니다.
 - 토큰 수만 물어보는 `/v1/messages/count_tokens`와 `/v1/responses/input_tokens`는 세지 않습니다.
 - LiteLLM의 `litellm_key_header_name`으로 정한 헤더의 키는 게이트웨이가 알지 못해 세지 않습니다.

@@ -36,7 +36,6 @@ from app.usage import (
     Expected,
     StreamUsage,
     called_models,
-    calls_of,
     expected,
     tokens_per_call,
     usage_per_answer,
@@ -358,8 +357,11 @@ async def admit(
         in_form, payload = await _read(request, body)
     except RecursionError:
         return _too_deep(path)
-    outside = [*target.params.get_list("model"), *in_form]
-    models, calls = called_models(outside, payload), calls_of(outside, payload)
+    called = called_models([*target.params.get_list("model"), *in_form], payload)
+    if called is None:
+        message = "The query, the form and the body of a request must not name different models"
+        return _error(path, 400, "invalid_request_error", "ambiguous_model", message)
+    models, calls = called
     if len(set(models)) > _MAX_MODELS:
         message = f"A request can name at most {_MAX_MODELS} models"
         return _error(path, 400, "invalid_request_error", "too_many_models", message)

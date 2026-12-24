@@ -50,16 +50,14 @@ def reserved(path, payload):
         ([], {"model": "A"}, ["A"]),
         ([], {"model": "A, B,A"}, ["A", "B", "A"]),
         ([], {"model": ["A", "B"]}, ["A", "B"]),
-        # LiteLLM's chat route calls the model in the query instead of the one in the body.
-        (["B"], {"model": "A"}, ["A", "B"]),
         (["A"], {"model": "A"}, ["A"]),
+        (["A,B", "A, B"], {"model": ["A", "B"]}, ["A", "B"]),
+        (["", " "], {"model": "A"}, ["A"]),
         ([], {"model": "A", "fallbacks": ["B", {"model": "C", "fallbacks": ["D"]}]}, ["A", "B", "C", "D"]),
         ([], {"model": "A", "context_window_fallbacks": [{"A": ["B"]}]}, ["A", "B"]),
         ([], {"model": "A", "router_settings_override": {"fallbacks": [{"A": ["B"]}]}}, ["A", "B"]),
         ([], {"model": "A", "fallbacks": ["A"]}, ["A"]),
-        (["B,B"], {"model": "A"}, ["A", "B", "B"]),
-        (["B,A,B"], {}, ["B", "A", "B"]),
-        (["A,A", "A"], {"model": "A"}, ["A", "A"]),
+        (["B,A,B"], {"fallbacks": ["C"]}, ["B", "A", "B", "C"]),
         # LiteLLM walks over these the way Python does, and takes the names of an object.
         ([], {"model": "A", "fallbacks": {"B": 1}}, ["A", "B"]),
         ([], {"model": "A", "fallbacks": [{"A": {"B": 1}}]}, ["A", "B"]),
@@ -70,14 +68,30 @@ def reserved(path, payload):
     ],
 )
 def test_every_model_a_request_may_call_is_found(in_query, payload, models):
-    assert called_models(in_query, payload) == models
+    assert called_models(in_query, payload).models == models
+
+
+@pytest.mark.parametrize(
+    ("outside", "model"), [(["B"], "A"), (["A,A"], "A"), (["B,A"], "A,B"), (["A", "B"], "B"), (["A", "B"], None)]
+)
+def test_different_models_in_two_places_cannot_be_told_apart(outside, model):
+    """Some of LiteLLM's routes take the query over the body, and some do not look at it."""
+    assert called_models(outside, {"model": model}) is None
+
+
+def test_thousands_of_names_are_read_in_no_time():
+    names = [f"m{i}" for i in range(6000)]
+    began = time.perf_counter()
+    called_models(names, {})
+    called_models([",".join(names)] * 10, {"model": names})
+    assert time.perf_counter() - began < 0.5
 
 
 def test_deeply_nested_fallbacks_do_not_break_the_reader():
     nested = ["B"]
     for _ in range(5000):
         nested = [{"x": nested}]
-    assert called_models([], {"model": "A", "fallbacks": nested}) == ["A", "B"]
+    assert called_models([], {"model": "A", "fallbacks": nested}).models == ["A", "B"]
 
 
 # ─── Estimate ─────────────────────────────────────────────────

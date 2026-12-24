@@ -283,6 +283,15 @@ async def test_a_fallback_is_paid_once_by_the_model_that_answered(upstreams, red
     assert await of_hong(redis) == [["B", "b1", ON_B, 1, 11, 7, 0, 0]]
 
 
+async def test_nobody_names_a_cheap_model_beside_the_one_that_is_called(upstreams, redis):
+    """LiteLLM's chat route calls the models of the query. By the body these answers would cost half."""
+    upstreams.answer = answered(None, [{"choices": [], "usage": USAGE}] * 2)
+    refused = await call("/v1/chat/completions?model=B,B", CHAT | {"model": "A,A"})
+    assert (refused.status_code, refused.json()["error"]["code"]) == (400, "ambiguous_model")
+    assert not upstreams.sent
+    assert await of_hong(redis) == []
+
+
 async def test_every_answer_to_a_comma_list_is_paid_by_its_model(upstreams, redis):
     answers = [{"choices": [], "usage": USAGE}, {"choices": [], "usage": USAGE | {"completion_tokens": 1}}]
     upstreams.answer = answered("", answers)

@@ -2,7 +2,6 @@
 
 import json
 import re
-from collections import Counter
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
@@ -53,25 +52,26 @@ def _fallbacks(payload: dict) -> Iterator[str]:
                 todo += item.values()
 
 
-def called_models(in_query: list[str], payload: Any) -> list[str]:
-    """Every model the request may call, once per call.
+class Called(NamedTuple):
+    models: list[str]  # every one the request may call: first those it does, in their order
+    calls: int  # how many calls it is. Models beyond that are only called instead of others.
 
-    ``in_query`` are the ``model`` query parameters, which LiteLLM's chat route prefers over
-    the body.
+
+def called_models(outside: list[str], payload: Any) -> Called | None:
+    """What a request calls. ``outside`` are the ``model`` values in its query and form.
+
+    None when two places name different models: LiteLLM's chat route takes the query over the body, and others do not
+    look at it. Nobody could then say what to count.
     """
     body = payload if isinstance(payload, dict) else {}
-    models = _names(body.get("model"))
-    for names in map(_names, in_query):
-        models += (Counter(names) - Counter(models)).elements() if models else names
+    models: list[str] = []
+    for names in map(_names, (body.get("model"), *outside)):
+        if names and models and names != models:
+            return None
+        models = models or names
     already = set(models)
     fallbacks = dict.fromkeys(n for f in _fallbacks(body) for n in _names(f))
-    return models + [n for n in fallbacks if n not in already]
-
-
-def calls_of(in_query: list[str], payload: Any) -> int:
-    """How many calls a request is. ``called_models`` may be more, as some are only called instead of others."""
-    body = payload if isinstance(payload, dict) else {}
-    return max(1, *(len(_names(value)) for value in (body.get("model"), *in_query)))
+    return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)))
 
 
 def _is_data_url(field: str, value: Any) -> bool:

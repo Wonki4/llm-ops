@@ -56,9 +56,9 @@ async def test_every_model_of_a_list_counts_over_all_models(upstreams, redis):
 @pytest.mark.parametrize("model", ["*", "A"])
 @pytest.mark.parametrize("in_query", ["A,A", "A,A,B"])
 async def test_a_list_in_the_query_counts_like_one_in_the_body(upstreams, redis, model, in_query):
-    """LiteLLM's chat route calls all of it, whatever the body says."""
     upstreams.backend.rules = [rule("user", 100, model=model)]
-    assert (await call(f"/v1/chat/completions?model={in_query}")).status_code == 200
+    body = {k: v for k, v in CHAT.items() if k != "model"}
+    assert (await call(f"/v1/chat/completions?model={in_query}", body)).status_code == 200
     assert await counted(redis, "r") == (len(in_query.split(",")) if model == "*" else 2)
 
 
@@ -218,14 +218,21 @@ async def test_the_key_litellm_would_use_is_counted_and_the_others_are_dropped(
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        ("/v1/chat/completions?model=A", CHAT | {"model": "free"}),
-        ("/v1/chat/completions%3Fmodel=A%26x=", CHAT | {"model": "free"}),
+        ("/v1/chat/completions?model=A", CHAT | {"model": ""}),
+        ("/v1/chat/completions%3Fmodel=A%26x=", CHAT | {"model": ""}),
         ("/v1/chat/completions", CHAT | {"model": "free,A"}),
         ("/v1/chat/completions", CHAT | {"model": "free", "fallbacks": ["A"]}),
     ],
 )
 async def test_naming_a_model_elsewhere_counts_too(upstreams, redis, path, body):
     assert [(await call(path, body)).status_code for _ in range(3)] == [200, 200, 429]
+
+
+@pytest.mark.parametrize("query", ["?model=A", "%3Fmodel=A%26x="])
+async def test_another_model_in_the_query_is_refused(upstreams, redis, query):
+    refused = await call(f"/v1/chat/completions{query}", CHAT | {"model": "free"})
+    assert (refused.status_code, refused.json()["error"]["code"]) == (400, "ambiguous_model")
+    assert not upstreams.sent
 
 
 async def test_a_name_for_two_models_counts_for_both(upstreams, redis):
