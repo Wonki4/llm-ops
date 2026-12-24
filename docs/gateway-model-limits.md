@@ -50,8 +50,18 @@ Redis는 6 이상이어야 합니다. 게이트웨이가 합계를 찾느라 모
 
 ### Redis 클러스터를 쓸 때
 
-`APP_REDIS_URL`에 클러스터의 노드 주소 하나를 넣습니다. 예를 들면 `redis://:<비밀번호>@redis-cluster:6379`입니다. 게이트웨이가
-클러스터인지 스스로 알아내고 나머지 샤드를 찾습니다. 노드가 바뀌어도 찾을 수 있게 모든 노드로 이어지는 서비스 이름을 권합니다.
+`APP_REDIS_URL`에 클러스터의 노드 주소를 쉼표로 이어 넣습니다. 비밀번호는 맨 앞에 한 번만 씁니다.
+
+```
+redis://:<비밀번호>@10.0.0.1:6379,10.0.0.2:6379,10.0.0.3:6379
+```
+
+게이트웨이는 답하는 노드 하나에 나머지 노드를 물어봅니다. 그래서 주소는 그 노드를 찾는 데만 쓰고, 마스터와 replica를 가려 적지
+않아도 됩니다. 적은 노드 가운데 하나만 살아 있으면 되니, 서로 다른 서버에 있는 노드를 세 개쯤 적으세요. 모두 적어도 됩니다.
+모든 노드로 이어지는 이름이 있으면 `redis://:<비밀번호>@redis-cluster:6379`처럼 그 이름 하나만 적어도 됩니다.
+
+비밀번호가 들어가는 주소는 `gateway-config`가 아니라 `gateway-secrets`에 넣습니다. 비밀번호의 특수문자는 `%40`(@), `%2F`(/)처럼
+바꿔 씁니다. 주소를 여러 개 적는 방법은 클러스터에서만 됩니다. 클러스터가 아닌 Redis를 여러 개 적으면 아무것도 세지 않습니다.
 
 게이트웨이는 팀과 사람을 64개 묶음으로 나눠 샤드에 고르게 둡니다. 한 팀과 그 팀원, 그 팀의 키는 같은 샤드에 있습니다.
 요청은 마스터에 보내고, 마스터가 죽으면 이어받은 replica를 찾아갑니다. 게이트웨이를 다시 시작하지 않아도 됩니다.
@@ -369,5 +379,13 @@ Rate limit reached for model A: 100 requests per minute per user (personal keys)
 | `Redis does not take what was spent, keeping it until it does` | 쓴 금액을 게이트웨이가 기억하고 있습니다 |
 | `Redis did not come back. What was spent since is lost` | Redis가 없는 동안 게이트웨이가 꺼져 그 금액이 사라졌습니다 |
 | `Some responses did not end. What they cost is lost` | 게이트웨이가 꺼질 때 답변을 끝내지 못해 그 금액을 세지 못했습니다 |
+
+`Redis cannot count rate limits` 줄 끝에 이런 이유가 나오면 `APP_REDIS_URL`을 고칩니다.
+
+| 줄 끝의 이유 | 고칠 것 |
+|---|---|
+| `APP_REDIS_URL cannot be read` | 주소를 읽지 못했습니다. 포트 번호와 비밀번호의 특수문자를 확인하세요 |
+| `cluster support disabled` | 주소를 여러 개 적었는데 클러스터가 아닙니다. 하나만 적거나 클러스터의 노드를 적으세요 |
+| `Connect call failed`, `Timeout connecting` | 적은 노드 어디에도 닿지 못했거나, 클러스터가 알려 준 주소에 닿지 못했습니다 |
 
 기능을 끄려면 `APP_REDIS_URL`을 비우고 게이트웨이를 다시 시작합니다. 정해 둔 한도와 예산, 그동안 쓴 금액은 지워지지 않습니다. 꺼져 있던 동안의 금액은 기록에 없습니다.
