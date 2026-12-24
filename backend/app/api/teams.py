@@ -1034,7 +1034,8 @@ async def update_member_key_limits(
     """Update TPM/RPM on a team member's key. Requires team admin or super user.
 
     Propagates the change to LiteLLM's VerificationToken via /key/update so the
-    proxy's in-memory cache and DB stay in sync.
+    proxy's in-memory cache and DB stay in sync. The gateway's default for each
+    key goes on beside it: only a super user may replace that.
     """
     await require_team_admin(user, team_id, litellm_db)
 
@@ -1051,7 +1052,7 @@ async def update_member_key_limits(
         raise HTTPException(status_code=400, detail="Key does not belong to this team/member")
 
     limits = {"tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
-    await follow_rate(db, Subject("key", key_hash=token), user.user_id, limits)
+    await follow_rate(db, Subject("key", key_hash=token), user.user_id, limits, only_own=True)
     await litellm.update_key(token, **limits)
     return {"status": "updated", "tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
 

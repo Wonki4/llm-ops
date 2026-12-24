@@ -618,11 +618,19 @@ async def follow_litellm(
 
 
 async def follow_rate(
-    db: AsyncSession, subject: Subject, by: str, changed: Mapping[str, Any], groups: Iterable[str] = ()
+    db: AsyncSession,
+    subject: Subject,
+    by: str,
+    changed: Mapping[str, Any],
+    groups: Iterable[str] = (),
+    *,
+    only_own: bool = False,
 ) -> None:
     """The same for TPM and RPM over all models. ``changed`` is what LiteLLM was given, whatever else is in it.
 
-    What was not changed there stays as it applied here. ``groups`` are those of a person, the first one first.
+    What was not changed there stays as it applied here, and who is given just what already applies gets no value of
+    their own. ``groups`` are those of a person, the first one first. ``only_own`` is for a screen that does not show
+    the default: it changes the value the subject has of its own, and never replaces the default by one.
     """
     names = ("tpm_limit", "rpm_limit")
     if not any(name in changed for name in names):
@@ -631,11 +639,13 @@ async def follow_rate(
     own, other = found.get(ALL_MODELS, Found())
     nothing = None, None
     behind = (other.tpm, other.rpm) if other else nothing
-    if own is None and behind == nothing:
+    if own is None and (only_own or behind == nothing):
         return
     applied = (own.tpm, own.rpm) if own else behind
     pairs = zip(names, applied, strict=True)
     rate = tuple(limit_or_none(changed[name], NO_RATE) if name in changed else value for name, value in pairs)
+    if own is None and rate == behind:
+        return
     if rate == behind == nothing:
         await _drop(db, RateLimit, subject, ALL_MODELS)
     else:

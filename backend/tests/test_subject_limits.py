@@ -664,6 +664,18 @@ async def test_a_rate_changed_in_litellm_is_followed_only_where_a_new_one_applie
     assert await limits(db) == {}
 
 
+async def test_a_rate_sent_as_it_already_applies_is_no_own_one(db):
+    """Dialogs send TPM and RPM along with a budget. Who only got a budget goes on following the others."""
+    of_hong = ("team_user", "team-x", "HONG", "*")
+    await limit(db, EACH, "*", tpm=30, rpm=3)
+    await follow_rate(db, HONG, "SYSTEM", {"tpm_limit": 30, "rpm_limit": 3})
+    await follow_rate(db, HONG, "SYSTEM", {"rpm_limit": 3})
+    assert of_hong not in await limits(db)
+    await limit(db, HONG, "*", tpm=70, rpm=7)
+    await follow_rate(db, HONG, "SYSTEM", {"tpm_limit": 30, "rpm_limit": 3})
+    assert (await limits(db))[of_hong] == (30, 3), "an own one stays an own one"
+
+
 async def test_a_rate_changed_in_litellm_counts_against_the_persons_groups(db):
     await limit(db, VIP, "*", tpm=30, rpm=3)
     await follow_rate(db, PERSON, "SYSTEM", {"tpm_limit": 70})

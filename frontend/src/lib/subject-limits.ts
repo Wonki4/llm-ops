@@ -188,6 +188,12 @@ export function listedRows(rows: LimitRow[]): LimitRow[] {
   return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
 }
 
+/** TPM or RPM to send along with a budget. Null leaves it as it is: sent again, a common value would become the member's own. */
+export function changedRate(typed: string, now: number | null): number | null {
+  const text = typed.trim();
+  return text === "" || Number(text) === now ? null : Number(text);
+}
+
 /** Whether the row has values of the subject's own, here or only in LiteLLM. */
 export function canGiveUp(row: LimitRow): boolean {
   return row.own_budget || row.own_rate || !!litellmBudget(row)?.own;

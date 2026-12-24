@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changesOf, listedRows, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -26,6 +26,11 @@ const typing = (rows, model, part) => {
   return { rows, values: { ...values, [model]: { ...values[model], ...part } } };
 };
 const edit = (model, part) => typing(rows, model, part);
+
+test("a rate is sent along only when it was changed", () => {
+  const sent = [["", null], ["100", 100], [" 100 ", 100], ["", 100], ["200", 100], ["200", null], ["0", null]].map((x) => changedRate(...x));
+  assert.deepEqual(sent, [null, null, null, null, 200, 200, 0]);
+});
 
 test("nothing typed is nothing to save", () => {
   assert.deepEqual(changesOf(startEdit(rows)), []);

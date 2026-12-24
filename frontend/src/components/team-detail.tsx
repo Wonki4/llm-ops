@@ -20,6 +20,7 @@ import { KeyLimitsHint, KeyLimitsRow, TeamLimits, useKeyLimits } from "@/compone
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
+import { changedRate } from "@/lib/subject-limits";
 import { TeamBoostHistory } from "@/components/team-boost-history";
 import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
@@ -1432,8 +1433,8 @@ export function MembersTab({ teamId }: { teamId: string }) {
                     teamId,
                     userId: budgetChangeTarget.userId,
                     maxBudget: Number(budgetAmount),
-                    tpmLimit: budgetTpm.trim() === "" ? null : Number(budgetTpm),
-                    rpmLimit: budgetRpm.trim() === "" ? null : Number(budgetRpm),
+                    tpmLimit: changedRate(budgetTpm, budgetChangeTarget.currentTpm),
+                    rpmLimit: changedRate(budgetRpm, budgetChangeTarget.currentRpm),
                   },
                   {
                     onSuccess: () => {

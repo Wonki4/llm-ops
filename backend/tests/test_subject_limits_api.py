@@ -289,6 +289,18 @@ async def test_the_limits_of_a_key_follow_its_edit(portal, db, litellm):  # noqa
     assert await limits(db) == {of_key: (9, None)}
 
 
+@pytest.mark.parametrize("who", [LEAD, ADMIN])
+async def test_the_limits_of_a_key_in_the_list_of_members_never_replace_the_default(portal, db, litellm, who):  # noqa: F811
+    """That dialog does not show the default, so whoever types a TPM would lift its RPM unasked."""
+    await limit(db, Subject("key"), "*", rpm=60)
+    sign_in(who, db)
+    for rate in ({"tpm_limit": 50000, "rpm_limit": None}, {"tpm_limit": None, "rpm_limit": None}):
+        path = f"/api/teams/team-x/members/HONG/keys/{KEY1}/limits"
+        assert (await portal.patch(path, json=rate)).status_code == 200
+        litellm.update_key.assert_awaited_with(KEY1, **rate)
+        assert await db.scalar(text("SELECT count(*) FROM custom_model_rate_limit")) == 1
+
+
 async def test_the_limits_of_a_person_follow_the_ones_beside_their_access(portal, db, litellm):  # noqa: F811
     sign_in(ADMIN, db)
     path, of_hong = "/api/admin/users/HONG/personal-access", ("user", "", "HONG", "*")
