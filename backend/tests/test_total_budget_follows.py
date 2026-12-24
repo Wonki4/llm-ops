@@ -169,8 +169,8 @@ async def test_the_member_list_shows_the_budget_that_applies(portal, db):
     }
 
 
-async def test_the_member_list_shows_the_default_that_holds_a_key(portal, db):
-    """Beside what LiteLLM has for the key, unless the key has a value of its own."""
+async def test_the_member_list_shows_what_the_gateway_has_for_a_key(portal, db):
+    """Beside what LiteLLM has for it: the default, unless the key has a value of its own."""
     await db.execute(
         text("CREATE TEMP TABLE custom_team_membership(user_id text, team_id text, expires_at timestamp, status text)")
     )
@@ -179,14 +179,14 @@ async def test_the_member_list_shows_the_default_that_holds_a_key(portal, db):
 
     async def shown():
         members = (await portal.get("/api/teams/team-x/members")).json()["members"]
-        names = ("tpm_limit", "rpm_limit", "default_tpm", "default_rpm")
+        names = ("tpm_limit", "rpm_limit", "default_tpm", "default_rpm", "own_tpm", "own_rpm")
         return {key["token"]: tuple(key[name] for name in names) for m in members for key in m["keys"]}
 
-    assert await shown() == {KEY1: (500, None, None, None), KEY3: (None, None, None, None)}
+    assert await shown() == {KEY1: (500, None, None, None, None, None), KEY3: (None,) * 6}
     await limit(db, Subject("key"), "*", tpm=100, rpm=6)
     await limit(db, Subject("key"), "glm-5", tpm=1)
     await limit(db, Subject("key", key_hash=KEY3), "*", tpm=900)
-    assert await shown() == {KEY1: (500, None, 100, 6), KEY3: (None, None, None, None)}
+    assert await shown() == {KEY1: (500, None, 100, 6, None, None), KEY3: (None, None, None, None, 900, None)}
 
 
 async def test_my_budget_in_a_team(client, db):

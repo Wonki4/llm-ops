@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, lowerRate, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, lowerRate, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -34,6 +34,11 @@ test("a rate is sent along only when it was changed", () => {
 
 test("of two rates that both hold the lower one is shown", () => {
   assert.deepEqual([[null, null], [5, null], [null, 5], [7, 5], [0, 5]].map((x) => lowerRate(...x)), [null, 5, 5, 5, 0]);
+});
+
+test("nobody types more than the most they may", () => {
+  const typed = [["", 5], ["5", 5], ["6", 5], ["1", 0], ["900000", null]];
+  assert.deepEqual(typed.map((x) => aboveMost(...x)), [false, false, true, true, false]);
 });
 
 test("nothing typed is nothing to save", () => {

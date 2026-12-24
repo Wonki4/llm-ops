@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
-import { useTeamDetail, useTeamMembers, useTeamUsage, useDeleteKey, useRevealKey, useTeamModelCatalog, useChangeMemberRole, useChangeMemberBudget, useSetMemberExpiry, useRemoveTeamMember, useCreateBudgetRequest, useUpdateTeamSettings, useUpdateMemberKeyLimits, usePortalSettings, useCreateBudgetBoost, useCancelBudgetBoost } from "@/hooks/use-api";
+import { useTeamDetail, useTeamMembers, useTeamUsage, useDeleteKey, useRevealKey, useTeamModelCatalog, useChangeMemberRole, useChangeMemberBudget, useSetMemberExpiry, useRemoveTeamMember, useCreateBudgetRequest, useUpdateTeamSettings, useUpdateMemberKeyLimits, usePortalSettings, useCreateBudgetBoost, useCancelBudgetBoost, useMe } from "@/hooks/use-api";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
 import { InputTokens } from "@/components/input-tokens";
@@ -20,7 +20,8 @@ import { KeyLimitsHint, KeyLimitsRow, TeamLimits, useKeyLimits } from "@/compone
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
-import { changedRate, lowerRate } from "@/lib/subject-limits";
+import { aboveMost, changedRate, lowerRate } from "@/lib/subject-limits";
+import { cn } from "@/lib/utils";
 import { TeamBoostHistory } from "@/components/team-boost-history";
 import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
@@ -953,13 +954,21 @@ export function MembersTab({ teamId }: { teamId: string }) {
     currentRpm: number | null;
     defaultTpm: number | null;
     defaultRpm: number | null;
+    mostTpm: number | null;
+    mostRpm: number | null;
+    /** Nothing keeps a team admin from raising it. */
+    free: boolean;
   } | null>(null);
-  const keyDefault = [
-    keyLimitsTarget?.defaultTpm != null && `TPM ${keyLimitsTarget.defaultTpm.toLocaleString()}`,
-    keyLimitsTarget?.defaultRpm != null && `RPM ${keyLimitsTarget.defaultRpm.toLocaleString()}`,
-  ].filter(Boolean).join(" / ");
+  // What a super admin set for a key is the most a team admin can give it. A super admin changes it here.
+  const isSuperAdmin = useMe().data?.role === "super_user";
+  const rateText = (tpm?: number | null, rpm?: number | null) =>
+    [tpm != null && `TPM ${tpm.toLocaleString()}`, rpm != null && `RPM ${rpm.toLocaleString()}`].filter(Boolean).join(" / ");
+  const keyDefault = rateText(keyLimitsTarget?.defaultTpm, keyLimitsTarget?.defaultRpm);
+  const keyMost = rateText(keyLimitsTarget?.mostTpm, keyLimitsTarget?.mostRpm);
   const [tpmInput, setTpmInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
+  const tpmTooHigh = aboveMost(tpmInput, keyLimitsTarget?.mostTpm ?? null);
+  const rpmTooHigh = aboveMost(rpmInput, keyLimitsTarget?.mostRpm ?? null);
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ userId: string; currentIsAdmin: boolean } | null>(null);
   const [budgetChangeTarget, setBudgetChangeTarget] = useState<{ userId: string; currentBudget: number | null; currentPeriod: string | null; currentTpm: number | null; currentRpm: number | null } | null>(null);
   const [budgetAmount, setBudgetAmount] = useState("");
@@ -1247,13 +1256,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                       <div>
                                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">TPM</div>
                                         <div className="font-medium tabular-nums">
-                                          {lowerRate(key.tpm_limit, key.default_tpm)?.toLocaleString() ?? t("unlimited")}
+                                          {lowerRate(key.tpm_limit, key.own_tpm ?? key.default_tpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                       <div>
                                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">RPM</div>
                                         <div className="font-medium tabular-nums">
-                                          {lowerRate(key.rpm_limit, key.default_rpm)?.toLocaleString() ?? t("unlimited")}
+                                          {lowerRate(key.rpm_limit, key.own_rpm ?? key.default_rpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                     </div>
@@ -1263,17 +1272,22 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                       className="h-7 px-2 text-xs text-muted-foreground"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        const tpm = lowerRate(key.tpm_limit, key.own_tpm);
+                                        const rpm = lowerRate(key.rpm_limit, key.own_rpm);
                                         setKeyLimitsTarget({
                                           userId: member.user_id,
                                           token: key.token,
                                           keyAlias: key.key_alias,
-                                          currentTpm: lowerRate(key.tpm_limit, key.default_tpm),
-                                          currentRpm: lowerRate(key.rpm_limit, key.default_rpm),
+                                          currentTpm: lowerRate(tpm, key.default_tpm),
+                                          currentRpm: lowerRate(rpm, key.default_rpm),
                                           defaultTpm: key.default_tpm,
                                           defaultRpm: key.default_rpm,
+                                          mostTpm: isSuperAdmin ? null : key.own_tpm,
+                                          mostRpm: isSuperAdmin ? null : key.own_rpm,
+                                          free: key.own_tpm === null && key.own_rpm === null,
                                         });
-                                        setTpmInput(key.tpm_limit != null ? String(key.tpm_limit) : "");
-                                        setRpmInput(key.rpm_limit != null ? String(key.rpm_limit) : "");
+                                        setTpmInput(tpm != null ? String(tpm) : "");
+                                        setRpmInput(rpm != null ? String(rpm) : "");
                                       }}
                                     >
                                       {t("actionEdit")}
@@ -1651,7 +1665,8 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder={keyLimitsTarget?.defaultTpm?.toLocaleString() ?? t("unlimited")}
+                  placeholder={(keyLimitsTarget?.mostTpm ?? keyLimitsTarget?.defaultTpm)?.toLocaleString() ?? t("unlimited")}
+                  aria-invalid={tpmTooHigh}
                   value={tpmInput}
                   onChange={(e) => setTpmInput(e.target.value)}
                 />
@@ -1662,15 +1677,23 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder={keyLimitsTarget?.defaultRpm?.toLocaleString() ?? t("unlimited")}
+                  placeholder={(keyLimitsTarget?.mostRpm ?? keyLimitsTarget?.defaultRpm)?.toLocaleString() ?? t("unlimited")}
+                  aria-invalid={rpmTooHigh}
                   value={rpmInput}
                   onChange={(e) => setRpmInput(e.target.value)}
                 />
               </div>
             </div>
-            <p className="text-xs break-keep text-muted-foreground">
-              {keyDefault ? t("keyLimitsDefault", { limits: keyDefault }) : t("keyLimitsEmpty")}
+            <p className={cn("text-xs break-keep", tpmTooHigh || rpmTooHigh ? "text-destructive" : "text-muted-foreground")}>
+              {keyMost ? t("keyLimitsMost", { limits: keyMost }) : keyDefault ? t("keyLimitsDefault", { limits: keyDefault }) : t("keyLimitsEmpty")}
             </p>
+            {isSuperAdmin && keyLimitsTarget?.free && (
+              <p className="text-xs break-keep text-muted-foreground">
+                {t.rich("keyLimitsHold", {
+                  link: (text) => <Link className="underline" href={`/admin/users/${encodeURIComponent(keyLimitsTarget.userId)}?tab=keys`}>{text}</Link>,
+                })}
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button
@@ -1684,7 +1707,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
               {tc("cancel")}
             </Button>
             <Button
-              disabled={updateKeyLimitsMutation.isPending}
+              disabled={updateKeyLimitsMutation.isPending || tpmTooHigh || rpmTooHigh}
               onClick={() => {
                 if (!keyLimitsTarget) return;
                 updateKeyLimitsMutation.mutate(

@@ -199,6 +199,11 @@ export function lowerRate(one: number | null, other: number | null): number | nu
   return one === null || other === null ? (one ?? other) : Math.min(one, other);
 }
 
+/** Whether someone typed more than the most they may. Null is no such number. */
+export function aboveMost(typed: string, most: number | null): boolean {
+  return typed !== "" && most !== null && Number(typed) > most;
+}
+
 /** Whether the row has values of the subject's own, here or only in LiteLLM. */
 export function canGiveUp(row: LimitRow): boolean {
   return row.own_budget || row.own_rate || !!litellmBudget(row)?.own;

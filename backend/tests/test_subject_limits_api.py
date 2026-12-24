@@ -283,10 +283,38 @@ async def test_the_limits_of_a_key_follow_its_edit(portal, db, litellm):  # noqa
     assert await limits(db) == {of_key: (1, 1)}
     assert (await portal.patch(path, json={"rpm_limit": 8})).status_code == 200
     assert await limits(db) == {of_key: (1, 8)}
-    sign_in(LEAD, db)
     path = f"/api/teams/team-x/members/HONG/keys/{KEY1}/limits"
     assert (await portal.patch(path, json={"tpm_limit": 9, "rpm_limit": None})).status_code == 200
     assert await limits(db) == {of_key: (9, None)}
+
+
+async def test_a_team_admin_cannot_raise_a_key_above_what_was_set_for_it(portal, db, litellm):  # noqa: F811
+    path = f"/api/teams/team-x/members/HONG/keys/{KEY1}/limits"
+    await limit(db, Subject("key", key_hash=KEY1), "*", tpm=10000)
+    sign_in(LEAD, db)
+    for tpm, status in ((10001, 403), (900000, 403), (-1, 422)):
+        answer = await portal.patch(path, json={"tpm_limit": tpm, "rpm_limit": 5})
+        assert answer.status_code == status
+        if status == 403:
+            assert answer.json()["detail"] == "Only a super user can raise this key above 10,000 TPM"
+    assert not litellm.update_key.called
+    # Empty is what was set, also in LiteLLM: it holds the calls that do not come through this gateway.
+    for typed, stored in (((5000, 700), (5000, 700)), ((10000, None), (10000, None)), ((None, None), (10000, None))):
+        answer = await portal.patch(path, json=dict(zip(("tpm_limit", "rpm_limit"), typed, strict=True)))
+        rate = dict(zip(("tpm_limit", "rpm_limit"), stored, strict=True))
+        assert (answer.status_code, answer.json()) == (200, {"status": "updated", **rate})
+        litellm.update_key.assert_awaited_with(KEY1, **rate)
+    assert await limits(db) == {("key", "", "", "*"): (10000, None)}, "what a super user set stays"
+
+
+async def test_a_team_admin_cannot_raise_the_rpm_of_a_key_either(portal, db, litellm):  # noqa: F811
+    await limit(db, Subject("key", key_hash=KEY1), "*", rpm=0)
+    sign_in(LEAD, db)
+    path = f"/api/teams/team-x/members/HONG/keys/{KEY1}/limits"
+    answer = await portal.patch(path, json={"tpm_limit": 900000, "rpm_limit": 1})
+    assert (answer.status_code, answer.json()["detail"]) == (403, "Only a super user can raise this key above 0 RPM")
+    assert (await portal.patch(path, json={"tpm_limit": 900000, "rpm_limit": None})).status_code == 200
+    litellm.update_key.assert_awaited_once_with(KEY1, tpm_limit=900000, rpm_limit=0)
 
 
 @pytest.mark.parametrize("who", [LEAD, ADMIN])

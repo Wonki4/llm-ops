@@ -1806,6 +1806,8 @@
     "keyLimitsDesc": "'s key{keyAlias} gets a new TPM and RPM.",
     "keyLimitsEmpty": "Leave blank for unlimited.",
     "keyLimitsDefault": "Default of every key: {limits}. Leaving a field blank or typing a higher number does not lift it.",
+    "keyLimitsMost": "Set for this key by a super admin: {limits}. You can go lower but not higher, and a blank field keeps it.",
+    "keyLimitsHold": "To keep a team admin from raising it, set a new value on the <link>Keys tab of the user's page</link>.",
     "currentTpm": "Current TPM",
     "currentRpm": "Current RPM",
     "keyLimitsSuccess": "Key limits updated.",

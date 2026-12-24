@@ -332,6 +332,9 @@ export interface MemberKey {
   /** The default of every key, where it holds this one besides. */
   default_tpm: number | null;
   default_rpm: number | null;
+  /** What a super admin set for this key in the gateway. A team admin can give it no more. */
+  own_tpm: number | null;
+  own_rpm: number | null;
 }
 
 export interface TeamMember {
