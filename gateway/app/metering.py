@@ -317,7 +317,7 @@ async def _acquire(
 ) -> tuple[Owner | None, list[list[Limit]], Reservation | Refusal | Spent | None]:
     """Hold a request against all that applies to its key. Also returns whose that is, and the limits of each model.
 
-    All models together count only the first ``calls``.
+    ``calls`` is how many calls it is. All models together count that, and not every model it names.
     """
     names = list(dict.fromkeys(models))
     # One after the other: only the first has something to wait for, and that only for a new key.
@@ -326,11 +326,11 @@ async def _acquire(
     owner = await owner_of(key)
     per_call = [limits_of[name] for name in models]
     claims: dict[Limit, tuple[int, int]] = {}
-    for i, limits in enumerate(per_call):
+    for limits in per_call:
         for limit in limits:
-            if i < calls or limit.model != ALL_MODELS:
-                requests, tokens = claims.get(limit, (0, 0))
-                claims[limit] = (requests + 1, tokens + reserved)
+            requests, _ = claims.get(limit, (0, 0))
+            requests = calls if limit.model == ALL_MODELS else requests + 1
+            claims[limit] = (requests, requests * reserved)
     answer = await rate_limit.acquire(claims, budgets)
     if isinstance(answer, Missing):
         await spend.load(answer.budgets)
@@ -358,7 +358,8 @@ async def admit(
         in_form, payload = await _read(request, body)
     except RecursionError:
         return _too_deep(path)
-    models = called_models([*target.params.get_list("model"), *in_form], payload)
+    outside = [*target.params.get_list("model"), *in_form]
+    models, calls = called_models(outside, payload), calls_of(outside, payload)
     if len(set(models)) > _MAX_MODELS:
         message = f"A request can name at most {_MAX_MODELS} models"
         return _error(path, 400, "invalid_request_error", "too_many_models", message)
@@ -373,7 +374,7 @@ async def admit(
         return _too_deep(path)
 
     while True:
-        owner, per_call, answer = await _acquire(key, models, calls_of(payload), likely.reserved)
+        owner, per_call, answer = await _acquire(key, models, calls, likely.reserved)
         if not isinstance(answer, Refusal | Spent) or not await owner_changed(key, owner):
             break
     if isinstance(answer, Refusal):

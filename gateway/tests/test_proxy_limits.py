@@ -53,6 +53,15 @@ async def test_every_model_of_a_list_counts_over_all_models(upstreams, redis):
     assert (await counted(redis, "r"), await counted(redis, "t")) == (4, 4 * 18)
 
 
+@pytest.mark.parametrize("model", ["*", "A"])
+@pytest.mark.parametrize("in_query", ["A,A", "A,A,B"])
+async def test_a_list_in_the_query_counts_like_one_in_the_body(upstreams, redis, model, in_query):
+    """LiteLLM's chat route calls all of it, whatever the body says."""
+    upstreams.backend.rules = [rule("user", 100, model=model)]
+    assert (await call(f"/v1/chat/completions?model={in_query}")).status_code == 200
+    assert await counted(redis, "r") == (len(in_query.split(",")) if model == "*" else 2)
+
+
 # ─── Refusing ─────────────────────────────────────────────────
 
 

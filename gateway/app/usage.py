@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
@@ -60,14 +61,17 @@ def called_models(in_query: list[str], payload: Any) -> list[str]:
     """
     body = payload if isinstance(payload, dict) else {}
     models = _names(body.get("model"))
-    others = [*_names(in_query), *(n for f in _fallbacks(body) for n in _names(f))]
+    for names in map(_names, in_query):
+        models += (Counter(names) - Counter(models)).elements() if models else names
     already = set(models)
-    return models + [n for n in dict.fromkeys(others) if n not in already]
+    fallbacks = dict.fromkeys(n for f in _fallbacks(body) for n in _names(f))
+    return models + [n for n in fallbacks if n not in already]
 
 
-def calls_of(payload: Any) -> int:
-    """How many of ``called_models``, the first ones, are called for sure. Any other is called instead of one."""
-    return max(1, len(_names(payload.get("model")))) if isinstance(payload, dict) else 1
+def calls_of(in_query: list[str], payload: Any) -> int:
+    """How many calls a request is. ``called_models`` may be more, as some are only called instead of others."""
+    body = payload if isinstance(payload, dict) else {}
+    return max(1, *(len(_names(value)) for value in (body.get("model"), *in_query)))
 
 
 def _is_data_url(field: str, value: Any) -> bool:

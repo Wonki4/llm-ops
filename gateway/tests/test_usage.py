@@ -57,6 +57,9 @@ def reserved(path, payload):
         ([], {"model": "A", "context_window_fallbacks": [{"A": ["B"]}]}, ["A", "B"]),
         ([], {"model": "A", "router_settings_override": {"fallbacks": [{"A": ["B"]}]}}, ["A", "B"]),
         ([], {"model": "A", "fallbacks": ["A"]}, ["A"]),
+        (["B,B"], {"model": "A"}, ["A", "B", "B"]),
+        (["B,A,B"], {}, ["B", "A", "B"]),
+        (["A,A", "A"], {"model": "A"}, ["A", "A"]),
         # LiteLLM walks over these the way Python does, and takes the names of an object.
         ([], {"model": "A", "fallbacks": {"B": 1}}, ["A", "B"]),
         ([], {"model": "A", "fallbacks": [{"A": {"B": 1}}]}, ["A", "B"]),
