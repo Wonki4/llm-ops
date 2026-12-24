@@ -29,7 +29,7 @@ from app.services.member_budget_boost import (
 )
 from app.services.model_budgets import Subject
 from app.services.subject_limits import change_member_budget as set_member_budget
-from app.services.subject_limits import default_rates, follow_rate
+from app.services.subject_limits import follow_rate, rates_of_keys
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
 
@@ -532,9 +532,9 @@ async def list_team_members(
     # 5. Group keys by user_id
     keys_by_user: dict[str, list[dict]] = {uid: [] for uid in paged_ids}
     keys = list(keys_result.mappings())
-    defaults = await default_rates(db, [k["token"] for k in keys])
+    rates = await rates_of_keys(db, [k["token"] for k in keys])
     for k in keys:
-        default_tpm, default_rpm = defaults[k["token"]]
+        (own_tpm, own_rpm), (default_tpm, default_rpm) = rates[k["token"]]
         keys_by_user[k["user_id"]].append(
             {
                 "token": k["token"],
@@ -550,6 +550,8 @@ async def list_team_members(
                 "rpm_limit": k["rpm_limit"],
                 "default_tpm": default_tpm,
                 "default_rpm": default_rpm,
+                "own_tpm": own_tpm,
+                "own_rpm": own_rpm,
             }
         )
 
@@ -1021,8 +1023,8 @@ async def list_budget_boosts(
 
 
 class UpdateMemberKeyLimitsRequest(BaseModel):
-    tpm_limit: int | None = None
-    rpm_limit: int | None = None
+    tpm_limit: int | None = Field(None, ge=0)
+    rpm_limit: int | None = Field(None, ge=0)
 
 
 @router.patch("/{team_id}/members/{member_id}/keys/{token}/limits")
@@ -1040,7 +1042,10 @@ async def update_member_key_limits(
 
     Propagates the change to LiteLLM's VerificationToken via /key/update so the
     proxy's in-memory cache and DB stay in sync. The gateway's default for each
-    key goes on beside it, and the screen says so: only a super user may replace it.
+    key goes on beside it, and the screen says so.
+
+    What a super user set for the key is the most a team admin can give it, and stays as it is. LiteLLM never gets
+    more than that either, as it also holds the calls that do not come through the gateway.
     """
     await require_team_admin(user, team_id, litellm_db)
 
@@ -1057,9 +1062,20 @@ async def update_member_key_limits(
         raise HTTPException(status_code=400, detail="Key does not belong to this team/member")
 
     limits = {"tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
-    await follow_rate(db, Subject("key", key_hash=token), user.user_id, limits, only_own=True)
+    if user.global_role == GlobalRole.SUPER_USER:
+        await follow_rate(db, Subject("key", key_hash=token), user.user_id, limits, only_own=True)
+    else:
+        own_tpm, own_rpm = (await rates_of_keys(db, [token]))[token].own
+        for name, most, unit in (("tpm_limit", own_tpm, "TPM"), ("rpm_limit", own_rpm, "RPM")):
+            if most is None:
+                continue
+            if limits[name] is None:
+                limits[name] = most
+            elif limits[name] > most:
+                detail = f"Only a super user can raise this key above {most:,} {unit}"
+                raise HTTPException(status_code=403, detail=detail)
     await litellm.update_key(token, **limits)
-    return {"status": "updated", "tpm_limit": body.tpm_limit, "rpm_limit": body.rpm_limit}
+    return {"status": "updated", **limits}
 
 
 class SetMemberExpiryRequest(BaseModel):

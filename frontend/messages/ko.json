@@ -1806,6 +1806,7 @@
     "keyLimitsDesc": "님의 키{keyAlias}의 TPM과 RPM을 바꿉니다.",
     "keyLimitsEmpty": "비워두면 무제한입니다.",
     "keyLimitsDefault": "모든 키의 기본값: {limits}. 비우거나 더 큰 값을 적어도 이 기본값을 넘어 쓸 수 없습니다.",
+    "keyLimitsMost": "최고 관리자가 이 키에 정한 값: {limits}. 이보다 크게 바꿀 수 없고, 비우면 이 값이 그대로 적용됩니다.",
     "currentTpm": "현재 TPM",
     "currentRpm": "현재 RPM",
     "keyLimitsSuccess": "키 제한이 변경되었습니다.",
