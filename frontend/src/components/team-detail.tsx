@@ -956,6 +956,8 @@ export function MembersTab({ teamId }: { teamId: string }) {
     defaultRpm: number | null;
     mostTpm: number | null;
     mostRpm: number | null;
+    /** Nothing keeps a team admin from raising it. */
+    free: boolean;
   } | null>(null);
   // What a super admin set for a key is the most a team admin can give it. A super admin changes it here.
   const isSuperAdmin = useMe().data?.role === "super_user";
@@ -1282,6 +1284,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                           defaultRpm: key.default_rpm,
                                           mostTpm: isSuperAdmin ? null : key.own_tpm,
                                           mostRpm: isSuperAdmin ? null : key.own_rpm,
+                                          free: key.own_tpm === null && key.own_rpm === null,
                                         });
                                         setTpmInput(tpm != null ? String(tpm) : "");
                                         setRpmInput(rpm != null ? String(rpm) : "");
@@ -1684,6 +1687,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
             <p className={cn("text-xs break-keep", tpmTooHigh || rpmTooHigh ? "text-destructive" : "text-muted-foreground")}>
               {keyMost ? t("keyLimitsMost", { limits: keyMost }) : keyDefault ? t("keyLimitsDefault", { limits: keyDefault }) : t("keyLimitsEmpty")}
             </p>
+            {isSuperAdmin && keyLimitsTarget?.free && (
+              <p className="text-xs break-keep text-muted-foreground">
+                {t.rich("keyLimitsHold", {
+                  link: (text) => <Link className="underline" href={`/admin/users/${encodeURIComponent(keyLimitsTarget.userId)}?tab=keys`}>{text}</Link>,
+                })}
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button
