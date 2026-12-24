@@ -6,12 +6,14 @@ relayed in real time.
 """
 
 import json
+from collections.abc import AsyncIterator
 
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
+from starlette.types import Send
 
-from app import sso
+from app import metering, rate_limit, sso
 from app.config import settings
 from app.trusted_system import resolve_system_key
 
@@ -123,6 +125,20 @@ def _response_headers(headers: httpx.Headers) -> dict[str, str]:
     return {k: v for k, v in headers.items() if k.lower() not in _HOP_HEADERS and k.lower() != "content-length"}
 
 
+class _Metered(StreamingResponse):
+    """Ends its generator together with the response.
+
+    A client that leaves while something is sent to it would otherwise keep the generator, and with
+    it the connection to LiteLLM and the count, until Python clears it away.
+    """
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            await self.body_iterator.aclose()
+
+
 @router.api_route(
     "/v1/{path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
@@ -135,6 +151,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
     * Detects ``text/event-stream`` responses and relays SSE chunks in
       real time via :class:`StreamingResponse`.
     * Non-streaming responses are read in full and returned directly.
+    * Refuses requests over a rate limit or budget when Redis is configured.
     """
 
     # ── Build target URL ─────────────────────────────────────────
@@ -181,8 +198,17 @@ async def proxy_inference(request: Request, path: str) -> Response:
 
     body = await request.body()
 
+    # ── Rate limits and budgets ──────────────────────────────────
+    # Off without a Redis address. Counts the request under the final key.
+    meter: metering.Meter | None = None
+    if rate_limit.is_enabled() and request.method == "POST":
+        admitted = await metering.admit(request, _LITELLM_BASE, httpx.URL(target_url), fwd_headers, body)
+        if isinstance(admitted, Response):
+            return admitted
+        meter, body = admitted
+
     # ── Upstream request (always stream so we can inspect headers) ─
-    client = httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_verify)
+    client = httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_context)
     try:
         upstream = await client.send(
             client.build_request(
@@ -195,6 +221,8 @@ async def proxy_inference(request: Request, path: str) -> Response:
         )
     except httpx.ConnectError:
         await client.aclose()
+        if meter:
+            await meter.settle()
         return Response(
             content=b'{"error":{"message":"LiteLLM proxy is unreachable","type":"proxy_error"}}',
             status_code=502,
@@ -202,11 +230,18 @@ async def proxy_inference(request: Request, path: str) -> Response:
         )
     except httpx.TimeoutException:
         await client.aclose()
+        if meter:
+            await meter.settle()
         return Response(
             content=b'{"error":{"message":"LiteLLM proxy timed out","type":"proxy_error"}}',
             status_code=504,
             media_type="application/json",
         )
+    except httpx.TransportError:
+        await client.aclose()
+        if meter:
+            await meter.settle()
+        raise
 
     resp_headers = _response_headers(upstream.headers)
     content_type = upstream.headers.get("content-type", "")
@@ -214,25 +249,40 @@ async def proxy_inference(request: Request, path: str) -> Response:
     # ── SSE streaming response ───────────────────────────────────
     if "text/event-stream" in content_type:
 
-        async def _relay() -> bytes:  # type: ignore[override]
+        async def _close() -> None:
+            await upstream.aclose()
+            await client.aclose()
+
+        async def _relay() -> AsyncIterator[bytes]:
             try:
                 async for chunk in upstream.aiter_bytes():
-                    yield chunk  # type: ignore[misc]
+                    yield chunk
             finally:
-                await upstream.aclose()
-                await client.aclose()
+                await _close()
 
-        return StreamingResponse(
-            content=_relay(),
+        response = _Metered if meter else StreamingResponse
+        return response(
+            content=meter.relay(upstream, _close) if meter else _relay(),
             status_code=upstream.status_code,
             headers=resp_headers,
             media_type="text/event-stream",
         )
 
     # ── Regular (non-streaming) response ─────────────────────────
-    content = await upstream.aread()
-    await upstream.aclose()
-    await client.aclose()
+    try:
+        content = await upstream.aread()
+    except httpx.TransportError:
+        if meter:
+            await meter.settle()
+        raise
+    finally:
+        await upstream.aclose()
+        await client.aclose()
+    if meter:
+        if upstream.is_success:
+            await meter.settle(content, upstream.headers.get(metering.DEPLOYMENT_HEADER, ""))
+        else:
+            await meter.settle()
 
     return Response(
         content=content,

@@ -7,6 +7,7 @@ import { scopeQuery, type ScopedItem, type ServingScope } from "@/lib/serving-sc
 import { apiFetch } from "@/lib/api";
 import type { RegistrationState } from "@/lib/serving-registrations";
 import { runSequential } from "@/lib/bulk-review";
+import { LIMITS } from "@/hooks/use-subject-limits";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import type {
   User,
@@ -91,7 +92,9 @@ import type {
   AccessGroupMember,
   AccessGroupGrantResult,
   AccessGroupRevokeResult,
+  DefaultGroupPreview,
   ModelPersonalUser,
+  PeoplePage,
 } from "@/types";
 
 // ─── Query Keys ──────────────────────────────────────────────
@@ -274,6 +277,8 @@ export function useCreateBudgetBoost() {
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "budget-boosts"] });
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "members"] });
+      qc.invalidateQueries({ queryKey: queryKeys.teamDetail(v.teamId) });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -288,6 +293,8 @@ export function useCancelBudgetBoost() {
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "budget-boosts"] });
       qc.invalidateQueries({ queryKey: ["teams", v.teamId, "members"] });
+      qc.invalidateQueries({ queryKey: queryKeys.teamDetail(v.teamId) });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -302,6 +309,7 @@ export function useRemoveTeamMember() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.teamDetail(variables.teamId) });
       qc.invalidateQueries({ queryKey: ["teams", variables.teamId, "members"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -332,6 +340,7 @@ export function useChangeMemberBudget() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.teamDetail(variables.teamId) });
       qc.invalidateQueries({ queryKey: ["teams", variables.teamId, "members"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -383,7 +392,7 @@ export function useUpdateMemberKeyLimits() {
 export function useUpdateTeamSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ teamId, body }: { teamId: string; body: { default_member_budget?: number | null; default_member_tpm_limit?: number | null; default_member_rpm_limit?: number | null; membership_duration?: string | null; default_tpm_limit?: number | null; default_rpm_limit?: number | null; description?: string | null; budget_request_max_amount?: number | null; budget_request_allowed_days?: string[] | null } }) =>
+    mutationFn: ({ teamId, body }: { teamId: string; body: { membership_duration?: string | null; default_tpm_limit?: number | null; default_rpm_limit?: number | null; description?: string | null; budget_request_max_amount?: number | null; budget_request_allowed_days?: string[] | null } }) =>
       apiFetch<{ status: string }>(`/api/teams/${teamId}/settings`, {
         method: "PUT",
         body: JSON.stringify(body),
@@ -507,6 +516,7 @@ export function useApproveRequest() {
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["join-requests"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -552,6 +562,7 @@ export function useBulkReview() {
       );
     } finally {
       qc.invalidateQueries({ queryKey: ["join-requests"] });
+      qc.invalidateQueries(LIMITS);
     }
   };
   return { run };
@@ -1139,6 +1150,7 @@ export function useUpdatePersonalAccess(userId: string) {
       ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-users"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -1155,24 +1167,40 @@ export function useAccessGroups() {
   });
 }
 
-export function useAccessGroupMembers(group: string | null) {
+/** People on one page. */
+export const PEOPLE_PAGE = 50;
+const peoplePath = (path: string, search: string, page: number, more?: Record<string, string>) =>
+  `${path}?${new URLSearchParams({ ...more, search, page: String(page), page_size: String(PEOPLE_PAGE) })}`;
+
+export function useAccessGroupMembers(group: string, search: string, page: number) {
   return useQuery({
-    queryKey: ["access-groups", group, "users"],
-    queryFn: () =>
-      apiFetch<{ group: string; users: AccessGroupMember[] }>(`${accessGroupPath(group ?? "")}/users`).then((r) => r.users),
-    enabled: !!group,
+    queryKey: ["access-groups", group, "users", search, page],
+    queryFn: () => apiFetch<PeoplePage<AccessGroupMember>>(peoplePath(`${accessGroupPath(group)}/users`, search, page)),
+    placeholderData: keepPreviousData,
   });
 }
 
 /** Users whose personal-key grant reaches `model` (directly, via a group, or "all"). */
-export function useModelPersonalUsers(model: string, enabled = true) {
+export function useModelPersonalUsers(model: string, search: string, page: number) {
   return useQuery({
-    queryKey: ["access-groups", "model-users", model],
-    queryFn: () =>
-      apiFetch<{ users: ModelPersonalUser[] }>(`${ACCESS_GROUPS_URL}/model-users?model=${encodeURIComponent(model)}`).then(
-        (r) => r.users,
-      ),
-    enabled: enabled && !!model,
+    queryKey: ["access-groups", "model-users", model, search, page],
+    queryFn: () => apiFetch<PeoplePage<ModelPersonalUser>>(peoplePath(`${ACCESS_GROUPS_URL}/model-users`, search, page, { model })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+const DEFAULT_GROUP_URL = "/api/admin/default-access-group";
+
+/** The group everybody gets. null: nobody gets one. */
+export function useDefaultAccessGroup() {
+  return useQuery({ queryKey: ["access-groups", "default"], queryFn: () => apiFetch<{ group: string | null }>(DEFAULT_GROUP_URL) });
+}
+
+/** Whom it would be given to now. */
+export function useDefaultGroupPreview(group: string) {
+  return useQuery({
+    queryKey: ["access-groups", "default", "preview", group],
+    queryFn: () => apiFetch<DefaultGroupPreview>(`${DEFAULT_GROUP_URL}/preview?${new URLSearchParams({ group })}`),
   });
 }
 
@@ -1185,6 +1213,7 @@ function useAccessGroupMutation<TBody, TResult>(request: (body: TBody) => Promis
       qc.invalidateQueries({ queryKey: ["access-groups"] });
       qc.invalidateQueries({ queryKey: queryKeys.models });
       qc.invalidateQueries({ queryKey: ["admin-users"] });
+      qc.invalidateQueries(LIMITS);
     },
   });
 }
@@ -1203,19 +1232,44 @@ export function useUpdateAccessGroup() {
 
 export function useDeleteAccessGroup() {
   return useAccessGroupMutation((group: string) =>
-    apiFetch<{ revoked_users: number; failed_users: string[] }>(accessGroupPath(group), { method: "DELETE" }),
+    apiFetch<{ revoked_users: number }>(accessGroupPath(group), { method: "DELETE" }),
   );
 }
 
-/** Classify ids against a group without writing (the add dialog's paste preview). */
+/** Classify ids against a group without writing. */
+const previewUsers = (group: string, user_ids: string[]) =>
+  apiFetch<{ results: AccessGroupGrantResult[] }>(`${accessGroupPath(group)}/users`, {
+    method: "POST",
+    body: JSON.stringify({ user_ids, dry_run: true }),
+  }).then((r) => r.results);
+
+/** For the add dialog's pasted roster. */
 export function usePreviewAccessGroupUsers() {
   return useMutation({
-    mutationFn: ({ group, user_ids }: { group: string; user_ids: string[] }) =>
-      apiFetch<{ results: AccessGroupGrantResult[] }>(`${accessGroupPath(group)}/users`, {
-        method: "POST",
-        body: JSON.stringify({ user_ids, dry_run: true }),
-      }).then((r) => r.results),
+    mutationFn: ({ group, user_ids }: { group: string; user_ids: string[] }) => previewUsers(group, user_ids),
   });
+}
+
+/** Which of these people are in the group already. */
+export function useMembersAmong(group: string, userIds: string[]) {
+  return useQuery({
+    queryKey: ["access-groups", group, "among", userIds],
+    queryFn: () => previewUsers(group, userIds).then((rows) => rows.filter((r) => r.status === "already").map((r) => r.user_id)),
+    enabled: userIds.length > 0,
+  });
+}
+
+export function useSaveDefaultAccessGroup() {
+  return useAccessGroupMutation((body: { group: string | null; give_now: boolean }) =>
+    apiFetch<{ group: string | null; given: number }>(DEFAULT_GROUP_URL, { method: "PUT", body: JSON.stringify(body) }),
+  );
+}
+
+/** The first group that sets a budget or a limit counts for someone in several. */
+export function useSaveAccessGroupOrder() {
+  return useAccessGroupMutation((names: string[]) =>
+    apiFetch<{ names: string[] }>("/api/admin/access-group-order", { method: "PUT", body: JSON.stringify({ names }) }),
+  );
 }
 
 export function useAddAccessGroupUsers() {
@@ -1236,38 +1290,34 @@ export function useRemoveAccessGroupUsers() {
   );
 }
 
+/** Only the limits per model. TPM and RPM over all models are set with the key's budgets. */
 export function useAdminUpdateKeyLimits() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({
       userId,
       token,
-      tpmLimit,
-      rpmLimit,
       modelTpmLimit,
       modelRpmLimit,
     }: {
       userId: string;
       token: string;
-      tpmLimit: number | null;
-      rpmLimit: number | null;
-      modelTpmLimit?: Record<string, number>;
-      modelRpmLimit?: Record<string, number>;
+      modelTpmLimit: Record<string, number>;
+      modelRpmLimit: Record<string, number>;
     }) =>
       apiFetch<{ status: string }>(
         `/api/admin/users/${encodeURIComponent(userId)}/keys/${encodeURIComponent(token)}/limits`,
         {
           method: "PATCH",
           body: JSON.stringify({
-            tpm_limit: tpmLimit,
-            rpm_limit: rpmLimit,
-            ...(modelTpmLimit !== undefined ? { model_tpm_limit: modelTpmLimit } : {}),
-            ...(modelRpmLimit !== undefined ? { model_rpm_limit: modelRpmLimit } : {}),
+            model_tpm_limit: modelTpmLimit,
+            model_rpm_limit: modelRpmLimit,
           }),
         },
       ),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["admin-users", variables.userId, "detail"] });
+      qc.invalidateQueries({ queryKey: ["subject-limits"] });
     },
   });
 }

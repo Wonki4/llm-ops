@@ -94,7 +94,7 @@ export function ModelLimitEditor({
   return (
     <div className="space-y-2">
       {rows.length > 0 && (
-        <div className="grid grid-cols-[1fr_88px_88px_32px] gap-2 text-xs text-muted-foreground">
+        <div className="grid grid-cols-[minmax(0,1fr)_72px_72px_32px] sm:grid-cols-[minmax(0,1fr)_88px_88px_32px] gap-2 text-xs text-muted-foreground">
           <span>{t("model")}</span>
           <span>TPM</span>
           <span>RPM</span>
@@ -110,7 +110,7 @@ export function ModelLimitEditor({
           (m) => m.value === r.model || !chosenElsewhere.has(m.value),
         );
         return (
-          <div key={i} className="grid grid-cols-[1fr_88px_88px_32px] items-center gap-2">
+          <div key={i} className="grid grid-cols-[minmax(0,1fr)_72px_72px_32px] sm:grid-cols-[minmax(0,1fr)_88px_88px_32px] items-center gap-2">
             <Select value={r.model} disabled={!!fixedModel} onValueChange={(v) => setRow(i, { model: v })}>
               <SelectTrigger className="w-full">
                 <SelectValue placeholder={t("model")}>

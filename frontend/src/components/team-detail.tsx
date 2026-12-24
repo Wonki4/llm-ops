@@ -14,11 +14,15 @@ import { InputTokens } from "@/components/input-tokens";
 import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
+import { usePeriodText } from "@/components/budget-period";
 import { ModelIcon } from "@/components/model-icon";
+import { KeyLimitsHint, KeyLimitsRow, TeamLimits, useKeyLimits } from "@/components/my-limits";
 import { ModelTable, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
+import { changedRate, lowerRate } from "@/lib/subject-limits";
 import { TeamBoostHistory } from "@/components/team-boost-history";
+import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +70,7 @@ import {
   Check,
   X,
 } from "lucide-react";
-import type { ApiKey, Team, TeamMember, ModelWithCatalog, ModelStatus } from "@/types";
+import type { ApiKey, Team, TeamMember, TeamMembership, ModelWithCatalog, ModelStatus } from "@/types";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
 const BUDGET_PRESETS = ["7", "30", "90", "365", "permanent"] as const;
@@ -173,8 +177,16 @@ function DeleteKeyDialog({
   );
 }
 
-function BudgetRequestDialog({ teamId, currentBudget, maxAmount, allowedDays }: {
-  teamId: string; currentBudget: number | null;
+/** The budget that applies to a member, "$50.00 / 1 month". */
+function BudgetNow({ budget, period }: { budget: number | null; period: string | null }) {
+  const t = useTranslations("teamDetail");
+  const text = usePeriodText();
+  if (budget === null) return t("unlimited");
+  return period ? text.budget(budget, period) : `$${budget.toFixed(2)}`;
+}
+
+function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, allowedDays }: {
+  teamId: string; currentBudget: number | null; currentPeriod: string | null;
   maxAmount: number | null; allowedDays: string[] | null;
 }) {
   const t = useTranslations("teamDetail");
@@ -209,12 +221,12 @@ function BudgetRequestDialog({ teamId, currentBudget, maxAmount, allowedDays }: 
           <div className="rounded-md bg-muted p-3 text-sm">
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t("currentBudget")}</span>
-              <span className="font-medium">{currentBudget === null ? t("unlimited") : `$${currentBudget.toFixed(2)}`}</span>
+              <span className="font-medium"><BudgetNow budget={currentBudget} period={currentPeriod} /></span>
             </div>
             {amount && Number(amount) > 0 && (
               <div className="flex justify-between mt-1 pt-1 border-t border-border">
                 <span className="text-muted-foreground">{t("newBudget")}</span>
-                <span className="font-medium text-primary">${Number(amount).toFixed(2)}</span>
+                <span className="font-medium text-primary"><BudgetNow budget={Number(amount)} period={currentPeriod} /></span>
               </div>
             )}
           </div>
@@ -311,6 +323,33 @@ function BudgetRequestDialog({ teamId, currentBudget, maxAmount, allowedDays }: 
   );
 }
 
+/** What LiteLLM counts and limits, for a team or for one member of it. */
+function LitellmBudget({ of }: { of: { spend: number; max_budget: number | null; budget_duration: string | null; budget_reset_at: string | null } }) {
+  const t = useTranslations("teamDetail");
+  const localeTag = useLocaleTag();
+  const pct = budgetPercent(of.spend, of.max_budget);
+  const unitLabels: Record<string, string> = { d: t("unitDay"), h: t("unitHour"), m: t("unitMinute"), s: t("unitSecond") };
+  return (
+    <div className="space-y-3">
+      <div className="flex items-end justify-between gap-3">
+        <p className="text-2xl font-bold tabular-nums">{formatBudget(of.spend, of.max_budget, t("unlimited"))}</p>
+        {of.max_budget !== null && <p className="text-sm font-medium text-muted-foreground">{pct.toFixed(1)}%</p>}
+      </div>
+      <div className="h-2 w-full rounded-full bg-muted">
+        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="space-y-1 text-xs text-muted-foreground">
+        <p>
+          {t("budgetCycle")}: {of.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(of.budget_duration, unitLabels) }) : "-"}
+        </p>
+        <p>
+          {t("budgetReset")}: {of.budget_reset_at ? formatResetDate(of.budget_reset_at, localeTag) : "-"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function OverviewTab({
   team,
   isAdmin,
@@ -328,7 +367,7 @@ function OverviewTab({
   team: Team;
   isAdmin: boolean;
   myKeys: ApiKey[];
-  myMembership: { spend: number; max_budget: number | null; budget_duration: string | null; budget_reset_at: string | null; tpm_limit: number | null; rpm_limit: number | null };
+  myMembership: TeamMembership;
   modelRows: ModelTableRow[];
   modelsMessage: string | null;
   assignedGroups: string[];
@@ -339,20 +378,9 @@ function OverviewTab({
   onSelectModel: (model: ModelWithCatalog) => void;
 }) {
   const t = useTranslations("teamDetail");
-  const localeTag = useLocaleTag();
-  const unitLabels: Record<string, string> = {
-    d: t("unitDay"),
-    h: t("unitHour"),
-    m: t("unitMinute"),
-    s: t("unitSecond"),
-  };
 
   const totalMembers = team.member_count ?? team.members.length;
   const totalAdmins = team.admin_count ?? team.admins.length;
-  const pct = budgetPercent(team.spend, team.max_budget);
-  const mySpend = myMembership.spend;
-  const myMaxBudget = myMembership.max_budget;
-  const myPct = budgetPercent(mySpend, myMaxBudget);
   const topKeys = [...myKeys].sort((a, b) => b.spend - a.spend).slice(0, 3);
   const hasAllProxyModels = hasAllTeamModels(team);
   const scopedModels = modelRows.slice(0, 5);
@@ -362,39 +390,7 @@ function OverviewTab({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardTeamBudget")}</CardTitle>
-            <DollarSign className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="text-2xl font-bold">{formatBudget(team.spend, team.max_budget, t("unlimited"))}</div>
-            <p className="text-xs text-muted-foreground">{t("teamTotalUsage")}</p>
-            <div className="h-2 w-full rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-primary transition-all"
-                style={{ width: `${team.max_budget === null ? 0 : pct}%` }}
-              />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardMyUsage")}</CardTitle>
-            <DollarSign className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="text-2xl font-bold">{formatBudget(mySpend, myMaxBudget, t("unlimited"))}</div>
-            <p className="text-xs text-muted-foreground">{t("myBudgetInTeam")}</p>
-            <div className="h-2 w-full rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-blue-500 transition-all"
-                style={{ width: `${myMaxBudget === null ? 0 : myPct}%` }}
-              />
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">{t("cardMyKeys")}</CardTitle>
@@ -418,61 +414,26 @@ function OverviewTab({
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t("teamBudgetDetail")}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <p className="text-sm text-muted-foreground">{t("teamTotalUsage")}</p>
-                  <p className="text-2xl font-bold">{formatBudget(team.spend, team.max_budget, t("unlimited"))}</p>
-                </div>
-                <p className="text-sm font-medium text-muted-foreground">
-                  {team.max_budget === null ? t("unlimited") : `${pct.toFixed(1)}%`}
-                </p>
-              </div>
-              <div className="h-2 w-full rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{ width: `${team.max_budget === null ? 0 : pct}%` }}
-                />
-              </div>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <p>{t("budgetCycle")}: {team.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(team.budget_duration, unitLabels) }) : "-"}</p>
-                <p>{t("budgetReset")}: {team.budget_reset_at ? formatResetDate(team.budget_reset_at, localeTag) : "-"}</p>
-              </div>
-              <Separator />
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <p className="text-sm text-muted-foreground">{t("cardMyUsage")}</p>
-                  <p className="text-2xl font-bold">{formatBudget(mySpend, myMaxBudget, t("unlimited"))}</p>
-                </div>
-                <p className="text-sm font-medium text-muted-foreground">
-                  {myMaxBudget === null ? t("unlimited") : `${myPct.toFixed(1)}%`}
-                </p>
-              </div>
-              <div className="h-2 w-full rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-blue-500 transition-all"
-                  style={{ width: `${myMaxBudget === null ? 0 : myPct}%` }}
-                />
-              </div>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <p>{t("budgetCycle")}: {myMembership.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(myMembership.budget_duration, unitLabels) }) : "-"}</p>
-                <p>{t("budgetReset")}: {myMembership.budget_reset_at ? formatResetDate(myMembership.budget_reset_at, localeTag) : "-"}</p>
-                <p>{t("myRateLimit")}: {myMembership.tpm_limit?.toLocaleString() ?? t("unlimited")} / {myMembership.rpm_limit?.toLocaleString() ?? t("unlimited")}</p>
-              </div>
-              <BudgetRequestDialog
-                teamId={team.team_id}
-                currentBudget={myMaxBudget}
-                maxAmount={budgetRequestMaxAmount}
-                allowedDays={budgetRequestAllowedDays}
-              />
-            </CardContent>
-          </Card>
+        <TeamLimits team={team} scope="team" litellm={team} litellmBudget={<LitellmBudget of={team} />} />
+        <TeamLimits
+          team={team}
+          scope="team_user"
+          litellm={myMembership}
+          litellmBudget={<LitellmBudget of={myMembership} />}
+          budgetRequest={
+            <BudgetRequestDialog
+              teamId={team.team_id}
+              currentBudget={myMembership.applied_budget}
+              currentPeriod={myMembership.applied_period}
+              maxAmount={budgetRequestMaxAmount}
+              allowedDays={budgetRequestAllowedDays}
+            />
+          }
+        />
+      </div>
 
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">{t("teamMemberInfo")}</CardTitle>
@@ -602,9 +563,6 @@ export function TeamSettingsTab({
   section = "all",
   teamId,
   description,
-  defaultMemberBudget,
-  defaultMemberTpm,
-  defaultMemberRpm,
   membershipDuration,
   defaultTpmLimit,
   defaultRpmLimit,
@@ -614,9 +572,6 @@ export function TeamSettingsTab({
   section?: "all" | "budget" | "general";
   teamId: string;
   description: string | null;
-  defaultMemberBudget: number | null;
-  defaultMemberTpm: number | null;
-  defaultMemberRpm: number | null;
   membershipDuration: string | null;
   defaultTpmLimit: number | null;
   defaultRpmLimit: number | null;
@@ -628,11 +583,6 @@ export function TeamSettingsTab({
   const updateSettings = useUpdateTeamSettings();
   const { data: portalSettings } = usePortalSettings();
   const [desc, setDesc] = useState(description || "");
-  const [defaultBudget, setDefaultBudget] = useState(
-    defaultMemberBudget != null ? String(defaultMemberBudget) : ""
-  );
-  const [memberTpm, setMemberTpm] = useState(defaultMemberTpm != null ? String(defaultMemberTpm) : "");
-  const [memberRpm, setMemberRpm] = useState(defaultMemberRpm != null ? String(defaultMemberRpm) : "");
   const [duration, setDuration] = useState(membershipDuration || "");
   const [tpmLimit, setTpmLimit] = useState(defaultTpmLimit != null ? String(defaultTpmLimit) : "");
   const [rpmLimit, setRpmLimit] = useState(defaultRpmLimit != null ? String(defaultRpmLimit) : "");
@@ -644,9 +594,6 @@ export function TeamSettingsTab({
   const handleSave = () => {
     const body = {
       description: desc.trim() || null,
-      default_member_budget: defaultBudget ? Number(defaultBudget) : null,
-      default_member_tpm_limit: memberTpm.trim() === "" ? null : Number(memberTpm),
-      default_member_rpm_limit: memberRpm.trim() === "" ? null : Number(memberRpm),
       membership_duration: duration || null,
       default_tpm_limit: tpmLimit ? Number(tpmLimit) : null,
       default_rpm_limit: rpmLimit ? Number(rpmLimit) : null,
@@ -663,8 +610,10 @@ export function TeamSettingsTab({
   };
 
   return (
-    <div className="space-y-6 max-w-2xl">
+    <div className="space-y-6">
       <h2 className="text-lg font-semibold">{t("settingsTitle")}</h2>
+      {section !== "general" && <TeamLimitSettings teamId={teamId} />}
+      <div className="max-w-2xl space-y-6">
 
       {section !== "budget" && <>
       <Card>
@@ -683,57 +632,6 @@ export function TeamSettingsTab({
             />
             <p className="text-xs text-muted-foreground">{t("settingsDescriptionHint")}</p>
           </div>
-        </CardContent>
-      </Card>
-      </>}
-
-      {section !== "general" && <>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t("settingsDefaultBudgetCard")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">{t("settingsDefaultBudgetLabel")}</label>
-            <input
-              type="number"
-              step="0.01"
-              value={defaultBudget}
-              onChange={(e) => setDefaultBudget(e.target.value)}
-              placeholder={t("settingsDefaultBudgetPlaceholder")}
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-            />
-            <p className="text-xs text-muted-foreground">
-              {t("settingsDefaultBudgetHint")}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t("settingsMemberTpmLabel")}</label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={memberTpm}
-                onChange={(e) => setMemberTpm(e.target.value)}
-                placeholder={t("settingsMemberRateLimitPlaceholder")}
-                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t("settingsMemberRpmLabel")}</label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={memberRpm}
-                onChange={(e) => setMemberRpm(e.target.value)}
-                placeholder={t("settingsMemberRateLimitPlaceholder")}
-                className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              />
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("settingsMemberRateLimitHint")}</p>
         </CardContent>
       </Card>
       </>}
@@ -839,6 +737,7 @@ export function TeamSettingsTab({
         {updateSettings.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
         {tc("save")}
       </Button>
+      </div>
     </div>
   );
 }
@@ -1052,11 +951,17 @@ export function MembersTab({ teamId }: { teamId: string }) {
     keyAlias: string | null;
     currentTpm: number | null;
     currentRpm: number | null;
+    defaultTpm: number | null;
+    defaultRpm: number | null;
   } | null>(null);
+  const keyDefault = [
+    keyLimitsTarget?.defaultTpm != null && `TPM ${keyLimitsTarget.defaultTpm.toLocaleString()}`,
+    keyLimitsTarget?.defaultRpm != null && `RPM ${keyLimitsTarget.defaultRpm.toLocaleString()}`,
+  ].filter(Boolean).join(" / ");
   const [tpmInput, setTpmInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ userId: string; currentIsAdmin: boolean } | null>(null);
-  const [budgetChangeTarget, setBudgetChangeTarget] = useState<{ userId: string; currentBudget: number | null; currentTpm: number | null; currentRpm: number | null } | null>(null);
+  const [budgetChangeTarget, setBudgetChangeTarget] = useState<{ userId: string; currentBudget: number | null; currentPeriod: string | null; currentTpm: number | null; currentRpm: number | null } | null>(null);
   const [budgetAmount, setBudgetAmount] = useState("");
   const [budgetTpm, setBudgetTpm] = useState("");
   const [budgetRpm, setBudgetRpm] = useState("");
@@ -1066,7 +971,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const createBoost = useCreateBudgetBoost();
   const cancelBoost = useCancelBudgetBoost();
-  const [boostTarget, setBoostTarget] = useState<{ userId: string; currentBudget: number | null } | null>(null);
+  const [boostTarget, setBoostTarget] = useState<{ userId: string; currentBudget: number | null; currentPeriod: string | null } | null>(null);
   const [boostAmount, setBoostAmount] = useState("");
   const [boostExpires, setBoostExpires] = useState("");
 
@@ -1234,7 +1139,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                               className="h-6 px-2 text-xs text-muted-foreground"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setBudgetChangeTarget({ userId: member.user_id, currentBudget: member.total_max_budget, currentTpm: member.total_tpm_limit, currentRpm: member.total_rpm_limit });
+                                setBudgetChangeTarget({ userId: member.user_id, currentBudget: member.total_max_budget, currentPeriod: member.total_budget_period, currentTpm: member.total_tpm_limit, currentRpm: member.total_rpm_limit });
                                 setBudgetAmount(member.total_max_budget != null ? String(member.total_max_budget) : "");
                                 setBudgetTpm(member.total_tpm_limit != null ? String(member.total_tpm_limit) : "");
                                 setBudgetRpm(member.total_rpm_limit != null ? String(member.total_rpm_limit) : "");
@@ -1276,7 +1181,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                 title={member.total_max_budget === null ? t("boostUnlimitedDisabled") : undefined}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setBoostTarget({ userId: member.user_id, currentBudget: member.total_max_budget });
+                                  setBoostTarget({ userId: member.user_id, currentBudget: member.total_max_budget, currentPeriod: member.total_budget_period });
                                   setBoostAmount("");
                                   setBoostExpires("");
                                 }}
@@ -1288,7 +1193,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                         </TableCell>
                         <TableCell className="hidden sm:table-cell">
                           <span className="text-sm text-muted-foreground">
-                            {member.total_max_budget === null ? t("unlimited") : `$${member.total_max_budget.toFixed(2)}`}
+                            <BudgetNow budget={member.total_max_budget} period={member.total_budget_period} />
                           </span>
                         </TableCell>
                         <TableCell className="hidden md:table-cell">
@@ -1342,13 +1247,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                       <div>
                                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">TPM</div>
                                         <div className="font-medium tabular-nums">
-                                          {key.tpm_limit != null ? key.tpm_limit.toLocaleString() : t("unlimited")}
+                                          {lowerRate(key.tpm_limit, key.default_tpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                       <div>
                                         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">RPM</div>
                                         <div className="font-medium tabular-nums">
-                                          {key.rpm_limit != null ? key.rpm_limit.toLocaleString() : t("unlimited")}
+                                          {lowerRate(key.rpm_limit, key.default_rpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                     </div>
@@ -1362,8 +1267,10 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                           userId: member.user_id,
                                           token: key.token,
                                           keyAlias: key.key_alias,
-                                          currentTpm: key.tpm_limit,
-                                          currentRpm: key.rpm_limit,
+                                          currentTpm: lowerRate(key.tpm_limit, key.default_tpm),
+                                          currentRpm: lowerRate(key.rpm_limit, key.default_rpm),
+                                          defaultTpm: key.default_tpm,
+                                          defaultRpm: key.default_rpm,
                                         });
                                         setTpmInput(key.tpm_limit != null ? String(key.tpm_limit) : "");
                                         setRpmInput(key.rpm_limit != null ? String(key.rpm_limit) : "");
@@ -1474,13 +1381,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
               <div className="flex justify-between">
                 <span className="text-muted-foreground">{t("currentBudget")}</span>
                 <span className="font-medium">
-                  {budgetChangeTarget?.currentBudget === null ? t("unlimited") : `$${budgetChangeTarget?.currentBudget?.toFixed(2)}`}
+                  {budgetChangeTarget && <BudgetNow budget={budgetChangeTarget.currentBudget} period={budgetChangeTarget.currentPeriod} />}
                 </span>
               </div>
               {budgetAmount && Number(budgetAmount) > 0 && (
                 <div className="flex justify-between mt-1 pt-1 border-t border-border">
                   <span className="text-muted-foreground">{t("newBudget")}</span>
-                  <span className="font-medium text-primary">${Number(budgetAmount).toFixed(2)}</span>
+                  <span className="font-medium text-primary"><BudgetNow budget={Number(budgetAmount)} period={budgetChangeTarget?.currentPeriod ?? null} /></span>
                 </div>
               )}
             </div>
@@ -1502,7 +1409,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   step="1"
                   min="0"
-                  placeholder={t("memberRateLimitPlaceholder")}
+                  placeholder={budgetChangeTarget?.currentTpm?.toLocaleString() ?? t("memberRateLimitPlaceholder")}
                   value={budgetTpm}
                   onChange={(e) => setBudgetTpm(e.target.value)}
                 />
@@ -1513,13 +1420,13 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   step="1"
                   min="0"
-                  placeholder={t("memberRateLimitPlaceholder")}
+                  placeholder={budgetChangeTarget?.currentRpm?.toLocaleString() ?? t("memberRateLimitPlaceholder")}
                   value={budgetRpm}
                   onChange={(e) => setBudgetRpm(e.target.value)}
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">{t("memberRateLimitHint")}</p>
+            <p className="text-xs break-keep text-muted-foreground">{t("memberRateLimitHint")}</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => { setBudgetChangeTarget(null); setBudgetAmount(""); setBudgetTpm(""); setBudgetRpm(""); }}>
@@ -1534,8 +1441,8 @@ export function MembersTab({ teamId }: { teamId: string }) {
                     teamId,
                     userId: budgetChangeTarget.userId,
                     maxBudget: Number(budgetAmount),
-                    tpmLimit: budgetTpm.trim() === "" ? null : Number(budgetTpm),
-                    rpmLimit: budgetRpm.trim() === "" ? null : Number(budgetRpm),
+                    tpmLimit: changedRate(budgetTpm, budgetChangeTarget.currentTpm),
+                    rpmLimit: changedRate(budgetRpm, budgetChangeTarget.currentRpm),
                   },
                   {
                     onSuccess: () => {
@@ -1563,6 +1470,20 @@ export function MembersTab({ teamId }: { teamId: string }) {
             <DialogTitle>{t("boostDialogTitle")}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">{t("boostDialogDesc")}</p>
+          {boostTarget && (
+            <div className="rounded-md bg-muted p-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">{t("currentBudget")}</span>
+                <span className="font-medium"><BudgetNow budget={boostTarget.currentBudget} period={boostTarget.currentPeriod} /></span>
+              </div>
+              {Number(boostAmount) > 0 && (
+                <div className="flex justify-between mt-1 pt-1 border-t border-border">
+                  <span className="text-muted-foreground">{t("newBudget")}</span>
+                  <span className="font-medium text-primary"><BudgetNow budget={Number(boostAmount)} period={boostTarget.currentPeriod} /></span>
+                </div>
+              )}
+            </div>
+          )}
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">{t("boostAmountLabel")}</label>
@@ -1730,7 +1651,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder={t("unlimited")}
+                  placeholder={keyLimitsTarget?.defaultTpm?.toLocaleString() ?? t("unlimited")}
                   value={tpmInput}
                   onChange={(e) => setTpmInput(e.target.value)}
                 />
@@ -1741,12 +1662,15 @@ export function MembersTab({ teamId }: { teamId: string }) {
                   type="number"
                   min="0"
                   step="1"
-                  placeholder={t("unlimited")}
+                  placeholder={keyLimitsTarget?.defaultRpm?.toLocaleString() ?? t("unlimited")}
                   value={rpmInput}
                   onChange={(e) => setRpmInput(e.target.value)}
                 />
               </div>
             </div>
+            <p className="text-xs break-keep text-muted-foreground">
+              {keyDefault ? t("keyLimitsDefault", { limits: keyDefault }) : t("keyLimitsEmpty")}
+            </p>
           </div>
           <DialogFooter>
             <Button
@@ -1818,6 +1742,7 @@ export default function TeamDetailPage({
   const allModels = catalog.data?.models;
   const deleteKeyMutation = useDeleteKey();
   const revealKeyMutation = useRevealKey();
+  const limitsOf = useKeyLimits();
   const modelsByName = useMemo(
     () => new Map(allModels?.map((m) => [m.model_name, m]) ?? []),
     [allModels],
@@ -1906,7 +1831,7 @@ export default function TeamDetailPage({
       <Separator />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="h-auto max-w-full flex-wrap">
+        <TabsList className="h-auto! max-w-full flex-wrap">
           <TabsTrigger value="overview">{t("tabOverview")}</TabsTrigger>
           <TabsTrigger value="keys">{t("tabMyKeys")}</TabsTrigger>
           <TabsTrigger value="models">{t("tabModels")}</TabsTrigger>
@@ -1960,9 +1885,7 @@ export default function TeamDetailPage({
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("colAlias")}</TableHead>
-                    <TableHead>{t("colKey")}</TableHead>
-                    <TableHead className="hidden lg:table-cell">TPM</TableHead>
-                    <TableHead className="hidden lg:table-cell">RPM</TableHead>
+                    <TableHead className="hidden md:table-cell">{t("colKey")}</TableHead>
                     <TableHead className="hidden md:table-cell">{t("colExpiry")}</TableHead>
                     <TableHead>{t("colModels")}</TableHead>
                     <TableHead className="hidden md:table-cell">{t("colCreatedAt")}</TableHead>
@@ -1971,75 +1894,74 @@ export default function TeamDetailPage({
                 </TableHeader>
                 <TableBody>
                   {my_keys.map((key) => {
+                    const limits = limitsOf(key);
                     return (
-                      <TableRow key={key.token}>
-                        <TableCell className="font-medium">
-                          {key.key_alias || "-"}
-                        </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          <div className="flex items-center gap-1">
-                            <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              title={t("copyKey")}
-                              disabled={revealKeyMutation.isPending}
-                              onClick={() => {
-                                revealKeyMutation.mutate(key.token, {
-                                  onSuccess: async (res) => {
-                                    // Copied after the reveal round trip, which the browser may refuse; report it honestly.
-                                    if (!(await copyText(res.key))) {
-                                      toast.error(t("keyCopyFail"));
-                                      return;
-                                    }
-                                    setCopiedKeyId(key.token);
-                                    toast.success(t("keyCopied"));
-                                    setTimeout(() => setCopiedKeyId(null), 2000);
-                                  },
-                                  onError: (err) => toast.error(err instanceof Error ? err.message : t("keyCopyFail")),
-                                });
-                              }}
-                            >
-                              {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
-                            </Button>
-                          </div>
-                        </TableCell>
-                        <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                          {key.tpm_limit?.toLocaleString() ?? "-"}
-                        </TableCell>
-                        <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">
-                          {key.rpm_limit?.toLocaleString() ?? "-"}
-                        </TableCell>
-                        <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                          {key.expires ? formatDate(key.expires, localeTag) : "-"}
-                        </TableCell>
-                        <TableCell>
-                          {key.models.length > 0 ? (
-                            <Badge variant="secondary" className="gap-1">
-                              <Boxes className="size-3" />
-                              {key.models.includes("all-proxy-models") ? t("allModels") : t("modelCount", { count: key.models.length })}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">{t("allModels")}</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                          {formatDate(key.created_at, localeTag)}
-                        </TableCell>
-                        <TableCell>
-                          <DeleteKeyDialog
-                            keyItem={key}
-                            onDelete={handleDeleteKey}
-                            isDeleting={deletingKeyId === key.token}
-                          />
-                        </TableCell>
-                      </TableRow>
+                      <Fragment key={key.token}>
+                        <TableRow className={limits ? "border-0 hover:bg-transparent" : undefined}>
+                          <TableCell className="font-medium">
+                            {key.key_alias || "-"}
+                          </TableCell>
+                          <TableCell className="hidden md:table-cell">
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                title={t("copyKey")}
+                                disabled={revealKeyMutation.isPending}
+                                onClick={() => {
+                                  revealKeyMutation.mutate(key.token, {
+                                    onSuccess: async (res) => {
+                                      // Copied after the reveal round trip, which the browser may refuse; report it honestly.
+                                      if (!(await copyText(res.key))) {
+                                        toast.error(t("keyCopyFail"));
+                                        return;
+                                      }
+                                      setCopiedKeyId(key.token);
+                                      toast.success(t("keyCopied"));
+                                      setTimeout(() => setCopiedKeyId(null), 2000);
+                                    },
+                                    onError: (err) => toast.error(err instanceof Error ? err.message : t("keyCopyFail")),
+                                  });
+                                }}
+                              >
+                                {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+                              </Button>
+                            </div>
+                          </TableCell>
+                          <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                            {key.expires ? formatDate(key.expires, localeTag) : "-"}
+                          </TableCell>
+                          <TableCell>
+                            {key.models.length > 0 ? (
+                              <Badge variant="secondary" className="gap-1">
+                                <Boxes className="size-3" />
+                                {key.models.includes("all-proxy-models") ? t("allModels") : t("modelCount", { count: key.models.length })}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">{t("allModels")}</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                            {formatDate(key.created_at, localeTag)}
+                          </TableCell>
+                          <TableCell>
+                            <DeleteKeyDialog
+                              keyItem={key}
+                              onDelete={handleDeleteKey}
+                              isDeleting={deletingKeyId === key.token}
+                            />
+                          </TableCell>
+                        </TableRow>
+                        <KeyLimitsRow limits={limits} colSpan={6} />
+                      </Fragment>
                     );
                   })}
                 </TableBody>
               </Table>
             </div>
           )}
+          <KeyLimitsHint limits={my_keys.map(limitsOf)} />
         </TabsContent>
 
         <TabsContent value="models" className="mt-6 space-y-4">
@@ -2076,9 +1998,6 @@ export default function TeamDetailPage({
             <TeamSettingsTab
               teamId={teamId}
               description={team.description ?? null}
-              defaultMemberBudget={data.default_member_budget ?? null}
-              defaultMemberTpm={data.default_member_tpm_limit ?? null}
-              defaultMemberRpm={data.default_member_rpm_limit ?? null}
               membershipDuration={data.membership_duration ?? null}
               defaultTpmLimit={data.default_tpm_limit ?? null}
               defaultRpmLimit={data.default_rpm_limit ?? null}

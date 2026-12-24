@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,11 +17,13 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_team_join_request import CustomTeamJoinRequest, JoinRequestStatus
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
+from app.services.litellm_totals import NO_BUDGET
 from app.services.member_budget_boost import (
     apply_member_budget_boost,
-    resolve_effective_budget,
+    budget_to_raise,
     serialize_boost,
 )
+from app.services.subject_limits import change_member_budget
 
 router = APIRouter(prefix="/api/team-requests", tags=["team-requests"])
 
@@ -33,7 +35,7 @@ class CreateJoinRequest(BaseModel):
 
 class CreateBudgetRequest(BaseModel):
     team_id: str
-    requested_budget: float
+    requested_budget: float = Field(ge=0, lt=NO_BUDGET, allow_inf_nan=False)
     message: str | None = None
     requested_duration_days: int | None = 30
 
@@ -377,7 +379,7 @@ async def approve_request(
         )
     elif req.request_type == "budget":
         original = (
-            await resolve_effective_budget(litellm_db, req.team_id, req.requester_id)
+            await budget_to_raise(db, litellm_db, req.team_id, req.requester_id)
             if req.requested_duration_days
             else None
         )
@@ -396,10 +398,8 @@ async def approve_request(
             # (teams.change_member_budget) — LiteLLM clone-on-writes a
             # dedicated budget row for this member, so approving two requests
             # for the same amount never makes them share one row.
-            await litellm.update_team_member(
-                req.team_id,
-                req.requester_id,
-                max_budget_in_team=req.requested_budget,
+            await change_member_budget(
+                db, litellm, litellm_db, req.team_id, req.requester_id, req.requested_budget, user.user_id
             )
 
     req.status = JoinRequestStatus.APPROVED

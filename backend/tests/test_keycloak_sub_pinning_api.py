@@ -17,7 +17,7 @@ async def test_portal_rejects_mismatched_account_with_403(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await deps.get_current_user(token=token, db=AsyncMock())
     assert exc.value.status_code == 403
-    assert exc.value.detail == "계정 확인이 필요합니다. 관리자에게 문의하세요."
+    assert exc.value.detail == "Your account needs to be verified. Contact an administrator."
 
 
 def _update_result(found: bool) -> MagicMock:

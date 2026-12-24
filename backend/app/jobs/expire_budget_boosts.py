@@ -1,9 +1,10 @@
 """Cron job: revert member budget boosts whose window has ended.
 
-Selects active boosts with expires_at <= now and restores each member's
-snapshotted budget via LiteLLM. If the membership is gone, marks reverted
-without an API call. On LiteLLM failure the boost stays active for the next
-tick. Revert is unconditional — manual edits during the window are overwritten.
+Selects active boosts with expires_at <= now and gives each member back the
+budget that applies without the raise (see ``end_raise``). If the membership is
+gone, marks reverted without an API call. On LiteLLM failure the boost stays
+active for the next tick. Revert is unconditional — edits made in LiteLLM itself
+during the window are overwritten.
 """
 
 import asyncio
@@ -15,6 +16,7 @@ from sqlalchemy import select, text
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.session import async_session_factory, litellm_session_factory
+from app.services.member_budget_boost import end_raise
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +52,7 @@ async def revert_expired_boosts(now: datetime) -> int:
             for boost in expired:
                 try:
                     if await _membership_exists(litellm_db, boost.team_id, boost.user_id):
-                        await litellm.update_team_member(
-                            boost.team_id,
-                            boost.user_id,
-                            max_budget_in_team=boost.original_max_budget,
-                        )
+                        await end_raise(db, litellm, litellm_db, boost)
                     boost.status = "reverted"
                     boost.reverted_at = datetime.now(UTC)
                     reverted += 1

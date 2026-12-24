@@ -149,10 +149,10 @@ async def test_401_raises_and_is_not_cached():
 
 async def test_403_passes_the_backend_reason_through():
     _FakeClient.status_code = 403
-    _FakeClient.payload = {"detail": "해당 팀의 멤버가 아닙니다."}
+    _FakeClient.payload = {"detail": "You are not a member of this team"}
     with pytest.raises(sso.SsoAuthError) as e:
         await sso.resolve_user_key("tok", "team-x")
-    assert e.value.status_code == 403 and e.value.message == "해당 팀의 멤버가 아닙니다."
+    assert e.value.status_code == 403 and e.value.message == "You are not a member of this team"
     assert sso._cache == {}
 
 

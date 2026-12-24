@@ -1,0 +1,178 @@
+"""Per-model rate limits the inference gateway enforces, as a user and the gateway read them.
+
+They are set through ``subject_limits``. The gateway reads all rules and the owners of keys
+through ``/api/external``, with ``rules_for_gateway`` and ``key_owners``.
+"""
+
+from collections import defaultdict
+from dataclasses import asdict
+from datetime import UTC, date, datetime, timedelta
+from typing import NamedTuple
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.deps import get_current_user
+from app.clients.litellm import LiteLLMClient
+from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
+from app.db.models.custom_user import CustomUser
+from app.db.session import get_db, get_litellm_db
+from app.services.access_group_settings import GROUP, group_order, groups_of
+from app.services.budget_periods import Window, cycle, windows
+from app.services.model_budgets import ALL_MODELS, Subject, raises
+from app.services.model_prices import current_prices
+from app.services.model_rate_limits import (
+    Caller,
+    pick,
+    served_models,
+    source_of,
+    team_names,
+)
+
+router = APIRouter(tags=["model-rate-limits"])
+
+_AWAY = timedelta(days=2)
+
+# ─── What applies to one user ─────────────────────────────────
+
+
+def _applied(scope: str, rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None) -> dict:
+    return {
+        "rule_id": str(rule.id),
+        "model": rule.model,
+        "scope": scope,  # what is counted: a group's rule counts for the person
+        "team_id": team_id,
+        "team_alias": team_alias,
+        "user_id": user_id,
+        "key_hash": key_hash,
+        "key_alias": key_alias,
+        "rpm": rule.rpm,
+        "tpm": rule.tpm,
+        "source": source_of(rule),
+    }
+
+
+async def _by_model(db: AsyncSession, *where) -> dict[str, list[Rule]]:
+    found = defaultdict(list)
+    for rule in await db.scalars(select(Rule).where(*where).order_by(Rule.model)):
+        found[rule.model].append(rule)
+    return found
+
+
+async def applied_to_user(db: AsyncSession, litellm_db: AsyncSession, user_id: str) -> list[dict]:
+    """One row per limit: the user, each of their teams, and their keys where a key has its own rule."""
+    keys = (
+        await litellm_db.execute(
+            text('SELECT token, key_alias, team_id FROM "LiteLLM_VerificationToken" WHERE user_id = :user_id'),
+            {"user_id": user_id},
+        )
+    ).all()
+    memberships = await litellm_db.execute(
+        text('SELECT team_id FROM "LiteLLM_TeamMembership" WHERE user_id = :user_id'), {"user_id": user_id}
+    )
+    teams = sorted({r.team_id for r in memberships} | {k.team_id for k in keys if k.team_id})
+    names = await team_names(litellm_db, set(teams))
+    aliases = {k.token: k.key_alias for k in keys}
+    groups = (await groups_of(db, litellm_db, [user_id]))[user_id]
+    rules = await _by_model(
+        db,
+        Rule.team_id.in_(["", *teams, *groups]),
+        Rule.user_id.in_(["", user_id]),
+        Rule.key_hash.in_(["", *aliases]),
+    )
+    rows = []
+    for of_model in rules.values():
+        alone = pick(of_model, Caller(user_id=user_id, team_id="", key_hash="", groups=groups))
+        if "user" in alone:
+            rows.append(_applied("user", alone["user"], user_id=user_id))
+        for team in teams:
+            picked = pick(of_model, Caller(user_id=user_id, team_id=team, key_hash=""))
+            for scope in ("team_user", "team"):
+                if scope in picked:
+                    whose = {"team_id": team, "team_alias": names.get(team)}
+                    if scope == "team_user":
+                        whose["user_id"] = user_id
+                    rows.append(_applied(scope, picked[scope], **whose))
+        for rule in of_model:
+            if rule.scope == "key":
+                rows.append(_applied("key", rule, key_hash=rule.key_hash, key_alias=aliases.get(rule.key_hash)))
+    return rows
+
+
+@router.get("/api/me/model-rate-limits")
+async def list_mine(
+    user: CustomUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    return {"limits": await applied_to_user(db, litellm_db, user.litellm_user_id or user.user_id)}
+
+
+# ─── The gateway ──────────────────────────────────────────────
+
+
+class _Amount(NamedTuple):
+    nanos: int | None
+    period: str
+    since: date | None
+
+
+async def _budgets_now(db: AsyncSession) -> dict[tuple[str, Subject], _Amount]:
+    """Every budget, with the raises of members that last at this moment. A raise has the period of what it raises."""
+    subject, amount = (Budget.scope, Budget.team_id, Budget.user_id, Budget.key_hash), _Amount._fields
+    rows = await db.execute(select(Budget.model, *subject, *(getattr(Budget, name) for name in amount)))
+    budgets = {(row.model, Subject(*row[1:5])): _Amount(*row[5:]) for row in rows}
+    for member, nanos in (await raises(db)).items():
+        line = (member, member._replace(user_id=""), Subject("team_user"))
+        applied = next((budgets[ALL_MODELS, s] for s in line if (ALL_MODELS, s) in budgets), None)
+        if applied and applied.nanos is not None and applied.nanos < nanos:
+            budgets[ALL_MODELS, member] = applied._replace(nanos=nanos)
+    return budgets
+
+
+def _for_two_days(period: str, since: date | None, now: datetime) -> list[Window]:
+    """What a gateway needs to go on when this backend is away: the current window and the next ones."""
+    count = 3
+    while (found := windows(period, since, now, count))[-1].end < now + _AWAY:
+        count *= 2
+    return found
+
+
+async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
+    """Every limit and budget, the groups that have some in the order they count, the names a call may use for a
+    model, and what is needed to count money.
+
+    Names and prices are None as long as LiteLLM never answered. The gateway then keeps those it has.
+    """
+    rules = (
+        await db.execute(select(Rule.model, Rule.scope, Rule.team_id, Rule.user_id, Rule.key_hash, Rule.rpm, Rule.tpm))
+    ).all()
+    served = await served_models(litellm)
+    now = datetime.now(UTC)
+    prices = {
+        deployment_id: current_prices(deployment, now)
+        for deployment in (served.deployments if served else [])
+        if (deployment_id := (deployment.get("model_info") or {}).get("id"))
+    }
+    budgets = await _budgets_now(db)
+    groups = {r.team_id for r in rules if r.scope == GROUP} | {s.team_id for _, s in budgets if s.scope == GROUP}
+    cycles = {cycle(b.period, b.since): (b.period, b.since) for b in budgets.values()}
+    return {
+        "rules": [dict(r._mapping) for r in rules],
+        "budgets": [
+            {"model": model, **subject._asdict(), "nanos": b.nanos, "cycle": cycle(b.period, b.since)}
+            for (model, subject), b in budgets.items()
+        ],
+        "groups": (await group_order(db)).sort(groups),
+        "names": asdict(served.names) if served else None,
+        "prices": prices if served else None,
+        "windows": {
+            name: [
+                (w.id, int(w.start.timestamp()), int(w.end.timestamp()), w.shown()["end"])
+                for w in _for_two_days(*of_cycle, now)
+            ]
+            for name, of_cycle in cycles.items()
+        },
+    }

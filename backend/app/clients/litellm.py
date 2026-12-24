@@ -139,6 +139,17 @@ class LiteLLMClient:
             payload["rpm_limit"] = rpm_limit
         return await self._request("POST", "/team/member_update", json=payload)
 
+    async def patch_team_member(self, team_id: str, user_id: str, **fields: Any) -> dict:
+        """``/team/member_update`` with only the given fields. None clears a value, one left out stays."""
+        return await self._request(
+            "POST", "/team/member_update", json={"team_id": team_id, "user_id": user_id, **fields}
+        )
+
+    async def reset_member_spend(self, team_id: str, user_id: str) -> dict:
+        """Start again at zero what a member is held to in a team. LiteLLM 1.102.0 has this, older ones may not."""
+        path = f"/team/{quote(team_id, safe='')}/member/{quote(user_id, safe='')}/reset_spend"
+        return await self._request("POST", path, json={"reset_to": 0})
+
     # ──── Key endpoints ────
     async def generate_key(
         self,

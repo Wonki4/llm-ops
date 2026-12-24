@@ -9,11 +9,18 @@ import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
+from app.services.litellm_totals import Totals
 from app.services.member_budget_boost import (
     apply_member_budget_boost,
     resolve_effective_budget,
     serialize_boost,
 )
+
+
+@pytest.fixture(autouse=True)
+def nothing_in_litellm():
+    with patch("app.services.member_budget_boost.totals_of", AsyncMock(return_value=Totals(""))):
+        yield
 
 
 def _future_iso(hours=24):
@@ -91,7 +98,7 @@ async def test_apply_boost_reserves_row_before_litellm(mock_db):
     mock_db.refresh = AsyncMock()
     litellm_db = MagicMock()
     with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=10.0)), \
-         patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=None)):
+         patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=None)):
         boost = await apply_member_budget_boost(
             mock_db, litellm, litellm_db,
             team_id="t", user_id="u", boost_max_budget=100.0,
@@ -110,7 +117,7 @@ async def test_apply_boost_rejects_unlimited_member(mock_db):
     litellm = MagicMock()
     litellm.update_team_member = AsyncMock()
     with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=None)), \
-         patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=None)):
+         patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=None)):
         with pytest.raises(HTTPException) as e:
             await apply_member_budget_boost(
                 mock_db, litellm, MagicMock(),
@@ -138,8 +145,8 @@ async def test_apply_boost_updates_existing_active_preserving_original(mock_db):
     mock_db.flush = AsyncMock()
     mock_db.refresh = AsyncMock()
     new_expiry = datetime.now(UTC) + timedelta(days=30)
-    with patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=existing)), \
-         patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=999.0)) as reb:
+    with patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=existing)), \
+         patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=999.0)):
         boost = await apply_member_budget_boost(
             mock_db, litellm, MagicMock(),
             team_id="t", user_id="u", boost_max_budget=100.0,
@@ -153,7 +160,6 @@ async def test_apply_boost_updates_existing_active_preserving_original(mock_db):
     # ...but original_max_budget is PRESERVED (never re-snapshotted from the
     # already-boosted current budget), so revert still restores the true 10.
     assert boost.original_max_budget == 10.0
-    reb.assert_not_awaited()
     mock_db.add.assert_not_called()
     litellm.update_team_member.assert_awaited_once_with("t", "u", max_budget_in_team=100.0)
 
@@ -178,7 +184,7 @@ async def test_create_boost_snapshots_and_applies(super_user, mock_litellm, mock
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
         with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=10.0)), \
-             patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=None)):
+             patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=None)):
             resp = await client.post(
                 "/api/teams/team-1/members/user002/budget-boost",
                 json={"max_budget": 100.0, "expires_at": _future_iso()},
@@ -199,7 +205,7 @@ async def test_create_boost_rejects_unlimited_member(super_user, mock_litellm, m
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
         with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=None)), \
-             patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=None)):
+             patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=None)):
             resp = await client.post(
                 "/api/teams/team-1/members/user002/budget-boost",
                 json={"max_budget": 100.0, "expires_at": _future_iso()},
@@ -214,7 +220,7 @@ async def test_create_boost_rejects_past_expiry(super_user, mock_litellm, mock_d
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
         with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=10.0)), \
-             patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=None)):
+             patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=None)):
             resp = await client.post(
                 "/api/teams/team-1/members/user002/budget-boost",
                 json={"max_budget": 100.0, "expires_at": _future_iso(hours=-1)},
@@ -238,7 +244,8 @@ async def test_create_boost_updates_when_active_exists(super_user, mock_litellm,
     )
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
-        with patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=existing)):
+        with patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=existing)), \
+             patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=50.0)):
             resp = await client.post(
                 "/api/teams/team-1/members/user002/budget-boost",
                 json={"max_budget": 100.0, "expires_at": _future_iso()},
@@ -254,8 +261,7 @@ async def test_create_boost_updates_when_active_exists(super_user, mock_litellm,
     )
 
 
-async def test_cancel_boost_restores_original(super_user, mock_litellm, mock_db):
-    mock_litellm.update_team_member = AsyncMock(return_value={"status": "ok"})
+async def test_cancel_boost_ends_it(super_user, mock_litellm, mock_db):
     active = types.SimpleNamespace(
         id=uuid.uuid4(), team_id="team-1", user_id="user002",
         original_max_budget=10.0, boost_max_budget=100.0, status="active",
@@ -267,14 +273,13 @@ async def test_cancel_boost_restores_original(super_user, mock_litellm, mock_db)
     )
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
-        resp = await client.delete("/api/teams/team-1/members/user002/budget-boost")
+        with patch("app.api.teams.end_raise", AsyncMock()) as ended:
+            resp = await client.delete("/api/teams/team-1/members/user002/budget-boost")
     finally:
         from app.main import app
         app.dependency_overrides.clear()
     assert resp.status_code == 200, resp.text
-    mock_litellm.update_team_member.assert_awaited_once_with(
-        "team-1", "user002", max_budget_in_team=10.0
-    )
+    ended.assert_awaited_once_with(mock_db, mock_litellm, mock_db, active)
     assert active.status == "cancelled" and active.reverted_at is not None
 
 
@@ -378,7 +383,7 @@ async def test_create_boost_naive_expires_at_is_accepted(super_user, mock_litell
     client = await _admin_client(super_user, mock_litellm, mock_db)
     try:
         with patch("app.services.member_budget_boost.resolve_effective_budget", AsyncMock(return_value=10.0)), \
-             patch("app.services.member_budget_boost._get_active_boost", AsyncMock(return_value=None)):
+             patch("app.services.member_budget_boost.active_boost", AsyncMock(return_value=None)):
             resp = await client.post(
                 "/api/teams/team-1/members/user002/budget-boost",
                 json={"max_budget": 100.0, "expires_at": naive_future},

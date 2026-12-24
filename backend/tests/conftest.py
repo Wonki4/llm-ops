@@ -1,16 +1,30 @@
 """Shared test fixtures for backend API tests."""
 
+import os
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.auth.deps import get_current_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
+from app.config import settings
+from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
+from app.db.models.custom_model_budget import CustomModelBudget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit
+from app.db.models.custom_model_spend import (
+    CustomModelSpend,
+    CustomModelSpendDay,
+    CustomModelSpendHour,
+    CustomSpendBatch,
+)
 from app.db.models.custom_user import CustomUser, GlobalRole
-from app.db.session import get_db
+from app.db.session import get_db, get_litellm_db
 from app.main import app
+from app.services import model_rate_limits
 from app.services.benchmark_credentials import BenchmarkCredentials
 
 
@@ -270,3 +284,88 @@ def llmd_router_env(mock_db, default_release_v11):
     mock_db.scalar = AsyncMock(return_value=None)
     with patch("app.services.llmd_stacks.apply_stack", AsyncMock()) as apply_stack:
         yield apply_stack
+
+
+# ─── Limits and budgets of the gateway ────────────────────────
+
+KEY1, KEY2, KEY3 = "1" * 64, "2" * 64, "3" * 64
+
+_LITELLM_LIMITS = (
+    "max_budget float8, spend float8 DEFAULT 0, tpm_limit bigint, rpm_limit bigint, "
+    "budget_duration text, budget_reset_at timestamp"
+)
+
+
+def person(user_id, role=GlobalRole.USER):
+    return CustomUser(user_id=user_id, email=f"{user_id}@example.com", global_role=role)
+
+
+@pytest.fixture
+def client():
+    yield AsyncClient(transport=ASGITransport(app=app), base_url="http://portal")
+    app.dependency_overrides.clear()
+
+
+def sign_in(user, db=None):
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = lambda: db or AsyncMock()
+    app.dependency_overrides[get_litellm_db] = lambda: db or AsyncMock()
+
+
+@pytest.fixture
+async def db():
+    """A real PostgreSQL with the tables of the limits and budgets, and a few of LiteLLM's. Nothing stays."""
+    url = os.environ.get("RATE_LIMIT_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set RATE_LIMIT_TEST_DATABASE_URL to a throwaway PostgreSQL to exercise the queries")
+    engine = create_async_engine(url)
+    async with engine.connect() as conn:
+        # Every commit in the code under test lands in this outer transaction, which is rolled back.
+        outer = await conn.begin()
+        for table in (
+            CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomModelSpendDay, CustomModelSpendHour,
+            CustomSpendBatch, CustomMemberBudgetBoost,
+        ):
+            await conn.run_sync(table.__table__.create, checkfirst=True)
+        for statement in (
+            'CREATE TEMP TABLE "LiteLLM_VerificationToken"'
+            "(token text, key_alias text, user_id text, team_id text, metadata jsonb, models text[],"
+            f" {_LITELLM_LIMITS})",
+            'CREATE TEMP TABLE "LiteLLM_TeamTable"(team_id text, team_alias text, metadata jsonb, models text[],'
+            f" members text[], admins text[], access_group_ids text[], {_LITELLM_LIMITS})",
+            'CREATE TEMP TABLE "LiteLLM_TeamMembership"'
+            "(user_id text, team_id text, spend float8 DEFAULT 0, budget_id text)",
+            f'CREATE TEMP TABLE "LiteLLM_BudgetTable"(budget_id text, {_LITELLM_LIMITS}, updated_at timestamp, '
+            "allowed_models text[] DEFAULT '{}', model_max_budget jsonb)",
+            'ALTER TABLE "LiteLLM_BudgetTable" DROP COLUMN spend',
+            'CREATE TEMP TABLE "LiteLLM_UserTable"'
+            "(user_id text PRIMARY KEY, user_email text, models text[], teams text[], metadata jsonb,"
+            f" {_LITELLM_LIMITS})",
+            'CREATE TEMP TABLE "LiteLLM_AccessGroupTable"'
+            "(access_group_id text, access_group_name text, access_model_names text[])",
+            "CREATE TEMP TABLE custom_users(user_id text, email text, display_name text, litellm_user_id text)",
+            "CREATE TEMP TABLE custom_portal_settings"
+            "(key varchar(128) PRIMARY KEY, value text, updated_at timestamptz DEFAULT now(), updated_by text)",
+            """INSERT INTO "LiteLLM_TeamTable" VALUES ('team-x','X','{"model_rpm_limit": {"org/A": 700}}'),
+               ('team-y','Y','{}'), ('team-z','Z',NULL)""",
+            """INSERT INTO "LiteLLM_TeamMembership" VALUES ('HONG','team-x'),('HONG','team-y'),('KIM','team-x')""",
+            f"""INSERT INTO "LiteLLM_VerificationToken" VALUES
+               ('{KEY1}','hong-1','HONG','team-x','{{"model_tpm_limit": {{"org/A": 5000}}}}'),
+               ('{KEY2}','hong-2','HONG',NULL,'{{}}'),
+               ('{KEY3}','kim-1','KIM','team-x','{{"model_rpm_limit": null}}')""",
+        ):
+            await conn.execute(text(statement))
+        async with AsyncSession(bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
+            yield session
+        await outer.rollback()
+    await engine.dispose()
+
+
+@pytest.fixture
+def gateway(client, monkeypatch):
+    """``client`` with the shared key of the inference gateway."""
+    monkeypatch.setattr(settings, "external_api_key", "shared")
+    monkeypatch.setattr(model_rate_limits, "_served", None)
+    monkeypatch.setattr(model_rate_limits, "_read_again_at", float("-inf"))
+    client.headers["X-Api-Key"] = "shared"
+    return client

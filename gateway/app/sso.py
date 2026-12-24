@@ -92,7 +92,7 @@ async def resolve_user_key(token: str, team_id: str | None) -> str:
 
     url = f"{settings.backend_base_url.rstrip('/')}/api/external/token-auth"
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_verify) as client:
+        async with httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_context) as client:
             resp = await client.post(
                 url,
                 headers={"X-Api-Key": settings.backend_api_key},

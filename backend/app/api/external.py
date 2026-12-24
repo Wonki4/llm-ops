@@ -3,19 +3,27 @@
 import hashlib
 import hmac
 import logging
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.keys import require_personal_access
+from app.api.model_rate_limits import rules_for_gateway
 from app.auth.jwt import verify_token
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
+from app.services.budget_periods import known_period, parse
+from app.services.litellm_totals import start_with, totals_of
+from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spent_in
+from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
+from app.services.subject_limits import follow_litellm, follow_rate
 from app.services.user_provisioning import (
     IdentityMismatchError,
     auto_provision_user,
@@ -43,7 +51,7 @@ async def verify_external_api_key(x_api_key: str = Header(...)) -> str:
 
 
 class UpdateTeamBudgetRequest(BaseModel):
-    max_budget: float | None = None
+    max_budget: float | None = Field(None, ge=0, allow_inf_nan=False)
     budget_duration: str | None = None  # e.g. "30d", "1mo"
     tpm_limit: int | None = None
     rpm_limit: int | None = None
@@ -98,8 +106,34 @@ async def _resolve_team(
     return dict(rows[0])
 
 
+def _to_follow(updates: dict) -> dict:
+    """What the gateway's budget takes over. An amount for a period it cannot count says nothing about it."""
+    duration = updates.get("budget_duration")
+    period = known_period(duration)
+    if duration and period is None:
+        return {}
+    given = {"budget": updates["max_budget"]} if "max_budget" in updates else {}
+    return given | ({"period": period} if period else {})
+
+
+async def _save_team_budget(
+    db: AsyncSession, litellm: LiteLLMClient, litellm_db: AsyncSession, team_id: str, updates: dict
+) -> None:
+    """Save in LiteLLM what was given. The gateway's values over all models follow, where some apply to the team."""
+    team, at = Subject("team", team_id), datetime.now(UTC)
+    await follow_rate(db, team, "external-api", updates)
+    before, of_time = await totals_of(litellm_db, team), None
+    if before and (given := _to_follow(updates)):
+        of_time = await follow_litellm(db, team, "external-api", held=before.window(at), at=at, **given)
+    await litellm.update_team(team_id, **updates)
+    if of_time and updates.get("budget_duration"):
+        await start_with(litellm_db, team, before, of_time, at)
+
+
 async def _apply_team_budget_update(
+    db: AsyncSession,
     litellm: LiteLLMClient,
+    litellm_db: AsyncSession,
     team_row: dict,
     body: UpdateTeamBudgetRequest,
 ) -> dict:
@@ -117,7 +151,7 @@ async def _apply_team_budget_update(
         if key in updates:
             update_kwargs[key] = updates[key]
 
-    await litellm.update_team(team_row["team_id"], **update_kwargs)
+    await _save_team_budget(db, litellm, litellm_db, team_row["team_id"], update_kwargs)
 
     logger.info(
         "External API: updated team %s (%s) budget: %s",
@@ -139,6 +173,7 @@ async def update_team_budget(
     team_id: str,
     body: UpdateTeamBudgetRequest,
     _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
@@ -152,7 +187,7 @@ async def update_team_budget(
     """
     team_row = await _resolve_team(litellm_db, team_id=team_id)
     assert team_row is not None  # missing_ok defaults to False
-    return await _apply_team_budget_update(litellm, team_row, body)
+    return await _apply_team_budget_update(db, litellm, litellm_db, team_row, body)
 
 
 @router.put("/teams/by-name/{team_alias}/budget")
@@ -160,6 +195,7 @@ async def update_team_budget_by_name(
     team_alias: str,
     body: UpsertTeamBudgetByNameRequest,
     _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
@@ -185,6 +221,9 @@ async def update_team_budget_by_name(
             **update_fields,
         )
         new_team_id = new_team.get("team_id", "")
+        if given := _to_follow(update_fields):
+            await follow_litellm(db, Subject("team", new_team_id), "external-api", held=None, **given)
+        await follow_rate(db, Subject("team", new_team_id), "external-api", update_fields)
         logger.info(
             "External API: created team %s (%s) via create_if_missing with %s",
             new_team_id,
@@ -197,7 +236,7 @@ async def update_team_budget_by_name(
             "team_alias": team_alias,
             **update_fields,
         }
-    return await _apply_team_budget_update(litellm, team_row, body)
+    return await _apply_team_budget_update(db, litellm, litellm_db, team_row, body)
 
 
 class SystemAuthRequest(BaseModel):
@@ -310,7 +349,75 @@ async def token_auth(
             )
         ).first()
         if member is None:
-            raise HTTPException(status_code=403, detail="해당 팀의 멤버가 아닙니다.")
+            raise HTTPException(status_code=403, detail="You are not a member of this team")
 
     key = await get_or_issue_sso_key(litellm, db, litellm_db, user_id=user_id, team_id=team_id)
     return TokenAuthResponse(litellm_key=key, user_id=user_id, team_id=team_id, expires_at=token.exp)
+
+
+@router.get("/rate-limits")
+async def rate_limits(
+    _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
+    litellm: LiteLLMClient = Depends(get_litellm_client),
+) -> dict:
+    """All limits and budgets per model. The inference gateway keeps them and asks again twice a minute."""
+    return await rules_for_gateway(db, litellm)
+
+
+KeyHash = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]  # SHA-256 of the key, as LiteLLM stores it
+
+
+class KeyOwnersRequest(BaseModel):
+    key_hashes: list[KeyHash] = Field(max_length=1000)
+
+
+@router.post("/key-owners")
+async def read_key_owners(
+    body: KeyOwnersRequest,
+    _key: str = Depends(verify_external_api_key),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    """Whose keys these are, for the limits of users and teams."""
+    return {"owners": await key_owners(litellm_db, body.key_hashes)}
+
+
+class SpendBatch(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    rows: list[SpendRow]
+
+
+@router.post("/spend")
+async def add_spend_of_gateway(
+    body: SpendBatch,
+    _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    """Costs a gateway counted. Sending the same batch again adds nothing."""
+    return {"added": await add_spend(db, litellm_db, body.id, body.rows)}
+
+
+class SpendTotal(BaseModel):
+    window: Annotated[str, AfterValidator(parse)]
+    scope: Literal["user", "team_user", "key", "team"]
+    team_id: str = ""
+    user_id: str = ""
+    key_hash: str = ""
+    model: str
+
+
+class SpendTotalsRequest(BaseModel):
+    totals: list[SpendTotal] = Field(max_length=1000)
+
+
+@router.post("/spend-totals")
+async def read_spend_totals(
+    body: SpendTotalsRequest,
+    _key: str = Depends(verify_external_api_key),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """What was spent so far, in nano-dollars and in the order asked. A gateway starts its totals in Redis with it."""
+    asked = [((Subject(t.scope, t.team_id, t.user_id, t.key_hash), t.window), t.model) for t in body.totals]
+    spent = await spent_in(db, {of for of, _ in asked})
+    return {"nanos": [sum(spent[of].values()) if m == ALL_MODELS else spent[of].get(m, 0) for of, m in asked]}

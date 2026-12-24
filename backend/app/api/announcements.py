@@ -72,7 +72,7 @@ def _ensure_featured_published(is_featured: bool, is_published: bool) -> None:
     if is_featured and not is_published:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="대표 공지는 게시 상태여야 합니다.",
+            detail="A featured announcement must be published",
         )
 
 

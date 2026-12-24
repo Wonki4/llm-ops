@@ -101,7 +101,7 @@ async def require_mcp_super_user(db: AsyncSession) -> CustomUser:
     try:
         user = await upsert_portal_user(db, current_token_payload())
     except IdentityMismatchError as e:
-        raise ToolError("계정 확인이 필요합니다. 관리자에게 문의하세요.") from e
+        raise ToolError("Your account needs to be verified. Contact an administrator.") from e
     if user.global_role != GlobalRole.SUPER_USER:
         raise ToolError("super user only")
     return user

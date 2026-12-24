@@ -49,6 +49,11 @@ export interface Team {
   admins: string[];
   member_count?: number;
   admin_count?: number;
+  /** What LiteLLM applies to all keys of the team together. On the team detail only. */
+  tpm_limit?: number | null;
+  rpm_limit?: number | null;
+  model_tpm_limit?: Record<string, number> | null;
+  model_rpm_limit?: Record<string, number> | null;
 }
 
 export interface UnifiedAccessGroup {
@@ -65,7 +70,12 @@ export interface DiscoverTeam extends Team {
 
 export interface TeamMembership {
   spend: number;
+  /** What LiteLLM applies. */
   max_budget: number | null;
+  /** What holds the member, from LiteLLM or only the gateway. */
+  applied_budget: number | null;
+  /** How often that one starts again. null without a budget, and where only LiteLLM knows how often. */
+  applied_period: string | null;
   budget_duration: string | null;
   budget_reset_at: string | null;
   tpm_limit: number | null;
@@ -75,9 +85,6 @@ export interface TeamMembership {
 export interface TeamDetail {
   team: Team;
   my_keys: ApiKey[];
-  default_member_budget: number | null;
-  default_member_tpm_limit: number | null;
-  default_member_rpm_limit: number | null;
   membership_duration: string | null;
   default_tpm_limit: number | null;
   default_rpm_limit: number | null;
@@ -319,8 +326,12 @@ export interface MemberKey {
   budget_reset_at: string | null;
   models: string[];
   created_at: string;
+  /** What LiteLLM has for the key. */
   tpm_limit: number | null;
   rpm_limit: number | null;
+  /** The default of every key, where it holds this one besides. */
+  default_tpm: number | null;
+  default_rpm: number | null;
 }
 
 export interface TeamMember {
@@ -329,6 +340,7 @@ export interface TeamMember {
   key_count: number;
   total_spend: number;
   total_max_budget: number | null;
+  total_budget_period: string | null;
   total_tpm_limit: number | null;
   total_rpm_limit: number | null;
   expires_at: string | null;
@@ -493,11 +505,16 @@ export interface AccessGroupModel {
 
 export interface AccessGroup {
   name: string;
+  /** None are left when LiteLLM lost the group with its last model. It stays here until it is deleted. */
   models: AccessGroupModel[];
   /** Some member is locked: the group cannot be deleted from the portal. */
   locked: boolean;
   /** Users whose personal-key grant names the group. */
   user_count: number;
+  /** Everybody gets it. It is the last one and cannot be deleted. */
+  is_default: boolean;
+  /** It has budgets or limits. */
+  has_limits: boolean;
 }
 
 /** A model as the group editor sees it; `editable` = it has a DB deployment LiteLLM can tag. */
@@ -507,6 +524,7 @@ export interface AccessGroupCatalogModel {
   access_groups: string[];
 }
 
+/** In the order their budgets and limits count for someone in several. */
 export interface AccessGroupList {
   groups: AccessGroup[];
   models: AccessGroupCatalogModel[];
@@ -518,6 +536,22 @@ export interface AccessGroupPerson {
   email: string | null;
   /** Has signed in to the portal at least once. */
   logged_in: boolean;
+}
+
+/** How many people would get the group for everybody now, and how many are left as they are. */
+export interface DefaultGroupPreview {
+  gives: number;
+  has_it: number;
+  has_all: number;
+  has_none: number;
+  outside_keys: number;
+}
+
+export interface PeoplePage<T extends AccessGroupPerson> {
+  total: number;
+  page: number;
+  page_size: number;
+  users: T[];
 }
 
 export interface AccessGroupMember extends AccessGroupPerson {
@@ -570,8 +604,6 @@ export interface PersonalAccessBody {
   models?: string[];
   max_budget?: number | null;
   budget_duration?: string | null;
-  tpm_limit?: number | null;
-  rpm_limit?: number | null;
   delete_personal_keys?: boolean;
 }
 

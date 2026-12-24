@@ -13,6 +13,7 @@ import {
 import { useTranslations } from "next-intl";
 
 import { useModels, useMyTeams, useMe } from "@/hooks/use-api";
+import { useMyTotalRate } from "@/components/my-limits";
 import { ModelTable } from "@/components/model-table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +28,7 @@ import {
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import type { ModelStatus, ModelWithCatalog, Team } from "@/types";
 import { buildAccessGroupIndex, expandTeamModels, hasAllTeamModels } from "@/lib/access-groups";
+import { rateText } from "@/lib/model-rate-limits";
 import { expandPersonalScope, grantState } from "@/lib/personal-access";
 
 // ─── Constants ────────────────────────────────────────────────
@@ -57,6 +59,7 @@ export default function ModelDashboardPage() {
   const { data: teams, isLoading: teamsLoading, isError: teamsError } = useMyTeams();
   const { data: models, isLoading: modelsLoading } = useModels();
   const { data: me } = useMe();
+  const myRate = rateText(useMyTotalRate().rate);
   const [detailModel, setDetailModel] = useState<ModelWithCatalog | null>(null);
 
   // Personal-key scope (Beta): shown only to users who hold a grant; the
@@ -233,11 +236,10 @@ export default function ModelDashboardPage() {
                     <div className="flex min-w-0 items-center gap-2">
                       <h2 className="truncate text-base font-semibold">{headerTitle}</h2>
                       <span className="text-sm text-muted-foreground">· {headerLabel}</span>
-                      {isPersonal && (me?.max_budget != null || me?.tpm_limit != null || me?.rpm_limit != null) && (
+                      {isPersonal && (me?.max_budget != null || myRate) && (
                         <span className="hidden truncate text-xs text-muted-foreground sm:inline" data-testid="personal-limits">
                           {me?.max_budget != null ? `· $${me.max_budget}` : ""}
-                          {me?.tpm_limit != null ? ` · TPM ${me.tpm_limit.toLocaleString()}` : ""}
-                          {me?.rpm_limit != null ? ` · RPM ${me.rpm_limit.toLocaleString()}` : ""}
+                          {myRate && ` · ${myRate}`}
                         </span>
                       )}
                     </div>

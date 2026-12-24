@@ -444,7 +444,7 @@ async def test_cluster_prometheus(
     except PrometheusConfigError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if not conn:
-        raise HTTPException(status_code=400, detail="Prometheus 조회 주소를 설정하세요.")
+        raise HTTPException(status_code=400, detail="Set the Prometheus query URL")
     return await probe_prometheus(conn)
 
 

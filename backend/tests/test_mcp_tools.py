@@ -430,14 +430,14 @@ async def test_a_caller_who_is_not_a_super_user_is_logged_by_the_user_of_the_tok
 
 
 async def test_a_refusal_is_logged_with_the_kind_of_error_behind_it(failed_call, as_caller):
-    refusal = ToolError("계정 확인이 필요합니다. 관리자에게 문의하세요.")
+    refusal = ToolError("Your account needs to be verified. Contact an administrator.")
     refusal.__cause__ = IdentityMismatchError("ADMIN001")
     as_caller(error=refusal)
 
     line = await failed_call("list_clusters", {})
 
     assert "kind=refused" in line
-    assert "reason='계정 확인이 필요합니다. 관리자에게 문의하세요.'" in line
+    assert "reason='Your account needs to be verified. Contact an administrator.'" in line
     assert line.endswith("error=IdentityMismatchError")
 
 

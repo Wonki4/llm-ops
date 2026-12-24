@@ -31,6 +31,9 @@ class _Res:
 
         return _M()
 
+    def first(self):
+        return None  # no such team in LiteLLM
+
     def scalars(self):
         objs = self._scalars
 
@@ -81,12 +84,13 @@ def _clear():
 
 @pytest.mark.asyncio
 async def test_members_endpoint_reports_active_boost_per_member(super_user, mock_db):
-    # Query order: admins, count, membership(paged), keys, expiry, active-boosts.
+    # Query order: admins, count, membership(paged), budgets that apply, keys, expiry, active-boosts.
     mock_db.execute = AsyncMock(
         side_effect=[
             _Res(rows=[{"admins": ["admin1"]}]),
             _Res(scalar=2),
             _Res(rows=[_member_row("u1", 100), _member_row("u2", 20)]),
+            _Res(),          # budgets that apply
             _Res(rows=[]),   # keys
             _Res(rows=[]),   # expiry
             _Res(scalars=[_boost("u1")]),  # only u1 has an active boost
@@ -107,6 +111,6 @@ async def test_members_endpoint_reports_active_boost_per_member(super_user, mock
     assert by_id["u2"]["active_boost"] is None
 
     # The active-boost query is scoped to the page's user_ids (no team-wide cap).
-    boost_stmt = mock_db.execute.await_args_list[5].args[0]
+    boost_stmt = mock_db.execute.await_args_list[6].args[0]
     boost_sql = str(boost_stmt)
     assert "custom_member_budget_boost" in boost_sql

@@ -67,7 +67,7 @@ def _url(raw: str | None) -> str | None:
     if not raw or not raw.strip():
         return None
     raw = raw.strip()
-    message = "Prometheus 주소에는 인증 정보나 쿼리 없이 HTTP(S) 기본 URL을 입력하세요."
+    message = "The Prometheus URL must be an HTTP(S) base URL without credentials or a query"
     try:
         parsed = urlsplit(raw)
         port = parsed.port
@@ -98,20 +98,20 @@ def _connection(
     label, value = (label or "").strip(), (value or "").strip()
     if not url:
         if shared or label or value or token:
-            raise PrometheusConfigError("Prometheus 조회 주소를 설정하세요.")
+            raise PrometheusConfigError("Set the Prometheus query URL")
         return None
     if bool(label) != bool(value) or (shared and not label):
-        raise PrometheusConfigError("중앙 Prometheus 조회에는 클러스터 라벨 이름과 고유 값이 모두 필요합니다.")
+        raise PrometheusConfigError("A central Prometheus needs both a cluster label name and a unique value")
     if label and (
         not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", label)
         or label.startswith("__")
         or label in {"le", "pod", "namespace", "model_name", "portal_latency_kind"}
     ):
-        raise PrometheusConfigError("유효한 클러스터 식별 라벨 이름을 입력하세요.")
+        raise PrometheusConfigError("Enter a valid name for the cluster label")
     if len(value) > 256 or any(not c.isprintable() for c in value):
-        raise PrometheusConfigError("유효한 클러스터 식별 라벨 값을 입력하세요.")
+        raise PrometheusConfigError("Enter a valid value for the cluster label")
     if token and (not token.isascii() or not token.isprintable() or any(c.isspace() for c in token)):
-        raise PrometheusConfigError("올바른 Prometheus Bearer 토큰을 입력하세요.")
+        raise PrometheusConfigError("Enter a valid Prometheus bearer token")
     return PrometheusConnection(url, shared, label or None, value or None, token or None)
 
 
@@ -121,7 +121,7 @@ def _token(cluster: CustomK8sCluster) -> str | None:
     try:
         return crypto.decrypt(cluster.prometheus_token_encrypted)
     except crypto.InvalidToken as exc:
-        raise PrometheusConfigError("저장된 Prometheus 토큰을 읽을 수 없습니다. 다시 입력하세요.") from exc
+        raise PrometheusConfigError("The saved Prometheus token cannot be read. Enter it again.") from exc
 
 
 def _check_peer(own: PrometheusConnection, peer):
@@ -138,9 +138,9 @@ def _check_peer(own: PrometheusConnection, peer):
             peer.prometheus_url, peer.prometheus_shared, peer.prometheus_cluster_label, peer.prometheus_cluster_value
         )
         if not own.cluster_label or not other.cluster_label or own.label_name != other.label_name:
-            raise PrometheusConfigError("같은 Prometheus 주소를 쓰는 모든 클러스터에 같은 식별 라벨 이름을 설정하세요.")
+            raise PrometheusConfigError("All clusters with the same Prometheus URL must use the same label name")
         if own.label_value == other.label_value:
-            raise PrometheusConfigError("이 Prometheus 주소에 이미 같은 클러스터 라벨 값이 있습니다.")
+            raise PrometheusConfigError("Another cluster with this Prometheus URL already has the same label value")
 
 
 async def _check_peers(db: AsyncSession, own: PrometheusConnection, cluster_id: uuid.UUID | None, *, portal: bool):
@@ -169,7 +169,7 @@ async def resolve_prometheus_connection(db: AsyncSession, cluster_id: uuid.UUID 
     else:
         cluster = await db.get(CustomK8sCluster, cluster_id)
         if cluster is None:
-            raise PrometheusConfigError("배포 클러스터의 Prometheus 설정을 찾을 수 없습니다.")
+            raise PrometheusConfigError("The Prometheus settings of the deployment's cluster were not found")
         conn = _connection(
             cluster.prometheus_url,
             cluster.prometheus_shared,
@@ -205,7 +205,7 @@ async def proposed_connection(
         token = body.prometheus_bearer_token.get_secret_value() if body.prometheus_bearer_token else None
     elif cluster and cluster.prometheus_token_encrypted:
         if url != _url(cluster.prometheus_url):
-            raise PrometheusConfigError("Prometheus 주소 변경 시 새 토큰을 입력하거나 기존 토큰을 제거하세요.")
+            raise PrometheusConfigError("With a new Prometheus URL, enter a new token or remove the saved one")
         token = _token(cluster)
     conn = _connection(
         url,
@@ -259,7 +259,7 @@ async def probe_prometheus(conn: PrometheusConnection) -> dict:
         return {
             "ok": False,
             "series_found": None,
-            "message": "Prometheus 조회 API 연결에 실패했습니다. 주소와 인증을 확인하세요.",
+            "message": "Could not connect to the Prometheus query API. Check the URL and the token.",
         }
-    message = "서빙 시계열을 확인했습니다." if found else "선택한 범위에서 서빙 시계열을 찾지 못했습니다."
-    return {"ok": True, "series_found": found, "message": "Prometheus 조회 API에 연결했습니다. " + message}
+    message = "Serving metrics were found." if found else "No serving metrics were found in this scope."
+    return {"ok": True, "series_found": found, "message": "Connected to the Prometheus query API. " + message}

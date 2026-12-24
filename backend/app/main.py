@@ -18,6 +18,7 @@ from app.api import (
     auth,
     benchmarks,
     budgets,
+    default_access_group,
     deployment_registration,
     external,
     gpu_profiles,
@@ -26,9 +27,11 @@ from app.api import (
     llmd,
     llmd_releases,
     me,
+    model_budgets,
     model_connections,
     model_demand,
     model_deployments,
+    model_rate_limits,
     models_catalog,
     portal_settings,
     recipe_validations,
@@ -36,6 +39,7 @@ from app.api import (
     serving_overview,
     serving_recipes,
     storages,
+    subject_limits,
     team_requests,
     teams,
 )
@@ -79,11 +83,16 @@ app.include_router(team_requests.router)
 app.include_router(models_catalog.router)
 app.include_router(model_connections.router)
 app.include_router(model_demand.router)
+app.include_router(model_rate_limits.router)
+app.include_router(model_budgets.router)
+app.include_router(subject_limits.router)
 app.include_router(budgets.router)
 app.include_router(portal_settings.router)
 app.include_router(external.router)
 app.include_router(admin_users.router)
 app.include_router(access_groups.router)
+app.include_router(access_groups.order_router)
+app.include_router(default_access_group.router)
 app.include_router(admin_usage.router)
 app.include_router(announcements.router)
 app.include_router(model_deployments.router)

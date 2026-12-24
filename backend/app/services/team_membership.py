@@ -11,15 +11,30 @@ place, so the two never diverge again.
 """
 
 import logging
+from datetime import UTC, datetime
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
+from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
+from app.db.models.custom_model_budget import CustomModelBudget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 
 logger = logging.getLogger(__name__)
+
+
+async def forget_member(db: AsyncSession, team_id: str, user_id: str) -> None:
+    """Drop the member's own budgets and limits and end a raise, so that nothing waits should they come back."""
+    for table in (CustomModelBudget, CustomModelRateLimit):
+        await db.execute(delete(table).filter_by(scope="team_user", team_id=team_id, user_id=user_id))
+    await db.execute(
+        update(CustomMemberBudgetBoost)
+        .filter_by(team_id=team_id, user_id=user_id, status="active")
+        .values(status="cancelled", reverted_at=datetime.now(UTC))
+    )
 
 
 async def remove_member_from_team(
@@ -38,7 +53,8 @@ async def remove_member_from_team(
     user's ``teams`` array, and lets the proxy refresh its cache. It leaves the
     ``members`` / ``admins`` ``String[]`` columns the portal reads and the
     portal's own ``custom_team_membership`` expiry row untouched — this helper
-    syncs both afterward.
+    syncs both afterward, removes the budgets and limits the gateway has for
+    this member, and ends a raise of their budget.
 
     If LiteLLM reports the member is already gone (400/404), the portal cleanup
     still runs: repairing that drift is the point. Any other LiteLLM failure
@@ -80,4 +96,5 @@ async def remove_member_from_team(
         text("DELETE FROM custom_team_membership WHERE user_id = :user_id AND team_id = :team_id"),
         {"user_id": user_id, "team_id": team_id},
     )
+    await forget_member(db, team_id, user_id)
     await db.commit()

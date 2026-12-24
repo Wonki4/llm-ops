@@ -5,33 +5,41 @@ Groups are edited through LiteLLM's ``/access_group/*`` API, which only touches 
 models; a group a config.yaml model carries keeps that membership (shown locked).
 A user is a member when the group's name is in their grant — the same list the
 per-user personal-access editor writes, so both screens stay in step.
+Budgets and limits of a group are in ``subject_limits``.
 """
 
 import logging
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import require_super_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.personal_access import (
-    ALL_PROXY_MODELS,
-    add_grant_entry,
-    grant_state,
-    normalize_user_id,
-    remove_grant_entry,
-    validate_group_name,
+from app.services.access_group_settings import (
+    forget_group,
+    group_order,
+    groups_kept_here,
+    groups_with_values,
+    save_order,
 )
-from app.services.user_provisioning import PREGRANT_MARKER
+from app.services.group_members import add, add_ahead, page_of, remove
+from app.services.personal_access import ALL_PROXY_MODELS, grant_state, normalize_user_id, validate_group_name
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/access-groups", tags=["access-groups"])
+order_router = APIRouter(tags=["access-groups"])  # below the prefix its path would be the name of a group
+
+Search = Annotated[str, Query(max_length=128)]
+Page = Annotated[int, Query(ge=1)]
+PageSize = Annotated[int, Query(ge=1, le=100)]
 
 
 # ─── what /model/info says ──────────────────────────────────────────────────
@@ -73,6 +81,17 @@ class _Catalog:
 
 async def _catalog(litellm: LiteLLMClient) -> _Catalog:
     return _Catalog(await litellm.get_model_info())
+
+
+async def _in_order(db: AsyncSession, catalog: _Catalog) -> list[str]:
+    """Every group: LiteLLM's, and those it lost with their last model."""
+    return (await group_order(db)).sort({*catalog.groups, *await groups_kept_here(db)})
+
+
+async def _models_of(db: AsyncSession, catalog: _Catalog, group: str) -> dict[str, bool]:
+    if group not in catalog.groups and group in await groups_kept_here(db):
+        return {}
+    return catalog.members(group)
 
 
 def _litellm_error(e: httpx.HTTPStatusError) -> HTTPException:
@@ -125,12 +144,6 @@ async def _grants(litellm_db: AsyncSession, ids: list[str]) -> dict[str, list[st
     return {r["user_id"]: list(r["models"] or []) for r in rows}
 
 
-async def _members(litellm_db: AsyncSession, group: str) -> list[dict]:
-    """User rows whose grant names ``group``."""
-    sql = 'SELECT user_id, models FROM "LiteLLM_UserTable" WHERE :group = ANY(models) ORDER BY user_id'
-    return await _fetch(litellm_db, sql, {"group": group})
-
-
 def _person(user_id: str, portal: dict[str, dict]) -> dict:
     row = portal.get(user_id) or {}
     return {
@@ -148,28 +161,60 @@ def _person(user_id: str, portal: dict[str, dict]) -> dict:
 async def list_access_groups(
     _admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
+    db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
-    """Every group (with its models, locked ones marked) and every model (editable = has a DB deployment)."""
+    """Every group in order (with its models, locked ones marked) and every model (editable = has a DB deployment)."""
     catalog = await _catalog(litellm)
     sql = 'SELECT entry, COUNT(*) AS n FROM "LiteLLM_UserTable", unnest(models) AS entry GROUP BY entry'
     counts = {r["entry"]: r["n"] for r in await _fetch(litellm_db, sql)}
+    default, with_values = (await group_order(db)).default, await groups_with_values(db)
+    members = {name: sorted(catalog.groups.get(name, {}).items()) for name in await _in_order(db, catalog)}
     groups = [
         {
             "name": name,
-            "models": [{"model_name": m, "locked": locked} for m, locked in sorted(members.items())],
+            "models": [{"model_name": m, "locked": locked} for m, locked in models],
             "locked": catalog.locked(name),
             "user_count": int(counts.get(name, 0)),
+            "is_default": name == default,
+            "has_limits": name in with_values,
         }
-        for name, members in sorted(catalog.groups.items())
+        for name, models in members.items()
     ]
     models = [{"model_name": name, **info} for name, info in sorted(catalog.models.items())]
     return {"groups": groups, "models": models}
 
 
+class GroupNames(BaseModel):
+    names: list[str]
+
+
+@order_router.put("/api/admin/access-group-order")
+async def save_access_group_order(
+    body: GroupNames,
+    admin: CustomUser = Depends(require_super_user),
+    litellm: LiteLLMClient = Depends(get_litellm_client),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The first group that sets a value counts for someone in several.
+
+    Names that are gone are dropped, and groups the sender did not know of keep their order behind the others.
+    """
+    catalog = await _catalog(litellm)
+    current, default = await _in_order(db, catalog), (await group_order(db)).default
+    sent = [name for name in dict.fromkeys(body.names) if name in current]
+    names = sent + [name for name in current if name not in sent]
+    await save_order(db, [name for name in names if name != default], admin.user_id)
+    await db.commit()
+    return {"names": await _in_order(db, catalog)}
+
+
 @router.get("/model-users")
 async def model_users(
     model: str,
+    search: Search = "",
+    page: Page = 1,
+    page_size: PageSize = 50,
     _admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     db: AsyncSession = Depends(get_db),
@@ -179,28 +224,37 @@ async def model_users(
     catalog = await _catalog(litellm)
     groups = list((catalog.models.get(model) or {}).get("access_groups") or [])
     names = [model, *groups, ALL_PROXY_MODELS]
-    sql = 'SELECT user_id, models FROM "LiteLLM_UserTable" WHERE models && CAST(:names AS text[]) ORDER BY user_id'
-    rows = await _fetch(litellm_db, sql, {"names": names})
+    total, rows = await page_of(db, litellm_db, names, search.strip(), page, page_size)
     portal = await _portal_users(db, [r["user_id"] for r in rows])
     users = []
     for r in rows:
-        held = set(r["models"] or [])
+        held = set(r["models"])
         via = (["direct"] if model in held else []) + (["all"] if ALL_PROXY_MODELS in held else [])
         users.append({**_person(r["user_id"], portal), "via": via + [g for g in groups if g in held]})
-    return {"model": model, "access_groups": groups, "users": users}
+    return {
+        "model": model,
+        "access_groups": groups,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "users": users,
+    }
 
 
 @router.get("/{group}/users")
 async def group_users(
     group: str,
+    search: Search = "",
+    page: Page = 1,
+    page_size: PageSize = 50,
     _admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
     """The users whose grant names ``group``."""
-    (await _catalog(litellm)).members(group)
-    rows = await _members(litellm_db, group)
+    await _models_of(db, await _catalog(litellm), group)
+    total, rows = await page_of(db, litellm_db, [group], search.strip(), page, page_size)
     ids = [r["user_id"] for r in rows]
     portal = await _portal_users(db, ids)
     keys: dict[str, int] = {}
@@ -213,12 +267,12 @@ async def group_users(
     users = [
         {
             **_person(r["user_id"], portal),
-            "personal_access": grant_state(list(r["models"] or [])),
+            "personal_access": grant_state(r["models"]),
             "personal_key_count": keys.get(r["user_id"], 0),
         }
         for r in rows
     ]
-    return {"group": group, "users": users}
+    return {"group": group, "total": total, "page": page, "page_size": page_size, "users": users}
 
 
 class CreateGroupRequest(BaseModel):
@@ -229,12 +283,14 @@ class CreateGroupRequest(BaseModel):
 @router.post("")
 async def create_access_group(
     body: CreateGroupRequest,
-    _admin: CustomUser = Depends(require_super_user),
+    admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
+    """A new group comes behind the others, and before the one everybody gets."""
     catalog = await _catalog(litellm)
-    name = body.name.strip()
-    if name in catalog.groups:
+    name, others = body.name.strip(), await _in_order(db, catalog)
+    if name in others:
         raise HTTPException(status_code=409, detail=f"access group {name!r} already exists")
     try:
         validate_group_name(name, model_names=set(catalog.models))
@@ -247,6 +303,9 @@ async def create_access_group(
         await litellm.create_access_group(name, models)
     except httpx.HTTPStatusError as e:
         raise _litellm_error(e)
+    default = (await group_order(db)).default
+    await save_order(db, [*(other for other in others if other != default), name], admin.user_id)
+    await db.commit()
     return {"name": name, "model_names": models}
 
 
@@ -260,10 +319,11 @@ async def update_access_group(
     body: UpdateGroupRequest,
     _admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     """The group's models become ``model_names``. Locked (config) members must stay listed."""
     catalog = await _catalog(litellm)
-    members = catalog.members(group)
+    members = await _models_of(db, catalog, group)
     locked = [m for m, is_locked in members.items() if is_locked]
     wanted = list(dict.fromkeys(n.strip() for n in body.model_names if n and n.strip()))
     dropped = [m for m in locked if m not in wanted]
@@ -295,14 +355,18 @@ async def update_access_group(
 @router.delete("/{group}")
 async def delete_access_group(
     group: str,
-    _admin: CustomUser = Depends(require_super_user),
+    admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
+    db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
-    """Remove the group from its models, then from every user's grant (a deleted name in a
-    grant would come back to life if a group of that name were created again)."""
+    """Remove the group from its models, then from every user's grant, then its budgets and limits: what is
+    left of a deleted name would come back to life if a group of that name were created again."""
     catalog = await _catalog(litellm)
-    catalog.members(group)
+    order = await group_order(db)
+    await _models_of(db, catalog, group)
+    if group == order.default:
+        raise HTTPException(409, "This group is given to everyone; choose another default group first")
     if catalog.locked(group):
         raise HTTPException(
             status_code=409, detail="config.yaml models carry this group; remove it from config.yaml first"
@@ -312,22 +376,17 @@ async def delete_access_group(
     )
     if assigned_teams:
         raise HTTPException(409, "Remove this group's team assignments before deleting it")
-    try:
-        await litellm.delete_access_group(group)
-    except httpx.HTTPStatusError as e:
-        raise _litellm_error(e)
-    revoked, failed = 0, []
-    for r in await _members(litellm_db, group):
-        models = remove_grant_entry(list(r["models"] or []), group)
-        if models is None:
-            continue
+    if group in catalog.groups:
+        await save_order(db, [name for name in await _in_order(db, catalog) if name != order.default], admin.user_id)
+        await db.commit()
         try:
-            await litellm.update_user(r["user_id"], models=models)
-            revoked += 1
-        except Exception:
-            logger.exception("Failed to revoke access group %s from %s", group, r["user_id"])
-            failed.append(r["user_id"])
-    return {"name": group, "revoked_users": revoked, "failed_users": failed}
+            await litellm.delete_access_group(group)
+        except httpx.HTTPStatusError as e:
+            raise _litellm_error(e)
+    revoked = await remove(litellm_db, group, None)
+    await forget_group(db, group)
+    await db.commit()
+    return {"name": group, "revoked_users": revoked}
 
 
 class GroupUsersRequest(BaseModel):
@@ -363,34 +422,42 @@ async def add_group_users(
 ) -> dict:
     """Grant ``group`` to each user. A user with no LiteLLM row yet (never signed in) gets one
     now, marked so their first login still places them in the default teams."""
-    (await _catalog(litellm)).members(group)
+    await _models_of(db, await _catalog(litellm), group)
     parsed = _parse_ids(body.user_ids)
     ids = [uid for _, uid in parsed if uid]
     grants = await _grants(litellm_db, ids)
     portal = await _portal_users(db, ids)
+    failed: set[str] = set()
+    if not body.dry_run:
+        new = {uid: (portal.get(uid) or {}).get("email") for uid in ids if uid not in grants}
+        try:
+            await add(litellm_db, group, grants)
+            await add_ahead(litellm_db, group, new)
+        except SQLAlchemyError:
+            logger.exception("Could not put everyone in access group %s", group)
+            await litellm_db.rollback()
+            now = await _grants(litellm_db, ids)
+            failed = {uid for uid in ids if group not in now.get(uid, [])}
     results = []
     for raw, uid in parsed:
         person = _person(uid, portal) if uid else {"logged_in": False, "display_name": None}
-        entry = {"input": raw, "user_id": uid, "logged_in": person["logged_in"], "display_name": person["display_name"]}
         if uid is None:
-            results.append({**entry, "status": "invalid"})
-            continue
-        if uid in grants:
-            models = add_grant_entry(grants[uid], group)
-            status_ = "already" if models is None else "added"
+            status_ = "invalid"
+        elif uid in failed:
+            status_ = "error"
+        elif uid not in grants:
+            status_ = "pregranted"
         else:
-            models, status_ = [group], "pregranted"
-        if not body.dry_run and status_ != "already":
-            try:
-                if status_ == "added":
-                    await litellm.update_user(uid, models=models)
-                else:
-                    email = (portal.get(uid) or {}).get("email")
-                    await litellm.create_user(uid, email, models=models, metadata={PREGRANT_MARKER: True})
-            except Exception:
-                logger.exception("Failed to grant access group %s to %s", group, uid)
-                status_ = "error"
-        results.append({**entry, "status": status_})
+            status_ = "already" if group in grants[uid] else "added"
+        results.append(
+            {
+                "input": raw,
+                "user_id": uid,
+                "logged_in": person["logged_in"],
+                "display_name": person["display_name"],
+                "status": status_,
+            }
+        )
     return {"group": group, "dry_run": body.dry_run, "results": results}
 
 
@@ -400,21 +467,28 @@ async def remove_group_users(
     body: GroupUsersRequest,
     _admin: CustomUser = Depends(require_super_user),
     litellm: LiteLLMClient = Depends(get_litellm_client),
+    db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
     """Take ``group`` out of each user's grant (nothing left → no personal access)."""
-    (await _catalog(litellm)).members(group)
+    await _models_of(db, await _catalog(litellm), group)
     parsed = _parse_ids(body.user_ids)
     grants = await _grants(litellm_db, [uid for _, uid in parsed if uid])
+    members, failed = [uid for uid, models in grants.items() if group in models], set()
+    if not body.dry_run:
+        try:
+            await remove(litellm_db, group, members)
+        except SQLAlchemyError:
+            logger.exception("Could not take everyone out of access group %s", group)
+            await litellm_db.rollback()
+            failed = {uid for uid, models in (await _grants(litellm_db, members)).items() if group in models}
     results = []
     for raw, uid in parsed:
-        models = remove_grant_entry(grants.get(uid), group) if uid else None
-        status_ = "invalid" if uid is None else "not_member" if models is None else "removed"
-        if status_ == "removed" and not body.dry_run:
-            try:
-                await litellm.update_user(uid, models=models)
-            except Exception:
-                logger.exception("Failed to remove access group %s from %s", group, uid)
-                status_ = "error"
+        if uid is None:
+            status_ = "invalid"
+        elif uid in failed:
+            status_ = "error"
+        else:
+            status_ = "removed" if group in grants.get(uid, []) else "not_member"
         results.append({"input": raw, "user_id": uid, "status": status_})
     return {"group": group, "dry_run": body.dry_run, "results": results}

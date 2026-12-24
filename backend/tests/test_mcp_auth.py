@@ -120,7 +120,7 @@ async def test_identity_mismatch_message(monkeypatch, mock_db):
     with _as_caller(MCP_PAYLOAD), pytest.raises(ToolError) as e:
         await mcp_auth.require_mcp_super_user(mock_db)
 
-    assert str(e.value) == "계정 확인이 필요합니다. 관리자에게 문의하세요."
+    assert str(e.value) == "Your account needs to be verified. Contact an administrator."
 
 
 async def test_no_token_in_context_is_unauthenticated(mock_db):

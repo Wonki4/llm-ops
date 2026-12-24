@@ -31,11 +31,6 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 const PAGE_SIZE_OPTIONS = [10, 30, 50, 100, 300] as const;
 const DEFAULT_PAGE_SIZE = 50;
 
-function formatBudget(value: number | null, unlimited: string): string {
-  if (value == null) return unlimited;
-  return `$${value.toFixed(2)}`;
-}
-
 function formatDate(dateStr: string | null, localeTag: string): string {
   if (!dateStr) return "-";
   return parseServerDate(dateStr).toLocaleDateString(localeTag, {
@@ -136,7 +131,6 @@ export default function AdminUsersPage() {
                   <TableHead className="text-right">{t("colTeams")}</TableHead>
                   <TableHead>{t("colPersonal")}</TableHead>
                   <TableHead className="text-right">{t("colUsage")}</TableHead>
-                  <TableHead className="text-right">{t("colLimit")}</TableHead>
                   <TableHead>{t("colJoinedAt")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -189,9 +183,6 @@ export default function AdminUsersPage() {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       ${u.spend.toFixed(2)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums text-muted-foreground">
-                      {formatBudget(u.max_budget, t("unlimited"))}
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {formatDate(u.created_at, localeTag)}

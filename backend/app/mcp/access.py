@@ -20,35 +20,37 @@ from app.clients.litellm import get_litellm_client
 from app.db.session import litellm_session_factory
 from app.services.personal_access import (
     ALL_PROXY_MODELS,
+    PREGRANT_MARKER,
     access_groups_from_model_info,
     add_grant_entry,
     grant_state,
     normalize_user_id,
     remove_grant_entry,
 )
-from app.services.user_provisioning import PREGRANT_MARKER
 
 # ─── model access groups ──────────────────────────────────────────────────────
 
 
 async def list_model_groups(user, db):
     async with litellm_session_factory() as litellm_db:
-        return await access_groups.list_access_groups(_admin=user, litellm=get_litellm_client(), litellm_db=litellm_db)
+        return await access_groups.list_access_groups(
+            _admin=user, litellm=get_litellm_client(), db=db, litellm_db=litellm_db
+        )
 
 
 async def add_to_model_group(model_name, group, create_if_missing, user, db):
     litellm = get_litellm_client()
     catalog = await access_groups._catalog(litellm)
-    if group in catalog.groups:
-        members = list(catalog.groups[group])
+    if group in await access_groups._in_order(db, catalog):
+        members = list(catalog.groups.get(group, ()))
         if model_name in members:
             return {"group": group, "model_name": model_name, "status": "already", "models": members}
         body = access_groups.UpdateGroupRequest(model_names=[*members, model_name])
-        result = await access_groups.update_access_group(group=group, body=body, _admin=user, litellm=litellm)
+        result = await access_groups.update_access_group(group=group, body=body, _admin=user, litellm=litellm, db=db)
         status = "added"
     elif create_if_missing:
         body = access_groups.CreateGroupRequest(name=group, model_names=[model_name])
-        result = await access_groups.create_access_group(body=body, _admin=user, litellm=litellm)
+        result = await access_groups.create_access_group(body=body, admin=user, litellm=litellm, db=db)
         status = "created"
     else:
         raise HTTPException(
@@ -63,7 +65,7 @@ async def remove_from_model_group(model_name, group, user, db):
     if model_name not in members:
         return {"group": group, "model_name": model_name, "status": "not_member", "models": members}
     body = access_groups.UpdateGroupRequest(model_names=[m for m in members if m != model_name])
-    result = await access_groups.update_access_group(group=group, body=body, _admin=user, litellm=litellm)
+    result = await access_groups.update_access_group(group=group, body=body, _admin=user, litellm=litellm, db=db)
     return {"group": group, "model_name": model_name, "status": "removed", "models": result["model_names"]}
 
 
@@ -240,6 +242,9 @@ async def revoke_from_user(user_id, model_name, user, db):
 # ─── who can call a model ─────────────────────────────────────────────────────
 
 
+_SHOWN = 100  # people of a model; a group for everyone has tens of thousands
+
+
 def _team_via(team: dict, names: list[str]) -> list[str]:
     models = team.get("models") or []
     if not models:
@@ -255,7 +260,7 @@ async def model_access(model_name, user, db):
     groups = list(catalog.models[model_name]["access_groups"])
     async with litellm_session_factory() as litellm_db:
         users = await access_groups.model_users(
-            model=model_name, _admin=user, litellm=litellm, db=db, litellm_db=litellm_db
+            model=model_name, page_size=_SHOWN, _admin=user, litellm=litellm, db=db, litellm_db=litellm_db
         )
         names = [model_name, *groups, ALL_PROXY_MODELS]
         # A team with an empty list reaches every model, as the team-access page reads it.
@@ -275,6 +280,7 @@ async def model_access(model_name, user, db):
         "model_name": model_name,
         "model_access_groups": groups,
         "users": users["users"],
+        "user_count": users["total"],
         "teams": [{"team_id": t["team_id"], "team_alias": t["team_alias"], "via": _team_via(t, names)} for t in teams],
         "unified_access_groups": [
             {

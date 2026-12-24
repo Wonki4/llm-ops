@@ -17,11 +17,11 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.auth.jwt import TokenPayload
 from app.config import settings
 from app.db.models.custom_user import CustomUser, GlobalRole
+from app.services.access_group_settings import group_order
+from app.services.group_members import give_newcomer
+from app.services.personal_access import PREGRANT_MARKER
 
 logger = logging.getLogger(__name__)
-
-# metadata flag on a LiteLLM user row the portal created before the user's first login
-PREGRANT_MARKER = "portal_pregrant"
 
 
 def canonical_user_id(token: TokenPayload) -> str:
@@ -155,11 +155,11 @@ async def resolve_default_teams(db: AsyncSession, user_id: str) -> list[str]:
 
 
 async def auto_provision_user(db: AsyncSession, litellm_db: AsyncSession, user_id: str, email: str) -> None:
-    """Create user in LiteLLM_UserTable and add to default teams if not exists.
+    """Create user in LiteLLM_UserTable, in the default teams and the access group for everybody, if not exists.
 
     A row the portal created before the user's first login (an access-group member
     granted ahead of time, ``metadata.portal_pregrant``) still gets the first-login
-    part once: default teams and the email, then the marker is cleared.
+    part once: default teams, the group and the email, then the marker is cleared.
     """
     result = await litellm_db.execute(
         text(
@@ -242,6 +242,8 @@ async def auto_provision_user(db: AsyncSession, litellm_db: AsyncSession, user_i
         )
         logger.info("Added user %s to team %s", user_id, team_id)
 
+    if group := (await group_order(db)).default:
+        await give_newcomer(litellm_db, group, user_id)
     await litellm_db.commit()
 
 

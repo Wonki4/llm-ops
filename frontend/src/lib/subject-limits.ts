@@ -1,0 +1,230 @@
+import { countsDays, draftOf, MONTH, periodOf, type PeriodDraft, type Window } from "./budget-periods";
+import { ALL_MODELS, parseMoney } from "./model-budgets";
+import { parseLimit, type RateLimitScope, type RateLimitSubject } from "./model-rate-limits";
+
+/** One model of a subject, or `*` for all of them together. */
+export interface LimitRow {
+  model: string;
+  /** false when the subject may no longer call the model. */
+  usable: boolean;
+  /** Without a price nothing adds up. */
+  priced: boolean;
+  /** null where there is no single spend, as for each member of a team. */
+  spent: number | null;
+  budget: number | null;
+  /** How often the budget starts again. null without a budget, and for one of LiteLLM with none that can be chosen here. */
+  period: string | null;
+  /** What the spend adds up over: a month where there is no budget. */
+  window: Window;
+  /** Whether the budget is the subject's own, and what applies without it. */
+  own_budget: boolean;
+  /** The access group it comes from. null for an own one and for the default. */
+  budget_from: string | null;
+  other_budget: number | null;
+  other_period: string | null;
+  tpm: number | null;
+  rpm: number | null;
+  own_rate: boolean;
+  rate_from: string | null;
+  other_tpm: number | null;
+  other_rpm: number | null;
+  /** What LiteLLM applies besides: TPM and RPM, and a budget for all models. null for defaults and groups. */
+  litellm: LitellmBudget | LitellmRate | null;
+}
+
+export interface LitellmRate {
+  tpm: number | null;
+  rpm: number | null;
+}
+
+export interface LitellmBudget extends LitellmRate {
+  budget: number | null;
+  spent: number | null;
+  /** In LiteLLM's own words where it cannot be chosen here. null never starts again. */
+  period: string | null;
+  /** "only": no new budget applies, so this is the budget. "differs": it can block apart from the new one. */
+  state: "none" | "only" | "same" | "differs";
+  /** Whether it is the subject's own, so that giving up the own values removes it. */
+  own: boolean;
+  /** The periods for which it forgets within minutes what it holds as spent. A number of days is "1d", as both start today. */
+  restarts: string[];
+}
+
+/** The budgets and limits of one subject. All three ids empty is the default of its kind. The name of a group is in team_id. */
+export interface LimitsTable {
+  scope: RateLimitScope | "group";
+  team_id: string;
+  user_id: string;
+  key_hash: string;
+  name: string;
+  editable: boolean;
+  /** A raise for a time of the budget over all models. */
+  boost: { budget: number; expires_at: string } | null;
+  rows: LimitRow[];
+}
+
+/** A member of a team who does not only follow the values of each member. */
+export interface OwnMember {
+  user_id: string;
+  name: string | null;
+  spent: number;
+  /** Over all models, as TPM and RPM are. */
+  budget: number | null;
+  period: string | null;
+  window: Window;
+  tpm: number | null;
+  rpm: number | null;
+  /** How many models have a value of their own. */
+  models: number;
+  boost: LimitsTable["boost"];
+}
+
+/** Someone with new budgets or limits of their own. A team member without a user is each member alike. */
+export interface OwnSubject extends RateLimitSubject {
+  scope: RateLimitScope;
+  team_alias: string | null;
+  /** Of the person. */
+  name: string | null;
+  key_alias: string | null;
+  key_owner: string | null;
+  /** How many models have a value of their own, and whether there is a budget over all of them. */
+  models: number;
+  total: boolean;
+}
+
+/** The page where the values of a subject are changed. The key of a system has none. */
+export function settingsOf({ scope, team_id, user_id, key_owner }: Pick<OwnSubject, "scope" | "team_id" | "user_id" | "key_owner">): string | null {
+  if (scope === "team" || scope === "team_user") return `/admin/teams/${encodeURIComponent(team_id)}?tab=budget`;
+  const person = scope === "key" ? key_owner : user_id;
+  return person && `/admin/users/${encodeURIComponent(person)}?tab=${scope === "key" ? "keys" : "personal"}`;
+}
+
+export interface LimitChange {
+  model: string;
+  budget?: number | null;
+  /** Only with a budget that is an amount. */
+  period?: string;
+  tpm?: number | null;
+  rpm?: number | null;
+  reset?: true;
+}
+
+export interface RowDraft {
+  budget: string;
+  period: PeriodDraft;
+  tpm: string;
+  rpm: string;
+  /** Give up the subject's own values. */
+  reset: boolean;
+}
+
+/** What is typed, with the rows it was started from. The table may be read again meanwhile, and only what was typed is saved. */
+export interface Edit {
+  rows: LimitRow[];
+  values: Record<string, RowDraft>;
+}
+
+const asText = (value: number | null) => value?.toLocaleString("en-US") ?? "";
+
+/** A budget that is new here is for a month until someone chooses. */
+const startOf = (row: LimitRow): RowDraft => ({
+  budget: asText(row.budget),
+  period: draftOf(row.budget === null ? MONTH : row.period),
+  tpm: asText(row.tpm),
+  rpm: asText(row.rpm),
+  reset: false,
+});
+
+export function startEdit(rows: LimitRow[]): Edit {
+  return { rows, values: Object.fromEntries(rows.map((row) => [row.model, startOf(row)])) };
+}
+
+/** The edit with one model more. */
+export function withRow({ rows, values }: Edit, row: LimitRow): Edit {
+  return { rows: [...rows, row], values: { ...values, [row.model]: startOf(row) } };
+}
+
+/** What the inputs of a row say. A cell nobody typed in keeps its value, also one that could not be typed. undefined is no number. */
+function typed(row: LimitRow, draft: RowDraft) {
+  const start = startOf(row);
+  const budget = draft.budget === start.budget ? row.budget : parseMoney(draft.budget);
+  const period = periodOf(draft.period);
+  return {
+    budget,
+    // Nothing starts again without a budget. One that never did does so every month once its amount changes.
+    period: budget === null ? null : period === null && budget !== row.budget ? MONTH : period,
+    tpm: draft.tpm === start.tpm ? row.tpm : parseLimit(draft.tpm),
+    rpm: draft.rpm === start.rpm ? row.rpm : parseLimit(draft.rpm),
+  };
+}
+
+/** The cells that hold no number, as "model cell". */
+export function badCells({ rows, values }: Edit): string[] {
+  return rows.flatMap((row) => {
+    const cells = values[row.model].reset ? {} : typed(row, values[row.model]);
+    return Object.entries(cells).flatMap(([cell, value]) => (value === undefined ? [`${row.model} ${cell}`] : []));
+  });
+}
+
+/** The rows to save, once there are no bad cells. A value nobody changed keeps following the default. */
+export function changesOf({ rows, values }: Edit): LimitChange[] {
+  return rows.flatMap((row): LimitChange[] => {
+    if (values[row.model].reset) return [{ model: row.model, reset: true }];
+    const { budget, period, tpm, rpm } = typed(row, values[row.model]);
+    const change = {
+      ...((budget !== row.budget || period !== row.period) && { budget, ...(period && { period }) }),
+      ...((tpm !== row.tpm || rpm !== row.rpm) && { tpm, rpm }),
+    };
+    return Object.keys(change).length ? [{ model: row.model, ...change }] : [];
+  });
+}
+
+export function litellmBudget(row: LimitRow): LitellmBudget | null {
+  return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
+}
+
+/** All models together, and each model something is set for. An own "no limit" is, as it keeps the default from applying. */
+export function listedRows(rows: LimitRow[]): LimitRow[] {
+  return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
+}
+
+/** TPM or RPM to send along with a budget. Null leaves it as it is: sent again, a common value would become the member's own. */
+export function changedRate(typed: string, now: number | null): number | null {
+  const text = typed.trim();
+  return text === "" || Number(text) === now ? null : Number(text);
+}
+
+/** What holds where LiteLLM and the gateway each have a rate. Null is no limit. */
+export function lowerRate(one: number | null, other: number | null): number | null {
+  return one === null || other === null ? (one ?? other) : Math.min(one, other);
+}
+
+/** Whether the row has values of the subject's own, here or only in LiteLLM. */
+export function canGiveUp(row: LimitRow): boolean {
+  return row.own_budget || row.own_rate || !!litellmBudget(row)?.own;
+}
+
+/** LiteLLM's budget where it says something the total does not: another amount, or another spend of the same one. */
+export function besideTotal(row: LimitRow): { budget: number; spent: number | null; period: string | null } | null {
+  const old = litellmBudget(row);
+  if (!old || old.budget === null || old.state === "same") return null;
+  if (old.state === "only" && (old.spent === null || Math.abs(old.spent - (row.spent ?? 0)) < 0.01)) return null;
+  return { budget: old.budget, spent: old.spent, period: old.period };
+}
+
+/** TPM or RPM of LiteLLM that count apart from the ones here. Over all models it has the same ones, unless they were changed elsewhere. */
+export function besideRate(row: LimitRow, kind: "tpm" | "rpm"): number | null {
+  const old = row.litellm?.[kind] ?? null;
+  return row.model === ALL_MODELS && old === row[kind] ? null : old;
+}
+
+/** LiteLLM takes the new amount too, but has counted since its own start: this much is already used up there.
+ *  It starts again when the new period began later than its own. A person's budget stays as it is there, and defaults are not kept there. */
+export function blockedUntilReset(row: LimitRow, draft: RowDraft, scope: LimitsTable["scope"]): boolean {
+  const old = scope === "user" || (draft.reset && scope !== "team_user") ? null : litellmBudget(row);
+  const next = draft.reset ? { budget: row.other_budget, period: row.other_period } : typed(row, draft);
+  if (!old?.spent || !next.budget || !next.period || old.spent < next.budget) return false;
+  if (next.budget === row.budget && next.period === row.period) return false;
+  if (draft.reset || !countsDays(next.period)) return !old.restarts.includes(next.period);
+  return next.period === old.period || !old.restarts.includes("1d");
+}

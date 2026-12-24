@@ -1,6 +1,6 @@
 """Admin personal-access PATCH + /api/me exposure of the grant (mock DBs)."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -178,4 +178,5 @@ async def test_null_limits_are_cleared_directly_since_litellm_drops_nulls(
     updates = [c for c in db.execute.await_args_list if "UPDATE" in str(c.args[0])]
     assert len(updates) == 1
     assert "max_budget = NULL, tpm_limit = NULL" in str(updates[0].args[0]) and updates[0].args[1] == {"uid": "user001"}
-    mock_litellm.update_user.assert_awaited_once_with("user001", models=["all-proxy-models"], rpm_limit=5)
+    # Once to save, and once more to make LiteLLM read the cleared row.
+    assert mock_litellm.update_user.await_args_list == [call("user001", models=["all-proxy-models"], rpm_limit=5)] * 2

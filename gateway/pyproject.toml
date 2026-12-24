@@ -9,6 +9,8 @@ dependencies = [
     "httpx>=0.28.0",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.6.0",
+    "python-multipart>=0.0.18",
+    "redis>=6.0.0",
 ]
 
 [project.optional-dependencies]

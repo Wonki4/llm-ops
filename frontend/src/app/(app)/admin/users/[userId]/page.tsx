@@ -2,7 +2,7 @@
 
 import { ModelDemandPanel } from "@/components/model-demand";
 
-import { Suspense, use, useMemo, useState } from "react";
+import { Suspense, use, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -15,7 +15,6 @@ import {
   Users as UsersIcon,
   DollarSign,
   Pencil,
-  UserMinus,
   UserPlus,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -23,11 +22,9 @@ import { useLocaleTag, parseServerDate } from "@/lib/locale";
 
 import {
   useAdminUserDetail,
-  useAdminUpdateKeyLimits,
   useAdminRemoveUserFromTeam,
   useAdminAssignUserToTeam,
   useDiscoverTeams,
-  useModels,
 } from "@/hooks/use-api";
 import type { AdminUserKey, AdminUserTeam } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -35,7 +32,8 @@ import { ModelLimitOverrides } from "@/components/model-limit-overrides";
 import { AdminPage } from "@/components/admin-page";
 import { usePageTab } from "@/components/page-tabs";
 import { PersonalAccessCard } from "@/components/personal-access-card";
-import { ModelLimitEditor, type ModelOption } from "@/components/model-limit-editor";
+import { SubjectLimits } from "@/components/subject-limits";
+import { KeyLimitsDialog, UserTeams } from "@/components/user-limits";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -64,11 +62,6 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-function formatBudget(value: number | null, unlimited: string): string {
-  if (value == null) return unlimited;
-  return `$${value.toFixed(2)}`;
-}
-
 function formatDate(dateStr: string | null, localeTag: string): string {
   if (!dateStr) return "-";
   return parseServerDate(dateStr).toLocaleString(localeTag, {
@@ -95,32 +88,17 @@ function AdminUserDetailPage({
   params: Promise<{ userId: string }>;
 }) {
   const [tab,setTab]=usePageTab(["teams","personal","keys"],"teams");
-  const tp=useTranslations("portalTeams");
   const t = useTranslations("adminUsers");
   const tc = useTranslations("common");
-  const tm = useTranslations("modelLimits");
+  const tl = useTranslations("subjectLimits");
   const localeTag = useLocaleTag();
 
   const { userId: rawUserId } = use(params);
   const userId = decodeURIComponent(rawUserId);
   const { data, isLoading, error } = useAdminUserDetail(userId);
-  const { data: allModels } = useModels();
-  const modelOptions = useMemo<ModelOption[]>(
-    () =>
-      (allModels ?? []).map((m) => ({
-        value: m.model_name,
-        label: m.catalog?.display_name || m.model_name,
-      })),
-    [allModels],
-  );
-  const updateLimitsMutation = useAdminUpdateKeyLimits();
   const removeFromTeamMutation = useAdminRemoveUserFromTeam();
 
   const [editingKey, setEditingKey] = useState<AdminUserKey | null>(null);
-  const [tpmInput, setTpmInput] = useState("");
-  const [rpmInput, setRpmInput] = useState("");
-  const [modelTpm, setModelTpm] = useState<Record<string, number>>({});
-  const [modelRpm, setModelRpm] = useState<Record<string, number>>({});
   const [removingTeam, setRemovingTeam] = useState<AdminUserTeam | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTeamId, setAssignTeamId] = useState("");
@@ -128,51 +106,6 @@ function AdminUserDetailPage({
   const [assignSearch, setAssignSearch] = useState("");
   const assignMutation = useAdminAssignUserToTeam();
   const { data: allTeams } = useDiscoverTeams();
-
-  const openKeyEditor = (key: AdminUserKey) => {
-    setEditingKey(key);
-    setTpmInput(key.tpm_limit == null ? "" : String(key.tpm_limit));
-    setRpmInput(key.rpm_limit == null ? "" : String(key.rpm_limit));
-    // Prefill with the EFFECTIVE per-model limits (team-inherited values
-    // included) so an override edits the full set, not just one model.
-    setModelTpm(key.model_tpm_limit ?? {});
-    setModelRpm(key.model_rpm_limit ?? {});
-  };
-
-  const parseLimit = (value: string): number | null => {
-    const trimmed = value.trim();
-    if (trimmed === "") return null;
-    const n = Number(trimmed);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : NaN as unknown as number;
-  };
-
-  const handleSaveLimits = () => {
-    if (!editingKey) return;
-    const tpm = parseLimit(tpmInput);
-    const rpm = parseLimit(rpmInput);
-    if (Number.isNaN(tpm) || Number.isNaN(rpm)) {
-      toast.error(t("tpmRpmValidationError"));
-      return;
-    }
-    updateLimitsMutation.mutate(
-      {
-        userId,
-        token: editingKey.token,
-        tpmLimit: tpm,
-        rpmLimit: rpm,
-        modelTpmLimit: modelTpm,
-        modelRpmLimit: modelRpm,
-      },
-      {
-        onSuccess: () => {
-          toast.success(t("keyLimitsUpdated"));
-          setEditingKey(null);
-        },
-        onError: (err) =>
-          toast.error(err instanceof Error ? err.message : t("updateFailed")),
-      },
-    );
-  };
 
   const handleRemoveFromTeam = () => {
     if (!removingTeam) return;
@@ -288,9 +221,6 @@ function AdminUserDetailPage({
             <div className="text-2xl font-bold tabular-nums">
               ${user.spend.toFixed(2)}
             </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {t("statLimit", { limit: formatBudget(user.max_budget, t("unlimited")) })}
-            </p>
           </CardContent>
         </Card>
         <Card>
@@ -333,10 +263,10 @@ function AdminUserDetailPage({
 
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="teams">{t("tabTeams", { count: teams.length })}</TabsTrigger>
-            <TabsTrigger value="personal">{tp("personal")}</TabsTrigger>
+            <TabsTrigger value="personal">{t("tabPersonal")}</TabsTrigger>
             <TabsTrigger value="keys">{t("tabKeys", { count: keys.length })}</TabsTrigger>
           </TabsList>
           <Button size="sm" onClick={() => setAssignOpen(true)}>
@@ -345,82 +275,17 @@ function AdminUserDetailPage({
           </Button>
         </div>
 
-        <TabsContent value="personal"><PersonalAccessCard userId={user.user_id} profile={user} personalKeyCount={keys.filter((k) => k.personal).length} /></TabsContent>
+        <TabsContent value="personal" className="space-y-4">
+          <PersonalAccessCard userId={user.user_id} profile={user} personalKeyCount={keys.filter((k) => k.personal).length} />
+          <SubjectLimits path={`/api/admin/limits/users/${encodeURIComponent(user.user_id)}`} title={tl("ofPerson")} hint={tl("personHint")} />
+        </TabsContent>
         <TabsContent value="teams" className="space-y-2">
           {teams.length === 0 ? (
             <div className="rounded-lg border border-dashed p-8 text-center">
               <p className="text-sm text-muted-foreground">{t("noTeams")}</p>
             </div>
           ) : (
-            <div className="rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("colTeam")}</TableHead>
-                    <TableHead>{t("colRole")}</TableHead>
-                    <TableHead className="text-right">{t("colUsage")}</TableHead>
-                    <TableHead className="text-right">{t("colLimit")}</TableHead>
-                    <TableHead>{t("colExpiry")}</TableHead>
-                    <TableHead className="w-16 text-right" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {teams.map((t_) => (
-                    <TableRow key={t_.team_id}>
-                      <TableCell>
-                        <Link
-                          href={`/teams/${t_.team_id}`}
-                          className="hover:underline"
-                        >
-                          <span className="font-medium">
-                            {t_.team_alias || t_.team_id}
-                          </span>
-                          {t_.team_alias && (
-                            <span className="block font-mono text-xs text-muted-foreground">
-                              {t_.team_id}
-                            </span>
-                          )}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        {t_.is_admin ? (
-                          <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100">
-                            {t("badgeTeamAdmin")}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline">{t("badgeMember")}</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        ${t_.spend.toFixed(2)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {formatBudget(t_.max_budget, t("unlimited"))}
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {formatDateShort(t_.expires_at, localeTag)}
-                        {t_.expiry_status && t_.expiry_status !== "active" && (
-                          <Badge variant="outline" className="ml-2 text-xs">
-                            {t_.expiry_status}
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive hover:text-destructive"
-                          onClick={() => setRemovingTeam(t_)}
-                        >
-                          <UserMinus className="size-3.5 mr-1" />
-                          {t("leaveButton")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            <UserTeams teams={teams} userId={user.litellm_user_id ?? user.user_id} onRemove={setRemovingTeam} />
           )}
         </TabsContent>
 
@@ -438,7 +303,7 @@ function AdminUserDetailPage({
                     <TableHead>{t("colTeam")}</TableHead>
                     <TableHead>{t("colModel")}</TableHead>
                     <TableHead className="text-right">{t("colUsage")}</TableHead>
-                    <TableHead className="text-right">{t("colLimit")}</TableHead>
+                    <TableHead className="text-right">{t("colOwnBudget")}</TableHead>
                     <TableHead className="text-right">TPM</TableHead>
                     <TableHead className="text-right">RPM</TableHead>
                     <TableHead>{t("colCreatedAt")}</TableHead>
@@ -490,14 +355,14 @@ function AdminUserDetailPage({
                         ${k.spend.toFixed(2)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {formatBudget(k.max_budget, t("unlimited"))}
+                        {k.max_budget == null ? "-" : `$${k.max_budget.toFixed(2)}`}
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {k.tpm_limit ?? "-"}
+                        {k.tpm_limit?.toLocaleString() ?? "-"}
                         <ModelLimitOverrides limits={k.model_tpm_limit} inherited={k.model_tpm_inherited} />
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {k.rpm_limit ?? "-"}
+                        {k.rpm_limit?.toLocaleString() ?? "-"}
                         <ModelLimitOverrides limits={k.model_rpm_limit} inherited={k.model_rpm_inherited} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
@@ -507,7 +372,7 @@ function AdminUserDetailPage({
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => openKeyEditor(k)}
+                          onClick={() => setEditingKey(k)}
                         >
                           <Pencil className="size-3.5 mr-1" />
                           {tc("edit")}
@@ -522,73 +387,7 @@ function AdminUserDetailPage({
         </TabsContent>
       </Tabs>
 
-      <Dialog
-        open={!!editingKey}
-        onOpenChange={(open) => !open && setEditingKey(null)}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("editKeyLimitsTitle")}</DialogTitle>
-            <DialogDescription>
-              {editingKey?.key_alias || editingKey?.key_name || editingKey?.token.slice(0, 12)}
-              {" "}{t("editKeyLimitsDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="tpm-input">{t("tpmLabel")}</Label>
-              <Input
-                id="tpm-input"
-                type="number"
-                min={0}
-                placeholder={t("unlimited")}
-                value={tpmInput}
-                onChange={(e) => setTpmInput(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="rpm-input">{t("rpmLabel")}</Label>
-              <Input
-                id="rpm-input"
-                type="number"
-                min={0}
-                placeholder={t("unlimited")}
-                value={rpmInput}
-                onChange={(e) => setRpmInput(e.target.value)}
-              />
-            </div>
-            {editingKey && (
-              <div className="space-y-2 border-t pt-3">
-                <Label>{tm("title")}</Label>
-                <ModelLimitEditor
-                  key={editingKey.token}
-                  initialTpm={editingKey.model_tpm_limit}
-                  initialRpm={editingKey.model_rpm_limit}
-                  models={modelOptions}
-                  onChange={(tpm, rpm) => {
-                    setModelTpm(tpm);
-                    setModelRpm(rpm);
-                  }}
-                />
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">{tc("cancel")}</Button>
-            </DialogClose>
-            <Button
-              onClick={handleSaveLimits}
-              disabled={updateLimitsMutation.isPending}
-            >
-              {updateLimitsMutation.isPending && (
-                <Loader2 className="size-4 mr-1 animate-spin" />
-              )}
-              {tc("save")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {editingKey && <KeyLimitsDialog userId={userId} apiKey={editingKey} onClose={() => setEditingKey(null)} />}
 
       <Dialog
         open={assignOpen}

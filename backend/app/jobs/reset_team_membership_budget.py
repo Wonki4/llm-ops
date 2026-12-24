@@ -11,12 +11,13 @@ deployment, so we run the equivalent reset on our side:
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 
 from app.api.teams import _parse_duration
 from app.db.session import litellm_session_factory
+from app.services.budget_periods import known_period, today, window
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,19 @@ CHUNK_SIZE = 5000  # rows per UPDATE batch
 CHUNK_SLEEP_SECONDS = 0.1  # breather between chunks so other writers can progress
 
 
-async def _reset_one_budget(litellm_db, budget_id: str, now: datetime, delta) -> int:
+def _next_reset(duration: str, ended: datetime, now: datetime) -> datetime | None:
+    """When a budget whose period was over at ``ended`` is over again. None for a period this job does not know.
+
+    All of them are UTC without a time zone, as LiteLLM keeps them.
+    """
+    if period := known_period(duration):
+        following = window(period, today(ended.replace(tzinfo=UTC)), now.replace(tzinfo=UTC)).end
+        return following.astimezone(UTC).replace(tzinfo=None)
+    delta = _parse_duration(duration)
+    return None if delta is None else now + delta
+
+
+async def _reset_one_budget(litellm_db, budget_id: str, now: datetime, next_reset: datetime) -> int:
     """Chunk-update memberships for a single budget and roll its reset_at forward.
 
     Uses ctid-based pagination so each UPDATE touches at most CHUNK_SIZE rows,
@@ -58,7 +71,7 @@ async def _reset_one_budget(litellm_db, budget_id: str, now: datetime, delta) ->
             "SET budget_reset_at = :next_reset, updated_at = :now "
             "WHERE budget_id = :budget_id"
         ),
-        {"next_reset": now + delta, "now": now, "budget_id": budget_id},
+        {"next_reset": next_reset, "now": now, "budget_id": budget_id},
     )
     await litellm_db.commit()
     return total
@@ -70,7 +83,7 @@ async def reset_team_membership_budgets() -> dict:
     Each budget is processed in its own short-lived transaction; UPDATEs are
     chunked to CHUNK_SIZE rows to avoid long lock holds on the membership table.
     """
-    now = datetime.now()
+    now = datetime.now(UTC).replace(tzinfo=None)
     processed = 0
     errors = 0
     memberships_reset = 0
@@ -78,7 +91,7 @@ async def reset_team_membership_budgets() -> dict:
     async with litellm_session_factory() as litellm_db:
         result = await litellm_db.execute(
             text(
-                "SELECT b.budget_id, b.budget_duration "
+                "SELECT b.budget_id, b.budget_duration, b.budget_reset_at "
                 'FROM "LiteLLM_BudgetTable" b '
                 "WHERE b.budget_reset_at IS NOT NULL "
                 "  AND b.budget_reset_at <= :now "
@@ -101,8 +114,8 @@ async def reset_team_membership_budgets() -> dict:
             budget_id = row["budget_id"]
             duration_str = row["budget_duration"]
             try:
-                delta = _parse_duration(duration_str)
-                if delta is None:
+                next_reset = _next_reset(duration_str, row["budget_reset_at"], now)
+                if next_reset is None:
                     logger.warning(
                         "Skipping budget %s: unparseable duration %r",
                         budget_id,
@@ -110,14 +123,14 @@ async def reset_team_membership_budgets() -> dict:
                     )
                     continue
 
-                count = await _reset_one_budget(litellm_db, budget_id, now, delta)
+                count = await _reset_one_budget(litellm_db, budget_id, now, next_reset)
                 memberships_reset += count
                 processed += 1
                 logger.info(
                     "Reset budget %s (%d memberships), next reset at %s",
                     budget_id,
                     count,
-                    (now + delta).isoformat(),
+                    next_reset.isoformat(),
                 )
             except Exception:
                 errors += 1
