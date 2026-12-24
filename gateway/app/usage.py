@@ -65,6 +65,11 @@ def called_models(in_query: list[str], payload: Any) -> list[str]:
     return models + [n for n in dict.fromkeys(others) if n not in already]
 
 
+def calls_of(payload: Any) -> int:
+    """How many of ``called_models``, the first ones, are called for sure. Any other is called instead of one."""
+    return max(1, len(_names(payload.get("model")))) if isinstance(payload, dict) else 1
+
+
 def _is_data_url(field: str, value: Any) -> bool:
     return field in _LINK_FIELDS and isinstance(value, str) and value.startswith("data:")
 

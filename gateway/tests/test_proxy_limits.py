@@ -7,7 +7,7 @@ import httpx
 import pytest
 from limit_state import CHAT, HELLO, LAST, USAGE, RealAsyncClient, budget, call, events, rule
 
-from app import metering
+from app import limit_rules, metering
 from app.config import settings
 from app.limit_rules import hash_key
 from app.main import app
@@ -30,7 +30,51 @@ async def test_without_redis_nothing_changes(upstreams):
     assert upstreams.sent[0].headers["x-api-key"] == "sk-other"
 
 
+# ─── Over all models ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_fallbacks_do_not_count_over_all_models(upstreams, redis, stream):
+    """They are called instead of the model, not as well."""
+    upstreams.backend.rules = [rule("user", 2, 1000, model="*")]
+    if stream:
+        upstreams.answer = streaming(HELLO, LAST, "[DONE]")
+    body = CHAT | {"fallbacks": ["B", {"model": "C"}], "stream": stream}
+    assert [(await call(body=body)).status_code for _ in range(3)] == [200, 200, 429]
+    assert await settled(redis, "t", 2 * 18)
+    assert await counted(redis, "r") == 2
+
+
+async def test_every_model_of_a_list_counts_over_all_models(upstreams, redis):
+    upstreams.backend.rules = [rule("user", 5, 1000, model="*")]
+    upstreams.answer = lambda request: httpx.Response(200, json=[{"choices": [], "usage": USAGE}] * 2)
+    body = CHAT | {"model": "A,B", "fallbacks": ["C"]}
+    assert [(await call(body=body)).status_code for _ in range(3)] == [200, 200, 429]
+    assert (await counted(redis, "r"), await counted(redis, "t")) == (4, 4 * 18)
+
+
 # ─── Refusing ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("kind", ["limit", "budget"])
+async def test_nobody_is_refused_with_the_values_of_a_group_they_have_left(upstreams, redis, monkeypatch, kind):
+    now = [1000.0]
+    monkeypatch.setattr(limit_rules, "monotonic", lambda: now[0])
+    monkeypatch.setattr(limit_rules, "_GATHER_AGING", 0.05)
+    limit_rules.forget()
+    played, key = upstreams.backend, hash_key("sk-hong")
+    played.groups, played.owners = ["old", "new"], {key: ["HONG", "", ["old"]]}
+    if kind == "limit":
+        played.rules = [rule("group", 1, team_id="old"), rule("group", 3, team_id="new")]
+    else:
+        played.rules, played.prices = [], {"a1": [0, 1e-9 / 7, 0, 0]}  # a nano-dollar a call
+        played.names = {"models": ["A"], "by_deployment_id": {"a1": "A"}, "by_target": {}}
+        played.budgets = [budget("group", 1, team_id="old"), budget("group", 3, team_id="new")]
+    assert [(await call()).status_code for _ in range(2)] == [200, 429]
+    played.owners = {key: ["HONG", "", ["new"]]}
+    now[0] += 3600
+    assert [(await call()).status_code for _ in range(3)] == [200, 200, 429]
+    assert len(played.asked_owners) == 2
 
 
 async def test_the_limit_is_enforced_and_explained(upstreams, redis):

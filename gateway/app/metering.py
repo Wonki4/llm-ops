@@ -19,12 +19,24 @@ from fastapi.responses import JSONResponse
 
 from app import rate_limit, spend
 from app.cost import Tokens, cost_of, tokens_of
-from app.limit_rules import ALL_MODELS, Budget, Limit, Owner, budgets_for, hash_key, known, owner_of, rules_for
+from app.limit_rules import (
+    ALL_MODELS,
+    Budget,
+    Limit,
+    Owner,
+    budgets_for,
+    hash_key,
+    known,
+    owner_changed,
+    owner_of,
+    rules_for,
+)
 from app.rate_limit import Missing, Refusal, Reservation, Spent
 from app.usage import (
     Expected,
     StreamUsage,
     called_models,
+    calls_of,
     expected,
     tokens_per_call,
     usage_per_answer,
@@ -117,8 +129,9 @@ class Meter:
         answers = [(self._models[i : i + 1] or self._models, tokens) for i, tokens in enumerate(used)]
         if not isinstance(payload, list):
             answers = [(self._models, tokens) for tokens in used]
+        [total] = tokens_per_call(payload, 1)
         await asyncio.gather(
-            self._correct(tokens_per_call(payload, len(self._per_call))), self._charge(answers, deployment)
+            self._correct(tokens_per_call(payload, len(self._per_call)), total), self._charge(answers, deployment)
         )
 
     async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
@@ -161,7 +174,7 @@ class Meter:
     ) -> None:
         try:
             if not response.is_success:
-                await self._correct([0] * len(self._per_call))
+                await self._correct([0] * len(self._per_call), 0)
                 return
             if usage.answered and not usage.complete and not ended:
                 try:
@@ -181,19 +194,20 @@ class Meter:
                 tokens = tokens._replace(output=max(tokens.output, usage.pieces))
             # What broke off before it said its usage keeps the tokens held for it.
             if ended or usage.complete:
-                await self._correct([usage.tokens or 0] * len(self._per_call))
+                total = usage.tokens or 0
+                await self._correct([total] * len(self._per_call), total)
             await self._charge([(self._models, tokens)], response.headers.get(DEPLOYMENT_HEADER, ""))
         finally:
             await close()
 
-    async def _correct(self, tokens: list[int]) -> None:
-        """Replace the tokens held against the limits by those that were used."""
+    async def _correct(self, tokens: list[int], total: int) -> None:
+        """Replace the tokens held against the limits by those that were used, by each call and by all together."""
         if self._reservation is None:
             return
         used: dict[Limit, int] = {}
         for limits, count in zip(self._per_call, tokens, strict=True):
             for limit in limits:
-                used[limit] = used.get(limit, 0) + count
+                used[limit] = total if limit.model == ALL_MODELS else used.get(limit, 0) + count
         await rate_limit.settle(self._reservation, used)
 
     async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str) -> None:
@@ -298,6 +312,32 @@ def _spent(path: str, spent: Spent) -> JSONResponse:
     return _error(path, 429, "rate_limit_error", "budget_exceeded", message, headers)
 
 
+async def _acquire(
+    key: str, models: list[str], calls: int, reserved: int
+) -> tuple[Owner | None, list[list[Limit]], Reservation | Refusal | Spent | None]:
+    """Hold a request against all that applies to its key. Also returns whose that is, and the limits of each model.
+
+    All models together count only the first ``calls``.
+    """
+    names = list(dict.fromkeys(models))
+    # One after the other: only the first has something to wait for, and that only for a new key.
+    limits_of = {name: await rules_for(key, name) for name in names}
+    budgets = await budgets_for(key, names)
+    owner = await owner_of(key)
+    per_call = [limits_of[name] for name in models]
+    claims: dict[Limit, tuple[int, int]] = {}
+    for i, limits in enumerate(per_call):
+        for limit in limits:
+            if i < calls or limit.model != ALL_MODELS:
+                requests, tokens = claims.get(limit, (0, 0))
+                claims[limit] = (requests + 1, tokens + reserved)
+    answer = await rate_limit.acquire(claims, budgets)
+    if isinstance(answer, Missing):
+        await spend.load(answer.budgets)
+        answer = await rate_limit.acquire(claims, budgets, skip_missing=True)
+    return owner, per_call, answer
+
+
 async def admit(
     request: Request, base_url: str, target: httpx.URL, headers: dict[str, str], body: bytes
 ) -> tuple[Meter | None, bytes] | JSONResponse:
@@ -325,29 +365,17 @@ async def admit(
     if not key or not models:
         return None, body
 
-    names = list(dict.fromkeys(models))
-    # One after the other: only the first has something to wait for, and that only for a new key.
-    limits_of = {name: await rules_for(key, name) for name in names}
-    budgets = await budgets_for(key, names)
-    owner = await owner_of(key)
-    per_call = [limits_of[name] for name in models]
     likely = expected(path, payload)
-    claims: dict[Limit, tuple[int, int]] = {}
-    for limits in per_call:
-        for limit in limits:
-            requests, reserved = claims.get(limit, (0, 0))
-            claims[limit] = (requests + 1, reserved + likely.reserved)
-
     asking = with_stream_usage(path, payload)
     try:
         rewritten = json.dumps(asking).encode() if asking is not None else body
     except RecursionError:
         return _too_deep(path)
 
-    answer = await rate_limit.acquire(claims, budgets)
-    if isinstance(answer, Missing):
-        await spend.load(answer.budgets)
-        answer = await rate_limit.acquire(claims, budgets, skip_missing=True)
+    while True:
+        owner, per_call, answer = await _acquire(key, models, calls_of(payload), likely.reserved)
+        if not isinstance(answer, Refusal | Spent) or not await owner_changed(key, owner):
+            break
     if isinstance(answer, Refusal):
         return _refused(path, answer)
     if isinstance(answer, Spent):

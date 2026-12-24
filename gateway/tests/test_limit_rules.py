@@ -7,7 +7,17 @@ import pytest
 from limit_state import MONTH, budget, forget, rule
 
 from app import limit_rules
-from app.limit_rules import Limit, Owner, budgets_for, hash_key, known, owner_of, part_for, rules_for
+from app.limit_rules import (
+    Limit,
+    Owner,
+    budgets_for,
+    hash_key,
+    known,
+    owner_changed,
+    owner_of,
+    part_for,
+    rules_for,
+)
 from app.shards import part_of
 
 KEY = hash_key("sk-hong")
@@ -293,8 +303,9 @@ async def test_busy_gateways_read_the_rules_beside_the_requests(backend):
     assert backend.asked_rules == 2
 
 
+@pytest.mark.parametrize("later", [2, 3600])
 @pytest.mark.parametrize(("team", "scope", "seconds"), [("team-x", "team", 600), ("", "user", 60)])
-async def test_the_owner_of_a_key_is_checked_again_without_waiting(backend, team, scope, seconds):
+async def test_the_owner_of_a_key_is_checked_again_without_waiting(backend, team, scope, seconds, later):
     """A person's groups change more often than a key changes hands."""
     backend.rules = [rule(scope, 100)]
     backend.owners = {KEY: ["HONG", team]}
@@ -304,33 +315,37 @@ async def test_the_owner_of_a_key_is_checked_again_without_waiting(backend, team
     await rules_for("sk-hong", "A")
     await background()
     assert len(backend.asked_owners) == 1
-    backend.now += 2
+    backend.now += later
     assert await applying() == before == {scope: (team or "HONG", 100)}
     await background()
     assert await applying() == {scope: ("team-y" if team else "KIM", 100)}
     assert len(backend.asked_owners) == 2
 
 
-async def test_whoever_comes_back_after_a_while_is_looked_up_first(backend):
+async def test_who_would_be_refused_waits_for_the_check_under_way(backend):
     """Put into a group an hour ago, their first call would still be refused with the old value."""
-    backend.rules = [rule("user", 100), rule("group", 500, team_id="dev")]
-    backend.groups = ["dev"]
-    backend.owners = {KEY: ["HONG", ""]}
-    assert await applying() == {"user": ("HONG", 100)}
+    before = await owner_of("sk-hong")
+    assert not await owner_changed("sk-hong", before)
+    assert len(backend.asked_owners) == 1, "nothing is asked for this alone"
     backend.owners = {KEY: ["HONG", "", ["dev"]]}
     backend.now += 3600
-    assert await applying() == {"user": ("HONG", 500)}
-    await applying()
+    assert await owner_of("sk-hong") == before
+    assert await owner_changed("sk-hong", before)
+    assert await owner_of("sk-hong") == Owner("HONG", "", ("dev",))
     assert len(backend.asked_owners) == 2
 
 
-@pytest.mark.parametrize("trouble", ["hangs", "status"])
-async def test_whoever_comes_back_is_still_known_without_the_backend(backend, monkeypatch, trouble):
+@pytest.mark.parametrize("trouble", ["takes", "status"])
+async def test_who_would_be_refused_does_not_wait_long_for_the_backend(backend, monkeypatch, trouble):
     monkeypatch.setattr(limit_rules, "PATIENCE", 0.05)
-    await rules_for("sk-hong", "A")
-    backend.now += 590  # the rules are still in use
-    setattr(backend, trouble, {"hangs": True, "status": 503}[trouble])
-    assert await applying() == {"user": ("HONG", 100)}
+    before = await owner_of("sk-hong")
+    backend.now += 61
+    setattr(backend, trouble, {"takes": 0.3, "status": 503}[trouble])
+    assert await owner_of("sk-hong") == before
+    began = time.perf_counter()
+    assert not await owner_changed("sk-hong", before)
+    assert time.perf_counter() - began < 0.2
+    assert await owner_of("sk-hong") == before
 
 
 async def test_owners_are_not_remembered_without_end(backend, monkeypatch):

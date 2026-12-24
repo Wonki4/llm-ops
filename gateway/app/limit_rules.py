@@ -324,24 +324,37 @@ async def _read_rules() -> None:
 _owners: OrderedDict[str, tuple[Owner | None, float]] = OrderedDict()
 
 
-async def _owner_of(key_hash: str) -> Owner | None:
-    """Whoever calls all the time does not wait while they are checked again.
+# Known keys the backend is being asked about again.
+_checks: dict[str, asyncio.Future] = {}
 
-    Whoever comes back after a while does: a group they came into meanwhile counts from their first call.
-    """
-    owner, check_at = _owners.get(key_hash, (None, float("-inf")))
-    now = monotonic()
-    if now < check_at:
-        return owner
-    if now < check_at + _ttl(owner):
-        _owners[key_hash] = owner, now + _UNKNOWN_TTL  # asked once, not by every call
-        _aging_keys.ask(key_hash)
-        return owner
-    answer = _new_keys.ask(key_hash)
-    if not _ask_again_at:
+
+async def _owner_of(key_hash: str) -> Owner | None:
+    """Only a new key waits for the backend. A known one is used as it was while it is checked again."""
+    if key_hash not in _owners:
+        answer = _new_keys.ask(key_hash)
+        if _ask_again_at:
+            return None
         await asyncio.wait({answer}, timeout=PATIENCE)
-    found = answer.result() if answer.done() else None
-    return found or _owners.get(key_hash, (None,))[0]  # without an answer the one that was known
+        return answer.result() if answer.done() else None
+    owner, check_at = _owners[key_hash]
+    if monotonic() >= check_at:
+        _owners[key_hash] = owner, monotonic() + _UNKNOWN_TTL  # asked once, not by every call
+        _checks[key_hash] = check = _aging_keys.ask(key_hash)
+        check.add_done_callback(lambda _: _checks.pop(key_hash, None))
+    return owner
+
+
+async def owner_changed(key: str, owner: Owner | None) -> bool:
+    """Whether the key has come to somebody else than ``owner``, or its person into other groups.
+
+    To be asked before a call is refused: whoever was put into a group an hour ago is still known without it. Waits
+    for a check that is under way, and starts none.
+    """
+    key_hash = hash_key(key)
+    if check := _checks.get(key_hash):
+        await asyncio.wait({check}, timeout=PATIENCE)
+    now, _ = _owners.get(key_hash, (None, 0.0))
+    return now is not None and now != owner
 
 
 def _ttl(owner: Owner | None) -> float:
@@ -376,6 +389,7 @@ def forget() -> None:
     global _ask_again_at, _rules, _reading, _new_keys, _aging_keys
     _ask_again_at, _rules, _reading = 0.0, None, None
     _owners.clear()
+    _checks.clear()
     _new_keys = Batch(_read_owners, _OWNERS_AT_ONCE)
     _aging_keys = Batch(_read_owners, _OWNERS_AT_ONCE, gather=_GATHER_AGING)
 
