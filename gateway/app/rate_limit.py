@@ -15,7 +15,7 @@ from time import monotonic
 
 from app.config import settings
 from app.limit_rules import Budget, Limit
-from app.shards import Lane, Script
+from app.shards import Lane, Script, reason
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ async def _run(part: int, lua: str, keys: list[str], args: list[int]):
         return answer
     if monotonic() >= _next_line_at:
         _next_line_at = monotonic() + _QUIET
-        logger.warning("Redis cannot count rate limits, letting requests through: %r", answer)
+        logger.warning("Redis cannot count rate limits, letting requests through: %s", reason(answer))
     return None
 
 

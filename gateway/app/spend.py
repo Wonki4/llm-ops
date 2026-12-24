@@ -177,10 +177,10 @@ async def _deliver(box: _Outbox, script: Script, batch: list[_Unsent]) -> None:
         if not isinstance(answer, Exception):
             break
         if not isinstance(answer, RedisError | OSError):
-            logger.error("%d costs could not be added and are lost: %r", len(batch), answer)
+            logger.error("%d costs could not be added and are lost: %s", len(batch), shards.reason(answer))
             break
         if not any(x.is_away for x in _outboxes):
-            logger.warning("Redis does not take what was spent, keeping it until it does: %r", answer)
+            logger.warning("Redis does not take what was spent, keeping it until it does: %s", shards.reason(answer))
         box.is_away = True
         for unsent in (*batch, *box.unsent.values()):
             unsent.release()
@@ -250,7 +250,7 @@ async def _start(totals: list[tuple[int, str, int, float]]) -> list[None]:
     try:
         await shards.run(list(scripts.values()))
     except (RedisError, OSError) as e:
-        logger.warning("Redis cannot hold what was spent, letting requests through: %r", e)
+        logger.warning("Redis cannot hold what was spent, letting requests through: %s", shards.reason(e))
     return [None] * len(totals)
 
 
@@ -286,7 +286,7 @@ async def keep_up() -> None:
         try:
             await catch_up()
         except (RedisError, OSError) as e:
-            logger.warning("Redis does not show what was spent, trying again: %r", e)
+            logger.warning("Redis does not show what was spent, trying again: %s", shards.reason(e))
         except Exception:
             logger.exception("Could not catch up with what was spent, trying again")
         await asyncio.sleep(_STEP)

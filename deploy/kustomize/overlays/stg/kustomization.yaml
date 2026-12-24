@@ -116,6 +116,7 @@ configMapGenerator:
       # (https://sso-stg.example.com/realms/litellm) and APP_GATEWAY_SSO_ENABLED=true on the backend.
       - APP_KEYCLOAK_ISSUER=
       # Per-model rate limits and budgets: empty = off. redis://stg-gateway-redis:6379/0 with the component above.
+      # Nodes of a Redis cluster: redis://10.0.0.1:6379,10.0.0.2:6379. With a password, set it in gateway-secrets instead.
       - APP_REDIS_URL=
 
 secretGenerator:

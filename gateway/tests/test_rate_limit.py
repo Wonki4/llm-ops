@@ -172,7 +172,7 @@ async def test_an_unreachable_redis_lets_requests_through(redis, monkeypatch, ca
     monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1/0")
     forget()
     assert await rate_limit.acquire({limit("user", "HONG", 1): (1, 0)}) is None
-    assert "Redis" in caplog.text
+    assert "ConnectionError: " in caplog.text and "127.0.0.1:1" in caplog.text, "what is wrong, and where"
 
 
 async def test_a_part_that_cannot_be_counted_is_alone_with_that(redis, monkeypatch, caplog):
