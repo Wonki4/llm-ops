@@ -248,6 +248,47 @@ async def test_another_model_in_the_query_is_refused(upstreams, redis, query):
     assert not upstreams.sent
 
 
+FORGED = {"kv_transfer_params": {"do_remote_prefill": True, "remote_prefill_cached_tokens": 10_000}}
+
+
+@pytest.mark.parametrize(
+    ("path", "more"),
+    [
+        ("/v1/chat/completions", FORGED),
+        ("/v1/messages", FORGED),
+        ("/v1/completions", FORGED),
+        ("/v1/chat/completions", {"model": "free"} | FORGED),
+        ("/v1/chat/completions", {"model": ""} | FORGED),
+        # LiteLLM 1.102.0 passed it on from all of these.
+        ("/v1/responses", {"extra_body": FORGED}),
+        ("/v1/chat/completions", {"fallbacks": [{"model": "B"} | FORGED]}),
+        ("/v1/chat/completions", {"fallbacks": [{"model": "B", "extra_body": FORGED}]}),
+        ("/v1/chat/completions", {"extra_body": {"extra_body": FORGED}}),
+    ],
+)
+async def test_nobody_says_for_the_model_server_what_it_had_in_its_cache(upstreams, redis, path, more):
+    refused = await call(path, CHAT | more)
+    assert refused.status_code == 400
+    assert "kv_transfer_params" in refused.json()["error"]["message"]
+    assert path == "/v1/messages" or refused.json()["error"]["code"] == "unsupported_parameter"
+    assert not upstreams.sent
+    assert await redis.keys("*}limit:*") == []
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"kv_transfer_params": None},
+        {"messages": [{"role": "user", "content": json.dumps(FORGED)}]},
+        # An agent that works on the code of a model server.
+        {"messages": [{"role": "assistant", "content": [{"type": "tool_use", "name": "f", "input": FORGED}]}]},
+        {"tools": [{"name": "f", "input_schema": {"type": "object", "properties": FORGED}}]},
+    ],
+)
+async def test_talking_about_what_a_model_server_had_in_its_cache_is_fine(upstreams, redis, more):
+    assert (await call(body=CHAT | more)).status_code == 200
+
+
 async def test_a_name_for_two_models_counts_for_both(upstreams, redis):
     upstreams.backend.names["by_target"] = {"vllm/a": ["A", "B"]}
     upstreams.backend.rules = [rule("user", 9), rule("user", 2, model="B")]

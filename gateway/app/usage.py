@@ -24,6 +24,8 @@ _FILE_FIELDS = {"image_url", "video_url", "audio_url", "input_audio", "file_data
 _FILE_TYPES = ("base64", "url")
 _TOKENS_PER_FILE = 1000
 _CHARS_PER_TOKEN = 4
+# Model servers tell each other here how much of the input was cached, and vLLM reports that as its own count.
+_BETWEEN_SERVERS = "kv_transfer_params"
 _MAX_RESERVED_OUTPUT = 1000
 
 
@@ -74,6 +76,23 @@ def called_models(outside: list[str], payload: Any) -> Called | None:
     already = set(models)
     fallbacks = dict.fromkeys(n for f in _fallbacks(body) for n in _names(f))
     return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)))
+
+
+def poses_as_a_server(payload: Any) -> bool:
+    """Whether a request says what only model servers tell each other, and so could lower what it is counted for.
+
+    LiteLLM passes it on from the body, from ``extra_body`` and from a fallback. What people write is not looked at.
+    """
+    todo = [payload]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, dict):
+            if item.get(_BETWEEN_SERVERS) is not None:
+                return True
+            todo += [v for k, v in item.items() if k not in _INPUT_FIELDS]
+        elif isinstance(item, list):
+            todo += item
+    return False
 
 
 def _is_data_url(field: str, value: Any) -> bool:

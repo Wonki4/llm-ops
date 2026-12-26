@@ -37,6 +37,7 @@ from app.usage import (
     StreamUsage,
     called_models,
     expected,
+    poses_as_a_server,
     tokens_per_call,
     usage_per_answer,
     with_stream_usage,
@@ -366,6 +367,9 @@ async def admit(
     if len(set(models)) > _MAX_MODELS:
         message = f"A request can name at most {_MAX_MODELS} models"
         return _error(path, 400, "invalid_request_error", "too_many_models", message)
+    if poses_as_a_server(payload):
+        message = "kv_transfer_params is only for model servers. Send the request without it"
+        return _error(path, 400, "invalid_request_error", "unsupported_parameter", message)
     if not key or not models:
         return None, body
 
