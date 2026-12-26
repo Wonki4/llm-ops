@@ -102,6 +102,73 @@ def test_the_shape_of_calls_without_input():
     assert shape_of([counted(0, 2, size=0)]) == Shape(2, 0, 30, 0)
 
 
+# ─── For one replica ──────────────────────────────────────────
+
+
+def on(units, *minutes):
+    """The same for each replica, on ``units`` of them."""
+    return [
+        m._replace(units=units, **{name: getattr(m, name) * units for name in COUNTS}) for m in minutes
+    ]  # fmt: skip
+
+
+COUNTS = ("requests", "input_tokens", "output_tokens", "known", "late", "unanswered")
+
+
+def test_minutes_of_replicas_nobody_knows_are_left_out():
+    rows = [counted(0, 10), counted(1, 10), counted(2, 10)]
+    found = minutes_of(rows, {rows[0].at: 5, rows[2].at: 4 / 3})
+    assert [(m.at, m.units, m.requests) for m in found] == [(rows[0].at, 5, 10), (rows[2].at, 4 / 3, 10)]
+    assert minutes_of(rows, {}) == []
+
+
+def test_the_usual_share_of_the_cache_comes_from_all_minutes():
+    rows = [counted(0, 80, cached=900), counted(1, 0, failed=10)]
+    assert [m.input_tokens for m in minutes_of(rows, {rows[1].at: 2})] == [1000]
+
+
+def test_an_input_that_is_not_known_is_none_at_all():
+    assert [m.input_tokens for m in minutes_of([counted(0, 10), counted(1, 0, failed=4)], input_known=False)] == [0, 0]
+
+
+def test_a_minute_counts_for_each_replica():
+    busy = slow_at(1000, 10)
+    assert recorded(on(5, *GOOD, *busy)) == recorded([*GOOD, *busy])
+    # What took place on 5 and on 1 is the same for a replica.
+    assert recorded([*on(5, *GOOD[::2], *busy[::2]), *GOOD[1::2], *busy[1::2]]) == recorded([*GOOD, *busy])
+
+
+def test_the_real_calls_tell_whether_a_minute_was_slow():
+    few = minute(0, 10, known=5, late=3)._replace(units=5)
+    assert few.load == (2, 200, 100) and can_be_judged(few) and is_slow(few)
+
+
+def test_values_are_cut_to_whole_numbers():
+    [hour] = by_hour([minute(0, 10, size=2)._replace(units=3)])
+    assert hour[1:4] == (3, 6, 3)
+    [hour] = by_hour([minute(0, 1, size=1)._replace(units=3)])
+    assert hour[1:4] == (1, 1, 0)
+    # 3 x 0.1 is a little less than 0.3 in a computer.
+    [hour] = by_hour([minute(0, 3, size=10)._replace(units=0.1 * 3)])
+    assert hour[1:4] == (10, 100, 50)
+    third = recorded([m._replace(units=3) for m in (*GOOD, *slow_at(2600, 10))])
+    assert third.gap == Gap("rpm", 330, 866) and third.rates == (330, 33_000, 16_500)
+
+
+def test_what_if_compares_what_a_replica_got():
+    minutes = [minute(0, 900)._replace(units=3), minute(1, 600)._replace(units=3)]
+    assert what_if(minutes, (200, None, None))[:2] == (1500, 300)
+
+
+@pytest.mark.parametrize("rate", [1, 2])
+def test_a_measure_that_is_always_zero_decides_nothing(rate):
+    """Every minute has as much of it as the busiest one. That does not make the 20 quiet slow ones busy."""
+    nothing = {("input_tokens", "output_tokens")[rate - 1]: 0}
+    minutes = [m._replace(**nothing) for m in (*GOOD, *slow_at(5, 20), *slow_at(5000, 10))]
+    found = recorded(minutes)
+    assert (found.state, found.gap, found.rates[rate]) == ("gap", Gap("rpm", 990, 5000), 0)
+
+
 # ─── The proposal ─────────────────────────────────────────────
 
 
@@ -231,7 +298,7 @@ def test_an_hour_of_which_nothing_is_known_is_neither(known_and_late, slow):
 
 # ─── A server whose capacity is known ─────────────────────────
 
-PLACES = 64  # calls it works on at a time. The others wait in the order they came.
+PLACES = 64  # calls a replica works on at a time. The others wait in the order they came.
 
 
 def chat(rnd):
@@ -248,12 +315,17 @@ def capacity():
     return rpm, rpm * sum(c[0] for c in calls) / len(calls), rpm * sum(c[1] for c in calls) / len(calls)
 
 
-def a_day(quiet, noon):
-    """The minutes of a day whose load goes from ``quiet`` to ``noon`` times the capacity and back."""
+def a_day(quiet, noon, replicas=lambda i: 1):
+    """The minutes of a day whose load goes from ``quiet`` to ``noon`` times what a replica takes, and back."""
     rnd, rpm = random.Random(7), capacity()[0]
-    free = [0.0] * PLACES
+    free = [0.0] * PLACES * replicas(0)
     minutes = []
     for i in range(24 * 60):
+        units = replicas(i)
+        for _ in range(PLACES * units - len(free)):
+            heapq.heappush(free, i * 60)
+        for _ in range(len(free) - PLACES * units):
+            heapq.heappop(free)
         load = quiet + (noon - quiet) * max(0, math.sin((i / 60 - 6) / 12 * math.pi))
         requests = inputs = outputs = late = 0
         at = i * 60 + rnd.expovariate(rpm * load / 60)
@@ -265,7 +337,8 @@ def a_day(quiet, noon):
             late += begin + first - at > 5
             at += rnd.expovariate(rpm * load / 60)
         if requests:
-            minutes.append(Minute(START + timedelta(minutes=i), requests, inputs, outputs, requests, late, 0))
+            at = START + timedelta(minutes=i)
+            minutes.append(Minute(at, requests, inputs, outputs, requests, late, 0, units))
     return minutes
 
 
@@ -288,3 +361,16 @@ def test_a_server_that_is_never_busy():
     found = recorded(a_day(0.1, 0.5))
     assert found.state == "never_busy"
     assert found.rates[0] < capacity()[0] * 0.75
+
+
+@pytest.mark.parametrize(("before", "hour", "after", "noon"), [(3, 10, 5, 5.5), (5, 13, 3, 6.5)])
+def test_a_server_that_grows_and_shrinks(monkeypatch, before, hour, after, noon):
+    monkeypatch.setitem(globals(), "PLACES", 24)
+    day = a_day(0.6, noon, lambda i: before if i < hour * 60 else after)
+    found = recorded(day)
+    assert found.state == "proposed"
+    of_one = [value / holds for value, holds in zip(found.rates, capacity())]
+    assert min(of_one) > 0.9 and max(of_one) < 1.1
+    if after < before:
+        together = recorded([m._replace(units=1) for m in day])
+        assert min(value / holds for value, holds in zip(together.rates, capacity())) > 1.3 * after

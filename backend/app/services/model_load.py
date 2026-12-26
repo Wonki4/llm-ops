@@ -1,4 +1,4 @@
-"""What the server of a model can take, worked out from what it took in each minute.
+"""What the server of a model can take, worked out from what each replica of it took in each minute.
 
 The largest amount it took while the first token came in time is what we propose. Where the records do not
 show it, we say why instead: a number that only looks right would refuse calls the server could have taken.
@@ -6,7 +6,7 @@ show it, we say why instead: a number that only looks right would refuse calls t
 
 import math
 from bisect import bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -55,11 +55,12 @@ class Minute(NamedTuple):
     known: int  # calls whose time to the first token is known
     late: int  # of those, later than the target
     unanswered: int  # the server gave no answer
+    units: float = 1  # replicas that shared all this, or sets of them
 
     @property
-    def load(self) -> tuple[int, int, int]:
-        """In the order of ``RATES``."""
-        return self.requests, self.input_tokens, self.output_tokens
+    def load(self) -> tuple[float, float, float]:
+        """What one of them took, in the order of ``RATES``."""
+        return self.requests / self.units, self.input_tokens / self.units, self.output_tokens / self.units
 
 
 class Gap(NamedTuple):
@@ -97,8 +98,10 @@ def _share(cached: int, of: int) -> float:
     return cached / of if of else 0
 
 
-def minutes_of(counted: Sequence[Counted]) -> list[Minute]:
-    """Without the tokens read from the cache.
+def minutes_of(
+    counted: Sequence[Counted], units: Mapping[datetime, float] | None = None, input_known: bool = True
+) -> list[Minute]:
+    """Without the tokens read from the cache, and with ``units`` only the minutes that are in it.
 
     The log does not say how much that was of a call that failed. Counted in full, the failures of a busy
     model would make its input look many times larger, so they are taken to be like the calls beside them.
@@ -107,10 +110,13 @@ def minutes_of(counted: Sequence[Counted]) -> list[Minute]:
     usual = _share(sum(row.cached_tokens for row in counted), of)
     minutes = []
     for row in counted:
+        if units is not None and row.at not in units:
+            continue
         answered = row.input_tokens - row.failed_input_tokens
         share = _share(row.cached_tokens, answered) if answered else usual
         fresh = answered - row.cached_tokens + round(row.failed_input_tokens * (1 - share))
-        minutes.append(Minute(row.at, row.requests, fresh, row.output_tokens, row.known, row.late, row.unanswered))
+        counts = (row.requests, fresh if input_known else 0, row.output_tokens, row.known, row.late, row.unanswered)
+        minutes.append(Minute(row.at, *counts, units[row.at] if units is not None else 1))
     return minutes
 
 
@@ -135,6 +141,11 @@ def is_slow(minute: Minute) -> bool:
     return can_be_judged(minute) and slow >= 3 and 10 * slow > minute.known + minute.unanswered
 
 
+def _whole(value: float) -> int:
+    """Cut to a whole number, but not to nothing. Rounded first, as 0.3 / 0.1 is a little less than 3."""
+    return max(math.floor(round(value, 6)), 1) if value else 0
+
+
 def _at_least(least: float, values: Iterable[float]) -> int:
     return sum(value >= least for value in values)
 
@@ -155,6 +166,16 @@ def recorded(minutes: Sequence[Minute]) -> Recorded:
     held = [sorted(measure) for measure in zip(*held_loads)]
     rates = tuple(measure[math.ceil(_HELD * met) - 1] for measure in held)
 
+    def whole(measures):
+        return tuple(map(_whole, measures))
+
+    def busiest(load):
+        """How many of the minutes that were not slow had as much or less, in the measure where most had.
+
+        A measure that is always 0 says nothing: every minute has as much of it as the busiest one.
+        """
+        return max(bisect_right(measure, got) for measure, got, rate in zip(held, load, rates) if rate)
+
     def times(load):
         """How many times the proposal the server got."""
         return [got / rate if rate else 0 for got, rate in zip(load, rates)]
@@ -162,17 +183,17 @@ def recorded(minutes: Sequence[Minute]) -> Recorded:
     def most(load):
         return max(times(load))
 
-    busy = sorted((load for load in slow if max(map(bisect_right, held, load)) >= _BUSY * met), key=most)
+    busy = sorted((load for load in slow if busiest(load) >= _BUSY * met), key=most)
     usual = busy[len(busy) // 2] if len(busy) >= _ENOUGH_BUSY else None
     # A server that breaks down at noon was busy too. The load is the cause only where the server seldom held it.
     if usual is None or _at_least(most(usual), map(most, slow)) < _at_least(most(usual), map(most, held_loads)):
         state = "other_cause" if len(slow) >= _ENOUGH_BUSY else "never_busy"
-        return Recorded(state, met, tuple(measure[-_ENOUGH_BUSY] for measure in held))
+        return Recorded(state, met, whole(measure[-_ENOUGH_BUSY] for measure in held))
 
-    far = [Gap(*of) for of, n in zip(zip(RATES, rates, usual), times(usual)) if n > _FAR]
+    far = [Gap(rate, *whole(of)) for rate, *of, n in zip(RATES, rates, usual, times(usual)) if n > _FAR]
     if far:
-        return Recorded("gap", met, rates, far[0])
-    return Recorded("proposed", met, rates)
+        return Recorded("gap", met, whole(rates), far[0])
+    return Recorded("proposed", met, whole(rates))
 
 
 def what_if(minutes: Sequence[Minute], limits: tuple[int | None, int | None, int | None]) -> WhatIf:
@@ -202,4 +223,4 @@ def by_hour(minutes: Sequence[Minute]) -> list[Hour]:
         most[:3] = map(max, most, minute.load)
         if can_be_judged(minute):
             most[3] = most[3] or is_slow(minute)
-    return [Hour(at, *most) for at, most in hours.items()]
+    return [Hour(at, *map(_whole, most[:3]), most[3]) for at, most in hours.items()]
