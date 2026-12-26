@@ -5,6 +5,8 @@ import re
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
+from app.cost import tokens_of
+
 # LiteLLM takes models to fall back to from the request as well.
 _FALLBACK_FIELDS = ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
 
@@ -140,19 +142,12 @@ def with_stream_usage(path: str, payload: Any) -> dict | None:
 _INPUT_DETAILS = ("prompt_tokens_details", "input_tokens_details")  # tell how much of the input was cached
 
 
-def _total(usage: dict[str, int]) -> int:
-    if total := usage.get("total_tokens"):
-        return total
-    # Anthropic counts cached input apart from input_tokens.
-    parts = (
-        "prompt_tokens",
-        "completion_tokens",
-        "input_tokens",
-        "output_tokens",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-    )
-    return sum(usage.get(p, 0) for p in parts)
+def _counted(path: str, usage: dict[str, int]) -> int:
+    """Tokens that count against TPM: all but the input that the model server read from its cache."""
+    tokens = tokens_of(path, usage)
+    # A total may hold tokens that no part names.
+    unnamed = usage.get("total_tokens", 0) - tokens.cache_read
+    return max(tokens.input + tokens.output + tokens.cache_write, unnamed)
 
 
 def _counts(usage: Any) -> dict[str, int]:
@@ -169,9 +164,9 @@ def usage_per_answer(payload: Any) -> list[dict[str, int]]:
     return [_counts(a.get("usage")) if isinstance(a, dict) else {} for a in answers]
 
 
-def tokens_per_call(payload: Any, calls: int) -> list[int]:
-    """Tokens used by each of the called models. 0 where the format reports none."""
-    tokens = [_total(counts) for counts in usage_per_answer(payload)]
+def tokens_per_call(path: str, payload: Any, calls: int) -> list[int]:
+    """Tokens to count for each of the called models. 0 where the format reports none."""
+    tokens = [_counted(path, counts) for counts in usage_per_answer(payload)]
     # Without one answer per model there is no telling which model answered.
     return tokens if len(tokens) == calls else [sum(tokens)] * calls
 
@@ -187,7 +182,8 @@ class StreamUsage:
     for it and the client did not. Events are then passed on whole.
     """
 
-    def __init__(self, strip: bool):
+    def __init__(self, path: str, strip: bool):
+        self._path = path
         self._strip = strip
         self._pending = b""
         self._searched = 0  # how far the pending bytes hold no end of an event
@@ -198,8 +194,8 @@ class StreamUsage:
 
     @property
     def tokens(self) -> int | None:
-        """Tokens of the whole response, or None when it has not said."""
-        return _total(self.counts) if self.complete else None
+        """Tokens to count for the whole response, or None when it has not said."""
+        return _counted(self._path, self.counts) if self.complete else None
 
     def feed(self, chunk: bytes) -> bytes:
         self._pending += chunk

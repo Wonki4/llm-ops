@@ -64,7 +64,7 @@ def flat(price):
 def test_the_four_kinds_of_tokens(path, usage, tokens):
     [counts] = usage_per_answer({"usage": usage})
     assert tokens_of(path, counts) == tokens
-    stream = StreamUsage(strip=False)
+    stream = StreamUsage(path, strip=False)
     stream.feed(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\n")
     assert tokens_of(path, stream.counts) == tokens
 
