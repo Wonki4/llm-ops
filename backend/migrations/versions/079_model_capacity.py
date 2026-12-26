@@ -20,9 +20,12 @@ def upgrade():
         sa.Column("minute", sa.DateTime(timezone=True), primary_key=True),
         sa.Column("requests", sa.BigInteger(), nullable=False),
         sa.Column("input_tokens", sa.BigInteger(), nullable=False),
+        sa.Column("cached_tokens", sa.BigInteger(), nullable=False),
         sa.Column("output_tokens", sa.BigInteger(), nullable=False),
         sa.Column("known", sa.Integer(), nullable=False),
         sa.Column("unanswered", sa.Integer(), nullable=False),
+        sa.Column("failed", sa.Integer(), nullable=False),
+        sa.Column("failed_input_tokens", sa.BigInteger(), nullable=False),
         sa.Column("late", ARRAY(sa.Integer()), nullable=False),
     )
     op.create_index("ix_custom_model_minute_minute", "custom_model_minute", ["minute"])

@@ -10,9 +10,9 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.db.models.custom_model_capacity import CustomModelMinute
+from app.db.models.custom_model_capacity import CustomModelMinute as Row
 from app.jobs import collect_model_minutes as job
-from app.services.model_load import Minute
+from app.services.model_load import Counted
 from app.services.model_minutes import collected_until, read_minutes, save_collected_until
 
 NOW = datetime(2026, 12, 22, 15, 30, tzinfo=UTC)
@@ -40,11 +40,13 @@ async def logs(db):
         )
     )
 
-    async def add(call, at=AT, tokens=(100, 40)):
+    async def add(call, at=AT, tokens=(100, 40), cached=...):
         start = at.astimezone(UTC).replace(tzinfo=None)
         first = None if call["first"] is None else start + timedelta(seconds=call["first"])
         information = {"error_code": call["code"], "error_class": call["error"]}
         metadata = {"error_information": information} if call["status"] == "failure" else {}
+        if cached is not ...:
+            metadata["usage_object"] = {"prompt_tokens_details": {"cached_tokens": cached}}
         await db.execute(
             text(
                 'INSERT INTO "LiteLLM_SpendLogs" VALUES '
@@ -63,8 +65,13 @@ async def logs(db):
 
 
 async def rows(db):
-    found = await db.execute(select(CustomModelMinute.__table__).order_by("minute", "model"))
+    counts = (Row.requests, Row.input_tokens, Row.output_tokens, Row.known, Row.unanswered, Row.late)
+    found = await db.execute(select(Row.model, Row.minute, *counts).order_by(Row.minute, Row.model))
     return [tuple(row) for row in found]
+
+
+async def inputs(db):
+    return (await db.execute(select(Row.input_tokens, Row.cached_tokens, Row.failed, Row.failed_input_tokens))).one()
 
 
 async def collect(db, now=NOW):
@@ -133,6 +140,29 @@ async def test_calls_are_added_up_by_the_minute_they_started(db, logs):
     ]
 
 
+async def test_tokens_read_from_the_cache(db, logs):
+    await logs(call(first=1), cached=90)
+    await logs(call(first=1))
+    await logs(call(first=1), cached=250)  # more than there was: all of it
+    await logs(failed("503", "ServiceUnavailableError"), tokens=(30, 0))
+    assert await collect(db)
+    assert await inputs(db) == (330, 190, 1, 30)
+
+
+@pytest.mark.parametrize("told", [None, "90", "x", -5, True, {}, []])
+async def test_a_cached_count_that_is_no_count(db, logs, told):
+    await logs(call(first=1), cached=told)
+    assert await collect(db)
+    assert await inputs(db) == (100, 0, 0, 0)
+
+
+async def test_a_cached_count_of_parts_and_of_too_much(db, logs):
+    await logs(call(first=1), cached=12.7)
+    await logs(call(first=1), cached=10**30)
+    assert await collect(db)
+    assert await inputs(db) == (200, 112, 0, 0)
+
+
 async def test_a_session_in_another_time_zone(db, logs):
     await db.execute(text("SET TIME ZONE 'Asia/Kolkata'"))
     await logs(call(first=1), at=HOUR)
@@ -185,8 +215,9 @@ async def test_after_a_long_break_it_goes_on_with_what_is_still_kept(db, logs):
 async def test_what_is_older_than_thirty_days_goes_away(db, logs):
     kept = NOW - timedelta(days=30) + timedelta(minutes=1)
     for minute in (kept, kept - timedelta(minutes=2)):
-        counts = dict(requests=1, input_tokens=1, output_tokens=1, known=1, unanswered=0, late=NONE_LATE)
-        db.add(CustomModelMinute(model="glm-5", minute=minute, **counts))
+        counts = dict.fromkeys(("requests", "input_tokens", "output_tokens", "known"), 1)
+        nothing = dict.fromkeys(("cached_tokens", "failed", "failed_input_tokens", "unanswered"), 0)
+        db.add(Row(model="glm-5", minute=minute, **counts, **nothing, late=NONE_LATE))
     await db.commit()
     assert await collect(db)
     assert [row[1] for row in await rows(db)] == [kept]
@@ -297,15 +328,15 @@ async def test_the_portal_takes_the_lock_from_a_worker_that_went_silent(db, logs
 async def test_names_are_added_up_when_read(db, logs):
     later = AT + timedelta(minutes=5)
     for name, at in (("a", AT), ("b", AT), ("c", AT), ("b", later)):
-        await logs(call(first=4, model=name), at=at)
+        await logs(call(first=4, model=name), at=at, cached=30)
     await logs(failed("503", "ServiceUnavailableError") | {"model": "a"})
     assert await collect(db)
     first, second = AT.replace(second=0), later.replace(second=0)
     until = HOUR + timedelta(hours=1)
     assert await read_minutes(db, ["a", "b"], HOUR, until, target=3) == [
-        Minute(first, 3, 300, 120, 2, 2, 1),
-        Minute(second, 1, 100, 40, 1, 1, 0),
+        Counted(first, 3, 300, 120, 2, 2, 1, cached_tokens=60, failed=1, failed_input_tokens=100),
+        Counted(second, 1, 100, 40, 1, 1, 0, cached_tokens=30),
     ]
     assert [m.late for m in await read_minutes(db, ["a", "b"], HOUR, until, target=5)] == [0, 0]
     assert await read_minutes(db, ["a"], first + timedelta(minutes=1), until, target=5) == []
-    assert await read_minutes(db, ["b"], HOUR, second, target=5) == [Minute(first, 1, 100, 40, 1, 0, 0)]
+    assert await read_minutes(db, ["b"], HOUR, second, target=5) == [Counted(first, 1, 100, 40, 1, 0, 0, 30)]

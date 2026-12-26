@@ -29,6 +29,8 @@ _MORE, _NOTHING = 20, 300  # seconds until the next turn
 # A call that failed counts when the server got it: it did not answer in time (408), it broke (5xx), or LiteLLM
 # let all servers rest, which has no code. Other failures are about the caller. A break that is not about being
 # reached (500) can come from what was asked, so it does not say that the server was slow.
+# How much of the input the server read from its cache is not known of a call that failed.
+_CACHED = "metadata #> '{usage_object,prompt_tokens_details,cached_tokens}'"
 _COUNT = text(f"""
 WITH calls AS (
   SELECT date_trunc('minute', "startTime") AT TIME ZONE 'UTC' AS minute, model_group AS model,
@@ -36,7 +38,9 @@ WITH calls AS (
          coalesce(metadata->'error_information'->>'error_code', '') AS code,
          coalesce(metadata->'error_information'->>'error_class', '') AS error,
          CASE WHEN coalesce(status, '') <> 'failure' AND "completionStartTime" < "endTime"
-              THEN extract(epoch FROM "completionStartTime" - "startTime") END AS waited
+              THEN extract(epoch FROM "completionStartTime" - "startTime") END AS waited,
+         CASE WHEN coalesce(status, '') <> 'failure' AND jsonb_typeof({_CACHED}) = 'number'
+              THEN least(greatest(cast({_CACHED} AS numeric), 0), prompt_tokens) END AS cached
   FROM "LiteLLM_SpendLogs"
   WHERE "startTime" >= :start AND "startTime" < :end
     AND model_group <> '' AND length(model_group) <= 256 AND coalesce(cache_hit, '') <> 'True'
@@ -47,6 +51,9 @@ WITH calls AS (
 )
 SELECT model, minute, count(*) AS requests,
        coalesce(sum(prompt_tokens), 0) AS input_tokens, coalesce(sum(completion_tokens), 0) AS output_tokens,
+       cast(coalesce(sum(floor(cached)), 0) AS bigint) AS cached_tokens,
+       count(*) FILTER (WHERE failed) AS failed,
+       coalesce(sum(prompt_tokens) FILTER (WHERE failed), 0) AS failed_input_tokens,
        count(waited) AS known, count(*) FILTER (WHERE unanswered) AS unanswered,
        ARRAY[{", ".join(f"count(*) FILTER (WHERE waited > {target})" for target in TARGETS)}] AS late
 FROM judged WHERE NOT failed OR unanswered OR code LIKE '5__'

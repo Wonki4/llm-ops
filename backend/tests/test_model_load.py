@@ -7,7 +7,20 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.services.model_load import Gap, Minute, Recorded, by_hour, can_be_judged, is_slow, recorded, what_if
+from app.services.model_load import (
+    Counted,
+    Gap,
+    Minute,
+    Recorded,
+    Shape,
+    by_hour,
+    can_be_judged,
+    is_slow,
+    minutes_of,
+    recorded,
+    shape_of,
+    what_if,
+)
 
 START = datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -46,6 +59,47 @@ def test_a_minute_is_slow_from_three_calls_and_more_than_a_tenth(known, late, un
 
 def test_a_minute_that_cannot_be_judged_is_not_slow():
     assert is_slow(minute(0, 900, known=4, late=4)) is False
+
+
+# ─── Tokens read from the cache ───────────────────────────────
+
+
+def counted(i, answered, failed=0, cached=0, size=1000):
+    """``cached`` of the ``size`` input tokens of each answered call were read from the cache."""
+    inputs = (answered + failed) * size
+    return Counted(
+        START + timedelta(minutes=i), answered + failed, inputs, answered * 30, answered, 0, failed,
+        cached_tokens=answered * cached, failed=failed, failed_input_tokens=failed * size,
+    )  # fmt: skip
+
+
+def inputs(*rows):
+    return [minute.input_tokens for minute in minutes_of(rows)]
+
+
+def test_input_without_what_was_cached():
+    [found] = minutes_of([counted(0, 10, cached=900)])
+    assert found == Minute(START, 10, 1000, 300, 10, 0, 0)
+    assert inputs(counted(0, 10)) == [10_000]
+
+
+def test_the_input_of_failed_calls_is_cached_like_that_of_the_others():
+    assert inputs(counted(0, 80, failed=20, cached=900)) == [10_000]
+
+
+def test_a_minute_of_failures_only_takes_the_share_of_all_minutes():
+    assert inputs(counted(0, 80, cached=900), counted(1, 0, failed=10)) == [8000, 1000]
+    assert inputs(counted(0, 0, failed=10)) == [10_000]
+
+
+def test_the_shape_of_the_calls():
+    rows = [counted(0, 1, cached=900), counted(1, 3, failed=6, size=2000), counted(2, 0, failed=1)]
+    assert shape_of(rows) == Shape(4, 1750, 30, 900 / 7000)
+    assert shape_of([counted(0, 0, failed=5)]) is None and shape_of([]) is None
+
+
+def test_the_shape_of_calls_without_input():
+    assert shape_of([counted(0, 2, size=0)]) == Shape(2, 0, 30, 0)
 
 
 # ─── The proposal ─────────────────────────────────────────────

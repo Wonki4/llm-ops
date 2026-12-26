@@ -40,13 +40,14 @@ def litellm(client, db, capacities):
     return fake
 
 
-async def busy(db, *minutes, model="glm-5", late=0):
-    """(minutes before UNTIL, requests) with 100 input and 40 output tokens a call."""
+async def busy(db, *minutes, model="glm-5", late=0, cached=0):
+    """(minutes before UNTIL, requests) with 100 input, ``cached`` of them, and 40 output tokens a call."""
     for before, requests in minutes:
         db.add(
             CustomModelMinute(
                 model=model, minute=UNTIL - timedelta(minutes=before), requests=requests, input_tokens=requests * 100,
                 output_tokens=requests * 40, known=requests, unanswered=0, late=[late] * 8,
+                cached_tokens=requests * cached, failed=0, failed_input_tokens=0,
             )
         )  # fmt: skip
     await save_collected_until(db, UNTIL)
@@ -119,6 +120,13 @@ async def test_the_records_of_a_model(client, db, litellm):
     [hour] = found["hours"]
     assert datetime.fromisoformat(hour.pop("at")) == UNTIL - timedelta(hours=1)
     assert hour == {"rpm": 10, "input_tpm": 1000, "output_tpm": 400, "slow": False}
+
+
+async def test_input_that_was_cached_is_left_out(client, db, litellm):
+    await busy(db, *((before, 10) for before in range(1, 61)), cached=90)
+    found = await read(client)
+    assert found["recorded"]["rates"] == {"rpm": 10, "input_tpm": 100, "output_tpm": 400}
+    assert found["hours"][0]["input_tpm"] == 100
 
 
 async def test_a_gap_says_in_which_measure(client, db, litellm):

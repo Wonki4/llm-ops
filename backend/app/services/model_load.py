@@ -23,10 +23,34 @@ _SAME_SPELL = timedelta(minutes=3)
 _BEFORE_A_SPELL = timedelta(minutes=5)
 
 
+class Counted(NamedTuple):
+    """A minute as the log has it, of all names on the servers together."""
+
+    at: datetime
+    requests: int
+    input_tokens: int  # with those read from the cache
+    output_tokens: int
+    known: int
+    late: int
+    unanswered: int
+    cached_tokens: int = 0  # of the calls that were answered
+    failed: int = 0
+    failed_input_tokens: int = 0
+
+
+class Shape(NamedTuple):
+    """What the calls that were answered looked like."""
+
+    requests: int
+    input_tokens: int  # of one call, with those read from the cache: they take up memory too
+    output_tokens: int
+    cached: float  # of the input, from 0 to 1
+
+
 class Minute(NamedTuple):
     at: datetime
     requests: int
-    input_tokens: int
+    input_tokens: int  # that were not read from the cache
     output_tokens: int
     known: int  # calls whose time to the first token is known
     late: int  # of those, later than the target
@@ -67,6 +91,37 @@ class Hour(NamedTuple):
     input_tpm: int
     output_tpm: int
     slow: bool | None  # None when it cannot be told for any minute of it
+
+
+def _share(cached: int, of: int) -> float:
+    return cached / of if of else 0
+
+
+def minutes_of(counted: Sequence[Counted]) -> list[Minute]:
+    """Without the tokens read from the cache.
+
+    The log does not say how much that was of a call that failed. Counted in full, the failures of a busy
+    model would make its input look many times larger, so they are taken to be like the calls beside them.
+    """
+    of = sum(row.input_tokens - row.failed_input_tokens for row in counted)
+    usual = _share(sum(row.cached_tokens for row in counted), of)
+    minutes = []
+    for row in counted:
+        answered = row.input_tokens - row.failed_input_tokens
+        share = _share(row.cached_tokens, answered) if answered else usual
+        fresh = answered - row.cached_tokens + round(row.failed_input_tokens * (1 - share))
+        minutes.append(Minute(row.at, row.requests, fresh, row.output_tokens, row.known, row.late, row.unanswered))
+    return minutes
+
+
+def shape_of(counted: Sequence[Counted]) -> Shape | None:
+    answered = sum(row.requests - row.failed for row in counted)
+    if not answered:
+        return None
+    inputs = sum(row.input_tokens - row.failed_input_tokens for row in counted)
+    outputs = sum(row.output_tokens for row in counted)
+    share = _share(sum(row.cached_tokens for row in counted), inputs)
+    return Shape(answered, round(inputs / answered), round(outputs / answered), share)
 
 
 def can_be_judged(minute: Minute) -> bool:

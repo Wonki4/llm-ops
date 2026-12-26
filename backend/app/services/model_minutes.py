@@ -7,7 +7,7 @@ from sqlalchemy import BigInteger, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.custom_model_capacity import CustomModelMinute as Row
-from app.services.model_load import TARGETS, Minute
+from app.services.model_load import TARGETS, Counted
 
 _MARKER = "model_minutes_until"
 
@@ -31,14 +31,18 @@ async def save_collected_until(db: AsyncSession, until: datetime) -> None:
 
 async def read_minutes(
     db: AsyncSession, names: Sequence[str], start: datetime, end: datetime, target: int
-) -> list[Minute]:
+) -> list[Counted]:
     """The minutes of all names together, from ``start`` on and before ``end``."""
     late = Row.late[TARGETS.index(target) + 1]  # the first of an array in PostgreSQL is number 1
-    counts = (Row.requests, Row.input_tokens, Row.output_tokens, Row.known, late, Row.unanswered)
+    # In the order of Counted.
+    counts = (
+        Row.requests, Row.input_tokens, Row.output_tokens, Row.known, late, Row.unanswered,
+        Row.cached_tokens, Row.failed, Row.failed_input_tokens,
+    )  # fmt: skip
     rows = await db.execute(
         select(Row.minute, *(cast(func.sum(count), BigInteger) for count in counts))
         .where(Row.model.in_(names), Row.minute >= start, Row.minute < end)
         .group_by(Row.minute)
         .order_by(Row.minute)
     )
-    return [Minute(*row) for row in rows]
+    return [Counted(*row) for row in rows]

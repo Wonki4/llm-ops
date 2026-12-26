@@ -21,10 +21,14 @@ class CustomModelMinute(CustomBase):
     model: Mapped[str] = mapped_column(String(256), primary_key=True)  # the name callers use
     minute: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
     requests: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)  # with cached ones
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)  # with those read from the cache
+    # What the server says it read from its cache, of the calls it answered.
+    cached_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     known: Mapped[int] = mapped_column(Integer, nullable=False)  # calls whose time to the first token is known
     unanswered: Mapped[int] = mapped_column(Integer, nullable=False)  # the server gave no answer
+    failed: Mapped[int] = mapped_column(Integer, nullable=False)  # unanswered, or it broke while it answered
+    failed_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     # Of the known ones, those later than each of model_load.TARGETS.
     late: Mapped[list[int]] = mapped_column(ARRAY(Integer), nullable=False)
 

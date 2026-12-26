@@ -22,7 +22,7 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_model_capacity import CustomModelCapacity as Capacity
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
-from app.services.model_load import RATES, TARGETS, Minute, by_hour, recorded, what_if
+from app.services.model_load import RATES, TARGETS, Minute, by_hour, minutes_of, recorded, what_if
 from app.services.model_minutes import collected_until, read_minutes
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ async def _measured(db: AsyncSession, litellm: LiteLLMClient, model: str) -> dic
 
 
 async def _minutes(db: AsyncSession, names: list[str], until: datetime | None, days: int, target: int) -> list[Minute]:
-    return await read_minutes(db, names, until - timedelta(days=days), until, target) if until else []
+    return minutes_of(await read_minutes(db, names, until - timedelta(days=days), until, target)) if until else []
 
 
 @router.get("")
