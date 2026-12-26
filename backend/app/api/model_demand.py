@@ -17,14 +17,13 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
-from app.services import pd_serving
 from app.services.deployment_capacity import (
     DEFAULT_NO_AFFINITY_DISCOUNT,
     deployment_evidence,
     live_deployments,
     load_measurements,
 )
-from app.services.litellm_registration import registration_preview
+from app.services.litellm_registration import names_routed_to
 from app.services.model_demand import (
     DIMENSIONS,
     Consumer,
@@ -167,19 +166,7 @@ def capacity_evidence(measurement, dep, connections, discount_percent=DEFAULT_NO
         return None, reason
     run = measurement.run
     best = run.result["capacity_search"]["best"]
-    # A disaggregated deployment is registered at its router's host, without the path.
-    intended = registration_preview(dep, f"https://{dep.ingress_host}" if pd_serving.is_pd(dep) else None)
-    endpoint = intended["api_base"].rstrip("/")
-    aliases = {}
-    for row in connections:
-        name = row.get("model_name")
-        params = row.get("litellm_params") or {}
-        if name:
-            matches = (params.get("api_base") or "").rstrip("/") == endpoint and params.get("model") == intended[
-                "litellm_model"
-            ]
-            aliases[name] = aliases.get(name, True) and matches
-    names = sorted(name for name, same in aliases.items() if same)
+    names = names_routed_to(dep, connections)
     if not names:
         return None, "alias_shared"
     params = run.params or {}

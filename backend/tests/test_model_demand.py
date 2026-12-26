@@ -18,6 +18,7 @@ from app.db.models.custom_user import GlobalRole
 from app.services import deployment_capacity as dc
 from app.services.benchmark_credentials import public_snapshot
 from app.services.capacity_identity import deployment_identity
+from app.services.litellm_registration import names_routed_to, registration_preview
 from app.services.model_demand import (
     Consumer,
     DemandScope,
@@ -124,6 +125,16 @@ def test_capacity_evidence_adds_only_the_alias_condition():
     # A search through an endpoint that no validation attempt owns may have measured other servings too.
     result["scope"] = "endpoint"
     assert api.capacity_evidence(measurement, dep, rows) == (None, "unconfirmed")
+
+
+def test_a_name_belongs_to_a_deployment_only_with_all_its_connections():
+    dep, _, _, rows = _capacity_case()
+    here = rows[0]["litellm_params"]
+    nameless = {"model_name": None, "litellm_params": here}
+    elsewhere = {"model_name": "c", "litellm_params": {**here, "api_base": "https://other/v1"}}
+    other_model = {"model_name": "d", "litellm_params": {**here, "model": "hosted_vllm/b"}}
+    assert names_routed_to(dep, [*rows, elsewhere, other_model, nameless, {"model_name": "e"}]) == ["a", "b"]
+    assert names_routed_to(dep, []) == []
 
 
 async def test_simulation_never_writes_and_unknown_tpm_stays_unknown(monkeypatch):
@@ -295,7 +306,7 @@ async def test_published_validation_producer_to_allocation():
     result = {}
     await runner.search_rates(run.params, options, result, measure, time.monotonic() + 30, "deployment")
     run.result = result
-    upstream = api.registration_preview(dep)
+    upstream = registration_preview(dep)
     conns = [
         {"model_name": name, "litellm_params": {"api_base": upstream["api_base"], "model": upstream["litellm_model"]}}
         for name in ("A", "B")

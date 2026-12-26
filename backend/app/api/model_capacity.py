@@ -103,12 +103,10 @@ async def _measured(db: AsyncSession, litellm: LiteLLMClient, model: str) -> dic
             return None
         for item in items:
             if model in item["aliases"]:
-                scaling = item["scaling"]
                 return {
                     "run_id": item["id"],
                     "measured_at": item["created_at"],
                     "rates": {k: max(1, math.floor(round(item["rates"][k] * (1 - RESERVE), 6))) for k in RATES},
-                    "scaling": scaling and {k: scaling[k] for k in ("measured_replicas", "replicas")},
                 }
     return None
 

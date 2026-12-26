@@ -1,7 +1,6 @@
 """What a super admin is told about the amount a model can take, and what they save."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,7 +11,6 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_capacity import CustomModelCapacity, CustomModelMinute
 from app.db.models.custom_user import GlobalRole
 from app.main import app
-from app.services import deployment_capacity
 from app.services.model_minutes import save_collected_until
 from tests.conftest import person, sign_in
 
@@ -252,22 +250,16 @@ async def test_the_saved_target_is_used_until_another_is_asked(client, db, litel
     assert (await read(client, first_token=3))["first_token"] == 3
 
 
-def measured(*aliases, scaling=None, **rates):
+def measured(*aliases, **rates):
     return {"id": "11111111-1111-1111-1111-111111111111", "aliases": list(aliases), "rates": rates,
-            "scaling": scaling, "created_at": UNTIL}  # fmt: skip
+            "created_at": UNTIL}  # fmt: skip
 
 
-async def test_the_measured_value_is_a_fifth_lower_and_may_be_on_a_later_page(client, litellm, capacities, monkeypatch):
-    # The real scaling and not one written here, so that this fails when its shape changes.
-    monkeypatch.setattr(deployment_capacity, "matches_at_replicas", lambda *_: True)
-    run = SimpleNamespace(serving_snapshot={"replicas": 1})
-    scaling = deployment_capacity.replica_scaling(
-        run, SimpleNamespace(serving_mode="aggregated", replicas=3, llmd_release_id=None), 20
-    )
+async def test_the_measured_value_is_a_fifth_lower_and_may_be_on_a_later_page(client, litellm, capacities):
     capacities.side_effect = [
         ([measured("other", rpm=1, input_tpm=1, output_tpm=1)], 100),
         ([
-            measured("x", "glm-5", scaling=scaling, rpm=660.9, input_tpm=384_000, output_tpm=1),
+            measured("x", "glm-5", rpm=660.9, input_tpm=384_000, output_tpm=1),
             measured("glm-5", rpm=9, input_tpm=9, output_tpm=9),
         ], 200),
     ]  # fmt: skip
@@ -276,7 +268,6 @@ async def test_the_measured_value_is_a_fifth_lower_and_may_be_on_a_later_page(cl
     assert found == {
         "run_id": "11111111-1111-1111-1111-111111111111",
         "rates": {"rpm": 528, "input_tpm": 307_200, "output_tpm": 1},
-        "scaling": {"measured_replicas": 1, "replicas": 3},
     }
     assert [call.kwargs["offset"] for call in capacities.await_args_list] == [0, 100]
 

@@ -106,6 +106,20 @@ def registration_preview(dep: CustomModelDeployment, api_base: str | None = None
     return registration_fields(litellm_name(dep), served_model_name(dep), base)
 
 
+def names_routed_to(dep: CustomModelDeployment, connections: list[dict]) -> list[str]:
+    """The names in LiteLLM's list whose every connection leads to this deployment."""
+    # A disaggregated deployment is registered at its router's host, without the path.
+    intended = registration_preview(dep, f"https://{dep.ingress_host}" if pd_serving.is_pd(dep) else None)
+    here = (intended["api_base"].rstrip("/"), intended["litellm_model"])
+    only_here: dict[str, bool] = {}
+    for row in connections:
+        params = row.get("litellm_params") or {}
+        if name := row.get("model_name"):
+            leads_here = ((params.get("api_base") or "").rstrip("/"), params.get("model")) == here
+            only_here[name] = only_here.get(name, True) and leads_here
+    return sorted(name for name, only in only_here.items() if only)
+
+
 def registration(dep: CustomModelDeployment, api_base: str | None = None) -> dict:
     """The /model/new arguments with the key the serving asks for, whether the row sets
     ``--api-key`` in its structured args, in its free-text args or through the environment."""
