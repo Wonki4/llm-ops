@@ -13,7 +13,7 @@ async function proxyRequest(
     const url = new URL(backendPath, BACKEND_URL);
 
     req.nextUrl.searchParams.forEach((value, key) => {
-      url.searchParams.set(key, value);
+      url.searchParams.append(key, value);
     });
 
     const headers: Record<string, string> = {
