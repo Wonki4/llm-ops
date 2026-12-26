@@ -48,6 +48,8 @@ def upgrade():
         sa.Column("input_tpm", sa.BigInteger(), nullable=True),
         sa.Column("output_tpm", sa.BigInteger(), nullable=True),
         sa.Column("first_token", sa.Integer(), nullable=False),
+        sa.Column("basis", JSONB(), nullable=True),
+        sa.Column("deployment_id", UUID(as_uuid=True), nullable=True),
         sa.Column("updated_by", sa.String(256), nullable=True),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )

@@ -49,7 +49,11 @@ class CustomDeploymentReplicas(CustomBase):
 
 
 class CustomModelCapacity(CustomBase):
-    """One row per name. Names on the same servers are saved together, with the same values."""
+    """One row per name. Names on the same servers are saved together, with the same values.
+
+    The values are for ``basis``: {"aggregated": 1} is one replica, {"prefill": 3, "decode": 2} a set of both
+    pools, and None the whole model, where there is no single deployment behind it.
+    """
 
     __tablename__ = "custom_model_capacity"
 
@@ -58,6 +62,9 @@ class CustomModelCapacity(CustomBase):
     input_tpm: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     output_tpm: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     first_token: Mapped[int] = mapped_column(Integer, nullable=False)  # the target in seconds it was found with
+    basis: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    # Where the values were found. That deployment may be gone, so nothing holds on to it.
+    deployment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

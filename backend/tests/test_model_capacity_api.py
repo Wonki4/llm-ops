@@ -1,18 +1,27 @@
 """What a super admin is told about the amount a model can take, and what they save."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import select, update
 
+from app.api.benchmarks import _serving_snapshot
 from app.clients.litellm import get_litellm_client
-from app.db.models.custom_model_capacity import CustomModelCapacity, CustomModelMinute
+from app.db.models.custom_benchmark_run import CustomBenchmarkRun
+from app.db.models.custom_model_capacity import CustomDeploymentReplicas, CustomModelCapacity, CustomModelMinute
 from app.db.models.custom_user import GlobalRole
 from app.main import app
+from app.services.benchmark_credentials import public_snapshot
+from app.services.capacity_identity import deployment_identity
+from app.services.litellm_registration import registration_preview
 from app.services.model_minutes import save_collected_until
 from tests.conftest import person, sign_in
+from tests.test_measured_value import run as measured_run
+from tests.test_recipe_deployment_capacity import WORKLOAD
+from tests.test_replica_history import add
 
 URL = "/api/admin/model-capacity"
 WHAT_IF = f"{URL}/what-if"
@@ -25,19 +34,38 @@ def route(name, base, model="hosted_vllm/a"):
 
 
 @pytest.fixture
-def capacities(monkeypatch):
-    found = AsyncMock(return_value=([], None))
-    monkeypatch.setattr("app.api.model_capacity.capacities", found)
-    return found
-
-
-@pytest.fixture
-def litellm(client, db, capacities):
+def litellm(client, servings):
     """LiteLLM, for a super admin who is signed in."""
-    sign_in(person("ADMIN", GlobalRole.SUPER_USER), db)
+    sign_in(person("ADMIN", GlobalRole.SUPER_USER), servings)
     fake = AsyncMock(get_model_info=AsyncMock(return_value=[]))
     app.dependency_overrides[get_litellm_client] = lambda: fake
     return fake
+
+
+ONE = {"aggregated": 1}
+SET = {"prefill": 3, "decode": 2}
+PD = {"serving_mode": "pd", "pd_config": {"prefill": {"replicas": 6}, "decode": {"replicas": 4}}}
+
+
+def leads_to(dep, name="glm-5"):
+    """The connection LiteLLM has for a deployment that is registered under ``name``."""
+    to = registration_preview(dep, f"https://{dep.ingress_host}" if dep.serving_mode == "pd" else None)
+    return route(name, to["api_base"], to["litellm_model"])
+
+
+async def watched(db, dep, ready, since=60, to=0):
+    """This many replicas were ready from ``since`` to ``to`` minutes before UNTIL."""
+    start, end = (UNTIL - timedelta(minutes=before) for before in (since, to))
+    db.add(CustomDeploymentReplicas(deployment_id=dep.id, started_at=start, seen_at=end, ready=ready))
+    await db.commit()
+
+
+async def deployed(db, litellm, ready=5, **fields):
+    """glm-5 on one deployment with an hour of history."""
+    dep = await add(db, "glm", ready=ready, **fields)
+    litellm.get_model_info.return_value = [leads_to(dep)]
+    await watched(db, dep, {"aggregated": ready})
+    return dep
 
 
 async def busy(db, *minutes, model="glm-5", late=0, cached=0):
@@ -55,7 +83,7 @@ async def busy(db, *minutes, model="glm-5", late=0, cached=0):
 
 
 async def saved(db):
-    rows = await db.execute(select(CustomModelCapacity.__table__).order_by("model"))
+    rows = await db.execute(select(CustomModelCapacity.__table__).order_by(CustomModelCapacity.model))
     return {row.model: (row.rpm, row.input_tpm, row.output_tpm, row.first_token, row.updated_by) for row in rows}
 
 
@@ -102,9 +130,10 @@ async def test_a_value_that_makes_no_sense(client, db, litellm, values):
 
 async def test_a_model_without_records(client, litellm):
     assert await read(client, "org/new") == {
-        "names": ["org/new"], "partly_shared": [], "names_known": True, "stored": None, "measured": None,
-        "until": None, "days": 14, "first_token": 5,
-        "recorded": {"state": "none", "met": 0, "rates": None, "gap": None}, "hours": [],
+        "names": ["org/new"], "partly_shared": [], "names_known": True, "basis": None, "deployment": None,
+        "running": None, "stored": None, "measured": None, "until": None, "days": 14, "first_token": 5,
+        "input_known": True, "since": None, "left_out": 0,
+        "recorded": {"state": "none", "met": 0, "rates": None, "gap": None, "shape": None}, "hours": [],
     }  # fmt: skip
 
 
@@ -115,6 +144,7 @@ async def test_the_records_of_a_model(client, db, litellm):
     assert found["recorded"] == {
         "state": "never_busy", "met": 60, "gap": None,
         "rates": {"rpm": 10, "input_tpm": 1000, "output_tpm": 400},
+        "shape": {"requests": 600, "input_tokens": 100, "output_tokens": 40, "cached": 0},
     }  # fmt: skip
     assert datetime.fromisoformat(found["until"]) == UNTIL
     [hour] = found["hours"]
@@ -126,7 +156,7 @@ async def test_input_that_was_cached_is_left_out(client, db, litellm):
     await busy(db, *((before, 10) for before in range(1, 61)), cached=90)
     found = await read(client)
     assert found["recorded"]["rates"] == {"rpm": 10, "input_tpm": 100, "output_tpm": 400}
-    assert found["hours"][0]["input_tpm"] == 100
+    assert found["recorded"]["shape"]["cached"] == 0.9 and found["hours"][0]["input_tpm"] == 100
 
 
 async def test_a_gap_says_in_which_measure(client, db, litellm):
@@ -174,7 +204,7 @@ async def test_names_on_the_same_server_count_and_are_saved_together(client, db,
     stored = (await read(client, "b"))["stored"]
     assert datetime.fromisoformat(stored.pop("updated_at")).tzinfo
     assert stored == {"rpm": 600, "input_tpm": None, "output_tpm": 170_000, "first_token": 10, "updated_by": "ADMIN",
-                      "everywhere": True}  # fmt: skip
+                      "basis": None, "deployment_id": None, "everywhere": True}  # fmt: skip
 
 
 async def test_a_name_that_shares_a_part_is_told_and_not_added(client, db, litellm):
@@ -227,7 +257,7 @@ async def test_a_name_that_brings_other_values_to_the_server(client, db, litellm
         assert (stored["rpm"], stored["everywhere"]) == (50, False)
 
 
-async def test_without_litellm_the_records_show_and_nothing_is_saved(client, db, litellm, capacities):
+async def test_without_litellm_the_records_show_and_nothing_is_saved(client, db, litellm):
     await busy(db, (1, 10))
     await save(client, rpm=5)
     litellm.get_model_info.side_effect = RuntimeError("down")
@@ -258,30 +288,257 @@ async def test_the_saved_target_is_used_until_another_is_asked(client, db, litel
     assert (await read(client, first_token=3))["first_token"] == 3
 
 
-def measured(*aliases, **rates):
-    return {"id": "11111111-1111-1111-1111-111111111111", "aliases": list(aliases), "rates": rates,
-            "created_at": UNTIL}  # fmt: skip
+# ─── For one replica ──────────────────────────────────────────
 
 
-async def test_the_measured_value_is_a_fifth_lower_and_may_be_on_a_later_page(client, litellm, capacities):
-    capacities.side_effect = [
-        ([measured("other", rpm=1, input_tpm=1, output_tpm=1)], 100),
-        ([
-            measured("x", "glm-5", rpm=660.9, input_tpm=384_000, output_tpm=1),
-            measured("glm-5", rpm=9, input_tpm=9, output_tpm=9),
-        ], 200),
-    ]  # fmt: skip
+async def test_the_records_of_one_replica(client, db, litellm):
+    dep = await deployed(db, litellm)
+    await busy(db, *((before, 1000) for before in range(1, 61)))
+    found = await read(client)
+    assert (found["basis"], found["running"]) == (ONE, 5)
+    assert found["deployment"] == {"id": str(dep.id), "name": "glm", "ready": {"aggregated": 5}}
+    assert found["recorded"]["rates"] == {"rpm": 200, "input_tpm": 20_000, "output_tpm": 8000}
+    assert found["recorded"]["shape"]["requests"] == 60_000
+    assert [hour["rpm"] for hour in found["hours"]] == [200]
+    assert (found["left_out"], found["since"]) == (0, None)
+
+
+async def test_minutes_whose_replicas_nobody_knows_are_left_out(client, db, litellm):
+    dep = await deployed(db, litellm)
+    await busy(db, *((before, 1000) for before in range(1, 101)))
+    found = await read(client)
+    assert (found["left_out"], found["recorded"]["met"]) == (40, 60)
+    assert datetime.fromisoformat(found["since"]) == UNTIL - timedelta(hours=1)
+    await db.execute(update(CustomDeploymentReplicas).values(started_at=UNTIL - timedelta(minutes=5)))
+    found = await read(client)
+    assert (found["left_out"], found["recorded"]["state"]) == (95, "few_records")
+    # Counted from the start of the period, and a gap in the middle.
+    await watched(db, dep, {"aggregated": 5}, since=20_160 + 5, to=10)
+    found = await read(client)
+    assert (found["left_out"], found["since"]) == (5, None)
+
+
+async def test_no_count_at_all(client, db, litellm):
+    dep = await add(db)
+    litellm.get_model_info.return_value = [leads_to(dep)]
+    await busy(db, (1, 10))
+    found = await read(client)
+    assert (found["recorded"]["state"], found["left_out"], found["since"]) == ("none", 1, None)
+    assert found["hours"] == []
+
+
+async def test_where_there_is_no_single_deployment_it_is_the_whole_model(client, db, litellm):
+    one, two = await add(db, "one"), await add(db, "two")
+    trial = await add(db, "trial", validation_state="candidate")
+    await busy(db, *((before, 1000) for before in range(1, 61)))
+    for connections in (
+        [leads_to(one), leads_to(two)],
+        [leads_to(one), route("glm-5", "https://outside/v1")],
+        [route("glm-5", "https://outside/v1")],
+        [leads_to(trial)],
+        [],
+    ):
+        litellm.get_model_info.return_value = connections
+        found = await read(client)
+        assert (found["basis"], found["deployment"], found["running"]) == (None, None, None)
+        assert found["recorded"]["rates"]["rpm"] == 1000 and found["left_out"] == 0
+
+
+async def test_a_set_of_both_pools(client, db, litellm, monkeypatch):
+    dep = await add(db, "glm", pd_status={"prefill": {"ready": 6}, "decode": {"ready": 3}}, **PD)
+    litellm.get_model_info.return_value = [leads_to(dep)]
+    await watched(db, dep, {"prefill": 6, "decode": 4})
+    await busy(db, *((before, 1000) for before in range(1, 61)))
+    found = await read(client)
+    assert (found["basis"], found["running"]) == (SET, 1.5)
+    assert found["deployment"]["ready"] == {"prefill": 6, "decode": 3}
+    assert found["recorded"]["rates"]["rpm"] == 500
+    assert (await save(client, rpm=400, basis=SET, deployment=str(dep.id))).status_code == 200
+    # Another ratio, configured and measured. What was saved keeps its meaning.
+    dep.pd_config = {"prefill": {"replicas": 4}, "decode": {"replicas": 4}}
+    run = measured_run(snapshot={"serving_mode": "pd", "pd_config": dep.pd_config})
+    monkeypatch.setattr("app.api.model_capacity.fitting_run", AsyncMock(return_value=run))
+    found = await read(client)
+    assert found["basis"] == found["stored"]["basis"] == SET
+    assert found["measured"]["rates"]["rpm"] == 288
+
+
+async def test_a_deployment_that_was_stopped(client, db, litellm):
+    dep = await deployed(db, litellm)
+    await validated(db, dep, replicas=5)
+    dep.status, dep.replicas, dep.ready_replicas = "Stopped", 0, 0
+    await db.commit()
+    found = await read(client)
+    assert (found["running"], found["deployment"]["ready"]) == (0, {"aggregated": 0})
+    assert found["measured"]["rates"]["rpm"] == 76
+
+
+# ─── The records and the validation, side by side ─────────────
+
+
+async def validated(db, dep, replicas=2, rpm=480, input_tokens=4096, **metrics):
+    """A benchmark that measured this deployment with ``replicas``."""
+    now, dep.replicas = dep.replicas, replicas
+    rates = {"rpm": rpm, "input_tpm": rpm * input_tokens, "output_tpm": rpm * 512}
+    run = CustomBenchmarkRun(
+        id=uuid4(), model_name="glm", tool="portal", kind="capacity", created_by="ADMIN", status="succeeded",
+        deployment_id=dep.id, k8s_namespace="default", ephemeral=True, created_at=UNTIL,
+        serving_snapshot=public_snapshot(_serving_snapshot(dep)),
+        params={"_capacity_identity": deployment_identity(dep), **WORKLOAD, "random_input_len": input_tokens},
+        result={
+            "capacity_search": {"scope": "deployment", "confirmed": True, "best": {"slo_rates": rates}},
+            "metrics": metrics,
+        },
+    )  # fmt: skip
+    dep.replicas = now
+    db.add(run)
+    await db.commit()
+    return run
+
+
+async def test_the_measured_value_of_one_replica(client, db, litellm):
+    dep = await deployed(db, litellm)
+    run = await validated(db, dep)
     found = (await read(client))["measured"]
     assert datetime.fromisoformat(found.pop("measured_at")) == UNTIL
     assert found == {
-        "run_id": "11111111-1111-1111-1111-111111111111",
-        "rates": {"rpm": 528, "input_tpm": 307_200, "output_tpm": 1},
-    }
-    assert [call.kwargs["offset"] for call in capacities.await_args_list] == [0, 100]
+        "run_id": str(run.id), "rates": {"rpm": 192, "input_tpm": 78_643, "output_tpm": 98_304},
+        "input_unknown": None, "shape": {"input_tokens": 4096, "output_tokens": 512, "cached": 0.9},
+        "cached_from": "load", "input_times": None,
+    }  # fmt: skip
+    # For the whole model it says nothing: other servers take a part of the calls.
+    litellm.get_model_info.return_value.append(route("glm-5", "https://outside/v1"))
+    assert (await read(client))["measured"] is None
 
 
-async def test_a_failure_of_the_measured_value_leaves_the_rest(client, db, litellm, capacities):
-    await busy(db, (1, 10))
-    capacities.side_effect = HTTPException(502, "Could not verify the current proxy connections")
+@pytest.mark.parametrize(("input_tokens", "calls", "times"), [
+    (80, 100, None), (79, 100, 100 / 79), (200, 100, None), (201, 100, 100 / 201), (10, 99, None),
+])  # fmt: skip
+async def test_calls_much_longer_or_shorter_than_the_measured_ones(client, db, litellm, input_tokens, calls, times):
+    await validated(db, await deployed(db, litellm), input_tokens=input_tokens)
+    await busy(db, (90, calls))  # Nobody knows the replicas of this minute. Its calls still count here.
+    assert (await read(client))["measured"]["input_times"] == (times and pytest.approx(times))
+
+
+@pytest.mark.parametrize(("cached", "known"), [(98, True), (99, False)])
+async def test_pools_that_report_all_input_as_cached(client, db, litellm, monkeypatch, cached, known):
+    """vLLM before 0.31 counts what the decode got from the prefill."""
+    dep = await add(db, "glm", pd_status={"prefill": {"ready": 6}, "decode": {"ready": 4}}, **PD)
+    litellm.get_model_info.return_value = [leads_to(dep)]
+    await watched(db, dep, {"prefill": 6, "decode": 4})
+    await busy(db, *((before, 1000) for before in range(1, 61)), cached=cached)
+    run = measured_run(snapshot={"serving_mode": "pd", "pd_config": dep.pd_config})
+    monkeypatch.setattr("app.api.model_capacity.fitting_run", AsyncMock(return_value=run))
     found = await read(client)
-    assert found["measured"] is None and found["names_known"] and len(found["hours"]) == 1
+    assert found["input_known"] is known
+    assert found["recorded"]["rates"] == {"rpm": 500, "input_tpm": 1000 if known else None, "output_tpm": 20_000}
+    assert found["recorded"]["shape"]["cached"] == (0.98 if known else None)
+    assert found["measured"]["rates"] == {"rpm": 192, "input_tpm": 78_643 if known else None, "output_tpm": 98_304}
+    assert found["measured"]["input_unknown"] == (None if known else "pd")
+
+
+async def test_ordinary_serving_may_read_all_from_the_cache(client, db, litellm):
+    await deployed(db, litellm)
+    await busy(db, *((before, 1000) for before in range(1, 61)), cached=99)
+    found = await read(client)
+    assert found["input_known"] and found["recorded"]["rates"]["input_tpm"] == 200
+
+
+# ─── Saving for one replica ───────────────────────────────────
+
+
+async def test_the_basis_is_saved_with_the_value(client, db, litellm):
+    dep = await deployed(db, litellm)
+    litellm.get_model_info.return_value.append(leads_to(dep, "b"))
+    answer = await save(client, rpm=200, basis=ONE, deployment=str(dep.id))
+    assert answer.status_code == 200, answer.text
+    rows = (await db.execute(select(CustomModelCapacity))).scalars().all()
+    assert {(row.model, row.deployment_id) for row in rows} == {("b", dep.id), ("glm-5", dep.id)}
+    stored = (await read(client, "b"))["stored"]
+    assert (stored["basis"], stored["deployment_id"], stored["everywhere"]) == (ONE, str(dep.id), True)
+    await db.execute(update(CustomModelCapacity).where(CustomModelCapacity.model == "b").values(basis=None))
+    assert (await read(client))["stored"]["everywhere"] is False
+
+
+async def test_a_value_of_the_whole_model_has_no_basis(client, db, litellm):
+    assert (await save(client, rpm=200)).status_code == 200
+    whole = select(CustomModelCapacity.model).where(CustomModelCapacity.basis.is_(None))
+    assert (await db.scalars(whole)).all() == ["glm-5"]
+
+
+async def test_the_deployment_changed_while_the_page_was_open(client, db, litellm):
+    dep, two = await deployed(db, litellm), await add(db, "two")
+    for shown in (
+        {},
+        {"basis": ONE, "deployment": str(two.id)},
+        {"basis": SET, "deployment": str(dep.id)},
+    ):
+        answer = await save(client, rpm=200, **shown)
+        assert (answer.status_code, answer.json()["detail"]) == (409, (
+            "The deployment behind this model has changed since you opened the page. Reload it and check the values"
+        ))  # fmt: skip
+    litellm.get_model_info.return_value.append(leads_to(two))
+    assert (await save(client, rpm=200, basis=ONE, deployment=str(dep.id))).status_code == 409
+    assert await saved(db) == {}
+
+
+async def test_a_deployment_that_was_made_again(client, db, litellm):
+    dep = await deployed(db, litellm)
+    await save(client, rpm=200, basis=ONE, deployment=str(dep.id))
+    before = str(dep.id)
+    await db.delete(dep)
+    await db.flush()
+    again = await deployed(db, litellm)
+    found = await read(client)
+    assert (found["stored"]["rpm"], found["stored"]["basis"], found["stored"]["deployment_id"]) == (200, ONE, before)
+    assert found["deployment"]["id"] == str(again.id) != before
+
+
+async def test_without_litellm_the_saved_basis_goes_on(client, db, litellm):
+    dep = await deployed(db, litellm)
+    await busy(db, *((before, 1000) for before in range(1, 61)))
+    await save(client, rpm=200, basis=ONE, deployment=str(dep.id))
+    litellm.get_model_info.side_effect = RuntimeError("down")
+    found = await read(client)
+    assert (found["names_known"], found["basis"], found["running"]) == (False, ONE, 5)
+    assert found["deployment"]["id"] == found["stored"]["deployment_id"]
+    assert found["recorded"]["rates"]["rpm"] == 200
+    assert (await save(client, rpm=9, basis=ONE, deployment=str(dep.id))).status_code == 502
+    await db.delete(dep)
+    await db.flush()
+    found = await read(client)
+    assert (found["basis"], found["deployment"], found["recorded"]["rates"]["rpm"]) == (None, None, 1000)
+
+
+# ─── What if, for one replica ─────────────────────────────────
+
+
+async def test_what_if_one_replica_took_at_most(client, db, litellm):
+    dep = await deployed(db, litellm)
+    await busy(db, (3, 1000), (1, 1000), (90, 5000))
+    asked = {"name": "glm-5", "rpm": 100, "deployment": str(dep.id), "basis": json.dumps(ONE)}
+    answer = await client.get(WHAT_IF, params=asked)
+    assert answer.json() == {"requests": 2000, "refused": 1000, "spells": 0, "over": 0, "judged": 2}
+    del asked["deployment"], asked["basis"]
+    assert (await client.get(WHAT_IF, params=asked)).json()["requests"] == 7000
+
+
+async def test_what_if_the_input_is_not_known(client, db, litellm):
+    dep = await add(db, "glm", **PD)
+    await watched(db, dep, {"prefill": 3, "decode": 2})
+    await busy(db, (1, 1000), cached=99)
+    asked = {"name": "glm-5", "input_tpm": 1, "deployment": str(dep.id), "basis": json.dumps(SET)}
+    assert (await client.get(WHAT_IF, params=asked)).json()["refused"] == 0
+
+
+@pytest.mark.parametrize("asked", [
+    {"basis": json.dumps(ONE)},
+    {"deployment": str(uuid4())},
+    {"deployment": "glm", "basis": json.dumps(ONE)},
+    *({"deployment": str(uuid4()), "basis": basis} for basis in (
+        "1", "{", "{}", '{"aggregated": 0}', '{"aggregated": 1.5}', '{"prefill": 3}', '{"prefill": 3, "decode": 0}',
+        '{"aggregated": 1, "prefill": 3, "decode": 2}', '{"aggregated": 1, "x": 1}',
+    )),
+])  # fmt: skip
+async def test_a_basis_that_makes_no_sense(client, litellm, asked):
+    assert (await client.get(WHAT_IF, params={"name": "glm-5", **asked})).status_code == 422

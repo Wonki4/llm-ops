@@ -13,6 +13,7 @@ from app.auth.deps import get_current_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.base import CustomBase
+from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget
 from app.db.models.custom_model_capacity import CustomDeploymentReplicas, CustomModelCapacity, CustomModelMinute
@@ -365,8 +366,8 @@ async def db():
 
 @pytest.fixture
 async def servings(db):
-    """``db`` with the deployments and everything their rows point at."""
-    wanted, tables = [CustomDeploymentReplicas.__table__], set()
+    """``db`` with the deployments, their validations and everything their rows point at."""
+    wanted, tables = [CustomDeploymentReplicas.__table__, CustomBenchmarkRun.__table__], set()
     while wanted:
         table = wanted.pop()
         if table not in tables:
