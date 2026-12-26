@@ -26,7 +26,7 @@ const isPerson = (table: LimitsTable) => table.scope === "user" && table.user_id
 const RATES = ["tpm", "rpm"] as const;
 
 /** On a phone a row is a list of its cells, each with the name of its column. */
-function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
+export function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
   return (
     <TableCell
       data-label={name}
@@ -41,7 +41,7 @@ function Cell({ name, className, children }: { name: string; className?: string;
   );
 }
 
-const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
+export const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
 
 /** The access group a value comes from. */
 const From = ({ group }: { group: string | null }) => group && <p className="font-mono text-xs font-normal wrap-anywhere text-muted-foreground">{group}</p>;

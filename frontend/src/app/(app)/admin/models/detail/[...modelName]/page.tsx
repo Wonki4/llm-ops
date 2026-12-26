@@ -10,13 +10,14 @@ import { AdminTeamList } from "@/components/admin-team-list";
 import { AdminPage } from "@/components/admin-page";
 import { PageTabs, usePageTab } from "@/components/page-tabs";
 import { ModelStatusHistorySection } from "@/components/model-status-history-section";
+import { ModelCapacity } from "@/components/model-capacity";
 import { ModelCatalogEditor } from "@/components/model-catalog-editor";
 import { ModelConnectionList } from "@/components/model-connection-list";
 import { ModelCostScheduleSection } from "@/components/model-cost-schedule-section";
 import { formatModelPrice } from "@/lib/model-pricing";
 import { accessGroupsOf } from "@/lib/access-groups";
 
-const tabs = ["connections", "catalog", "pricing", "assignments"];
+const tabs = ["connections", "catalog", "pricing", "assignments", "capacity"];
 function Pricing({name}: {name:string}) {
   const t = useTranslations("portalModels");
   const query = useModelConnections(name);
@@ -55,6 +56,7 @@ function Detail() {
     )}
     {tab === "pricing" && <Pricing name={name} />}
     {tab === "assignments" && <ModelAssignments name={name} groups={accessGroupsOf(model)} />}
+    {tab === "capacity" && <ModelCapacity key={name} modelName={name} />}
   </div>;
 }
 export default function Page() {return <AdminPage><Suspense><Detail /></Suspense></AdminPage>;}
