@@ -157,6 +157,22 @@ async def test_tool_only_stream_counts_arguments_but_not_tool_metadata():
     assert sample.inputs == 100 and sample.outputs == 2 and len(sample.itls) == 1
 
 
+@pytest.mark.parametrize(("details", "cached"), [
+    ({"prompt_tokens_details": {"cached_tokens": 90}}, 90),
+    ({"prompt_tokens_details": {"cached_tokens": 0}}, 0),
+    ({"prompt_tokens_details": {"cached_tokens": None}}, None),
+    ({"prompt_tokens_details": None}, None),
+    ({}, None),
+])  # fmt: skip
+async def test_a_stream_says_how_much_was_cached(details, cached):
+    events = [
+        {"choices": [{"delta": {"content": "ok"}}]},
+        {"usage": {"prompt_tokens": 100, "completion_tokens": 1, **details}, "choices": []},
+    ]
+    answer = StreamResponse([json.dumps(x).encode() for x in events] + [b"[DONE]"])
+    assert (await runner.stream(SimpleNamespace(post=lambda *a, **kw: answer), "/v1/completions", {})).cached == cached
+
+
 @pytest.mark.parametrize(
     "bad",
     [{"cache_ratio": -1}, {"cache_ratio": 101}, {"num_sessions": 0}, {"max_concurrency": 0}, {"num_prompts": 1.5}],
@@ -197,17 +213,19 @@ async def test_full_runner_against_streaming_engine_and_cache_counters(monkeypat
             prefix = tuple(prompt[:90])
             totals["queries"] += len(prompt)
             totals["hits"] += 90 if prefix in prefixes else 0
-            prefixes.add(prefix)
             inputs = len(prompt)
+            # vLLM leaves the count out when nothing was cached.
+            details = {"prompt_tokens_details": {"cached_tokens": 90}} if prefix in prefixes else {}
+            prefixes.add(prefix)
             delta = {"content": "ok"}
         else:
-            inputs = len(json.dumps(payload["messages"]))
+            inputs, details = len(json.dumps(payload["messages"])), {}
             delta = {"tool_calls": [{"index": 0, "function": {"arguments": '{"query":"rollout"}'}}]}
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         for event in (
             {"choices": [{"delta": delta}]},
-            {"choices": [], "usage": {"prompt_tokens": inputs, "completion_tokens": 1}},
+            {"choices": [], "usage": {"prompt_tokens": inputs, "completion_tokens": 1, **details}},
         ):
             await response.write(("data: " + json.dumps(event) + "\n\n").encode())
         await response.write(b"data: [DONE]\n\n")
@@ -236,6 +254,7 @@ async def test_full_runner_against_streaming_engine_and_cache_counters(monkeypat
         result = json.loads(output.split("<<<RESULT>>>")[-1])
         assert result["metrics"]["cache"] == {"hits": 540, "queries": 600, "hit_rate": 0.9}
         assert result["metrics"]["completed"] == 6 and len(calls) == 8
+        assert result["metrics"]["total_cached_tokens"] == 540
         assert "local-runner-test-key" not in output
         calls.clear()
         monkeypatch.setenv("BENCH_WORKLOAD", json.dumps(workload(workload_type="agentic_replay", num_sessions=2)))
@@ -245,6 +264,7 @@ async def test_full_runner_against_streaming_engine_and_cache_counters(monkeypat
         assert result["metrics"]["completed"] == 6 and len(calls) == 8
         assert len(result["turns"]) == 3
         assert result["metrics"]["cache"]["hit_rate"] is None  # no queries in this mock's chat path
+        assert "total_cached_tokens" not in result["metrics"]
         calls.clear()
         monkeypatch.setenv("BENCH_TOKEN_INPUT", "0")
         monkeypatch.setenv("BENCH_ISOLATED", "0")
@@ -285,6 +305,7 @@ async def test_full_runner_against_streaming_engine_and_cache_counters(monkeypat
         assert result["metrics"]["requested"] == result["metrics"]["slo_completed"] == 12
         assert result["metrics"]["slo_input_tokens"] == 1200 and result["metrics"]["slo_output_tokens"] == 12
         assert result["metrics"]["cache"]["queries"] == 1200 and len(calls) == 24
+        assert result["metrics"]["total_cached_tokens"] == 1080
         assert result["metrics"]["cache"]["hit_rate"] == 0.9
         # Every confirmation retains its own sample for recipe comparison.
         rounds = [p for p in search["probes"] if p["step"] == "confirmation"]
