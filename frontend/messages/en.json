@@ -1483,6 +1483,7 @@
     "releaseTagsChanged": "The llm-d release is {release}, as measured, but its image tags differ.",
     "rowMeasured": "Measured",
     "rowScaled": "Scaled",
+    "inputWithCached": "Input TPM includes tokens read from the cache.",
     "colInputTpm": "Input TPM",
     "colOutputTpm": "Output TPM",
     "staleTitle": "There is no usable measurement.",

@@ -129,6 +129,7 @@ function Measured({ capacity }: { capacity: DeploymentCapacity }) {
           { label: t("rowMeasured"), cells: rateCells(capacity.measured_rates) },
           ...(scaling ? [{ label: t("rowScaled"), cells: rateCells(capacity.rates) }] : []),
         ]} />
+        <p className="text-xs text-muted-foreground">{t("inputWithCached")}</p>
         {measurement}
       </>
     );
