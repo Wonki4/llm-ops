@@ -6,7 +6,7 @@ show it, we say why instead: a number that only looks right would refuse calls t
 
 import math
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -45,9 +45,9 @@ class Gap(NamedTuple):
 
 
 class Recorded(NamedTuple):
-    state: str  # none | few_records | mostly_slow | slow_while_quiet | never_busy | gap | proposed
+    state: str  # none | few_records | mostly_slow | other_cause | never_busy | gap | proposed
     met: int  # minutes of which it is known that they met the target
-    rates: tuple[int, int, int] | None = None  # with never_busy, gap and proposed
+    rates: tuple[int, int, int] | None = None  # with other_cause, never_busy, gap and proposed
     gap: Gap | None = None  # with gap
 
 
@@ -56,6 +56,7 @@ class WhatIf(NamedTuple):
     refused: int
     spells: int  # times the server became slow
     over: int  # of those, while or right after a value was passed
+    judged: int  # minutes of which it is known whether the server was slow
 
 
 class Hour(NamedTuple):
@@ -65,7 +66,7 @@ class Hour(NamedTuple):
     rpm: int
     input_tpm: int
     output_tpm: int
-    slow: bool
+    slow: bool | None  # None when it cannot be told for any minute of it
 
 
 def can_be_judged(minute: Minute) -> bool:
@@ -77,6 +78,10 @@ def can_be_judged(minute: Minute) -> bool:
 def is_slow(minute: Minute) -> bool:
     slow = minute.late + minute.unanswered
     return can_be_judged(minute) and slow >= 3 and 10 * slow > minute.known + minute.unanswered
+
+
+def _at_least(least: float, values: Iterable[float]) -> int:
+    return sum(value >= least for value in values)
 
 
 def recorded(minutes: Sequence[Minute]) -> Recorded:
@@ -91,21 +96,24 @@ def recorded(minutes: Sequence[Minute]) -> Recorded:
     if met < _ENOUGH_MINUTES:
         return Recorded("few_records", met)
 
-    held = [sorted(measure) for measure in zip(*(m.load for m in judged if not is_slow(m)))]
-    count = len(held[0])
-    busy = [load for load in slow if max(map(bisect_right, held, load)) >= _BUSY * count]
-    if len(busy) < _ENOUGH_BUSY:
-        if len(slow) >= _ENOUGH_BUSY:
-            return Recorded("slow_while_quiet", met)
-        return Recorded("never_busy", met, tuple(measure[-_ENOUGH_BUSY] for measure in held))
-
-    rates = tuple(measure[math.ceil(_HELD * count) - 1] for measure in held)
+    held_loads = [m.load for m in judged if not is_slow(m)]
+    held = [sorted(measure) for measure in zip(*held_loads)]
+    rates = tuple(measure[math.ceil(_HELD * met) - 1] for measure in held)
 
     def times(load):
         """How many times the proposal the server got."""
         return [got / rate if rate else 0 for got, rate in zip(load, rates)]
 
-    usual = sorted(busy, key=lambda load: max(times(load)))[len(busy) // 2]
+    def most(load):
+        return max(times(load))
+
+    busy = sorted((load for load in slow if max(map(bisect_right, held, load)) >= _BUSY * met), key=most)
+    usual = busy[len(busy) // 2] if len(busy) >= _ENOUGH_BUSY else None
+    # A server that breaks down at noon was busy too. The load is the cause only where the server seldom held it.
+    if usual is None or _at_least(most(usual), map(most, slow)) < _at_least(most(usual), map(most, held_loads)):
+        state = "other_cause" if len(slow) >= _ENOUGH_BUSY else "never_busy"
+        return Recorded(state, met, tuple(measure[-_ENOUGH_BUSY] for measure in held))
+
     far = [Gap(*of) for of, n in zip(zip(RATES, rates, usual), times(usual)) if n > _FAR]
     if far:
         return Recorded("gap", met, rates, far[0])
@@ -129,13 +137,14 @@ def what_if(minutes: Sequence[Minute], limits: tuple[int | None, int | None, int
         bisect_right(passed_at, end) > bisect_right(passed_at, begin - _BEFORE_A_SPELL - timedelta.resolution)
         for begin, end in spells
     )
-    return WhatIf(sum(m.requests for m in minutes), round(refused), len(spells), over)
+    return WhatIf(sum(m.requests for m in minutes), round(refused), len(spells), over, sum(map(can_be_judged, minutes)))
 
 
 def by_hour(minutes: Sequence[Minute]) -> list[Hour]:
     hours: dict[datetime, list] = {}
     for minute in minutes:
-        most = hours.setdefault(minute.at.replace(minute=0), [0, 0, 0, False])
+        most = hours.setdefault(minute.at.replace(minute=0), [0, 0, 0, None])
         most[:3] = map(max, most, minute.load)
-        most[3] = most[3] or is_slow(minute)
+        if can_be_judged(minute):
+            most[3] = most[3] or is_slow(minute)
     return [Hour(at, *most) for at, most in hours.items()]

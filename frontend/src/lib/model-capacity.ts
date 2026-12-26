@@ -9,10 +9,11 @@ export type Draft = Record<Rate, string>;
 export const TARGETS = [1, 2, 3, 5, 10, 20, 30, 60];
 export const PERIODS = [1, 3, 7, 14, 30];
 
-export type StoredCapacity = Rates & { first_token: number; updated_by: string | null; updated_at: string };
+/** What was saved last for one of the names. `everywhere` is false while another of them has other values or none. */
+export type StoredCapacity = Rates & { first_token: number; updated_by: string | null; updated_at: string; everywhere: boolean };
 
-/** The busiest minute of an hour, for each rate by itself. */
-export type CapacityHour = Record<Rate, number> & { at: string; slow: boolean };
+/** The busiest minute of an hour, for each rate by itself. `slow` is null when nothing of it tells. */
+export type CapacityHour = Record<Rate, number> & { at: string; slow: boolean | null };
 
 export interface ModelCapacity {
   /** All names routed to exactly these servers. They count together and are saved together. */
@@ -34,7 +35,7 @@ export interface ModelCapacity {
   days: number;
   first_token: number;
   recorded: {
-    state: "none" | "few_records" | "mostly_slow" | "slow_while_quiet" | "never_busy" | "gap" | "proposed";
+    state: "none" | "few_records" | "mostly_slow" | "other_cause" | "never_busy" | "gap" | "proposed";
     /** Minutes of which it is known that they met the target. */
     met: number;
     rates: Record<Rate, number> | null;
@@ -49,6 +50,8 @@ export interface WhatIf {
   /** How often the server became slow, and how often of these the limits were passed. */
   spells: number;
   over: number;
+  /** Minutes of which it is known whether the server was slow. */
+  judged: number;
 }
 
 export function draftOf(rates: Rates | null): Draft {
@@ -67,6 +70,10 @@ export function limitsOf(draft: Draft): Rates | null {
 }
 
 export const sameLimits = (a: Rates | null, b: Rates | null) => RATES.every((rate) => (a?.[rate] ?? null) === (b?.[rate] ?? null));
+
+/** Whether saving would change nothing. */
+export const isSaved = (limits: Rates | null, firstToken: number, stored: StoredCapacity | null) =>
+  sameLimits(limits, stored) && (!stored || (stored.everywhere && stored.first_token === firstToken));
 
 /** null without a value, as nothing would have been refused. */
 export function whatIfPath(names: string[], days: number, firstToken: number, limits: Rates | null): string | null {
@@ -87,7 +94,7 @@ export interface Bar {
   x: number;
   width: number;
   value: number;
-  slow: boolean;
+  slow: boolean | null;
 }
 
 export function barsOf(hours: CapacityHour[], rate: Rate, start: number, end: number): Bar[] {

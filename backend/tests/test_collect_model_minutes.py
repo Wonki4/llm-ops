@@ -1,5 +1,6 @@
 """LiteLLM's request log, added up per model and minute."""
 
+import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
@@ -226,6 +227,68 @@ async def test_it_hurries_while_there_is_more(db, logs, monkeypatch):
     monkeypatch.setattr(job, "PAUSE", 0)
     monkeypatch.setattr(job, "_now", lambda: NOW)
     assert [await job.turn(), await job.turn()] == [20, 300]
+
+
+async def test_a_connection_that_went_dead_does_not_hold_the_turn(db, monkeypatch, caplog):
+    """The driver waits for an answer even when it is told to stop, and once more to close."""
+    answered = asyncio.Event()
+
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    async def dead(*_):
+        try:
+            await answered.wait()
+        except asyncio.CancelledError:
+            await answered.wait()
+
+    monkeypatch.setattr(job, "async_session_factory", session)
+    monkeypatch.setattr(job, "litellm_session_factory", session)
+    monkeypatch.setattr(job, "collect_next_hour", dead)
+    monkeypatch.setattr(job, "TOO_LONG", 0.05)
+    turn = asyncio.create_task(job.turn())
+    done, _ = await asyncio.wait({turn}, timeout=2)
+    answered.set()
+    assert done and turn.result() == 300
+    assert "TimeoutError" in caplog.text
+
+
+async def test_a_worker_that_is_told_to_stop_stops_the_hour_too(db, monkeypatch):
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    async def long(*_):
+        started.set()
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(job, "async_session_factory", session)
+    monkeypatch.setattr(job, "litellm_session_factory", session)
+    monkeypatch.setattr(job, "collect_next_hour", long)
+    turn = asyncio.create_task(job.turn())
+    await started.wait()
+    turn.cancel()
+    await asyncio.wait({turn})
+    await asyncio.wait_for(stopped.wait(), 1)
+
+
+async def test_the_portal_takes_the_lock_from_a_worker_that_went_silent(db, logs, monkeypatch):
+    await logs(call(first=1))
+    allowed = set()
+
+    async def count(session, *_):
+        allowed.add(await session.scalar(text("SHOW idle_in_transaction_session_timeout")))
+        return []
+
+    monkeypatch.setattr(job, "_count", count)
+    assert await collect(db)
+    assert allowed == {"10min"}
 
 
 # ─── Reading them again ───────────────────────────────────────

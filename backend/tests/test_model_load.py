@@ -72,8 +72,19 @@ def test_the_gap_names_a_measure_that_is_far_and_the_calls_first():
 
 
 def test_slow_while_quiet():
-    assert recorded(GOOD + slow_at(5, 10)) == Recorded("slow_while_quiet", 1000)
+    assert recorded(GOOD + slow_at(5, 10)) == Recorded("other_cause", 1000, (991, 99_100, 49_550))
     assert recorded(GOOD + slow_at(5, 9)).state == "never_busy"
+
+
+def test_a_load_that_was_mostly_held_is_not_the_cause():
+    """951 to 1000 RPM were held in 50 minutes. The server broke down at that load, and not because of it."""
+    assert recorded(GOOD + slow_at(951, 49)) == Recorded("other_cause", 1000, (991, 99_100, 49_550))
+    assert recorded(GOOD + slow_at(951, 50)) == Recorded("proposed", 1000, (990, 99_000, 49_500))
+
+
+def test_a_model_that_always_gets_the_same():
+    steady = [minute(i, 5) for i in range(1000)]
+    assert recorded(steady + slow_at(5, 10)) == Recorded("other_cause", 1000, (5, 500, 250))
 
 
 def unknown(count):
@@ -122,23 +133,28 @@ def test_what_would_have_been_refused():
     assert what_if(busy, (600, 30_000, None)).refused == 600
     assert what_if(busy, (900, 90_000, 45_000)).refused == 0
     assert what_if(busy, (None, None, None)).refused == 0
-    assert what_if([], (1, None, None)) == (0, 0, 0, 0)
+    assert what_if([], (1, None, None)) == (0, 0, 0, 0, 0)
 
 
 def test_slow_minutes_within_three_are_one_spell():
     slow = [minute(i, 10, late=10) for i in (10, 13, 17)]
-    assert what_if(slow, (100, None, None))[2:] == (2, 0)
+    assert what_if(slow, (100, None, None))[2:4] == (2, 0)
 
 
 @pytest.mark.parametrize(("at", "over"), [(4, 0), (5, 1), (9, 1), (11, 0)])
 def test_a_spell_counts_when_the_value_was_passed_up_to_five_minutes_before(at, over):
     minutes = sorted([minute(at, 200), minute(10, 10, late=10)])
-    assert what_if(minutes, (100, None, None))[2:] == (1, over)
+    assert what_if(minutes, (100, None, None))[2:4] == (1, over)
 
 
 def test_a_spell_counts_when_the_value_was_passed_in_the_middle_of_it():
     minutes = [minute(10, 10, late=10), minute(12, 200), minute(13, 10, late=10)]
-    assert what_if(minutes, (100, None, None))[2:] == (1, 1)
+    assert what_if(minutes, (100, None, None))[2:4] == (1, 1)
+
+
+def test_what_if_says_how_many_minutes_can_be_judged():
+    minutes = [minute(0, 900, known=4), minute(1, 900), minute(2, 900, late=900)]
+    assert what_if(minutes, (None, None, None)).judged == 2
 
 
 def test_the_busiest_minute_of_each_hour():
@@ -148,6 +164,15 @@ def test_the_busiest_minute_of_each_hour():
         (START, 20, 3000, 1500, False),
         (START + timedelta(hours=1), 7, 700, 350, True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("known_and_late", "slow"),
+    [([(0, 0), (4, 4)], None), ([(0, 0), (9, 0)], False), ([(9, 9), (0, 0), (9, 0)], True)],
+)
+def test_an_hour_of_which_nothing_is_known_is_neither(known_and_late, slow):
+    minutes = [minute(i, 900, known=known, late=late) for i, (known, late) in enumerate(known_and_late)]
+    assert [hour.slow for hour in by_hour(minutes)] == [slow]
 
 
 # ─── A server whose capacity is known ─────────────────────────
@@ -195,6 +220,14 @@ def test_a_server_that_gets_too_much_at_noon():
     assert found.state == "proposed"
     of_the_capacity = [value / holds for value, holds in zip(found.rates, capacity())]
     assert min(of_the_capacity) > 0.9 and max(of_the_capacity) < 1.1
+
+
+@pytest.mark.parametrize(("noon", "outage"), [(0.5, 15), (0.5, 45), (0.1, 30)])
+def test_a_server_that_breaks_down_in_the_middle_of_the_day(noon, outage):
+    """A restart at noon says nothing about what the server can take."""
+    began = 12 * 60 - 10
+    minutes = [m._replace(late=m.known) if began <= i < began + outage else m for i, m in enumerate(a_day(0.05, noon))]
+    assert recorded(minutes).state == "other_cause"
 
 
 def test_a_server_that_is_never_busy():

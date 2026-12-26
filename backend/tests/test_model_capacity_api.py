@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_capacity import CustomModelCapacity, CustomModelMinute
@@ -142,13 +142,13 @@ async def test_what_if(client, db, litellm):
     await busy(db, (3, 300), model="b")
     asked = {"name": ["glm-5", "b"], "rpm": 600, "output_tpm": 48_000}
     answer = await client.get(WHAT_IF, params=asked)
-    assert answer.json() == {"requests": 1300, "refused": 600, "spells": 0, "over": 0}
+    assert answer.json() == {"requests": 1300, "refused": 600, "spells": 0, "over": 0, "judged": 2}
     assert (await client.get(WHAT_IF, params={"name": "glm-5"})).json()["refused"] == 0
 
 
 async def test_what_if_nothing_was_collected(client, litellm):
     answer = await client.get(WHAT_IF, params={"name": "glm-5", "rpm": 1})
-    assert answer.json() == {"requests": 0, "refused": 0, "spells": 0, "over": 0}
+    assert answer.json() == {"requests": 0, "refused": 0, "spells": 0, "over": 0, "judged": 0}
 
 
 # ─── Names on the same servers ────────────────────────────────
@@ -167,7 +167,8 @@ async def test_names_on_the_same_server_count_and_are_saved_together(client, db,
     assert await saved(db) == dict.fromkeys(("b", "org/a"), (600, None, 170_000, 10, "ADMIN"))
     stored = (await read(client, "b"))["stored"]
     assert datetime.fromisoformat(stored.pop("updated_at")).tzinfo
-    assert stored == {"rpm": 600, "input_tpm": None, "output_tpm": 170_000, "first_token": 10, "updated_by": "ADMIN"}
+    assert stored == {"rpm": 600, "input_tpm": None, "output_tpm": 170_000, "first_token": 10, "updated_by": "ADMIN",
+                      "everywhere": True}  # fmt: skip
 
 
 async def test_a_name_that_shares_a_part_is_told_and_not_added(client, db, litellm):
@@ -202,7 +203,22 @@ async def test_a_name_added_later_shows_the_saved_value(client, db, litellm):
     litellm.get_model_info.return_value = [route("a", "https://one")]
     await save(client, "a", rpm=600)
     litellm.get_model_info.return_value += [route("b", "https://one")]
-    assert (await read(client, "b"))["stored"]["rpm"] == 600
+    stored = (await read(client, "b"))["stored"]
+    assert (stored["rpm"], stored["everywhere"]) == (600, False)
+    assert (await save(client, "b", rpm=600)).json()["stored"]["everywhere"]
+    assert await saved(db) == dict.fromkeys("ab", (600, None, None, 5, "ADMIN"))
+
+
+async def test_a_name_that_brings_other_values_to_the_server(client, db, litellm):
+    litellm.get_model_info.return_value = [route("a", "https://one"), route("b", "https://two")]
+    await save(client, "a", rpm=600)
+    await save(client, "b", rpm=50)
+    earlier = CustomModelCapacity.updated_at - timedelta(days=1)
+    await db.execute(update(CustomModelCapacity).where(CustomModelCapacity.model == "a").values(updated_at=earlier))
+    litellm.get_model_info.return_value = [route("a", "https://one"), route("b", "https://one")]
+    for name in "ab":
+        stored = (await read(client, name))["stored"]
+        assert (stored["rpm"], stored["everywhere"]) == (50, False)
 
 
 async def test_without_litellm_the_records_show_and_nothing_is_saved(client, db, litellm, capacities):

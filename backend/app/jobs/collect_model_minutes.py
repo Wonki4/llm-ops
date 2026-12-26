@@ -22,6 +22,7 @@ HOUR = timedelta(hours=1)
 SLICE = timedelta(minutes=10)
 AT_FIRST = timedelta(days=14)
 KEPT = timedelta(days=30)
+TOO_LONG = 600  # seconds for one turn, and until a worker that went silent loses the lock
 PAUSE = 1  # seconds between two reads, so that LiteLLM's database gets a rest
 _MORE, _NOTHING = 20, 300  # seconds until the next turn
 
@@ -70,6 +71,7 @@ async def collect_next_hour(db: AsyncSession, litellm_db: AsyncSession, now: dat
     """Whether there was an hour to add up."""
     if not await db.scalar(text("SELECT pg_try_advisory_xact_lock(hashtextextended('portal.model_minutes', 0))")):
         return False
+    await db.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = '{TOO_LONG}s'"))
     this_hour = now.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     start = max(await collected_until(db) or this_hour - AT_FIRST, this_hour - KEPT)
     end = start + HOUR
@@ -90,14 +92,25 @@ async def collect_next_hour(db: AsyncSession, litellm_db: AsyncSession, now: dat
     return True
 
 
+async def _next_hour() -> bool:
+    async with async_session_factory() as db, litellm_session_factory() as litellm_db:
+        return await collect_next_hour(db, litellm_db, _now(), PAUSE)
+
+
 async def turn() -> int:
     """One hour, if one is due. The seconds until the next turn."""
+    work = asyncio.create_task(_next_hour())
     try:
-        async with async_session_factory() as db, litellm_session_factory() as litellm_db:
-            return _MORE if await collect_next_hour(db, litellm_db, _now(), PAUSE) else _NOTHING
+        done, _ = await asyncio.wait({work}, timeout=TOO_LONG)
+        if not done:
+            raise TimeoutError(f"a database did not answer within {TOO_LONG} seconds")
+        return _MORE if work.result() else _NOTHING
     except Exception as exc:
         logger.warning("The minutes of the models wait: %s: %s", type(exc).__name__, str(exc).partition("\n")[0])
         return _NOTHING
+    finally:
+        # Told to stop, but not waited for: the driver waits for a connection that went dead even to close it.
+        work.cancel()
 
 
 async def collect_minutes_loop() -> None:

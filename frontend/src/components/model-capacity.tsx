@@ -17,10 +17,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useDebounced } from "@/hooks/use-debounced";
 import { useModelCapacity, useSaveCapacity, useWhatIf } from "@/hooks/use-model-capacity";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
-import { about, badCells, barsOf, chartTop, draftOf, limitsOf, PERIODS, RATES, sameLimits, share, TARGETS, whatIfPath, type Bar, type Draft, type ModelCapacity as Capacity, type Rate, type Rates } from "@/lib/model-capacity";
+import { about, badCells, barsOf, chartTop, draftOf, isSaved, limitsOf, PERIODS, RATES, sameLimits, share, TARGETS, whatIfPath, type Bar, type Draft, type ModelCapacity as Capacity, type Rate, type Rates } from "@/lib/model-capacity";
 import { cn } from "@/lib/utils";
 
 const HOUR = 3_600_000;
+/** Fewer minutes than this do not tell that the server never was slow. */
+const ENOUGH_MINUTES = 60;
 
 /** "12월 25일 14:00" */
 function useMoment() {
@@ -89,7 +91,7 @@ function RecordedLine({ found, fill }: { found: Capacity; fill: (rates: Rates) =
     none: () => t(found.until ? "noRequests" : "noRecords"),
     few_records: () => t("fewRecords", { met }),
     mostly_slow: () => t("mostlySlow"),
-    slow_while_quiet: () => t("slowWhileQuiet"),
+    other_cause: () => t("otherCause", { rpm: rates?.rpm.toLocaleString() ?? "" }),
     never_busy: () => t("neverBusy", { rpm: rates?.rpm.toLocaleString() ?? "" }),
     gap: () => gap && t("gap", { rate: t(gap.rate), held: gap.held.toLocaleString(), slow: gap.slow_at.toLocaleString() }),
     proposed: () => t("proposedHint"),
@@ -129,7 +131,7 @@ function WhatIfText({ path, days }: { path: string | null; days: number }) {
               ? t("refused", { requests, refused: about(data.refused).toLocaleString(), share: share(data.refused, data.requests).toLocaleString(tag, { style: "percent", maximumFractionDigits: 1 }) })
               : t("refusedNone", { requests })}
           </p>
-          <p>{data.spells ? t("spells", { spells: data.spells, over: data.over }) : t("spellsNone")}</p>
+          <p>{data.spells ? t("spells", { spells: data.spells, over: data.over }) : t(data.judged < ENOUGH_MINUTES ? "spellsUnknown" : "spellsNone", { judged: data.judged })}</p>
         </>
       ) : (
         <p className="text-muted-foreground">{t("loading")}</p>
@@ -137,6 +139,13 @@ function WhatIfText({ path, days }: { path: string | null; days: number }) {
     </div>
   );
 }
+
+/** Gray and teal are hard to tell apart for some, so the legend and the line under the chart say it too. */
+const KINDS = [
+  { slow: false, name: "held", bar: "fill-teal-600", key: "bg-teal-600" },
+  { slow: true, name: "slow", bar: "fill-orange-700 dark:fill-orange-600", key: "bg-orange-700 dark:bg-orange-600" },
+  { slow: null, name: "unknown", bar: "fill-neutral-400", key: "bg-neutral-400" },
+] as const;
 
 /** Bars of an hour, as one shape. The drawing is 1000 by 1000 and stretched to the place it gets. */
 const outline = (bars: Bar[], top: number) =>
@@ -157,9 +166,10 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
   const compact = (value: number) => value.toLocaleString(tag, top < 10_000 ? undefined : { notation: "compact" });
   const day = (time: number) => new Date(time).toLocaleString(tag, found.days === 1 ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { month: "short", day: "numeric" });
 
+  const kinds = KINDS.map((kind) => ({ ...kind, bars: bars.filter((bar) => bar.slow === kind.slow) })).filter((kind) => kind.bars.length > 0);
   const index = bars.findIndex((bar) => bar.at === at);
   const active = bars[index];
-  const reading = active && `${moment(active.at)} · ${active.value.toLocaleString()} ${t(rate)} · ${t(active.slow ? "slow" : "held")}`;
+  const reading = active && `${moment(active.at)} · ${active.value.toLocaleString()} ${t(rate)} · ${t(KINDS.find((kind) => kind.slow === active.slow)?.name ?? "unknown")}`;
   const pointAt = (e: React.PointerEvent) => {
     const { left, width } = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - left) / width;
@@ -199,8 +209,9 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
           </div>
         ))}
         <svg aria-hidden="true" viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 size-full">
-          <path d={outline(bars.filter((bar) => !bar.slow), top)} className="fill-teal-600" />
-          <path d={outline(bars.filter((bar) => bar.slow), top)} className="fill-orange-700 dark:fill-orange-600" />
+          {kinds.map((kind) => (
+            <path key={kind.name} d={outline(kind.bars, top)} className={kind.bar} />
+          ))}
         </svg>
         {limit !== null && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-t-[1.5px] border-dashed border-foreground/70" style={{ top: place(limit) }}>
@@ -233,14 +244,12 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
         ))}
       </div>
       <div className="ms-12 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        <span className="flex items-center gap-1.5">
-          <i aria-hidden="true" className="size-2.5 rounded-xs bg-teal-600" />
-          {t("held")}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <i aria-hidden="true" className="size-2.5 rounded-xs bg-orange-700 dark:bg-orange-600" />
-          {t("slow")}
-        </span>
+        {kinds.map((kind) => (
+          <span key={kind.name} className="flex items-center gap-1.5">
+            <i aria-hidden="true" className={cn("size-2.5 rounded-xs", kind.key)} />
+            {t(kind.name)}
+          </span>
+        ))}
         <span className={cn("break-keep tabular-nums sm:ms-auto", active ? "font-medium" : "text-muted-foreground")}>{reading ?? t("chartHint")}</span>
       </div>
     </figure>
@@ -255,7 +264,11 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
   const draft = typed ?? draftOf(stored);
   const bad = badCells(draft);
   const limits = limitsOf(draft);
-  const same = sameLimits(limits, stored) && (!stored || stored.first_token === target);
+  const same = isSaved(limits, target, stored);
+  // While a cell is no number, the sentences and the line stay at the last values that were.
+  const [lastLimits, setLastLimits] = useState(limits);
+  if (limits && !sameLimits(limits, lastLimits)) setLastLimits(limits);
+  const seen = limits ?? lastLimits;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -297,6 +310,7 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
                   <>
                     <Note>{t("emptyHint")}</Note>
                     {stored && <Note>{t("savedBy", { time: moment(parseServerDate(stored.updated_at).getTime()), user: stored.updated_by ?? "-", seconds: stored.first_token })}</Note>}
+                    {stored && !stored.everywhere && <Note>{t("notEverywhere")}</Note>}
                   </>
                 }
                 values={
@@ -335,8 +349,8 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
       </form>
       {until && found.hours.length > 0 && (
         <>
-          <WhatIfText path={whatIfPath(found.names, days, target, limits)} days={days} />
-          <BusyChart found={found} until={Date.parse(until)} limits={limits} />
+          <WhatIfText path={whatIfPath(found.names, days, target, seen)} days={days} />
+          <BusyChart found={found} until={Date.parse(until)} limits={seen} />
         </>
       )}
     </>

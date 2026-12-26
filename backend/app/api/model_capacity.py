@@ -78,13 +78,19 @@ async def _connections(litellm: LiteLLMClient) -> list[dict] | None:
 
 
 async def _stored(db: AsyncSession, names: list[str]) -> dict | None:
-    """A name that came to these servers later has no row yet. The one saved last counts for all of them."""
-    fields = (getattr(Capacity, field) for field in (*RATES, "first_token", "updated_by", "updated_at"))
+    """What was saved last for one of these names. A name that came to these servers later has other values or none."""
+    values = [getattr(Capacity, field) for field in (*RATES, "first_token")]
     found = await db.execute(
-        select(*fields).where(Capacity.model.in_(names)).order_by(Capacity.updated_at.desc()).limit(1)
+        select(*values, Capacity.updated_by, Capacity.updated_at)
+        .where(Capacity.model.in_(names))
+        .order_by(Capacity.updated_at.desc())
     )
-    row = found.mappings().first()
-    return dict(row) if row else None
+    rows = found.mappings().all()
+    if not rows:
+        return None
+    set_by_name = {tuple(row[value.key] for value in values) for row in rows}
+    everywhere = len(rows) == len(names) and len(set_by_name) == 1
+    return {**rows[0], "everywhere": everywhere}
 
 
 async def _measured(db: AsyncSession, litellm: LiteLLMClient, model: str) -> dict | None:
