@@ -98,6 +98,7 @@ def recorded(minutes: Sequence[Minute]) -> Recorded:
         return Recorded("never_busy", len(judged), tuple(measure[-_ENOUGH_BUSY] for measure in held))
 
     rates = tuple(measure[math.ceil(_HELD * count) - 1] for measure in held)
+
     def times(load):
         """How many times the proposal the server got."""
         return [got / rate if rate else 0 for got, rate in zip(load, rates)]

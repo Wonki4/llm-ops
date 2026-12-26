@@ -82,7 +82,8 @@ async def collect_next_hour(db: AsyncSession, litellm_db: AsyncSession, now: dat
         await asyncio.sleep(pause)
     await db.execute(delete(Row).where(Row.minute >= start, Row.minute < end))
     if counted:
-        await db.execute(insert(Row), counted)
+        # The minutes of a model lie together, as a screen reads weeks of one model.
+        await db.execute(insert(Row), sorted(counted, key=lambda row: (row["model"], row["minute"])))
     await db.execute(delete(Row).where(Row.minute < now - KEPT))
     await save_collected_until(db, end)
     await db.commit()

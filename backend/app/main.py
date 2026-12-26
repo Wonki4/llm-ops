@@ -28,6 +28,7 @@ from app.api import (
     llmd_releases,
     me,
     model_budgets,
+    model_capacity,
     model_connections,
     model_demand,
     model_deployments,
@@ -85,6 +86,7 @@ app.include_router(model_connections.router)
 app.include_router(model_demand.router)
 app.include_router(model_rate_limits.router)
 app.include_router(model_budgets.router)
+app.include_router(model_capacity.router)
 app.include_router(subject_limits.router)
 app.include_router(budgets.router)
 app.include_router(portal_settings.router)
