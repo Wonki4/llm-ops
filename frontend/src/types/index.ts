@@ -824,15 +824,20 @@ export interface KVObservation {
 
 export interface CapacityRates { rpm: number; input_tpm: number; output_tpm: number }
 
+/** Replicas per pool: `aggregated`, or `prefill` and `decode` when they are served apart. */
+export type ReplicaCounts = Record<string, number>;
+
 export interface CapacityScaling {
-  measured_replicas: number;
-  replicas: number;
+  measured: ReplicaCounts;
+  current: ReplicaCounts;
+  /** The pool that grew least, when the ratio between the pools changed. */
+  limiting: "prefill" | "decode" | null;
   affinity: boolean;
   discount_percent: number;
   factor: number;
 }
 
-// Measured capacity of one deployment, derived on read from its capacity-search runs.
+// Measured capacity of one deployment, derived on read from the capacity-search runs of it and its recipe.
 export interface DeploymentCapacity {
   status: "valid" | "scaled" | "stale" | "none";
   reason: string | null;
@@ -841,6 +846,12 @@ export interface DeploymentCapacity {
   measured_rates: CapacityRates | null;
   rates: CapacityRates | null;
   scaling: CapacityScaling | null;
+  source: "deployment" | "recipe" | null;
+  /** The request shape it was measured with. */
+  workload: Record<string, string | number> | null;
+  /** Names of the llm-d releases, when the deployment runs another one than was measured; the same name
+   *  twice when only the image tags differ. */
+  llmd_release: { measured: string | null; current: string | null } | null;
 }
 
 // Recipe estimate shown for reference where no measurement counts.

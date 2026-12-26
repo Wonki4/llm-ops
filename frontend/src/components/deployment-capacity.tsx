@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 
 import { useDeploymentCapacity, useDeploymentCapacityEstimate } from "@/hooks/use-api";
+import { countsMessage, scalingNotes } from "@/lib/capacity-scaling";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
-import type { CapacityRates, DeploymentCapacity, DeploymentCapacityEstimate } from "@/types";
+import type { CapacityRates, CapacityScaling, DeploymentCapacity, DeploymentCapacityEstimate } from "@/types";
+import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -81,6 +83,23 @@ function Estimate({ estimate }: { estimate: DeploymentCapacityEstimate }) {
   );
 }
 
+/** Whether the rates are the measured ones or scaled, from which counts, and what the scaling assumed. */
+export function CapacityBasis({ scaling }: { scaling: CapacityScaling | null }) {
+  const t = useTranslations("deploymentCapacity");
+  if (!scaling) return <Badge>{t("badgeMeasured")}</Badge>;
+  return (
+    <>
+      <p className="text-sm">
+        <Badge variant="secondary" className="mr-2">{t("badgeScaled")}</Badge>
+        {t(...countsMessage(scaling))}
+      </p>
+      {scalingNotes(scaling).map(([key, values]) => (
+        <p key={key} className="text-sm text-muted-foreground" data-testid="capacity-scaling-note">{t(key, values)}</p>
+      ))}
+    </>
+  );
+}
+
 function Measured({ capacity }: { capacity: DeploymentCapacity }) {
   const t = useTranslations("deploymentCapacity");
   const locale = useLocaleTag();
@@ -89,30 +108,26 @@ function Measured({ capacity }: { capacity: DeploymentCapacity }) {
   );
   const validation = <Link href="/admin/benchmarks/validations/new" className={linkClass}>{t("startValidation")}</Link>;
 
-  if (capacity.status === "valid" && capacity.rates) {
+  if (capacity.rates && capacity.measured_rates) {
     const date = capacity.measured_at ? parseServerDate(capacity.measured_at).toLocaleDateString(locale) : "-";
+    const { scaling, llmd_release: release } = capacity;
     return (
       <>
-        <p className="text-sm"><Badge className="mr-2">{t("evidenceValid", { date })}</Badge></p>
-        <RatesTable rows={[{ label: t("rowCurrent"), cells: rateCells(capacity.rates) }]} />
-        {measurement}
-      </>
-    );
-  }
-  if (capacity.status === "scaled" && capacity.rates && capacity.measured_rates && capacity.scaling) {
-    const sc = capacity.scaling;
-    const note = sc.discount_percent > 0
-      ? t("scaledDiscount", { percent: sc.discount_percent })
-      : !sc.affinity && sc.replicas > sc.measured_replicas ? t("scaledNoAffinity") : null;
-    return (
-      <>
-        <p className="text-sm">
-          <Badge variant="secondary">{t("evidenceScaled", { measured: sc.measured_replicas, current: sc.replicas })}</Badge>
-        </p>
-        {note && <p className="text-xs text-muted-foreground" data-testid="capacity-scaling-note">{note}</p>}
+        <CapacityBasis scaling={scaling} />
+        <p className="text-sm">{t(capacity.source === "recipe" ? "sourceRecipe" : "sourceDeployment", { date })}</p>
+        {capacity.workload && (
+          <BenchmarkWorkloadSummary run={{ kind: "performance", params: capacity.workload, result: null }} />
+        )}
+        {release && (
+          <p className="text-sm text-muted-foreground" data-testid="capacity-release-note">
+            {release.measured === release.current
+              ? t("releaseTagsChanged", { release: release.current ?? "-" })
+              : t("releaseChanged", { measured: release.measured ?? "-", current: release.current ?? "-" })}
+          </p>
+        )}
         <RatesTable rows={[
           { label: t("rowMeasured"), cells: rateCells(capacity.measured_rates) },
-          { label: t("rowCurrent"), cells: rateCells(capacity.rates) },
+          ...(scaling ? [{ label: t("rowScaled"), cells: rateCells(capacity.rates) }] : []),
         ]} />
         {measurement}
       </>
@@ -120,7 +135,8 @@ function Measured({ capacity }: { capacity: DeploymentCapacity }) {
   }
   if (capacity.status === "stale") {
     const reasons: Record<string, string> = {
-      config_changed: t("reason_config_changed"), unconfirmed: t("reason_unconfirmed"),
+      config_changed: t("reason_config_changed"), other_cluster: t("reason_other_cluster"),
+      shared_router: t("reason_shared_router"), unconfirmed: t("reason_unconfirmed"),
       not_ready: t("reason_not_ready"), superseded: t("reason_superseded"),
       snapshot_changed: t("reason_snapshot_changed"),
     };
