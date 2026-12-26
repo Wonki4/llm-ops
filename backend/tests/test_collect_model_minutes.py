@@ -1,0 +1,248 @@
+"""LiteLLM's request log, added up per model and minute."""
+
+import json
+import os
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.db.models.custom_model_capacity import CustomModelMinute
+from app.jobs import collect_model_minutes as job
+from app.services.model_load import Minute
+from app.services.model_minutes import collected_until, read_minutes, save_collected_until
+
+NOW = datetime(2026, 12, 22, 15, 30, tzinfo=UTC)
+HOUR = datetime(2026, 12, 22, 13, tzinfo=UTC)  # the last one that is over for an hour
+AT = HOUR + timedelta(minutes=10, seconds=20)
+NONE_LATE = [0] * 8
+
+
+def call(first=None, took=30, **more):
+    """A call that got its first token after ``first`` seconds, or no such time."""
+    return dict(model="glm-5", status="success", cache="False", took=took, first=first, code=None, error=None) | more
+
+
+def failed(code, error):
+    return call(status="failure", code=code, error=error)
+
+
+@pytest.fixture
+async def logs(db):
+    await db.execute(
+        text(
+            'CREATE TEMP TABLE "LiteLLM_SpendLogs"("startTime" timestamp(3), "endTime" timestamp(3), '
+            '"completionStartTime" timestamp(3), model_group text, status text, cache_hit text, '
+            "prompt_tokens integer, completion_tokens integer, metadata jsonb)"
+        )
+    )
+
+    async def add(call, at=AT, tokens=(100, 40)):
+        start = at.astimezone(UTC).replace(tzinfo=None)
+        first = None if call["first"] is None else start + timedelta(seconds=call["first"])
+        information = {"error_code": call["code"], "error_class": call["error"]}
+        metadata = {"error_information": information} if call["status"] == "failure" else {}
+        await db.execute(
+            text(
+                'INSERT INTO "LiteLLM_SpendLogs" VALUES '
+                "(:start, :end, :first, :model, :status, :cache, :input, :output, cast(:metadata AS jsonb))"
+            ),
+            dict(
+                start=start, end=start + timedelta(seconds=call["took"]), first=first, model=call["model"],
+                status=call["status"], cache=call["cache"], input=tokens[0], output=tokens[1],
+                metadata=json.dumps(metadata),
+            ),
+        )
+
+    await save_collected_until(db, HOUR)
+    await db.commit()
+    return add
+
+
+async def rows(db):
+    found = await db.execute(select(CustomModelMinute.__table__).order_by("minute", "model"))
+    return [tuple(row) for row in found]
+
+
+async def collect(db, now=NOW):
+    return await job.collect_next_hour(db, db, now, pause=0)
+
+
+# ─── What counts ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("one", "counted"),
+    [
+        (call(first=4), (1, 0, [1, 1, 1, 0, 0, 0, 0, 0])),
+        (call(first=5), (1, 0, [1, 1, 1, 0, 0, 0, 0, 0])),  # five seconds are not later than five
+        (call(first=0.4), (1, 0, NONE_LATE)),
+        (call(first=100, took=200), (1, 0, [1] * 8)),
+        (call(first=30), (0, 0, NONE_LATE)),  # the whole answer at once
+        (call(first=None), (0, 0, NONE_LATE)),
+        (call(first=4, status=None), (1, 0, [1, 1, 1, 0, 0, 0, 0, 0])),
+        (failed("408", "Timeout"), (0, 1, NONE_LATE)),
+        (failed("502", "BadGatewayError"), (0, 1, NONE_LATE)),
+        (failed("503", "ServiceUnavailableError"), (0, 1, NONE_LATE)),
+        (failed("504", "Timeout"), (0, 1, NONE_LATE)),
+        (failed("500", "APIConnectionError"), (0, 1, NONE_LATE)),
+        (failed("", "RouterRateLimitError"), (0, 1, NONE_LATE)),  # every server rests
+        (failed("500", "InternalServerError"), (0, 0, NONE_LATE)),
+    ],
+)
+async def test_a_call_that_reached_the_server(db, logs, one, counted):
+    await logs(one)
+    assert await collect(db)
+    known, unanswered, late = counted
+    assert await rows(db) == [("glm-5", AT.replace(second=0), 1, 100, 40, known, unanswered, late)]
+
+
+@pytest.mark.parametrize(
+    "one",
+    [
+        failed("400", "BadRequestError"), failed("401", "AuthenticationError"), failed("404", "NotFoundError"),
+        failed("429", "RateLimitError"), failed("", "BudgetExceededError"), failed(None, None),
+        call(first=1, cache="True"), call(first=1, model=""), call(first=1, model=None),
+        call(first=1, model="x" * 257), failed("503", "ServiceUnavailableError") | {"model": "x" * 9000},
+    ],
+)  # fmt: skip
+async def test_a_call_that_does_not_tell_of_the_server(db, logs, one):
+    await logs(one)
+    await logs(call(first=1, model="other"))
+    assert await collect(db)
+    assert [row[0] for row in await rows(db)] == ["other"]
+
+
+async def test_calls_are_added_up_by_the_minute_they_started(db, logs):
+    second = AT + timedelta(minutes=1)
+    await logs(call(first=2, took=7000), tokens=(10, 1))
+    await logs(call(first=8), tokens=(20, 2))
+    await logs(failed("503", "ServiceUnavailableError"), tokens=(30, 0))
+    await logs(call(first=1), at=second)
+    await logs(call(first=1, model="org/b"), at=second)
+    await logs(call(first=1), at=HOUR - timedelta(milliseconds=1))
+    await logs(call(first=1), at=HOUR + timedelta(hours=1))
+    assert await collect(db)
+    assert await rows(db) == [
+        ("glm-5", AT.replace(second=0), 3, 60, 3, 2, 1, [2, 1, 1, 1, 0, 0, 0, 0]),
+        ("glm-5", second.replace(second=0), 1, 100, 40, 1, 0, NONE_LATE),
+        ("org/b", second.replace(second=0), 1, 100, 40, 1, 0, NONE_LATE),
+    ]
+
+
+async def test_a_session_in_another_time_zone(db, logs):
+    await db.execute(text("SET TIME ZONE 'Asia/Kolkata'"))
+    await logs(call(first=1), at=HOUR)
+    await logs(call(first=1), at=HOUR + timedelta(minutes=59, seconds=59))
+    assert await collect(db)
+    assert [row[1] for row in await rows(db)] == [HOUR, HOUR + timedelta(minutes=59)]
+    assert await collected_until(db) == HOUR + timedelta(hours=1)
+
+
+# ─── Which hour is next ───────────────────────────────────────
+
+
+async def test_the_first_time_it_goes_back_fourteen_days(db, logs):
+    await db.execute(text("DELETE FROM custom_portal_settings"))
+    begin = NOW.replace(minute=0) - timedelta(days=14)
+    await logs(call(first=1), at=begin)
+    await logs(call(first=1), at=begin - timedelta(seconds=1))
+    assert await collected_until(db) is None
+    assert await collect(db)
+    assert [row[1] for row in await rows(db)] == [begin]
+    assert await collected_until(db) == begin + timedelta(hours=1)
+
+
+async def test_an_hour_is_read_once_it_is_over_for_an_hour(db, logs):
+    assert not await collect(db, HOUR + timedelta(hours=2, seconds=-1))
+    assert await collected_until(db) == HOUR
+    assert await collect(db, HOUR + timedelta(hours=2))
+    assert await collected_until(db) == HOUR + timedelta(hours=1)
+    assert not await collect(db, HOUR + timedelta(hours=2))
+
+
+async def test_the_same_hour_twice_gives_the_same(db, logs):
+    await logs(call(first=4))
+    assert await collect(db)
+    once = await rows(db)
+    await save_collected_until(db, HOUR)
+    assert await collect(db)
+    assert await rows(db) == once and len(once) == 1
+
+
+async def test_after_a_long_break_it_goes_on_with_what_is_still_kept(db, logs):
+    await save_collected_until(db, NOW - timedelta(days=50))
+    begin = NOW.replace(minute=0) - timedelta(days=30)
+    await logs(call(first=1), at=begin + timedelta(minutes=45))
+    assert await collect(db)
+    assert len(await rows(db)) == 1
+    assert await collected_until(db) == begin + timedelta(hours=1)
+
+
+async def test_what_is_older_than_thirty_days_goes_away(db, logs):
+    kept = NOW - timedelta(days=30) + timedelta(minutes=1)
+    for minute in (kept, kept - timedelta(minutes=2)):
+        counts = dict(requests=1, input_tokens=1, output_tokens=1, known=1, unanswered=0, late=NONE_LATE)
+        db.add(CustomModelMinute(model="glm-5", minute=minute, **counts))
+    await db.commit()
+    assert await collect(db)
+    assert [row[1] for row in await rows(db)] == [kept]
+
+
+# ─── Several workers, and none of the table ───────────────────
+
+
+async def test_only_one_works_at_a_time(db, logs):
+    await logs(call(first=1))
+    engine = create_async_engine(os.environ["RATE_LIMIT_TEST_DATABASE_URL"])
+    async with engine.begin() as other:
+        await other.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('portal.model_minutes', 0))"))
+        assert not await collect(db)
+    await engine.dispose()
+    assert await rows(db) == [] and await collected_until(db) == HOUR
+    assert await collect(db)
+
+
+async def test_a_missing_log_table_is_told_and_tried_again(db, monkeypatch, caplog):
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    monkeypatch.setattr(job, "async_session_factory", session)
+    monkeypatch.setattr(job, "litellm_session_factory", session)
+    assert await job.turn() == 300
+    assert "LiteLLM_SpendLogs" in caplog.text and "Traceback" not in caplog.text
+
+
+async def test_it_hurries_while_there_is_more(db, logs, monkeypatch):
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    monkeypatch.setattr(job, "async_session_factory", session)
+    monkeypatch.setattr(job, "litellm_session_factory", session)
+    monkeypatch.setattr(job, "PAUSE", 0)
+    monkeypatch.setattr(job, "_now", lambda: NOW)
+    assert [await job.turn(), await job.turn()] == [20, 300]
+
+
+# ─── Reading them again ───────────────────────────────────────
+
+
+async def test_names_are_added_up_when_read(db, logs):
+    later = AT + timedelta(minutes=5)
+    for name, at in (("a", AT), ("b", AT), ("c", AT), ("b", later)):
+        await logs(call(first=4, model=name), at=at)
+    await logs(failed("503", "ServiceUnavailableError") | {"model": "a"})
+    assert await collect(db)
+    first, second = AT.replace(second=0), later.replace(second=0)
+    until = HOUR + timedelta(hours=1)
+    assert await read_minutes(db, ["a", "b"], HOUR, until, target=3) == [
+        Minute(first, 3, 300, 120, 2, 2, 1),
+        Minute(second, 1, 100, 40, 1, 1, 0),
+    ]
+    assert [m.late for m in await read_minutes(db, ["a", "b"], HOUR, until, target=5)] == [0, 0]
+    assert await read_minutes(db, ["a"], first + timedelta(minutes=1), until, target=5) == []
+    assert await read_minutes(db, ["b"], HOUR, second, target=5) == [Minute(first, 1, 100, 40, 1, 0, 0)]

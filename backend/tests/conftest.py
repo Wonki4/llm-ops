@@ -14,6 +14,7 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget
+from app.db.models.custom_model_capacity import CustomModelCapacity, CustomModelMinute
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_model_spend import (
     CustomModelSpend,
@@ -324,7 +325,7 @@ async def db():
         outer = await conn.begin()
         for table in (
             CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomModelSpendDay, CustomModelSpendHour,
-            CustomSpendBatch, CustomMemberBudgetBoost,
+            CustomSpendBatch, CustomMemberBudgetBoost, CustomModelMinute, CustomModelCapacity,
         ):
             await conn.run_sync(table.__table__.create, checkfirst=True)
         for statement in (

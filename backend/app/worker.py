@@ -6,6 +6,7 @@ import logging
 from app.config import settings
 from app.jobs.apply_cost_schedule import cost_schedule_loop
 from app.jobs.auto_deprecate import deprecation_loop
+from app.jobs.collect_model_minutes import collect_minutes_loop
 from app.jobs.expire_budget_boosts import budget_boost_loop
 from app.jobs.expire_memberships import membership_expiry_loop
 from app.jobs.observe_kv_capacity import observe_loop as kv_observation_loop
@@ -30,6 +31,7 @@ async def main() -> None:
         kv_observation_loop(),
         benchmark_reconcile_loop(interval_seconds=30),
         recipe_validation_loop(interval_seconds=10),
+        collect_minutes_loop(),
     )
 
 
