@@ -1,12 +1,13 @@
-"""What each model got per minute, and what a super admin says it can take.
+"""What each model got per minute, on how many replicas, and what a super admin says it can take.
 
 Nothing here refuses a call. The gateway does not read these tables.
 """
 
+import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, Integer, String, func
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, func
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import CustomBase
@@ -31,6 +32,20 @@ class CustomModelMinute(CustomBase):
     failed_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     # Of the known ones, those later than each of model_load.TARGETS.
     late: Mapped[list[int]] = mapped_column(ARRAY(Integer), nullable=False)
+
+
+class CustomDeploymentReplicas(CustomBase):
+    """From ``started_at`` to ``seen_at`` a deployment had this many replicas ready. Kept for 31 days."""
+
+    __tablename__ = "custom_deployment_replicas"
+
+    deployment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("custom_model_deployment.id", ondelete="CASCADE"), primary_key=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Per pool: {"aggregated": 5} or {"prefill": 6, "decode": 4}.
+    ready: Mapped[dict] = mapped_column(JSONB, nullable=False)
 
 
 class CustomModelCapacity(CustomBase):

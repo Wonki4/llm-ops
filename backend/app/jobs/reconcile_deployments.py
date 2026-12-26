@@ -19,6 +19,7 @@ Every interval:
 6. Severity warning/error events fan out to Slack once.
 7. Replica counts follow the cluster: the row takes ``spec.replicas`` as read, so
    a ``kubectl scale`` or an autoscaler is the count, not a rollout in progress.
+   The ready counts are written down over time (``replica_history``).
 8. Engine image and argument changes made in the cluster are stored on the row
    (``live_changes``) and alerted once per distinct change.
 
@@ -64,6 +65,7 @@ from app.services.model_deployment_manifests import (
     k8s_resource_names,
     owner_of,
 )
+from app.services.replica_history import note_replicas
 from app.services.serving_names import model_label
 
 logger = logging.getLogger(__name__)
@@ -436,6 +438,7 @@ async def reconcile_once() -> dict:
                         k8s = await k8s_for_cluster(db, dep.cluster_id)
                         one_pass = _reconcile_pd if pd_serving.is_pd(dep) else _reconcile_aggregated
                         t, r = await one_pass(db, litellm, k8s, dep)
+                        await note_replicas(db, dep, datetime.now(UTC))
                 except K8sNotConfigured:
                     logger.warning("K8s not configured; skipping reconciler pass")
                     return {"polled": 0, "transitions": 0, "registered": 0, "skipped": True}

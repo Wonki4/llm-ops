@@ -12,9 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.auth.deps import get_current_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
+from app.db.base import CustomBase
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget
-from app.db.models.custom_model_capacity import CustomModelCapacity, CustomModelMinute
+from app.db.models.custom_model_capacity import CustomDeploymentReplicas, CustomModelCapacity, CustomModelMinute
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_model_spend import (
     CustomModelSpend,
@@ -360,6 +361,20 @@ async def db():
             yield session
         await outer.rollback()
     await engine.dispose()
+
+
+@pytest.fixture
+async def servings(db):
+    """``db`` with the deployments and everything their rows point at."""
+    wanted, tables = [CustomDeploymentReplicas.__table__], set()
+    while wanted:
+        table = wanted.pop()
+        if table not in tables:
+            tables.add(table)
+            wanted += [key.column.table for key in table.foreign_keys]
+    connection = await db.connection()
+    await connection.run_sync(CustomBase.metadata.create_all, tables=list(tables))
+    return db
 
 
 @pytest.fixture
