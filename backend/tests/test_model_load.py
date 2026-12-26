@@ -52,17 +52,17 @@ def test_a_minute_that_cannot_be_judged_is_not_slow():
 
 
 def test_the_99th_percent_point_is_proposed():
-    assert recorded(GOOD + slow_at(1000, 10)) == Recorded("proposed", 1010, (990, 99_000, 49_500))
+    assert recorded(GOOD + slow_at(1000, 10)) == Recorded("proposed", 1000, (990, 99_000, 49_500))
 
 
 def test_nine_busy_slow_minutes_are_too_few():
-    assert recorded(GOOD + slow_at(1000, 9)) == Recorded("never_busy", 1009, (991, 99_100, 49_550))
+    assert recorded(GOOD + slow_at(1000, 9)) == Recorded("never_busy", 1000, (991, 99_100, 49_550))
 
 
 def test_slow_only_far_above_what_was_held():
     assert recorded(GOOD + slow_at(1485, 10)).state == "proposed"
     assert recorded(GOOD + slow_at(1486, 10)) == Recorded(
-        "gap", 1010, (990, 99_000, 49_500), Gap("rpm", 990, 1486)
+        "gap", 1000, (990, 99_000, 49_500), Gap("rpm", 990, 1486)
     )
 
 
@@ -72,24 +72,36 @@ def test_the_gap_names_a_measure_that_is_far_and_the_calls_first():
 
 
 def test_slow_while_quiet():
-    assert recorded(GOOD + slow_at(5, 10)) == Recorded("slow_while_quiet", 1010)
+    assert recorded(GOOD + slow_at(5, 10)) == Recorded("slow_while_quiet", 1000)
     assert recorded(GOOD + slow_at(5, 9)).state == "never_busy"
 
 
+def unknown(count):
+    return [minute(5000 + i, 5000, known=4, late=4) for i in range(count)]
+
+
 def test_more_than_half_slow():
-    assert recorded(GOOD[:30] + slow_at(100, 31)) == Recorded("mostly_slow", 61)
-    assert recorded(GOOD[:30] + slow_at(100, 30)).state != "mostly_slow"
+    assert recorded(GOOD[:60] + slow_at(100, 61)) == Recorded("mostly_slow", 60)
+    assert recorded(GOOD[:60] + slow_at(100, 60)).state != "mostly_slow"
 
 
-def test_an_hour_is_the_least():
+def test_an_hour_that_met_the_target_is_the_least():
     assert recorded(GOOD[:59]) == Recorded("few_records", 59)
     assert recorded(GOOD[:60]).state == "never_busy"
+    assert recorded(GOOD[:59] + slow_at(100, 59)) == Recorded("few_records", 59)
+    assert recorded(slow_at(100, 59)) == Recorded("few_records", 0)
 
 
 def test_minutes_that_cannot_be_judged_change_nothing():
-    unknown = [minute(3000 + i, 5000, known=4, late=4) for i in range(500)]
-    assert recorded(GOOD + slow_at(1000, 10) + unknown) == recorded(GOOD + slow_at(1000, 10))
-    assert recorded(unknown) == Recorded("few_records", 0)
+    assert recorded(GOOD + slow_at(1000, 10) + unknown(500)) == recorded(GOOD + slow_at(1000, 10))
+    assert recorded(unknown(500)) == Recorded("few_records", 0)
+
+
+def test_a_model_that_can_be_judged_only_when_busy_is_not_called_slow_for_most_of_the_time():
+    """With one streamed call in a hundred, only the busiest minutes have the five that it takes."""
+    assert recorded(GOOD + slow_at(1000, 1001)).state == "mostly_slow"
+    assert recorded(GOOD + slow_at(1000, 1001) + unknown(1)) == Recorded("proposed", 1000, (990, 99_000, 49_500))
+    assert recorded(GOOD[:59] + slow_at(1000, 100) + unknown(500)) == Recorded("few_records", 59)
 
 
 def test_no_minutes():
@@ -98,7 +110,7 @@ def test_no_minutes():
 
 def test_a_model_that_puts_out_no_tokens():
     without = [m._replace(output_tokens=0) for m in GOOD + slow_at(1000, 10)]
-    assert recorded(without) == Recorded("proposed", 1010, (990, 99_000, 0))
+    assert recorded(without) == Recorded("proposed", 1000, (990, 99_000, 0))
 
 
 # ─── What a value would have done ─────────────────────────────

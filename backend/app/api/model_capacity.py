@@ -138,7 +138,7 @@ async def read(
         "first_token": target,
         "recorded": {
             "state": found.state,
-            "minutes": found.minutes,
+            "met": found.met,
             "rates": dict(zip(RATES, found.rates)) if found.rates else None,
             "gap": found.gap._asdict() if found.gap else None,
         },

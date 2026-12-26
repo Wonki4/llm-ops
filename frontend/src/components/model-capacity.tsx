@@ -84,10 +84,10 @@ function MeasuredLine({ found, fill }: { found: Capacity; fill: (rates: Rates) =
 /** Numbers are offered only where the records show what the servers can take. Otherwise it says why they do not. */
 function RecordedLine({ found, fill }: { found: Capacity; fill: (rates: Rates) => void }) {
   const t = useTranslations("modelCapacity");
-  const { state, minutes, rates, gap } = found.recorded;
+  const { state, met, rates, gap } = found.recorded;
   const note = {
     none: () => t(found.until ? "noRequests" : "noRecords"),
-    few_records: () => t("fewRecords", { minutes }),
+    few_records: () => t("fewRecords", { met }),
     mostly_slow: () => t("mostlySlow"),
     slow_while_quiet: () => t("slowWhileQuiet"),
     never_busy: () => t("neverBusy", { rpm: rates?.rpm.toLocaleString() ?? "" }),

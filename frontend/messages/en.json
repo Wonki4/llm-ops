@@ -3809,7 +3809,7 @@
     "gap": "{held} {rate} was fine and {slow} {rate} was slow. There are no records in between.",
     "slowWhileQuiet": "It was slow even when there was little to do. Something other than the amount causes it, or the target is too short.",
     "mostlySlow": "The target was missed most of the time. The target is too short, or the servers are never enough.",
-    "fewRecords": "There are too few records to judge. It is known only for {minutes, plural, one {# minute} other {# minutes}} whether the server was slow.",
+    "fewRecords": "There are too few records to judge. Only {met, plural, one {# minute is} other {# minutes are}} known to have met the target. Requests that are not streamed do not tell whether the server was slow.",
     "noRequests": "There were no requests in this period.",
     "noRecords": "There are no records. Check whether LiteLLM keeps its request log.",
     "chosen": "Values to set",

@@ -35,8 +35,8 @@ export interface ModelCapacity {
   first_token: number;
   recorded: {
     state: "none" | "few_records" | "mostly_slow" | "slow_while_quiet" | "never_busy" | "gap" | "proposed";
-    /** Minutes of which it is known whether the server was slow. */
-    minutes: number;
+    /** Minutes of which it is known that they met the target. */
+    met: number;
     rates: Record<Rate, number> | null;
     gap: { rate: Rate; held: number; slow_at: number } | null;
   };

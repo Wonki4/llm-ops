@@ -46,7 +46,7 @@ class Gap(NamedTuple):
 
 class Recorded(NamedTuple):
     state: str  # none | few_records | mostly_slow | slow_while_quiet | never_busy | gap | proposed
-    minutes: int  # that can be judged
+    met: int  # minutes of which it is known that they met the target
     rates: tuple[int, int, int] | None = None  # with never_busy, gap and proposed
     gap: Gap | None = None  # with gap
 
@@ -84,18 +84,20 @@ def recorded(minutes: Sequence[Minute]) -> Recorded:
         return Recorded("none", 0)
     judged = [m for m in minutes if can_be_judged(m)]
     slow = [m.load for m in judged if is_slow(m)]
-    if len(judged) < _ENOUGH_MINUTES:
-        return Recorded("few_records", len(judged))
-    if 2 * len(slow) > len(judged):
-        return Recorded("mostly_slow", len(judged))
+    met = len(judged) - len(slow)
+    # Of all minutes, as where few calls stream only the busiest ones can be judged.
+    if len(judged) >= _ENOUGH_MINUTES and 2 * len(slow) > len(minutes):
+        return Recorded("mostly_slow", met)
+    if met < _ENOUGH_MINUTES:
+        return Recorded("few_records", met)
 
     held = [sorted(measure) for measure in zip(*(m.load for m in judged if not is_slow(m)))]
     count = len(held[0])
     busy = [load for load in slow if max(map(bisect_right, held, load)) >= _BUSY * count]
     if len(busy) < _ENOUGH_BUSY:
         if len(slow) >= _ENOUGH_BUSY:
-            return Recorded("slow_while_quiet", len(judged))
-        return Recorded("never_busy", len(judged), tuple(measure[-_ENOUGH_BUSY] for measure in held))
+            return Recorded("slow_while_quiet", met)
+        return Recorded("never_busy", met, tuple(measure[-_ENOUGH_BUSY] for measure in held))
 
     rates = tuple(measure[math.ceil(_HELD * count) - 1] for measure in held)
 
@@ -106,8 +108,8 @@ def recorded(minutes: Sequence[Minute]) -> Recorded:
     usual = sorted(busy, key=lambda load: max(times(load)))[len(busy) // 2]
     far = [Gap(*of) for of, n in zip(zip(RATES, rates, usual), times(usual)) if n > _FAR]
     if far:
-        return Recorded("gap", len(judged), rates, far[0])
-    return Recorded("proposed", len(judged), rates)
+        return Recorded("gap", met, rates, far[0])
+    return Recorded("proposed", met, rates)
 
 
 def what_if(minutes: Sequence[Minute], limits: tuple[int | None, int | None, int | None]) -> WhatIf:
