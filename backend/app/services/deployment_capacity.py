@@ -155,8 +155,20 @@ def _release_change(measurement, dep) -> dict | None:
     return None if str(measured) == str(current) and same_tags else {"measured": str(measured), "current": str(current)}
 
 
-def deployment_evidence(measurement, dep, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT):
-    """``(entry, None)`` while the measurement counts for ``dep``, otherwise ``(None, reason)``."""
+def measured_counts(run) -> dict[str, int | None]:
+    """The replicas of each pool the run measured."""
+    snapshot = run.serving_snapshot or {}
+    return replica_counts(*(snapshot.get(key) for key in ("serving_mode", "replicas", "pd_config")))
+
+
+def deployment_evidence(
+    measurement, dep, discount_percent: float = DEFAULT_NO_AFFINITY_DISCOUNT, *, per_replica: bool = False
+):
+    """``(entry, None)`` while the measurement counts for ``dep``, otherwise ``(None, reason)``.
+
+    What it says of one replica holds however many are asked for or up, none included. With
+    ``per_replica`` they are not looked at, and the rates are the measured ones.
+    """
     from app.api.benchmarks import _serving_snapshot
 
     run = measurement.run
@@ -181,9 +193,13 @@ def deployment_evidence(measurement, dep, discount_percent: float = DEFAULT_NO_A
     ):
         return None, "unconfirmed"
     snapshot = run.serving_snapshot or {}
-    measured = replica_counts(*(snapshot.get(key) for key in ("serving_mode", "replicas", "pd_config")))
+    measured = measured_counts(run)
     current = replica_counts(dep.serving_mode, dep.replicas, dep.pd_config)
-    if not _all_ready(dep, current) or not _router_applied(dep):
+    if per_replica:
+        if measured.keys() != current.keys() or not all(measured.values()):
+            return None, "config_changed"
+        current = measured
+    if not (per_replica or _all_ready(dep, current)) or not _router_applied(dep):
         return None, "not_ready"
     # Retired candidate measurements and URL-only/router measurements cannot establish a live deployment's capacity.
     if measurement.candidate is None and not (
