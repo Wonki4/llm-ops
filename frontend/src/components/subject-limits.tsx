@@ -26,7 +26,7 @@ const isPerson = (table: LimitsTable) => table.scope === "user" && table.user_id
 const RATES = ["tpm", "rpm"] as const;
 
 /** On a phone a row is a list of its cells, each with the name of its column. */
-export function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
+function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
   return (
     <TableCell
       data-label={name}

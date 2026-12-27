@@ -10,7 +10,7 @@ import { useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Cell, Note } from "@/components/subject-limits";
+import { Note } from "@/components/subject-limits";
 import { Button } from "@/components/ui/button";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
@@ -34,23 +34,30 @@ function useMoment() {
   return (at: number) => new Date(at).toLocaleString(tag, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-/** One line of the table. Without numbers its note takes all of it. */
+/**
+ * One line of the table. Without numbers its note takes all of it. Where the table is narrow, on a phone or beside
+ * the menu, a line is a list of its cells, each with the name of its column.
+ */
 function Line({ title, note, values, action }: { title: string; note: React.ReactNode; values?: Record<Rate, React.ReactNode>; action?: React.ReactNode }) {
   const t = useTranslations("modelCapacity");
   return (
-    <TableRow className="hover:bg-transparent max-sm:block max-sm:py-2">
-      <TableCell colSpan={values ? 1 : 5} className="space-y-0.5 align-top whitespace-normal max-sm:block max-sm:py-1">
+    <TableRow className="hover:bg-transparent @max-3xl:block @max-3xl:py-2">
+      <TableCell colSpan={values ? 1 : 5} className="space-y-0.5 align-top whitespace-normal @max-3xl:block @max-3xl:py-1">
         <p className="font-medium">{title}</p>
         {note}
       </TableCell>
       {values && (
         <>
           {RATES.map((rate) => (
-            <Cell key={rate} name={t(rate)}>
+            <TableCell
+              key={rate}
+              data-label={t(rate)}
+              className="text-right align-top tabular-nums @max-3xl:flex @max-3xl:items-start @max-3xl:justify-between @max-3xl:gap-3 @max-3xl:py-1 @max-3xl:before:text-muted-foreground @max-3xl:before:content-[attr(data-label)]"
+            >
               {values[rate]}
-            </Cell>
+            </TableCell>
           ))}
-          <TableCell className="w-0 text-right align-top max-sm:flex max-sm:w-auto max-sm:justify-end max-sm:py-1">{action}</TableCell>
+          <TableCell className="w-0 text-right align-top @max-3xl:flex @max-3xl:w-auto @max-3xl:justify-end @max-3xl:py-1">{action}</TableCell>
         </>
       )}
     </TableRow>
@@ -344,10 +351,10 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
   return (
     <>
       <form onSubmit={submit} noValidate className="space-y-2">
-        <div className="rounded-lg border">
-          <p className="border-b p-2 text-sm font-medium break-keep sm:hidden">{t(kind, counts)}</p>
-          <Table className="max-sm:block">
-            <TableHeader className="max-sm:hidden">
+        <div className="@container rounded-lg border">
+          <p className="border-b p-2 text-sm font-medium break-keep @3xl:hidden">{t(kind, counts)}</p>
+          <Table className="@max-3xl:block">
+            <TableHeader className="@max-3xl:hidden">
               <TableRow>
                 <TableHead>{t(kind, counts)}</TableHead>
                 {RATES.map((rate) => (
@@ -358,7 +365,7 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
                 <TableHead />
               </TableRow>
             </TableHeader>
-            <TableBody className="max-sm:block">
+            <TableBody className="@max-3xl:block">
               <MeasuredLine found={found} fill={(rates) => setTyped(draftOf(rates))} />
               <RecordedLine found={found} fill={(rates) => setTyped(draftOf(rates))} />
               <Line
