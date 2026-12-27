@@ -19,7 +19,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl
 
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_deployment import CustomModelDeployment
-from app.services import pd_serving
+from app.services import litellm_entries, pd_serving
 from app.services.benchmark_serving import served_and_model_arg, serving_cli
 from app.services.model_deployment_manifests import serving_api_key
 from app.services.serving_engines import container_launch, render_engine_args
@@ -87,22 +87,20 @@ async def remove_entry(litellm: LiteLLMClient, model_id: str) -> bool:
     return True
 
 
-async def keep_entry_values(litellm: LiteLLMClient, dep: CustomModelDeployment) -> None:
+async def keep_entry_values(dep: CustomModelDeployment) -> None:
     """Save on the row what only its LiteLLM entry holds, before the entry is replaced or removed.
 
     Prices can be typed into LiteLLM, and its access groups are labels on the entry. ``registration`` gives
-    both to the next entry. Raises when LiteLLM's list cannot be read; an entry that is gone changes nothing.
+    both to the next entry. Raises when LiteLLM's database cannot be read; an entry that is gone changes nothing.
     """
-    rows = await litellm.get_model_info()
-    entry = next((row for row in rows if (row.get("model_info") or {}).get("id") == dep.litellm_model_id), None)
+    entry = await litellm_entries.stored_entry(dep.litellm_model_id)
     if entry is None:
         return
-    # Only litellm_params: in model_info LiteLLM also shows the prices of its own list, which are not set here.
     params = entry.get("litellm_params") or {}
     prices = {key: value for key, value in params.items() if "cost" in key and type(value) in (int, float)}
     if prices:
         dep.litellm_prices = prices
-    dep.litellm_access_groups = entry["model_info"].get("access_groups") or None
+    dep.litellm_access_groups = (entry.get("model_info") or {}).get("access_groups") or None
 
 
 def litellm_name(dep: CustomModelDeployment) -> str:

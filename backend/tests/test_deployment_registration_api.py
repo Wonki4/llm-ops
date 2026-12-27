@@ -40,10 +40,13 @@ async def test_register_a_ready_deployment_under_an_edited_name(client_for_user,
     assert kwargs["model_name"] == "meta/Llama-3" and kwargs["model_id"] == rd._registration_id(row, registration(row))
 
 
-async def test_pressing_register_again_adopts_the_entry_made(client_for_user, super_user, mock_db, mock_litellm):
+async def test_pressing_register_again_adopts_the_entry_made(
+    client_for_user, super_user, mock_db, mock_litellm, stored_entry
+):
     row = _ready()
     made = rd._registration_id(row, registration(row))
-    _serve(mock_db, mock_litellm, row, listed=[{"model_info": {"id": made}}])
+    _serve(mock_db, mock_litellm, row)
+    stored_entry.side_effect = lambda model_id: {"model_info": {"id": made}} if model_id == made else None
     async with client_for_user(super_user) as client:
         resp = await client.post(URL.format(row.id))
     assert resp.json()["litellm_model_id"] == made

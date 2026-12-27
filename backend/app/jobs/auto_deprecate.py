@@ -8,7 +8,9 @@ from sqlalchemy import DateTime, cast, select
 
 from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_catalog import CustomModelCatalog, ModelStatus
+from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.session import async_session_factory
+from app.services.litellm_registration import keep_entry_values
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,16 @@ async def run_auto_deprecation() -> int:
                     if lm.get("model_name") == model.model_name:
                         model_id = lm.get("model_info", {}).get("id")
                         if model_id:
+                            dep = await session.scalar(
+                                select(CustomModelDeployment)
+                                .where(CustomModelDeployment.litellm_model_id == model_id)
+                                .with_for_update()
+                            )
+                            if dep:  # for when somebody registers it again
+                                await keep_entry_values(dep)
                             await litellm.delete_model(model_id)
+                            if dep:
+                                dep.litellm_model_id, dep.litellm_wanted = None, False
                             logger.info("Removed model %s (id=%s) from LiteLLM", model.model_name, model_id)
 
                 # Update catalog status

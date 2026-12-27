@@ -940,7 +940,7 @@ async def test_team_operator_reapply_does_not_convert(super_user, db_rows, mock_
     body = serving_access.OperatorReapply(recipe_id=recipe.id)
     with patch("app.api.model_deployments._plan_conversion", AsyncMock()) as plan:
         out = await serving_access.team_reapply(body, dep=legacy_dep, user=super_user, db=mock_db, litellm=MagicMock())
-    assert out == {"id": legacy_dep.id}
+    assert out == {"id": legacy_dep.id, "warnings": []}
     plan.assert_not_awaited()  # not even planned: no warning either
     assert legacy_dep.llmd_release_id is None and legacy_dep.router_cutover_pending is False
     assert legacy_dep.router == recipe.router  # the recipe's router is stored, as before

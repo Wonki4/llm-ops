@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.jobs import reconcile_deployments as rd
+from app.services import litellm_entries
 from app.services.litellm_registration import registration
 from tests.test_litellm_registration import _agg, _patches
 from tests.test_storage_recipes_deployments import _k8s, _refresh, _result
@@ -23,6 +24,7 @@ class LiteLLM:
     def __init__(self, client):
         self.entries: dict[str, dict] = {}
         self.unreadable = False
+        self.in_memory: list[dict] | None = None  # what a process that is behind still lists
         client.create_model = AsyncMock(side_effect=self.create)
         client.delete_model = AsyncMock(side_effect=self.delete)
         client.get_model_info = AsyncMock(side_effect=self.listed)
@@ -44,9 +46,17 @@ class LiteLLM:
         del self.entries[model_id]
         return {}
 
+    async def stored(self, model_id):
+        """The row of its database: no price of LiteLLM's own is in it."""
+        if self.unreadable:
+            raise RuntimeError("connection refused")
+        return self.entries.get(model_id)
+
     async def listed(self):
         if self.unreadable:
             raise RuntimeError("503")
+        if self.in_memory is not None:
+            return self.in_memory
         shown = {"input_cost_per_token": 0, "output_cost_per_token": 0}
         return [
             {
@@ -68,8 +78,10 @@ class LiteLLM:
 
 
 @pytest.fixture
-def proxy(mock_litellm):
-    return LiteLLM(mock_litellm)
+def proxy(mock_litellm, monkeypatch):
+    fake = LiteLLM(mock_litellm)
+    monkeypatch.setattr(litellm_entries, "stored_entry", fake.stored)
+    return fake
 
 
 def _ready(mock_db, **kw):
@@ -150,6 +162,34 @@ async def test_an_entry_deleted_in_litellm_is_made_with_what_was_saved(mock_db, 
     with patch("app.api.deployment_registration.remove_entry", AsyncMock(return_value=True)):
         await call("post", URL.format(row.id))
     assert proxy.only()[1] == PRICES
+
+
+# ─── a LiteLLM process whose memory is behind the others ─────────────────────
+
+
+@pytest.mark.parametrize("method", ["post", "delete"])
+async def test_an_entry_the_answering_process_does_not_know_yet_keeps_its_values(mock_db, proxy, call, method):
+    row = _ready(mock_db, litellm_model_id="old", litellm_wanted=True)
+    proxy.put("old", prices=PRICES, groups=GROUPS)
+    proxy.in_memory = []
+
+    assert (await call(method, URL.format(row.id))).status_code == 200
+    if method == "delete":
+        assert (row.litellm_prices, row.litellm_access_groups) == (PRICES, GROUPS)
+    else:
+        assert proxy.only() == ("llama", PRICES, GROUPS)
+
+
+async def test_an_entry_the_answering_process_still_lists_is_made_again(mock_db, proxy, call):
+    """Its id is the same as before, so the old listing would pass for the new entry."""
+    row = _ready(mock_db, litellm_prices=PRICES, litellm_access_groups=GROUPS)
+    await call("post", URL.format(row.id))
+    proxy.in_memory = await proxy.listed()
+    await call("delete", URL.format(row.id))
+
+    assert (await call("post", URL.format(row.id))).status_code == 200
+
+    assert proxy.only() == ("llama", PRICES, GROUPS)
 
 
 # ─── taking it out and registering later ──────────────────────────────────────

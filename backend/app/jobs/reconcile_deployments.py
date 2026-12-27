@@ -52,7 +52,7 @@ from app.db.models.custom_model_catalog import CustomModelCatalog, ModelStatus
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_model_deployment_event import CustomModelDeploymentEvent
 from app.db.session import async_session_factory
-from app.services import aggregated_router, live_changes, llmd_stacks, pd_serving
+from app.services import aggregated_router, litellm_entries, live_changes, llmd_stacks, pd_serving
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
 from app.services.litellm_registration import litellm_name, registration
@@ -128,10 +128,7 @@ async def _register_with_litellm(
     try:
         payload = registration(dep, api_base)
         model_id = _registration_id(dep, payload) if idempotent else None
-        made = idempotent and any(
-            (m.get("model_info") or {}).get("id") == model_id for m in await litellm.get_model_info()
-        )
-        if not made:
+        if not idempotent or await litellm_entries.stored_entry(model_id) is None:
             result = await litellm.create_model(**payload, **({"model_id": model_id} if idempotent else {}))
             model_id = (result.get("model_info") or {}).get("id") or result.get("id") or model_id
     except Exception:

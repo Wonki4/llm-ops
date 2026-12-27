@@ -60,9 +60,9 @@ async def registration_target(db: AsyncSession, dep: CustomModelDeployment) -> t
     return True, None, None
 
 
-async def _keep_entry_values(litellm: LiteLLMClient, dep: CustomModelDeployment) -> None:
+async def _keep_entry_values(dep: CustomModelDeployment) -> None:
     try:
-        await keep_entry_values(litellm, dep)
+        await keep_entry_values(dep)
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Could not read the LiteLLM entry; nothing was changed") from exc
 
@@ -92,7 +92,7 @@ async def register_deployment(
         raise HTTPException(status_code=409, detail=reason)
 
     if has_entry:
-        await _keep_entry_values(litellm, dep)
+        await _keep_entry_values(dep)
     if set_prices:  # over the saved ones: LiteLLM has more kinds of prices than people are asked for
         dep.litellm_prices = {**(dep.litellm_prices or {}), **prices.per_token()} if prices else None
     previous_name = dep.litellm_model_name
@@ -154,7 +154,7 @@ async def unregister_deployment(
         return
     old_id = dep.litellm_model_id
     if old_id:
-        await _keep_entry_values(litellm, dep)
+        await _keep_entry_values(dep)
     if old_id and not await remove_entry(litellm, old_id):
         raise HTTPException(status_code=502, detail="Could not remove the LiteLLM entry; nothing was changed")
     dep.litellm_model_id = None

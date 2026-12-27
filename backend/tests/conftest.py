@@ -27,7 +27,7 @@ from app.db.models.custom_model_spend import (
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.main import app
-from app.services import model_rate_limits
+from app.services import litellm_entries, model_rate_limits
 from app.services.benchmark_credentials import BenchmarkCredentials
 
 
@@ -60,6 +60,14 @@ def super_user() -> CustomUser:
 
 
 # ─── Mock LiteLLM Client ─────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def stored_entry(monkeypatch):
+    """LiteLLM's database has no entry, unless a test says so here. No test asks a real one."""
+    stored = AsyncMock(return_value=None)
+    monkeypatch.setattr(litellm_entries, "stored_entry", stored)
+    return stored
 
 
 @pytest.fixture

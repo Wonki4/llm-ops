@@ -124,8 +124,8 @@ PODS_PREDATE_LLMD_LABELS = (
 NOT_CONVERTED = "Saved without moving to llm-d: "
 # The warning of an edit that changes what LiteLLM is told, when its entry could not be read.
 ENTRY_NOT_REPLACED = (
-    "LiteLLM still has the previous entry: its prices and access groups could not be read. "
-    "Register the deployment again once LiteLLM answers"
+    "entry_not_replaced:LiteLLM still has the previous entry, because its prices and access groups could not be "
+    "read. Register the deployment again"
 )
 
 
@@ -1150,7 +1150,7 @@ async def _unregister(litellm: LiteLLMClient, dep: CustomModelDeployment) -> boo
     """Drop the deployment's LiteLLM entry (best-effort) and forget its id. Its prices and access groups
     are saved for the next entry first; when they cannot be read the entry stays, and the answer is False."""
     try:
-        await keep_entry_values(litellm, dep)
+        await keep_entry_values(dep)
     except Exception:
         logger.warning("LiteLLM entry of %s (%s) could not be read", dep.model_name, dep.litellm_model_id)
         return False

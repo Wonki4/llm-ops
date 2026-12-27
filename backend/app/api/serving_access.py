@@ -371,8 +371,9 @@ async def team_reapply(body: OperatorReapply, dep: Deployment = Depends(managed_
                        litellm: LiteLLMClient = Depends(get_litellm_client)):
     await check_owned_router_scope(db, dep)
     recipe = await deployments._recipe_for(db, dep, str(body.recipe_id))
-    await deployments.apply_deployment_recipe(db, dep, recipe, litellm, user, reveal_live_changes=False)
-    return {"id": dep.id}
+    out = await deployments.apply_deployment_recipe(db, dep, recipe, litellm, user, reveal_live_changes=False)
+    # The other warnings are about what only an admin manages.
+    return {"id": dep.id, "warnings": [w for w in out["warnings"] if w == deployments.ENTRY_NOT_REPLACED]}
 
 
 @router.delete("/api/serving/deployments/{deployment_id}")

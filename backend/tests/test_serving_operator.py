@@ -189,3 +189,16 @@ async def test_delete_finishes_when_litellm_no_longer_has_the_entry(user_client,
     mock_litellm.delete_model = AsyncMock(side_effect=missing)  # what LiteLLM answers for an id it does not have
     mock_litellm.get_model_info = AsyncMock(return_value=[])
     assert (await user_client.delete(f"{BASE}/{dep.id}")).status_code == 200
+
+
+async def test_an_operator_is_told_that_litellm_kept_the_old_entry(user_client, mock_db, monkeypatch):
+    """The other warnings are about storage and the llm-d release, which an operator does not manage."""
+    app.dependency_overrides[serving_scopes] = lambda: [scope(None, "team-dev", "operator")]
+    row = _row(namespace="team-dev")
+    mock_db.scalar.return_value = row
+    monkeypatch.setattr(deployments, "_recipe_for", AsyncMock(return_value=_recipe()))
+    applied = AsyncMock(return_value={"warnings": ["pvc_pending:models", deployments.ENTRY_NOT_REPLACED]})
+    monkeypatch.setattr(deployments, "apply_deployment_recipe", applied)
+    response = await user_client.post(f"{BASE}/{row.id}/reapply", json={"recipe_id": RID})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"id": str(row.id), "warnings": [deployments.ENTRY_NOT_REPLACED]}

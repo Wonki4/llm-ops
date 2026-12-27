@@ -136,7 +136,7 @@ async def test_one_failing_deployment_does_not_discard_the_pass(monkeypatch):
     db.commit.assert_awaited_once()
 
 
-async def test_registration_created_but_unconfirmed_is_adopted_not_duplicated(monkeypatch):
+async def test_registration_created_but_unconfirmed_is_adopted_not_duplicated(monkeypatch, stored_entry):
     """LiteLLM stored the entry but the reply was lost: the retry finds it by its stable id."""
     dep, db = _agg(), _db()
     monkeypatch.setattr(rd, "_registration_failed", _pending_from_events(db))
@@ -147,9 +147,8 @@ async def test_registration_created_but_unconfirmed_is_adopted_not_duplicated(mo
         raise TimeoutError("reply lost")
 
     litellm = MagicMock()
-    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(side_effect=create)
-    litellm.get_model_info = AsyncMock(side_effect=lambda: list(stored))
+    stored_entry.side_effect = lambda model_id: next((e for e in stored if e["model_info"]["id"] == model_id), None)
     k8s = _agg_k8s()
 
     await rd._reconcile_aggregated(db, litellm, k8s, dep)
@@ -160,7 +159,7 @@ async def test_registration_created_but_unconfirmed_is_adopted_not_duplicated(mo
     assert litellm.create_model.await_count == 1 and len(stored) == 1
 
 
-async def test_registration_repeated_after_a_rollback_reuses_the_same_entry():
+async def test_registration_repeated_after_a_rollback_reuses_the_same_entry(stored_entry):
     """The row forgot a successful registration (its savepoint rolled back): same id, no second entry."""
     stored: list[dict] = []
 
@@ -170,9 +169,8 @@ async def test_registration_repeated_after_a_rollback_reuses_the_same_entry():
         return entry
 
     litellm = MagicMock()
-    litellm.get_model_info = AsyncMock(return_value=[])
     litellm.create_model = AsyncMock(side_effect=create)
-    litellm.get_model_info = AsyncMock(side_effect=lambda: list(stored))
+    stored_entry.side_effect = lambda model_id: next((e for e in stored if e["model_info"]["id"] == model_id), None)
     dep = _agg()
 
     first = await rd._register_with_litellm(litellm, dep, idempotent=True)
