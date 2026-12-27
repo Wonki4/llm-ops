@@ -5,6 +5,7 @@ import { appendLatencySample, latencyKey, retiredLatencySamples, type LatencyMet
 import type { PdRole } from "@/lib/pd-serving";
 import { scopeQuery, type ScopedItem, type ServingScope } from "@/lib/serving-scope";
 import { apiFetch } from "@/lib/api";
+import type { PricesPerMillion, SavedPrices } from "@/lib/registration-prices";
 import type { RegistrationState } from "@/lib/serving-registrations";
 import { runSequential } from "@/lib/bulk-review";
 import { LIMITS } from "@/hooks/use-subject-limits";
@@ -1555,6 +1556,7 @@ export interface RegisterExternalServingBody {
   api_base: string;
   append_v1?: boolean;
   api_key?: string;
+  prices_per_million_tokens?: PricesPerMillion | null;
 }
 
 export function useRegisterExternalServing() {
@@ -1614,7 +1616,7 @@ export function useUpdateDeploymentLitellmName(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (litellm_model_name: string | null) =>
-      apiFetch<ModelDeployment>(`/api/model-deployments/${id}`, {
+      apiFetch<ModelDeployment & { warnings?: string[] }>(`/api/model-deployments/${id}`, {
         method: "PUT",
         body: JSON.stringify({ litellm_model_name }),
       }),
@@ -1642,6 +1644,9 @@ export interface DeploymentRegistrationStatus {
   ready: boolean;
   reason: string | null;
   same_name_connections: number | null;
+  /** What an earlier entry had. A registration gives it to the new one. */
+  saved_prices_per_million_tokens: SavedPrices | null;
+  saved_access_groups: string[];
 }
 
 export function useDeploymentRegistration(id: string | null, name: string) {
@@ -1663,18 +1668,16 @@ function invalidateRegistrations(qc: ReturnType<typeof useQueryClient>) {
 }
 
 /**
- * Ask for the deployment to be registered in LiteLLM. `name` undefined keeps the call name;
- * null or "" goes back to the deployment's own name.
+ * Ask for the deployment to be registered in LiteLLM. What is undefined stays as it is; a null name goes
+ * back to the deployment's own name, and null prices register it without prices.
  */
 export function useRegisterDeployment(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name?: string | null) =>
+    mutationFn: ({ name, prices }: { name?: string | null; prices?: PricesPerMillion | null }) =>
       apiFetch<ModelDeployment & { registration_reason: string | null }>(
         `/api/model-deployments/${id}/litellm-registration`,
-        name === undefined
-          ? { method: "POST" }
-          : { method: "POST", body: JSON.stringify({ litellm_model_name: name }) },
+        { method: "POST", body: JSON.stringify({ litellm_model_name: name, prices_per_million_tokens: prices }) },
       ),
     onSuccess: () => invalidateRegistrations(qc),
   });

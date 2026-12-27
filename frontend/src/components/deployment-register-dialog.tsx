@@ -7,8 +7,10 @@ import { toast } from "sonner";
 
 import { useDeploymentRegistration, useModels, useRegisterDeployment } from "@/hooks/use-api";
 import { useDebounced } from "@/hooks/use-debounced";
+import { draftOf, pricesOf, type PriceDraft } from "@/lib/registration-prices";
 import { callName } from "@/lib/serving-registrations";
 import type { ModelDeployment } from "@/types";
+import { RegistrationPriceFields } from "@/components/registration-price-fields";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,7 +23,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-/** Registers a portal deployment in LiteLLM under a call name the person can change. */
+/** Registers a portal deployment in LiteLLM under a call name and at prices the person can change. */
 export function DeploymentRegisterDialog({
   dep,
   onClose,
@@ -33,6 +35,7 @@ export function DeploymentRegisterDialog({
   const tc = useTranslations("adminDeployments");
   const models = useModels();
   const [name, setName] = useState("");
+  const [typed, setTyped] = useState<PriceDraft | null>(null); // null = the saved prices, as they are
   const [error, setError] = useState<string | null>(null);
 
   // Reset the form whenever a different deployment is targeted (state adjusted during render, as in
@@ -42,6 +45,7 @@ export function DeploymentRegisterDialog({
     setPrevId(dep?.id ?? null);
     if (dep) {
       setName(callName(dep));
+      setTyped(null);
       setError(null);
     }
   }
@@ -51,10 +55,12 @@ export function DeploymentRegisterDialog({
   const status = useDeploymentRegistration(dep?.id ?? null, settled);
   const register = useRegisterDeployment(dep?.id ?? "");
   const info = status.data;
+  const draft = typed ?? draftOf(info?.saved_prices_per_million_tokens);
+  const prices = pricesOf(draft);
 
   const submit = () => {
     setError(null);
-    register.mutate(trimmed || null, {
+    register.mutate({ name: trimmed || null, ...(typed && { prices }) }, {
       onSuccess: (answer) => {
         onClose();
         toast.success(t(answer.registration_state === "registered" ? "registerRequested" : "registerWaiting"));
@@ -81,6 +87,10 @@ export function DeploymentRegisterDialog({
               {(models.data ?? []).map(m => <option key={m.model_name} value={m.model_name} />)}
             </datalist>
           </div>
+          <RegistrationPriceFields draft={draft} onChange={setTyped} />
+          {!!info?.saved_access_groups.length && (
+            <p className="text-sm">{t("deploymentRegisterGroups", { groups: info.saved_access_groups.join(", ") })}</p>
+          )}
           {info && <dl className="space-y-2 text-sm">
             <div>
               <dt className="text-xs text-muted-foreground">{t("deploymentRegisterModel")}</dt>
@@ -101,7 +111,7 @@ export function DeploymentRegisterDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{tc("cancel")}</Button>
-          <Button onClick={submit} disabled={!dep || register.isPending} data-testid="register-submit">
+          <Button onClick={submit} disabled={!dep || prices === undefined || register.isPending} data-testid="register-submit">
             {register.isPending && <Loader2 className="size-4 animate-spin" />}
             {tc("submitRegister")}
           </Button>

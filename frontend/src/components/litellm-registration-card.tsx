@@ -34,14 +34,17 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   function save() {
     if (dep.litellm_model_id && !confirm(t("litellmRenameConfirm", { name: next ?? dep.model_name }))) return;
     rename.mutate(next, {
-      onSuccess: (saved) => toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess")),
+      onSuccess: (saved) => {
+        if (saved.warnings?.length) saved.warnings.forEach((warning) => toast.warning(warning));
+        else toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess"));
+      },
       onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
     });
   }
 
   function register() {
     if (hasEntry && !confirm(t("litellmReregisterConfirm"))) return;
-    registerDeployment.mutate(undefined, {
+    registerDeployment.mutate({}, {
       // `hasEntry` is this render's value, so it says whether there was an entry before the press.
       onSuccess: (result) => toast.success(t(
         hasEntry ? "litellmReregisterSuccess"

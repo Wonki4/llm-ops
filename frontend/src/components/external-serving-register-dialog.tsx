@@ -6,6 +6,8 @@ import { useTranslations } from "next-intl";
 
 import { ExternalServing, useRegisterExternalServing } from "@/hooks/use-api";
 import { RegistrationPreview, useRegistrationPreview } from "@/components/litellm-registration-preview";
+import { RegistrationPriceFields } from "@/components/registration-price-fields";
+import { draftOf, pricesOf } from "@/lib/registration-prices";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,6 +38,7 @@ export function ExternalServingRegisterDialog({
   const [apiBase, setApiBase] = useState("");
   const [appendV1, setAppendV1] = useState(true);
   const [apiKey, setApiKey] = useState("");
+  const [typed, setTyped] = useState(draftOf(null));
   const [error, setError] = useState<string | null>(null);
 
   // Reset the form whenever a different serving is targeted. Adjusting state
@@ -51,6 +54,7 @@ export function ExternalServingRegisterDialog({
       setApiBase("");
       setAppendV1(true);
       setApiKey("");
+      setTyped(draftOf(null));
       setError(null);
     }
   }
@@ -66,11 +70,13 @@ export function ExternalServingRegisterDialog({
   } : null;
   const preview = useRegistrationPreview("/api/model-deployments/external/register-preview", draft);
 
+  const prices = pricesOf(typed);
+
   const submit = () => {
     if (!draft || !preview.data) return;
     setError(null);
     register.mutate(
-      { ...draft, ...(apiKey ? { api_key: apiKey } : {}) },
+      { ...draft, ...(apiKey ? { api_key: apiKey } : {}), prices_per_million_tokens: prices },
       {
         onSuccess: () => onClose(),
         onError: (e: Error) => setError(t("registerFailed", { message: e.message })),
@@ -111,12 +117,13 @@ export function ExternalServingRegisterDialog({
             <input type="checkbox" checked={appendV1} onChange={(e) => setAppendV1(e.target.checked)} />
             {t("appendV1")}
           </label>
+          <RegistrationPriceFields draft={typed} onChange={setTyped} />
           <RegistrationPreview preview={preview} />
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{t("cancel")}</Button>
-          <Button onClick={submit} disabled={!preview.data || register.isPending}>
+          <Button onClick={submit} disabled={!preview.data || prices === undefined || register.isPending}>
             {register.isPending && <Loader2 className="size-4 animate-spin" />}
             {t("submitRegister")}
           </Button>
