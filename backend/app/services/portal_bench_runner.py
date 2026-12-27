@@ -113,6 +113,8 @@ class Sample:
     e2el: float
     tpot: float | None
     itls: list
+    # Of the inputs, as the server says. vLLM may leave it out when there were none.
+    cached: int | None = None
 
 
 async def stream(session, url, payload):
@@ -159,6 +161,7 @@ async def stream(session, url, payload):
         (time.perf_counter() - start) * 1000,
         (times[-1] - times[0]) / (outputs - 1) if outputs > 1 and len(times) > 1 else None,
         itls,
+        (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
     )
 
 
@@ -292,6 +295,8 @@ def summarize(samples, duration, goodput, slo=None):
         output_throughput=outputs / duration,
         total_token_throughput=(inputs + outputs) / duration,
     )
+    if any(s.cached is not None for s in samples):
+        metrics["total_cached_tokens"] = sum(s.cached or 0 for s in samples)
     for key in ("ttft", "tpot", "e2el", "itl"):
         vals = sorted(v for s in samples for v in (s.itls if key == "itl" else [getattr(s, key)]) if v is not None)
         if vals:
@@ -641,6 +646,9 @@ def confirmed_metrics(rounds):
     ):
         if all(key in r for r in rounds):
             metrics[key] = sum(r[key] for r in rounds)
+    # A round in which no answer named any had none, if the server names them at all.
+    if any("total_cached_tokens" in r for r in rounds):
+        metrics["total_cached_tokens"] = sum(r.get("total_cached_tokens", 0) for r in rounds)
     duration = metrics["duration"]
     metrics["all_rates"] = rates(
         metrics["completed"], metrics["total_input_tokens"], metrics["total_output_tokens"], duration

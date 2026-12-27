@@ -19,6 +19,7 @@ Every interval:
 6. Severity warning/error events fan out to Slack once.
 7. Replica counts follow the cluster: the row takes ``spec.replicas`` as read, so
    a ``kubectl scale`` or an autoscaler is the count, not a rollout in progress.
+   The ready counts are written down over time (``replica_history``).
 8. Engine image and argument changes made in the cluster are stored on the row
    (``live_changes``) and alerted once per distinct change.
 
@@ -64,6 +65,7 @@ from app.services.model_deployment_manifests import (
     k8s_resource_names,
     owner_of,
 )
+from app.services.replica_history import Seen, note_replicas, ready_counts
 from app.services.serving_names import model_label
 
 logger = logging.getLogger(__name__)
@@ -200,8 +202,7 @@ async def _router_target(db: AsyncSession, dep: CustomModelDeployment) -> tuple[
     if health != "Healthy" or sync != "Synced":
         reason = live.get("status_message")
         return None, f"router '{stack.name}' is {sync}/{health}" + (f": {reason}" if reason else "")
-    path = (dep.ingress_path or "").rstrip("/") if aggregated_router.enabled(dep) else ""
-    return f"https://{llmd_stacks.ingress_host(stack)}{path}", None
+    return llmd_stacks.router_base(dep, stack), None
 
 
 def _router_reaches_pods(dep: CustomModelDeployment, pods_status: str, observed: dict) -> bool:
@@ -420,6 +421,7 @@ async def reconcile_once() -> dict:
     polled = 0
     transitions = 0
     registered = 0
+    seen: list[Seen] = []
 
     litellm = LiteLLMClient()
     try:
@@ -436,6 +438,7 @@ async def reconcile_once() -> dict:
                         k8s = await k8s_for_cluster(db, dep.cluster_id)
                         one_pass = _reconcile_pd if pd_serving.is_pd(dep) else _reconcile_aggregated
                         t, r = await one_pass(db, litellm, k8s, dep)
+                        noted = Seen(dep.id, datetime.now(UTC), ready_counts(dep))
                 except K8sNotConfigured:
                     logger.warning("K8s not configured; skipping reconciler pass")
                     return {"polled": 0, "transitions": 0, "registered": 0, "skipped": True}
@@ -445,9 +448,14 @@ async def reconcile_once() -> dict:
                 except Exception:
                     logger.exception("Reconciling %s failed; continuing with the other deployments", name)
                     continue
+                seen.append(noted)
                 transitions += t
                 registered += r
 
+            await db.commit()
+            # Apart from the pass, which may wait long for a cluster: until it ended, no deployment whose
+            # history it had written could be deleted.
+            await note_replicas(db, seen)
             await db.commit()
     except Exception:
         logger.exception("Reconciler pass failed")

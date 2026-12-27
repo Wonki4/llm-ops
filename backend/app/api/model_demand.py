@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.key_limits import effective_model_limits
@@ -15,12 +15,16 @@ from app.auth.deps import get_current_user, require_super_user
 from app.auth.permissions import get_team_access, require_team_admin
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.config import settings
-from app.db.models.custom_benchmark_run import CustomBenchmarkRun
-from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
-from app.services.deployment_capacity import DEFAULT_NO_AFFINITY_DISCOUNT, deployment_evidence
-from app.services.litellm_registration import registration_preview
+from app.services.deployment_capacity import (
+    DEFAULT_NO_AFFINITY_DISCOUNT,
+    deployment_evidence,
+    live_deployments,
+    load_measurements,
+)
+from app.services.litellm_registration import names_routed_to
+from app.services.llmd_stacks import router_bases
 from app.services.model_demand import (
     DIMENSIONS,
     Consumer,
@@ -156,24 +160,16 @@ async def submit(
     return value
 
 
-def capacity_evidence(run, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT):
+def capacity_evidence(
+    measurement, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT, router_base=None
+):
     """The deployment-level judgement plus the alias condition: ``(entry, None)`` or ``(None, reason)``."""
-    evidence, reason = deployment_evidence(run, dep, discount_percent)
+    evidence, reason = deployment_evidence(measurement, dep, discount_percent)
     if evidence is None:
         return None, reason
-    best = ((run.result or {}).get("capacity_search") or {}).get("best") or {}
-    intended = registration_preview(dep)
-    endpoint = intended["api_base"].rstrip("/")
-    aliases = {}
-    for row in connections:
-        name = row.get("model_name")
-        params = row.get("litellm_params") or {}
-        if name:
-            matches = (params.get("api_base") or "").rstrip("/") == endpoint and params.get("model") == intended[
-                "litellm_model"
-            ]
-            aliases[name] = aliases.get(name, True) and matches
-    names = sorted(name for name, same in aliases.items() if same)
+    run = measurement.run
+    best = run.result["capacity_search"]["best"]
+    names = names_routed_to(dep, connections, router_base)
     if not names:
         return None, "alias_shared"
     params = run.params or {}
@@ -182,58 +178,39 @@ def capacity_evidence(run, dep, connections, discount_percent=DEFAULT_NO_AFFINIT
         "deployment_id": dep.id,
         "deployment": dep.model_name,
         "aliases": names,
-        "rates": evidence["rates"],
-        "measured_rates": evidence["measured_rates"],
-        "scaling": evidence["scaling"],
+        **{key: evidence[key] for key in ("rates", "measured_rates", "scaling", "source", "workload")},
         "created_at": run.created_at,
         "cluster_id": run.cluster_id,
         "namespace": dep.namespace,
         "preset": params.get("preset") or params.get("preset_id"),
-        "workload": {
-            k: params[k]
-            for k in (
-                "random_input_len",
-                "random_output_len",
-                "max_concurrency",
-                "cache_ratio",
-                "input_length_mode",
-                "input_len",
-                "output_len",
-                "max_model_len",
-                "dataset_name",
-                "workload_type",
-                "scenario",
-            )
-            if k in params and isinstance(params[k], (str, int, float))
-        },
         "mixed_profiles": best.get("mixed_profiles") or [],
         "repetitions": best.get("repetitions"),
     }, None
 
 
-def eligible_capacity(run, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT):
-    return capacity_evidence(run, dep, connections, discount_percent)[0]
+PAGE = 100  # measurements read per request
 
 
-async def capacities(db, litellm, run_id=None, offset=0):
-    stmt = (
-        select(CustomBenchmarkRun, CustomModelDeployment)
-        .join(CustomModelDeployment, CustomBenchmarkRun.deployment_id == CustomModelDeployment.id)
-        .where(CustomBenchmarkRun.status == "succeeded", CustomBenchmarkRun.result.has_key("capacity_search"))
-        .order_by(CustomBenchmarkRun.created_at.desc(), CustomBenchmarkRun.id.desc())
-    )
-    if run_id:
-        stmt = stmt.where(CustomBenchmarkRun.id == run_id)
-    raw = (await db.execute(stmt.offset(offset).limit(101))).all()
-    if not raw:
+async def capacities(db, litellm, run_id=None, deployment_id=None, offset=0):
+    """One entry per measurement and deployment it counts for: a validated recipe can serve several."""
+    deployments = [d for d in await live_deployments(db) if deployment_id in (None, d.id)]
+    measurements = await load_measurements(db, deployments=deployments, run_id=run_id, offset=offset, limit=PAGE + 1)
+    if not measurements:
         return [], None
     try:
         connections = await litellm.get_model_info()
     except Exception as exc:
         raise HTTPException(502, "Could not verify the current proxy connections") from exc
     discount = await no_affinity_discount(db)
-    items = [entry for run, dep in raw[:100] if (entry := eligible_capacity(run, dep, connections, discount))]
-    return items, offset + 100 if len(raw) > 100 else None
+    routers = await router_bases(db, deployments)
+    items = [
+        entry
+        for measurement in measurements[:PAGE]
+        for dep in deployments
+        if measurement.concerns(dep)
+        and (entry := capacity_evidence(measurement, dep, connections, discount, routers.get(dep.id))[0])
+    ]
+    return items, offset + PAGE if len(measurements) > PAGE else None
 
 
 @router.get("/baselines")
@@ -249,6 +226,7 @@ async def baselines(
 
 class Simulation(BaseModel):
     run_id: UUID
+    deployment_id: UUID
     consumers: list[Consumer] = Field(min_length=1, max_length=64)
     reserve_percent: float = Field(default=20, ge=0, lt=100)
     days: int = Field(default=7, ge=1, le=90)
@@ -312,7 +290,7 @@ async def simulate(
     proxy=Depends(get_litellm_db),
     litellm=Depends(get_litellm_client),
 ):
-    items, _ = await capacities(db, litellm, body.run_id)
+    items, _ = await capacities(db, litellm, body.run_id, body.deployment_id)
     if not items:
         raise HTTPException(409, "The selected run has no confirmed capacity for this live deployment")
     benchmark = items[0]
@@ -325,7 +303,12 @@ async def simulate(
             rows = await forecasts(db, target, body.on_date)
             demand = rows[0]["rates"] if rows else None
         else:
-            demand = (await observed(proxy, target, body.days))[target.source]
+            seen = await observed(proxy, target, body.days)
+            if seen["coverage"] == "too_long":
+                raise HTTPException(
+                    422, f"The request log of {body.days} days is too long to read. Choose a shorter period"
+                )
+            demand = seen[target.source]
         if demand is None or any(demand[k] is None for k in DIMENSIONS):
             raise HTTPException(422, f"No complete {target.source} demand for {target.subject} / {target.model}")
         demands.append(demand)

@@ -126,6 +126,22 @@ def test_validation_pins_one_search_per_candidate_requires_confirmations():
     assert len(measurement_plan(previous)) == 3
 
 
+def test_cached_tokens_are_added_up_where_any_were_reported():
+    def answered(*cached):
+        return runner.summarize([runner.Sample(100, 10, 50, 400, 20, [], n) for n in cached], 60, None, SLO)
+
+    assert answered(90, None, 0)["total_cached_tokens"] == 90
+    assert answered(0)["total_cached_tokens"] == 0
+    assert "total_cached_tokens" not in answered(None, None)
+
+    def confirmed(*rounds):
+        one = point(1)
+        return runner.confirmed_metrics([one if n is None else {**one, "total_cached_tokens": n} for n in rounds])
+
+    assert confirmed(90, None, 60)["total_cached_tokens"] == 150
+    assert "total_cached_tokens" not in confirmed(None, None)
+
+
 def test_retained_capacity_numbers_are_not_rewritten_by_numeric_env_secrets():
     from app.services.validation_runtime import scrub
 

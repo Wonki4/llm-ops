@@ -8,12 +8,15 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { baselineKey, countsMessage } from "@/lib/capacity-scaling";
 import { createRequestKey } from "@/lib/request-key";
 import { apiFetch } from "@/lib/api";
 import { useModels } from "@/hooks/use-api";
+import type { CapacityScaling } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import { CapacityBasis } from "@/components/deployment-capacity";
 import { ModelLimitEditor } from "@/components/model-limit-editor";
 
 type Scope = "user" | "personal" | "team" | "key";
@@ -55,13 +58,15 @@ type Demand = {
 };
 type Baseline = {
   id: string;
+  deployment_id: string;
   deployment: string;
   namespace: string;
   aliases: string[];
   preset: string | null;
   rates: Rates;
-  // Set when the rates were scaled from a measurement taken at another replica count.
-  scaling?: { measured_replicas: number; replicas: number } | null;
+  measured_rates: Rates;
+  // Set when the rates were scaled from a measurement taken at other replica counts.
+  scaling: CapacityScaling | null;
   created_at: string;
   workload: Record<string, string | number>;
 };
@@ -90,6 +95,13 @@ type KeyOption = {
 };
 
 const metrics = ["rpm", "input_tpm", "output_tpm"] as const;
+
+/** Limits are whole numbers; the deployment screens show the same. */
+const whole = (r: Rates): Rates => ({
+  rpm: Math.floor(r.rpm),
+  input_tpm: Math.floor(r.input_tpm),
+  output_tpm: Math.floor(r.output_tpm),
+});
 
 function RateTable({
   rows,
@@ -246,6 +258,9 @@ function DemandDetails({
   const data = useQuery({
     queryKey: ["model-demand", target, days],
     queryFn: () => apiFetch<Demand>("/api/model-demand?" + params),
+    // Each time reads LiteLLM's whole request log of the period.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const obs = data.data?.observed,
     limits = data.data?.current_limits;
@@ -283,7 +298,9 @@ function DemandDetails({
               : t(
                   obs.coverage === "unavailable"
                     ? "logsUnavailable"
-                    : "noCoverage",
+                    : obs.coverage === "too_long"
+                      ? "logsTooLong"
+                      : "noCoverage",
                 )}{" "}
             {t("missing", {
               tokens: obs.missing_tokens ?? "—",
@@ -400,6 +417,7 @@ function ForecastForm({ target }: { target: Target }) {
 
 function Simulator({ target, days }: { target: Target; days: number }) {
   const t = useTranslations("modelDemand");
+  const tc = useTranslations("deploymentCapacity");
   const cache = useQueryClient();
   const [open, setOpen] = useState(false);
   const runs = useInfiniteQuery({
@@ -412,7 +430,7 @@ function Simulator({ target, days }: { target: Target; days: number }) {
       ),
     getNextPageParam: (p) => p.next_offset,
   });
-  const [run, setRun] = useState("");
+  const [chosen, setChosen] = useState("");
   const [reserve, setReserve] = useState("20");
   const [onDate, setOnDate] = useState(new Date().toISOString().slice(0, 10));
   const [consumers, setConsumers] = useState<Consumer[]>([
@@ -424,9 +442,10 @@ function Simulator({ target, days }: { target: Target; days: number }) {
     runs.data?.pages
       .flatMap((p) => p.items)
       .filter((r) => r.aliases.includes(target.model)) ?? [];
-  const baseline = items.find((b) => b.id === run);
+  const baseline = items.find((b) => baselineKey(b) === chosen);
   const request = JSON.stringify({
-    run_id: run,
+    run_id: baseline?.id,
+    deployment_id: baseline?.deployment_id,
     days,
     on_date: onDate,
     reserve_percent: Number(reserve),
@@ -453,17 +472,18 @@ function Simulator({ target, days }: { target: Target; days: number }) {
       </summary>
       {open && (
         <div className="mt-3 space-y-4">
-          <label>
+          <label className="block">
             {t("benchmark")}
             <FormSelect
-              value={run}
+              className="w-full"
+              value={chosen}
               onValueChange={(v) => {
-                setRun(v);
+                setChosen(v);
                 setDraft(null);
               }}
             >
               {items.map((r) => (
-                <FormSelectItem key={r.id} value={r.id}>
+                <FormSelectItem key={baselineKey(r)} value={baselineKey(r)}>
                   {r.deployment} · {r.namespace} ·{" "}
                   {r.preset ||
                     t("profileSummary", {
@@ -473,7 +493,8 @@ function Simulator({ target, days }: { target: Target; days: number }) {
                       cache: r.workload.cache_ratio ?? "—",
                     })}{" "}
                   · {new Date(r.created_at).toLocaleString()}
-                  {r.scaling ? ` · ${t("scaled")}` : ""}
+                  {r.scaling &&
+                    ` · ${tc("badgeScaled")} · ${tc(...countsMessage(r.scaling))}`}
                 </FormSelectItem>
               ))}
             </FormSelect>
@@ -488,6 +509,15 @@ function Simulator({ target, days }: { target: Target; days: number }) {
           {runs.isSuccess && items.length === 0 && <p>{t("noBaseline")}</p>}
           {baseline && (
             <>
+              <CapacityBasis scaling={baseline.scaling} />
+              <RateTable
+                rows={[
+                  { name: tc("rowMeasured"), rates: whole(baseline.measured_rates) },
+                  ...(baseline.scaling
+                    ? [{ name: tc("rowScaled"), rates: whole(baseline.rates) }]
+                    : []),
+                ]}
+              />
               <div className="flex flex-wrap gap-3">
                 <label>
                   {t("reserve")}

@@ -11,8 +11,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api import model_demand as api
+from app.api.benchmarks import _serving_snapshot
+from app.db.models.custom_benchmark_run import CustomBenchmarkRun
+from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import GlobalRole
 from app.services import deployment_capacity as dc
+from app.services import model_demand as service
+from app.services.benchmark_credentials import public_snapshot
+from app.services.capacity_identity import deployment_identity
+from app.services.litellm_registration import names_routed_to, registration_preview
 from app.services.model_demand import (
     Consumer,
     DemandScope,
@@ -72,48 +79,33 @@ async def test_permissions_and_overlapping_consumers():
     await api.disjoint_consumers(
         [Consumer(**TEAM), Consumer(scope="personal", subject="u1", model=TEAM["model"])], None
     )
-    with pytest.raises(ValidationError):
-        api.Simulation(run_id=uuid4(), consumers=[Consumer(**TEAM), Consumer(**TEAM)])
+    with pytest.raises(ValidationError, match="Duplicate"):
+        api.Simulation(run_id=uuid4(), deployment_id=uuid4(), consumers=[Consumer(**TEAM), Consumer(**TEAM)])
 
 
-def _capacity_case(monkeypatch):
-    monkeypatch.setattr(dc, "measurement_matches", lambda run, dep: True)
-    from app.api import benchmarks
-
-    monkeypatch.setattr(benchmarks, "_serving_snapshot", lambda _: {"image": "A", "engine_args": {"dtype": "auto"}})
-    monkeypatch.setattr(
-        api, "registration_preview", lambda _: {"api_base": "https://server/v1", "litellm_model": "hosted_vllm/a"}
-    )
-    dep = SimpleNamespace(
-        id=uuid4(),
-        cluster_id=uuid4(),
-        namespace="ns",
-        ready_replicas=1,
-        status="Ready",
-        serving_mode="aggregated",
-        replicas=1,
-        model_name="a",
-        llmd_release_id=None,  # no llm-d router
-    )
+def _capacity_case(**fields):
+    """A serving as measured by a benchmark of its own, and the proxy's current connections."""
+    dep = CustomModelDeployment(**{
+        **dict(
+            id=uuid4(), cluster_id=uuid4(), namespace="ns", model_name="a", model_path="/models/a", engine="vllm",
+            image="A", engine_args={}, env={}, replicas=1, ready_replicas=1, status="Ready", serving_mode="aggregated",
+            gpu_count=1, gpu_resource_key="nvidia.com/gpu", ingress_host="server", ingress_path="/",
+        ),
+        **fields,
+    })
     result = {
         "scope": "deployment",
         "confirmed": True,
         "best": {"slo_rates": {"rpm": 6, "input_tpm": 600000, "output_tpm": 6000}},
     }
-    run = SimpleNamespace(
-        id=uuid4(),
-        cluster_id=dep.cluster_id,
-        k8s_namespace="ns",
-        serving_snapshot={"image": "A", "engine_args": {"dtype": "auto"}},
-        ephemeral=True,
-        validation_attempt_id=None,
-        result={"capacity_search": result},
-        params={},
-        created_at=None,
+    run = CustomBenchmarkRun(
+        id=uuid4(), cluster_id=dep.cluster_id, deployment_id=dep.id, k8s_namespace="ns", ephemeral=True,
+        serving_snapshot=public_snapshot(_serving_snapshot(dep)), result={"capacity_search": result},
+        params={"_capacity_identity": deployment_identity(dep)},
     )
 
     def row(name, base):
-        return {"model_name": name, "litellm_params": {"api_base": base, "model": "hosted_vllm/a"}}
+        return {"model_name": name, "litellm_params": {"api_base": base, "model": "hosted_vllm//models/a"}}
 
     rows = [
         row("a", "https://server/v1"),
@@ -121,44 +113,49 @@ def _capacity_case(monkeypatch):
         row("mixed", "https://server/v1"),
         row("mixed", "https://other/v1"),
     ]
-    return dep, run, result, rows
+    return dep, dc.Measurement(run), result, rows
 
 
-def test_baseline_requires_isolation_and_exclusive_live_routes(monkeypatch):
-    dep, run, result, rows = _capacity_case(monkeypatch)
-    assert api.eligible_capacity(run, dep, rows)["aliases"] == ["a", "b"]
-    run.serving_snapshot["image"] = "old"
-    assert api.eligible_capacity(run, dep, rows) is None
-    run.serving_snapshot["image"] = "A"
-    run.ephemeral = False
-    assert api.eligible_capacity(run, dep, rows) is None
-    run.ephemeral = True
-    result["scope"] = "endpoint"
-    assert api.eligible_capacity(run, dep, rows) is None
-
-
-def test_capacity_evidence_adds_only_the_alias_condition(monkeypatch):
-    dep, run, result, rows = _capacity_case(monkeypatch)
-    entry, reason = api.capacity_evidence(run, dep, rows)
+def test_capacity_evidence_adds_only_the_alias_condition():
+    dep, measurement, result, rows = _capacity_case()
+    entry, reason = api.capacity_evidence(measurement, dep, rows)
     assert reason is None and entry["aliases"] == ["a", "b"]
-    assert entry == api.eligible_capacity(run, dep, rows)
-    assert api.capacity_evidence(run, dep, [rows[2], rows[3]]) == (None, "alias_shared")
-    assert api.capacity_evidence(run, dep, []) == (None, "alias_shared")
-    run.serving_snapshot["image"] = "old"
-    assert api.capacity_evidence(run, dep, rows) == (None, "snapshot_changed")
+    assert (entry["id"], entry["deployment_id"]) == (measurement.run.id, dep.id)
+    assert api.capacity_evidence(measurement, dep, [rows[2], rows[3]]) == (None, "alias_shared")
+    assert api.capacity_evidence(measurement, dep, []) == (None, "alias_shared")
+    # A search through an endpoint that no validation attempt owns may have measured other servings too.
+    result["scope"] = "endpoint"
+    assert api.capacity_evidence(measurement, dep, rows) == (None, "unconfirmed")
+
+
+def test_a_name_belongs_to_a_deployment_only_with_all_its_connections():
+    dep, _, _, rows = _capacity_case()
+    here = rows[0]["litellm_params"]
+    nameless = {"model_name": None, "litellm_params": here}
+    elsewhere = {"model_name": "c", "litellm_params": {**here, "api_base": "https://other/v1"}}
+    other_model = {"model_name": "d", "litellm_params": {**here, "model": "hosted_vllm/b"}}
+    assert names_routed_to(dep, [*rows, elsewhere, other_model, nameless, {"model_name": "e"}]) == ["a", "b"]
+    assert names_routed_to(dep, []) == []
+
+
+def test_a_name_leads_to_a_deployment_at_the_address_of_its_router():
+    dep, _, _, rows = _capacity_case()
+    at_router = {"model_name": "r", "litellm_params": {**rows[0]["litellm_params"], "api_base": "https://router/v1"}}
+    assert names_routed_to(dep, [*rows, at_router], "https://router") == ["r"]
 
 
 async def test_simulation_never_writes_and_unknown_tpm_stays_unknown(monkeypatch):
-    rates = forecast().rates()
-    monkeypatch.setattr(
-        api, "capacities", AsyncMock(return_value=([{"aliases": [TEAM["model"], "b"], "rates": rates}], None))
-    )
+    rates, chosen = forecast().rates(), uuid4()
+    baseline = {"aliases": [TEAM["model"], "b"], "rates": rates}
+    monkeypatch.setattr(api, "capacities", AsyncMock(return_value=([baseline], None)))
     monkeypatch.setattr(api, "forecasts", AsyncMock(return_value=[{"rates": rates}]))
     monkeypatch.setattr(api, "token_accounting", AsyncMock(return_value=None))
     monkeypatch.setattr(api, "live_limits", AsyncMock(return_value={"rpm": 1, "tpm": 2}))
     proxy = AsyncMock()
     result = await api.simulate(
-        api.Simulation(run_id=uuid4(), consumers=[Consumer(**TEAM), Consumer(**(TEAM | {"model": "b"}))]),
+        api.Simulation(
+            run_id=uuid4(), deployment_id=chosen, consumers=[Consumer(**TEAM), Consumer(**(TEAM | {"model": "b"}))]
+        ),
         ADMIN,
         AsyncMock(),
         AsyncMock(),
@@ -256,9 +253,55 @@ async def test_observed_request_minutes_and_forecasts_in_postgres(postgres):
     assert len(await forecasts(db, target)) == 1
 
 
+async def test_a_log_that_is_too_long_to_read_is_let_go(postgres, monkeypatch):
+    """LiteLLM needs its database for every call."""
+    db = postgres
+    await db.execute(
+        text("""INSERT INTO "LiteLLM_SpendLogs" SELECT timestamp '2026-06-01' + n * interval '0.1 second',
+             'u1','A','k','shared/model',100,1,'success' FROM generate_series(1, 200000) n""")
+    )
+    now, target = datetime(2026, 6, 2, tzinfo=UTC), DemandScope(**TEAM)
+    assert (await observed(db, target, 7, now))["requests"] == 200_000
+    monkeypatch.setattr(service, "LONGEST", "1ms")
+    stopped = await observed(db, target, 7, now)
+    assert (stopped["coverage"], stopped["peak"], stopped["p95"]) == ("too_long", None, None)
+    assert await forecasts(db, target) == []  # the session goes on
+
+
+async def test_the_log_is_read_on_one_core_and_for_half_a_minute_at_most(postgres):
+    db, seen = postgres, []
+    execute = db.execute
+
+    async def watched(statement, *args, **kwargs):
+        if "LiteLLM_SpendLogs" in str(statement):
+            for name in ("max_parallel_workers_per_gather", "statement_timeout"):
+                seen.append((await execute(text(f"SHOW {name}"))).scalar())
+        return await execute(statement, *args, **kwargs)
+
+    db.execute = watched
+    try:
+        await observed(db, DemandScope(**TEAM), 7)
+    finally:
+        del db.execute
+    assert seen == ["0", "30s"]
+
+
+async def test_a_simulation_tells_that_the_log_is_too_long(monkeypatch):
+    monkeypatch.setattr(api, "capacities", AsyncMock(return_value=([{"aliases": [TEAM["model"]]}], None)))
+    monkeypatch.setattr(api, "disjoint_consumers", AsyncMock())
+    stopped = {"coverage": "too_long", "peak": None, "p95": None}
+    monkeypatch.setattr(api, "observed", AsyncMock(return_value=stopped))
+    body = api.Simulation(
+        run_id=uuid4(), deployment_id=uuid4(), days=30, on_date=date(2026, 6, 1), reserve_percent=20,
+        consumers=[Consumer(**TEAM, source="peak")],
+    )  # fmt: skip
+    with pytest.raises(HTTPException) as told:
+        await api.simulate(body, None, None, None, None)
+    assert told.value.status_code == 422
+    assert told.value.detail == "The request log of 30 days is too long to read. Choose a shorter period"
+
+
 async def test_published_validation_producer_to_allocation():
-    """Exercise the actual producer when the independent capacity-search PR is installed."""
-    pytest.importorskip("app.services.capacity_identity")
     import time
     from unittest.mock import Mock
 
@@ -266,7 +309,7 @@ async def test_published_validation_producer_to_allocation():
     from app.services.validation_runtime import prepare_benchmark
 
     attempt = SimpleNamespace(id=uuid4())
-    dep = api.CustomModelDeployment(
+    dep = CustomModelDeployment(
         id=uuid4(),
         cluster_id=uuid4(),
         namespace="tenant-ns",
@@ -318,22 +361,23 @@ async def test_published_validation_producer_to_allocation():
     result = {}
     await runner.search_rates(run.params, options, result, measure, time.monotonic() + 30, "deployment")
     run.result = result
-    upstream = api.registration_preview(dep)
+    upstream = registration_preview(dep)
     conns = [
         {"model_name": name, "litellm_params": {"api_base": upstream["api_base"], "model": upstream["litellm_model"]}}
         for name in ("A", "B")
     ]
-    assert api.eligible_capacity(run, dep, conns) is None
+    measurement = dc.Measurement(run)
+    assert api.capacity_evidence(measurement, dep, conns) == (None, "superseded")
     dep.validation_state = "published"
     dep.litellm_model_id = str(uuid4())
-    entry = api.eligible_capacity(run, dep, conns)
+    entry, _ = api.capacity_evidence(measurement, dep, conns)
     assert entry["rates"] == {"rpm": 6, "input_tpm": 600000, "output_tpm": 6000}
     assert entry["aliases"] == ["A", "B"] and entry["repetitions"] == 3
     dep.ready_replicas = 1
-    assert api.eligible_capacity(run, dep, conns) is None
+    assert api.capacity_evidence(measurement, dep, conns) == (None, "not_ready")
     dep.ready_replicas = 2
     dep.env = {"MODE": "b"}
-    assert api.eligible_capacity(run, dep, conns) is None
+    assert api.capacity_evidence(measurement, dep, conns) == (None, "config_changed")
 
 
 def test_workload_mixes_require_measured_proportions():

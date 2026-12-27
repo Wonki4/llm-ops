@@ -63,6 +63,13 @@ async def test_reads_return_engine_records_and_the_record_annotation():
     assert full["resource_version"] == "41" and status["desired"] == 2
 
 
+async def test_the_read_of_a_status_does_not_wait_for_ever():
+    """The reconciler reads every deployment in turn. One cluster that does not answer would stop it for all."""
+    apps = MagicMock(read_namespaced_deployment_status=AsyncMock(return_value=_deployment()))
+    await _call(apps, "read_deployment_status", "ns", "d")
+    assert apps.read_namespaced_deployment_status.await_args.kwargs["_request_timeout"] == 10
+
+
 async def test_a_deployment_the_portal_never_recorded_reads_as_none():
     deployment = _deployment()
     deployment.metadata.annotations = None

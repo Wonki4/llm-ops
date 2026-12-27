@@ -332,7 +332,7 @@ class K8sClient:
         api_client = await self._api_client()
         try:
             apps = client.AppsV1Api(api_client)
-            dep = await apps.read_namespaced_deployment_status(name=name, namespace=namespace)
+            dep = await apps.read_namespaced_deployment_status(name=name, namespace=namespace, _request_timeout=10)
             return {
                 "ready": int(dep.status.ready_replicas or 0),
                 "desired": int(dep.spec.replicas or 0),

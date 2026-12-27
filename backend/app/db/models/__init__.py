@@ -6,6 +6,7 @@ from app.db.models.custom_latency_cache import CustomLatencyCache  # noqa: F401
 from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_budget import CustomModelBudget
+from app.db.models.custom_model_capacity import CustomDeploymentReplicas, CustomModelCapacity, CustomModelMinute
 from app.db.models.custom_model_catalog import CustomModelCatalog
 from app.db.models.custom_model_cost_schedule import CustomAppliedCostSchedule
 from app.db.models.custom_model_metadata import CustomModelMetadata  # noqa: F401
@@ -34,7 +35,10 @@ __all__ = [
     "CustomTeamJoinRequest",
     "CustomModelCatalog",
     "CustomAppliedCostSchedule",
+    "CustomDeploymentReplicas",
     "CustomModelBudget",
+    "CustomModelCapacity",
+    "CustomModelMinute",
     "CustomModelRateLimit",
     "CustomModelSpend",
     "CustomModelSpendDay",
