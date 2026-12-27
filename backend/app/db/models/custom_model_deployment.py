@@ -37,10 +37,14 @@ class CustomModelDeployment(CustomBase):
     # Not unique: LiteLLM load-balances deployments that share a name.
     litellm_model_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
     litellm_api_base: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # USD per token LiteLLM bills this deployment at, sent as model_info on every
-    # registration: input_cost_per_token, output_cost_per_token, cache_read_input_token_cost.
+    # USD per token LiteLLM bills this deployment at, by the names of its litellm_params
+    # (input_cost_per_token, ...), sent with every registration. While there is an entry, the
+    # prices of the entry count, and they are read into this before it is replaced or removed.
     # Null: no prices of its own.
     litellm_prices: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # The access groups of the entry that was removed, for the next one. Null while there is an
+    # entry: then only LiteLLM knows them.
+    litellm_access_groups: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     namespace: Mapped[str] = mapped_column(String(128), nullable=False, default="default", server_default="default")
     # Which registered K8s cluster this deployment runs on. Null = portal default
     # (mounted kubeconfig). RESTRICT: a cluster can't be deleted while in use.

@@ -103,10 +103,11 @@ def _registration_id(dep: CustomModelDeployment, payload: dict) -> str:
 
     Deterministic, so repeating a registration finds the entry it already made;
     a change in what LiteLLM must be told gives a new id, never a stale entry.
+    Access groups are not part of it: LiteLLM changes those on the entry itself.
     """
     fields = {k: payload.get(k) for k in ("model_name", "litellm_model", "api_base")}
-    if payload.get("model_info"):  # only rows with prices, so other rows keep the ids they have
-        fields["prices"] = payload["model_info"]
+    if payload.get("extra_params"):  # only rows with prices, so other rows keep the ids they have
+        fields["prices"] = payload["extra_params"]
     return str(uuid.uuid5(dep.id, json.dumps(fields, sort_keys=True)))
 
 
@@ -126,19 +127,19 @@ async def _register_with_litellm(
     """
     try:
         payload = registration(dep, api_base)
-        if not idempotent:
-            result = await litellm.create_model(**payload)
-            info = result.get("model_info") or {}
-            return info.get("id") or result.get("id")
-        model_id = _registration_id(dep, payload)
-        if any((m.get("model_info") or {}).get("id") == model_id for m in await litellm.get_model_info()):
-            return model_id
-        result = await litellm.create_model(**payload, model_id=model_id)
-        info = result.get("model_info") or {}
-        return info.get("id") or result.get("id") or model_id
+        model_id = _registration_id(dep, payload) if idempotent else None
+        made = idempotent and any(
+            (m.get("model_info") or {}).get("id") == model_id for m in await litellm.get_model_info()
+        )
+        if not made:
+            result = await litellm.create_model(**payload, **({"model_id": model_id} if idempotent else {}))
+            model_id = (result.get("model_info") or {}).get("id") or result.get("id") or model_id
     except Exception:
         logger.exception("LiteLLM /model/new failed for %s", dep.model_name)
         return None
+    if model_id:
+        dep.litellm_access_groups = None  # the entry has them now, and people change them there
+    return model_id
 
 
 def _live_count(observed: dict, fallback: int) -> int:
@@ -384,9 +385,11 @@ async def _still_wanted(db: AsyncSession, dep: CustomModelDeployment) -> bool:
 
     The pass read the row before its cluster reads; a person may have cancelled the
     request, or the API may have registered the deployment, since. The lock holds
-    those writers off until this pass commits, so one entry is made at most.
+    those writers off until this pass commits, so one entry is made at most. The name, the
+    address, the prices and the groups come with the request, so they are read again too.
     """
-    await db.refresh(dep, attribute_names=["litellm_wanted", "litellm_model_id"], with_for_update=True)
+    asked = ["litellm_model_name", "litellm_api_base", "litellm_prices", "litellm_access_groups"]
+    await db.refresh(dep, attribute_names=["litellm_wanted", "litellm_model_id", *asked], with_for_update=True)
     return bool(dep.litellm_wanted) and not dep.litellm_model_id
 
 

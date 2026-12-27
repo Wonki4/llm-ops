@@ -175,6 +175,7 @@ async def test_status_suggests_the_name_and_counts_shared_names(client_for_user,
         "state": "registered", "suggested_name": "llama", "model_name": "shared",
         "litellm_model": "hosted_vllm//models/llama", "api_base": "https://h/v1",
         "ready": True, "reason": None, "same_name_connections": 1,
+        "saved_prices_per_million_tokens": None, "saved_access_groups": [],
     }
 
 

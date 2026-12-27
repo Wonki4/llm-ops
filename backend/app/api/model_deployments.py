@@ -65,6 +65,8 @@ from app.services.gpu_profiles import apply_profile, match_profile, resolve_plac
 from app.services.kv_observations import deployment_observations
 from app.services.litellm_registration import (
     ApiBase,
+    PricesPerMillion,
+    keep_entry_values,
     registration,
     registration_fields,
     registration_preview,
@@ -120,6 +122,11 @@ PODS_PREDATE_LLMD_LABELS = (
 )
 # The warning of an edit or re-apply that was saved without the conversion it would have made.
 NOT_CONVERTED = "Saved without moving to llm-d: "
+# The warning of an edit that changes what LiteLLM is told, when its entry could not be read.
+ENTRY_NOT_REPLACED = (
+    "LiteLLM still has the previous entry: its prices and access groups could not be read. "
+    "Register the deployment again once LiteLLM answers"
+)
 
 
 def _litellm_name(v: str | None) -> str | None:
@@ -332,6 +339,7 @@ class RegisterExternalServingRequest(BaseModel):
     api_base: ApiBase
     append_v1: bool = False
     api_key: str | None = None
+    prices_per_million_tokens: PricesPerMillion | None = None
 
     def preview(self) -> dict:
         base = with_v1(self.api_base) if self.append_v1 else self.api_base
@@ -576,8 +584,10 @@ async def register_external_serving(
         raise HTTPException(status_code=409, detail="This serving is already registered")
 
     fields = body.preview()
+    given = body.prices_per_million_tokens
+    prices = {"extra_params": given.per_token()} if given else {}
     try:
-        result = await litellm.create_model(**fields, api_key=body.api_key or "EMPTY")
+        result = await litellm.create_model(**fields, api_key=body.api_key or "EMPTY", **prices)
     except Exception:
         logger.exception("LiteLLM /model/new failed for external serving %s", body.deployment_name)
         raise HTTPException(status_code=502, detail="LiteLLM registration failed; check logs")
@@ -1136,13 +1146,20 @@ def _registration_key(dep: CustomModelDeployment) -> dict | None:
         return None
 
 
-async def _unregister(litellm: LiteLLMClient, dep: CustomModelDeployment) -> None:
-    """Drop the deployment's LiteLLM entry (best-effort) and forget its id."""
+async def _unregister(litellm: LiteLLMClient, dep: CustomModelDeployment) -> bool:
+    """Drop the deployment's LiteLLM entry (best-effort) and forget its id. Its prices and access groups
+    are saved for the next entry first; when they cannot be read the entry stays, and the answer is False."""
+    try:
+        await keep_entry_values(litellm, dep)
+    except Exception:
+        logger.warning("LiteLLM entry of %s (%s) could not be read", dep.model_name, dep.litellm_model_id)
+        return False
     try:
         await litellm.delete_model(dep.litellm_model_id)
     except Exception:
         logger.warning("LiteLLM /model/delete failed for %s (%s)", dep.model_name, dep.litellm_model_id)
     dep.litellm_model_id = None
+    return True
 
 
 class ReplicaRequest(BaseModel):
@@ -1476,8 +1493,10 @@ async def _apply_update(
         await _apply_pd_stack(db, dep, pd_stack)
 
     if dep.litellm_model_id and registered_as is not None and _registration_key(dep) != registered_as:
-        await _unregister(litellm, dep)
-        dep.litellm_wanted = True  # the edit dropped the entry; register the new values once Ready
+        if await _unregister(litellm, dep):
+            dep.litellm_wanted = True  # the edit dropped the entry; register the new values once Ready
+        else:
+            warnings.append(ENTRY_NOT_REPLACED)
 
     return {**_serialize(dep), "rollout": rollout, "warnings": warnings + await _deploy_warnings(db, dep)}
 

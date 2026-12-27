@@ -331,7 +331,7 @@ async def register_model(
     the deployment's). api_base: only to replace the default address, e.g. an http:// one when the user
     accepts plain HTTP inside their network; it is saved with the deployment. Prices and api_base are kept
     for later registrations. A deployment that is not Ready yet is registered when it becomes Ready.
-    An existing entry is replaced by a new one.
+    An existing entry is replaced by a new one, which keeps its access groups.
     """
     prices = {
         "input": input_cost_per_million_tokens,
@@ -345,7 +345,7 @@ async def register_model(
 
 async def unregister_model(deployment_id: str) -> dict:
     """Remove the deployment's LiteLLM entry so it can no longer be called, or cancel a pending request.
-    The deployment keeps running and keeps its saved prices and address.
+    The deployment keeps running and keeps its prices, access groups and address for a later registration.
     """
     return await _run(serving.unregister, deployment_id=deployment_id)
 

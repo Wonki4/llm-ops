@@ -64,6 +64,7 @@ async def test_a_group_has_values_by_a_budget_or_a_limit(db):
     assert await groups_with_values(db) == {"with-budget", "with-limit"}
 
 
+@pytest.mark.usefixtures("servings")
 async def test_a_forgotten_group_leaves_nothing_behind(db):
     for table in (Budget, RateLimit):
         await value(db, "vip", table)

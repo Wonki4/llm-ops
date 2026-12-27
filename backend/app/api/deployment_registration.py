@@ -23,13 +23,23 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
 from app.jobs import reconcile_deployments
 from app.services import aggregated_router
-from app.services.litellm_registration import litellm_name, registration_preview, registration_state, remove_entry
+from app.services.litellm_registration import (
+    PricesPerMillion,
+    keep_entry_values,
+    litellm_name,
+    prices_per_million,
+    registration_preview,
+    registration_prices,
+    registration_state,
+    remove_entry,
+)
 
 router = APIRouter(prefix="/api/model-deployments", tags=["model-deployments"])
 
 
 class RegistrationRequest(BaseModel):
     litellm_model_name: str | None = None  # blank = the deployment's own name
+    prices_per_million_tokens: PricesPerMillion | None = None  # left out = the saved ones, null = none
 
     @field_validator("litellm_model_name")
     @classmethod
@@ -50,6 +60,13 @@ async def registration_target(db: AsyncSession, dep: CustomModelDeployment) -> t
     return True, None, None
 
 
+async def _keep_entry_values(litellm: LiteLLMClient, dep: CustomModelDeployment) -> None:
+    try:
+        await keep_entry_values(litellm, dep)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not read the LiteLLM entry; nothing was changed") from exc
+
+
 async def register_deployment(
     db: AsyncSession,
     litellm: LiteLLMClient,
@@ -58,12 +75,15 @@ async def register_deployment(
     *,
     name: str | None = None,
     set_name: bool = False,
+    prices: PricesPerMillion | None = None,
+    set_prices: bool = False,
 ) -> str | None:
     """Ask for a registration, and make it when the deployment can take it now.
 
     Returns why the registration is waiting, or None once it is made. With an
-    entry already there it registers again: the new entry is made first and the
-    old one removed only after that worked.
+    entry already there it registers again: the new entry is made first, with the
+    prices and the access groups of the old one, and the old one removed only
+    after that worked.
     """
     require_validation_editable(dep)
     ready, api_base, reason = await registration_target(db, dep)
@@ -71,6 +91,10 @@ async def register_deployment(
     if has_entry and not ready:
         raise HTTPException(status_code=409, detail=reason)
 
+    if has_entry:
+        await _keep_entry_values(litellm, dep)
+    if set_prices:  # over the saved ones: LiteLLM has more kinds of prices than people are asked for
+        dep.litellm_prices = {**(dep.litellm_prices or {}), **prices.per_token()} if prices else None
     previous_name = dep.litellm_model_name
     if set_name:
         dep.litellm_model_name = name
@@ -121,6 +145,7 @@ async def unregister_deployment(
 ) -> None:
     """Take the deployment out of LiteLLM, or cancel a request that was not made yet.
 
+    The prices and the access groups of the entry stay on the row for a later registration.
     The deployment's status is not looked at: a Missing deployment can still be
     unregistered. When LiteLLM keeps the entry nothing is changed.
     """
@@ -128,6 +153,8 @@ async def unregister_deployment(
     if registration_state(dep) == "none":
         return
     old_id = dep.litellm_model_id
+    if old_id:
+        await _keep_entry_values(litellm, dep)
     if old_id and not await remove_entry(litellm, old_id):
         raise HTTPException(status_code=502, detail="Could not remove the LiteLLM entry; nothing was changed")
     dep.litellm_model_id = None
@@ -173,6 +200,8 @@ async def registration_status(
         "ready": ready,
         "reason": reason,
         "same_name_connections": same_name,
+        "saved_prices_per_million_tokens": prices_per_million(registration_prices(dep)),
+        "saved_access_groups": dep.litellm_access_groups or [],
     }
 
 
@@ -199,9 +228,16 @@ async def register(
 ) -> dict:
     """Ask for the registration; make it when the deployment is Ready, else when it turns Ready."""
     dep = await _deployment_or_404(db, deployment_id, for_update=True)
-    set_name = body is not None and "litellm_model_name" in body.model_fields_set
+    body = body or RegistrationRequest()
     reason = await register_deployment(
-        db, litellm, dep, user, name=body.litellm_model_name if body else None, set_name=set_name
+        db,
+        litellm,
+        dep,
+        user,
+        name=body.litellm_model_name,
+        set_name="litellm_model_name" in body.model_fields_set,
+        prices=body.prices_per_million_tokens,
+        set_prices="prices_per_million_tokens" in body.model_fields_set,
     )
     return {**_serialize(dep), "registration_reason": reason}
 

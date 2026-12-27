@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import GlobalRole
 from app.main import app
 from app.services.access_group_settings import GroupOrder, group_order, save_default, save_order
@@ -117,6 +118,7 @@ async def test_groups_come_in_their_order_and_the_one_for_everybody_last(client,
     ]
 
 
+@pytest.mark.usefixtures("servings")
 async def test_a_group_litellm_lost_is_listed_until_it_is_deleted(client, litellm, db):
     await value(db, "lost")
     await save_order(db, ["lost", "empty"], "ADMIN")
@@ -265,6 +267,7 @@ async def test_update_group_rejects(client, litellm, group, models, status, matc
     litellm.create_access_group.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("servings")
 async def test_delete_group_revokes_it_from_users(client, litellm, db):
     resp = await client.delete(f"{URL}/reasoning")
     assert resp.status_code == 200, resp.text
@@ -277,6 +280,7 @@ async def test_delete_group_revokes_it_from_users(client, litellm, db):
     }
 
 
+@pytest.mark.usefixtures("servings")
 async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db):
     await value(db, "reasoning")
     await value(db, "legacy")
@@ -286,6 +290,18 @@ async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db
     assert [row.team_id for row in await db.scalars(select(Budget))] == ["legacy"]
 
 
+async def test_a_deleted_group_does_not_come_back_with_a_model_that_is_out_of_litellm(client, litellm, servings):
+    """A deployment without an entry keeps the groups that its next entry gets."""
+    fields = {"namespace": "prod", "image": "i", "model_path": "/m", "ingress_host": "h"}
+    for name, groups in (("a", ["reasoning", "legacy"]), ("b", ["legacy"]), ("c", None)):
+        servings.add(CustomModelDeployment(model_name=name, litellm_access_groups=groups, **fields))
+    await servings.commit()
+    assert (await client.delete(f"{URL}/reasoning")).status_code == 200
+    kept = await servings.execute(select(CustomModelDeployment.model_name, CustomModelDeployment.litellm_access_groups))
+    assert dict(kept.tuples().all()) == {"a": ["legacy"], "b": ["legacy"], "c": None}
+
+
+@pytest.mark.usefixtures("servings")
 async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm, db):
     await value(db, "lost")
     await people(db, KIM=["lost", "glm"])
@@ -295,6 +311,7 @@ async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm
     assert (await access(db))["KIM"] == ["glm"] and "lost" not in await names(client)
 
 
+@pytest.mark.usefixtures("servings")
 async def test_deleting_goes_on_where_it_broke_off(client, litellm, db, monkeypatch):
     """LiteLLM deleted the group, but people still have its name: they would be in a new group of that name."""
     monkeypatch.setattr("app.api.access_groups.remove", AsyncMock(side_effect=RuntimeError("connection lost")))
