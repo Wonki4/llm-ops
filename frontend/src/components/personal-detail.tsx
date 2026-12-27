@@ -1,19 +1,21 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { AlertCircle, ArrowRight, Boxes, DollarSign, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
-import { useDeleteKey, useMe, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
+import { useDeleteKey, useMe, useModels, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
-import { grantEntries } from "@/lib/access-groups";
+import { buildAccessGroupIndex } from "@/lib/access-groups";
 import { oldBudget } from "@/lib/model-budgets";
+import { expandPersonalScope } from "@/lib/personal-access";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
+import { ModelTable } from "@/components/model-table";
 import { UsageRangeFilter, UsageTotals, useUsageRange } from "@/components/usage-range";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,7 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ApiKey, User } from "@/types";
 
-const TABS = ["overview", "keys", "usage"] as const;
+const TABS = ["overview", "keys", "models", "usage"] as const;
 
 const money = (value: number) => `$${value.toFixed(2)}`;
 
@@ -77,7 +79,18 @@ function Bar({ percent, alert }: { percent: number; alert?: boolean }) {
   );
 }
 
-function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
+/** The models a personal key can call, by name. `known` is false while the list is not there. */
+function useMyModels(me: User) {
+  const { data, isError } = useModels();
+  const rows = useMemo(() => {
+    const byName = new Map(data?.map((m) => [m.model_name, m]));
+    const label = (row: { name: string }) => byName.get(row.name)?.catalog?.display_name ?? row.name;
+    return expandPersonalScope(me.models, buildAccessGroupIndex(data), byName, data).sort((a, b) => label(a).localeCompare(label(b)));
+  }, [data, me.models]);
+  return { rows, known: !!data, isError };
+}
+
+function OverviewTab({ me, keys, onShowModels }: { me: User; keys: ApiKey[]; onShowModels: () => void }) {
   const t = useTranslations("personal");
   const tb = useTranslations("modelBudgets");
   const budget = personalBudget(me);
@@ -86,12 +99,12 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
   const old = mine.isPending && !mine.failureCount ? "hidden" : oldBudget({ max_budget: budget.maxBudget, spend: budget.spend }, mine.data?.subjects.find((x) => x.scope === "user"));
   const reset = spendWindow(me);
   const limit = budget.maxBudget === null ? t("unlimited") : money(budget.maxBudget);
-  const grant = grantEntries(me.models ?? []);
+  const { rows, known } = useMyModels(me);
   const models =
     me.personal_access === "all"
       ? t("modelsAll")
       : me.personal_access === "custom"
-        ? t("modelsCustom", { count: grant.length })
+        ? known ? t("modelsCustom", { count: rows.length }) : "—"
         : t("modelsNone");
 
   return (
@@ -129,10 +142,10 @@ function OverviewTab({ me, keys }: { me: User; keys: ApiKey[] }) {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{models}</div>
-            <Link href="/models/dashboard" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+            <button type="button" onClick={onShowModels} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
               {t("modelsLink")}
               <ArrowRight className="size-3" />
-            </Link>
+            </button>
           </CardContent>
         </Card>
       </div>
@@ -290,6 +303,38 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   );
 }
 
+function ModelsTab({ me }: { me: User }) {
+  const t = useTranslations("personal");
+  const tt = useTranslations("teamDetail");
+  const tc = useTranslations("common");
+  const { rows, known, isError } = useMyModels(me);
+  const granted = !!me.personal_access && me.personal_access !== "none";
+  const instead = !granted
+    ? t("noAccess")
+    : known
+      ? rows.length === 0 && tt("noModelsToDisplay")
+      : isError ? tt("modelsLoadError") : tc("loading");
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold">{tt("availableModelsTab")}</h2>
+        <p className="text-sm text-muted-foreground">{t("modelsHint")}</p>
+      </div>
+      {instead ? (
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8">
+          <Boxes className="size-8 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">{instead}</p>
+        </div>
+      ) : (
+        <div className="rounded-lg border">
+          <ModelTable rows={rows} showCopyName />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UsageTab() {
   const t = useTranslations("personal");
   const range = useUsageRange();
@@ -407,13 +452,17 @@ export default function PersonalDetail() {
         <TabsList className="h-auto! max-w-full flex-wrap">
           <TabsTrigger value="overview">{t("tabOverview")}</TabsTrigger>
           <TabsTrigger value="keys">{t("tabKeys")}</TabsTrigger>
+          <TabsTrigger value="models">{t("tabModels")}</TabsTrigger>
           <TabsTrigger value="usage">{t("tabUsage")}</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="mt-6">
-          <OverviewTab me={me.data} keys={keys} />
+          <OverviewTab me={me.data} keys={keys} onShowModels={() => setActiveTab("models")} />
         </TabsContent>
         <TabsContent value="keys" className="mt-6">
           <KeysTab keys={keys} canCreate={!!me.data.personal_keys_enabled} />
+        </TabsContent>
+        <TabsContent value="models" className="mt-6">
+          <ModelsTab me={me.data} />
         </TabsContent>
         <TabsContent value="usage" className="mt-6">
           <UsageTab />
