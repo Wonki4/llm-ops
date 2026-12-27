@@ -25,3 +25,13 @@ export function pricesOf(draft: PriceDraft): PricesPerMillion | null | undefined
   const prices = { input: Number(input), output: Number(output), cache_read: Number(cache || input) };
   return Object.values(prices).every((price) => Number.isFinite(price) && price >= 0) ? prices : undefined;
 }
+
+/**
+ * What a registration sends for a form over the saved prices. `typed` is null while nobody touched it: the
+ * saved prices stay as they are (undefined), except that a cache price which is not there is filled in.
+ */
+export function registrationPrices(typed: PriceDraft | null, saved: SavedPrices | null) {
+  const prices = pricesOf(typed ?? draftOf(saved));
+  if (typed) return { prices, wrong: prices === undefined };
+  return { prices: prices && saved?.cache_read == null ? prices : undefined, wrong: false };
+}

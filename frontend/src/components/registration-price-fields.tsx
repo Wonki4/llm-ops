@@ -8,7 +8,9 @@ import { Input } from "@/components/ui/input";
 const FIELDS = ["input", "output", "cache_read"] as const;
 
 /** What the model costs in USD per 1M tokens, asked for where it is registered in LiteLLM. */
-export function RegistrationPriceFields({ draft, onChange }: { draft: PriceDraft; onChange: (draft: PriceDraft) => void }) {
+export function RegistrationPriceFields({ draft, wrong, onChange }: {
+  draft: PriceDraft; wrong: boolean; onChange: (draft: PriceDraft) => void;
+}) {
   const t = useTranslations("registrationPrices");
   const prices = pricesOf(draft);
   return (
@@ -26,9 +28,9 @@ export function RegistrationPriceFields({ draft, onChange }: { draft: PriceDraft
           </label>
         ))}
       </div>
-      {prices === undefined
-        ? <p role="alert" className="text-sm text-destructive">{t("wrong")}</p>
-        : <p className={prices ? "text-xs text-muted-foreground" : "text-sm text-amber-600"}>{t(prices ? "cacheHint" : "none")}</p>}
+      {wrong && <p role="alert" className="text-sm text-destructive">{t("wrong")}</p>}
+      {prices === null && <p className="text-sm text-amber-600">{t("none")}</p>}
+      {prices && !draft.cache_read.trim() && <p className="text-xs text-muted-foreground">{t("cacheHint")}</p>}
     </fieldset>
   );
 }

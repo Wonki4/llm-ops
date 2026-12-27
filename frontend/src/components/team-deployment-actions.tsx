@@ -12,6 +12,7 @@ import { RecipeOptions } from "@/components/recipe-options";
 import { DeployRecipeBrowser, SelectedRecipe } from "@/components/deploy-recipe-browser";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMe } from "@/hooks/use-api";
+import { useWarningText } from "@/hooks/use-warning-text";
 import { scopeKey, teamScopeParams, type TeamScope } from "@/hooks/use-serving-access";
 import { apiFetch } from "@/lib/api";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
@@ -63,6 +64,7 @@ function OperatorRecipeDialog({scope, deployment, close}: {
   const tr = useTranslations("servingRecipes");
   const tc = useTranslations("common");
   const me = useMe();
+  const warningText = useWarningText();
   const router = useRouter();
   const refresh = useRefreshDeployments();
   const recipes = useQuery({
@@ -75,13 +77,14 @@ function OperatorRecipeDialog({scope, deployment, close}: {
   const [choosingRecipe, setChoosingRecipe] = useState(true);
   const showBrowser = !deployment && (choosingRecipe || !recipe);
   const save = useMutation({
-    mutationFn: (body: Record<string, unknown>) => apiFetch<{id: string}>(
+    mutationFn: (body: Record<string, unknown>) => apiFetch<{id: string; warnings?: string[]}>(
       deployment ? deployments + "/" + deployment.id + "/reapply" : deployments,
       {method: "POST", body: JSON.stringify(body)}
     ),
     onSuccess: async result => {
       await refresh();
       toast.success(deployment ? td("reapplySuccess") : tr("deploySuccess"));
+      result.warnings?.forEach(warning => toast.warning(warningText(warning)));
       close();
       if (!deployment) router.push("/admin/deployments/" + result.id);
     },

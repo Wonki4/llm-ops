@@ -117,7 +117,7 @@ export function ExternalServingRegisterDialog({
             <input type="checkbox" checked={appendV1} onChange={(e) => setAppendV1(e.target.checked)} />
             {t("appendV1")}
           </label>
-          <RegistrationPriceFields draft={typed} onChange={setTyped} />
+          <RegistrationPriceFields draft={typed} wrong={prices === undefined} onChange={setTyped} />
           <RegistrationPreview preview={preview} />
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>

@@ -1655,6 +1655,8 @@ export function useDeploymentRegistration(id: string | null, name: string) {
     queryKey: ["model-deployments", id, "litellm-registration", name],
     queryFn: () => apiFetch<DeploymentRegistrationStatus>(`/api/model-deployments/${id}/litellm-registration${qs}`),
     enabled: !!id,
+    // Another name for the same deployment: what was shown stays until the answer for that name is there.
+    placeholderData: (shown, query) => (query?.queryKey[1] === id ? shown : undefined),
   });
 }
 
