@@ -63,6 +63,8 @@ export interface ModelCapacity {
   since: string | null;
   /** Minutes with requests that are not used, as the replicas are not known. */
   left_out: number;
+  /** Minutes with requests that are not used, as it is known that no replica could take them. */
+  without_replicas: number;
   recorded: {
     state: "none" | "few_records" | "mostly_slow" | "other_cause" | "never_busy" | "gap" | "proposed";
     /** Minutes of which it is known that they met the target. */
@@ -105,6 +107,14 @@ export function totalOf(limits: Rates | null, running: number): Rates {
   // A third of a set times three is a little below one.
   const total = (rate: Rate) => (limits?.[rate] ? Math.floor(Number((limits[rate] * running).toFixed(6))) : null);
   return { rpm: total("rpm"), input_tpm: total("input_tpm"), output_tpm: total("output_tpm") };
+}
+
+/** Why there is nothing to judge by, as the message for it. */
+export function nothingBecause({ until, since, left_out, without_replicas }: Pick<ModelCapacity, "until" | "since" | "left_out" | "without_replicas">) {
+  if (!until) return "noRecords";
+  if (without_replicas) return "noReplicas";
+  if (!left_out) return "noRequests";
+  return since ? "replicasUnknownSince" : "replicasUnknown";
 }
 
 export function draftOf(rates: Rates | null): Draft {

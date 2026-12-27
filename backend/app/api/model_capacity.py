@@ -27,7 +27,8 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
 from app.services.deployment_capacity import live_deployments, measured_counts
 from app.services.litellm_registration import names_routed_to
-from app.services.measured_value import basis_of, fitting_run, value_of
+from app.services.llmd_stacks import router_bases
+from app.services.measured_value import ALL_CACHED, basis_of, fitting_run, value_of
 from app.services.model_load import (
     RATES,
     TARGETS,
@@ -49,8 +50,6 @@ router = APIRouter(prefix="/api/admin/model-capacity", tags=["model-capacity"])
 
 PERIODS = (1, 3, 7, 14, 30)
 FIRST_TOKEN = 5
-# From this share on, the pools of a P/D deployment report as cached what the decode got from the prefill.
-ALL_CACHED = 0.99
 # Calls this many times as long as the measured ones are told, once there are enough to know.
 MUCH_LONGER, MUCH_SHORTER = 1.25, 0.5
 ENOUGH_CALLS = 100
@@ -135,12 +134,27 @@ class Behind(NamedTuple):
     run: object = None  # the validation that fits it
 
 
+async def _led_to(db: AsyncSession, connections: list[dict], model: str) -> list[Deployment]:
+    """The deployments that every connection of this name leads to."""
+    deployments = await live_deployments(db)
+    routers = await router_bases(db, deployments)
+    found = []
+    for dep in deployments:
+        try:
+            if model in names_routed_to(dep, connections, routers.get(dep.id)):
+                found.append(dep)
+        except Exception as exc:
+            # A row from before its settings were checked. It must not take the tab from every other model.
+            logger.warning("The registration of deployment %s cannot be worked out: %s", dep.model_name, exc)
+    return found
+
+
 async def _behind(db: AsyncSession, connections: list[dict] | None, model: str, stored: dict | None) -> Behind:
     if connections is None:
         # Nobody knows where the name leads now. The saved value goes on meaning what it meant.
         found = [await db.get(Deployment, stored["deployment_id"])] if stored and stored["basis"] else [None]
     else:
-        found = [dep for dep in await live_deployments(db) if model in names_routed_to(dep, connections)]
+        found = await _led_to(db, connections, model)
     if len(found) != 1 or found[0] is None:
         return Behind()
     [dep] = found
@@ -152,6 +166,7 @@ class Period(NamedTuple):
     counted: list[Counted]  # as the log has it
     minutes: list[Minute]  # of those, the ones that can be used, for one replica
     input_known: bool
+    without_replicas: int = 0  # minutes with calls and nothing to answer them
 
 
 async def _period(
@@ -167,7 +182,8 @@ async def _period(
     shape = shape_of(counted)
     known = "aggregated" in basis or shape is None or shape.cached < ALL_CACHED
     units = units_of(await read_spans(db, deployment_id, start, until), basis, [row.at for row in counted])
-    return Period(counted, minutes_of(counted, units, known), known)
+    idle = sum(units.get(row.at) == 0 for row in counted)
+    return Period(counted, minutes_of(counted, units, known), known, idle)
 
 
 def _measured(run, basis: dict[str, int], input_known: bool, now: Shape | None) -> dict:
@@ -197,11 +213,12 @@ async def read(
     target = first_token or (stored["first_token"] if stored else FIRST_TOKEN)
     until = await collected_until(db)
     dep, basis, run = await _behind(db, connections, model, stored)
-    counted, minutes, input_known = await _period(db, names, until, days, target, dep and dep.id, basis)
+    counted, minutes, input_known, idle = await _period(db, names, until, days, target, dep and dep.id, basis)
     found = recorded(minutes)
     used = {minute.at for minute in minutes}
     shape = shape_of([row for row in counted if row.at in used])
-    since = await known_since(db, dep.id) if dep and len(minutes) < len(counted) else None
+    left_out = len(counted) - len(minutes) - idle
+    since = await known_since(db, dep.id) if dep and left_out else None
     return {
         "names": names,
         "partly_shared": partly_shared,
@@ -217,7 +234,8 @@ async def read(
         "input_known": input_known,
         # When the replicas began to be written down, if there are calls from before.
         "since": since if since and counted[0].at < since else None,
-        "left_out": len(counted) - len(minutes),
+        "left_out": left_out,
+        "without_replicas": idle,
         "recorded": {
             "state": found.state,
             "met": found.met,

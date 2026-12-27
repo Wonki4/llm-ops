@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["model-budgets", "model-rate-limits", "model-capacity"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, sameBasis, share, startOf, totalOf, whatIfPath, wholePercent } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, nothingBecause, sameBasis, share, startOf, totalOf, whatIfPath, wholePercent } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const draft = (rpm, input_tpm = "", output_tpm = "") => ({ rpm, input_tpm, output_tpm });
 const HOUR = 3_600_000;
@@ -54,6 +54,17 @@ test("the whole model takes the value of every running replica", () => {
   // 4 of the 3 prefills of a set.
   assert.deepEqual(totalOf({ rpm: 200, input_tpm: 300, output_tpm: 1 }, 4 / 3), { rpm: 266, input_tpm: 400, output_tpm: 1 });
   assert.deepEqual(totalOf({ rpm: 10, input_tpm: null, output_tpm: null }, 0.7), { rpm: 7, input_tpm: null, output_tpm: null });
+});
+
+test("without a minute that can be used it says which of the reasons it is", () => {
+  const found = { until: "2026-12-22T14:00:00Z", since: null, left_out: 0, without_replicas: 0 };
+  assert.equal(nothingBecause({ ...found, until: null }), "noRecords");
+  assert.equal(nothingBecause(found), "noRequests");
+  assert.equal(nothingBecause({ ...found, left_out: 40 }), "replicasUnknown");
+  assert.equal(nothingBecause({ ...found, left_out: 40, since: "2026-12-22T13:00:00Z" }), "replicasUnknownSince");
+  // A stopped deployment that is still called: the number of replicas is known, and it is 0.
+  assert.equal(nothingBecause({ ...found, without_replicas: 60 }), "noReplicas");
+  assert.equal(nothingBecause({ ...found, without_replicas: 60, left_out: 1, since: "2026-12-22T13:00:00Z" }), "noReplicas");
 });
 
 test("a part of the input is never told as none or as all of it", () => {

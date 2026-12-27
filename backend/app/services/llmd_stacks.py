@@ -26,6 +26,7 @@ from app.clients.k8s import K8sNotConfigured
 from app.config import settings
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
+from app.services import pd_serving
 from app.services.clusters import argocd_placement_for, k8s_for_cluster
 from app.services.llmd_manifests import (
     argo_app_name_for,
@@ -165,6 +166,23 @@ def values_for(stack: CustomLlmdStack) -> dict:
 def ingress_host(stack: CustomLlmdStack) -> str:
     """Effective ingress host: per-stack override, else {app}.{global domain}."""
     return stack.ingress_host or f"{stack.argo_app_name}.{settings.effective_ingress_domain}"
+
+
+def router_base(dep: CustomModelDeployment, stack: CustomLlmdStack) -> str:
+    """Where a deployment behind this router is reached. The router of a P/D deployment has no path."""
+    path = "" if pd_serving.is_pd(dep) else (dep.ingress_path or "").rstrip("/")
+    return f"https://{ingress_host(stack)}{path}"
+
+
+async def router_bases(db: AsyncSession, deployments: list[CustomModelDeployment]) -> dict[uuid.UUID, str]:
+    """``router_base`` by deployment, of those that have a router."""
+    linked = {dep.router_stack_id for dep in deployments if dep.router_stack_id}
+    if not linked:
+        return {}
+    found = await db.scalars(select(CustomLlmdStack).where(CustomLlmdStack.id.in_(linked)))
+    stacks = {stack.id: stack for stack in found}
+    routed = [dep for dep in deployments if dep.router_stack_id in stacks]
+    return {dep.id: router_base(dep, stacks[dep.router_stack_id]) for dep in routed}
 
 
 def ingress_class(stack: CustomLlmdStack) -> str:

@@ -137,6 +137,12 @@ def test_a_name_belongs_to_a_deployment_only_with_all_its_connections():
     assert names_routed_to(dep, []) == []
 
 
+def test_a_name_leads_to_a_deployment_at_the_address_of_its_router():
+    dep, _, _, rows = _capacity_case()
+    at_router = {"model_name": "r", "litellm_params": {**rows[0]["litellm_params"], "api_base": "https://router/v1"}}
+    assert names_routed_to(dep, [*rows, at_router], "https://router") == ["r"]
+
+
 async def test_simulation_never_writes_and_unknown_tpm_stays_unknown(monkeypatch):
     rates, chosen = forecast().rates(), uuid4()
     baseline = {"aliases": [TEAM["model"], "b"], "rates": rates}

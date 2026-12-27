@@ -1,5 +1,6 @@
 """What a validation says one replica can take."""
 
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -147,6 +148,18 @@ TOKENS = {"completed": 100, "total_input_tokens": 400_000, "total_output_tokens"
 def test_where_the_cached_share_comes_from(metrics, ratio, expected):
     """More than the requests had in common was not shared by them: it was left from the round before."""
     assert cached_share(run(metrics, cache_ratio=ratio)) == (pytest.approx(expected[0]), expected[1])
+
+
+def test_a_disaggregated_serving_that_reports_all_of_it_as_cached_is_not_believed():
+    """What the decode pool got from the prefill counts as cached on vLLM before 0.31."""
+    reported = {"total_cached_tokens": 1_999_600, "total_input_tokens": 2_000_000}
+    assert cached_share(run(reported, cache_ratio=95), pd=True) == (0.95, "load")
+    assert cached_share(run(reported, cache_ratio=95)) == (pytest.approx(0.9998), "requests")
+    assert cached_share(run({"cache": {"hit_rate": 0.995}}, cache_ratio=95), pd=True) == (0.95, "load")
+    believed = {"total_cached_tokens": 1_800_000, "total_input_tokens": 2_000_000}
+    assert cached_share(run(believed, cache_ratio=95), pd=True) == (0.9, "requests")
+    found = value_of(run(reported, snapshot=pools(3, 2), cache_ratio=95), {"prefill": 3, "decode": 2})
+    assert found["rates"]["input_tpm"] == math.floor(round(RATES["input_tpm"] * 0.8 * 0.05, 6))
 
 
 def test_the_share_that_was_reported_is_taken_off():

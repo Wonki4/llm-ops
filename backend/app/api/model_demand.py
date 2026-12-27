@@ -24,6 +24,7 @@ from app.services.deployment_capacity import (
     load_measurements,
 )
 from app.services.litellm_registration import names_routed_to
+from app.services.llmd_stacks import router_bases
 from app.services.model_demand import (
     DIMENSIONS,
     Consumer,
@@ -159,14 +160,16 @@ async def submit(
     return value
 
 
-def capacity_evidence(measurement, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT):
+def capacity_evidence(
+    measurement, dep, connections, discount_percent=DEFAULT_NO_AFFINITY_DISCOUNT, router_base=None
+):
     """The deployment-level judgement plus the alias condition: ``(entry, None)`` or ``(None, reason)``."""
     evidence, reason = deployment_evidence(measurement, dep, discount_percent)
     if evidence is None:
         return None, reason
     run = measurement.run
     best = run.result["capacity_search"]["best"]
-    names = names_routed_to(dep, connections)
+    names = names_routed_to(dep, connections, router_base)
     if not names:
         return None, "alias_shared"
     params = run.params or {}
@@ -199,12 +202,13 @@ async def capacities(db, litellm, run_id=None, deployment_id=None, offset=0):
     except Exception as exc:
         raise HTTPException(502, "Could not verify the current proxy connections") from exc
     discount = await no_affinity_discount(db)
+    routers = await router_bases(db, deployments)
     items = [
         entry
         for measurement in measurements[:PAGE]
         for dep in deployments
         if measurement.concerns(dep)
-        and (entry := capacity_evidence(measurement, dep, connections, discount)[0])
+        and (entry := capacity_evidence(measurement, dep, connections, discount, routers.get(dep.id))[0])
     ]
     return items, offset + PAGE if len(measurements) > PAGE else None
 

@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from app.api.benchmarks import _serving_snapshot
 from app.clients.litellm import get_litellm_client
 from app.db.models.custom_benchmark_run import CustomBenchmarkRun
+from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_capacity import CustomDeploymentReplicas, CustomModelCapacity, CustomModelMinute
 from app.db.models.custom_user import GlobalRole
 from app.main import app
@@ -132,7 +133,7 @@ async def test_a_model_without_records(client, litellm):
     assert await read(client, "org/new") == {
         "names": ["org/new"], "partly_shared": [], "names_known": True, "basis": None, "deployment": None,
         "running": None, "stored": None, "measured": None, "until": None, "days": 14, "first_token": 5,
-        "input_known": True, "since": None, "left_out": 0,
+        "input_known": True, "since": None, "left_out": 0, "without_replicas": 0,
         "recorded": {"state": "none", "met": 0, "rates": None, "gap": None, "shape": None}, "hours": [],
     }  # fmt: skip
 
@@ -318,6 +319,20 @@ async def test_minutes_whose_replicas_nobody_knows_are_left_out(client, db, lite
     assert (found["left_out"], found["since"]) == (5, None)
 
 
+async def test_a_stopped_deployment_that_is_still_called(client, db, litellm):
+    """How many replicas there were is known: none. That is not the same as not knowing."""
+    dep = await deployed(db, litellm, ready=0)
+    await busy(db, *((before, 1000) for before in range(1, 61)))
+    found = await read(client)
+    assert (found["recorded"]["state"], found["hours"]) == ("none", [])
+    assert (found["left_out"], found["without_replicas"], found["since"]) == (0, 60, None)
+    # Ten minutes from before anybody watched, and forty with replicas.
+    await db.execute(update(CustomDeploymentReplicas).values(started_at=UNTIL - timedelta(minutes=10)))
+    await watched(db, dep, {"aggregated": 5}, since=50, to=10)
+    found = await read(client)
+    assert (found["left_out"], found["without_replicas"], found["recorded"]["met"]) == (10, 10, 40)
+
+
 async def test_no_count_at_all(client, db, litellm):
     dep = await add(db)
     litellm.get_model_info.return_value = [leads_to(dep)]
@@ -342,6 +357,34 @@ async def test_where_there_is_no_single_deployment_it_is_the_whole_model(client,
         found = await read(client)
         assert (found["basis"], found["deployment"], found["running"]) == (None, None, None)
         assert found["recorded"]["rates"]["rpm"] == 1000 and found["left_out"] == 0
+
+
+async def test_a_deployment_that_no_longer_renders_does_not_close_the_tab_of_others(client, db, litellm, caplog):
+    dep = await deployed(db, litellm)
+    await add(db, "old", vllm_extra_args=["--port", "abc"])
+    found = await read(client)
+    assert (found["basis"], found["deployment"]["id"]) == (ONE, str(dep.id))
+    assert "deployment old cannot be worked out: --port must be" in caplog.text
+    assert (await save(client, rpm=200, basis=ONE, deployment=str(dep.id))).status_code == 200
+
+
+async def test_a_deployment_behind_a_router_with_another_address(client, db, litellm):
+    """A router that was there before keeps its own address, and that is where the name leads."""
+    stack = CustomLlmdStack(
+        name="shared", target_model_name="glm", namespace="serving", argo_app_name="shared", values_snapshot={},
+        ingress_host="router.example",
+    )  # fmt: skip
+    db.add(stack)
+    await db.flush()
+    both = {"prefill": {"ready": 6}, "decode": {"ready": 4}}
+    dep = await add(db, "glm", router_stack_id=stack.id, pd_status=both, **PD)
+    to = registration_preview(dep, "https://router.example")
+    litellm.get_model_info.return_value = [route("glm-5", to["api_base"], to["litellm_model"])]
+    found = await read(client)
+    assert (found["basis"], found["running"]) == (SET, 2)
+    # Its own host leads to nothing then.
+    litellm.get_model_info.return_value = [leads_to(dep)]
+    assert (await read(client))["basis"] is None
 
 
 async def test_a_set_of_both_pools(client, db, litellm, monkeypatch):

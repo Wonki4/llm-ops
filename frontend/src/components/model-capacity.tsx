@@ -19,7 +19,7 @@ import { useDebounced } from "@/hooks/use-debounced";
 import { useModelCapacity, useSaveCapacity, useWhatIf } from "@/hooks/use-model-capacity";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import {
-  about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, PERIODS, RATES, sameBasis, sameLimits, share, startOf, TARGETS, totalOf, whatIfPath, wholePercent,
+  about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, nothingBecause, PERIODS, RATES, sameBasis, sameLimits, share, startOf, TARGETS, totalOf, whatIfPath, wholePercent,
   type Bar, type Basis, type Draft, type ModelCapacity as Capacity, type Rate, type Rates, type Shape,
 } from "@/lib/model-capacity";
 import { cn } from "@/lib/utils";
@@ -115,13 +115,8 @@ function RecordedLine({ found, fill }: { found: Capacity; fill: (rates: Rates) =
   const t = useTranslations("modelCapacity");
   const moment = useMoment();
   const { state, met, rates, gap, shape } = found.recorded;
-  const nothing = () => {
-    if (!found.until) return t("noRecords");
-    if (!found.left_out) return t("noRequests");
-    return found.since ? t("replicasUnknownSince", { time: moment(parseServerDate(found.since).getTime()) }) : t("replicasUnknown");
-  };
   const note = {
-    none: nothing,
+    none: () => t(nothingBecause(found), { time: found.since ? moment(parseServerDate(found.since).getTime()) : "" }),
     few_records: () => t("fewRecords", { met }),
     mostly_slow: () => t("mostlySlow"),
     other_cause: () => t("otherCause", { rpm: rates?.rpm?.toLocaleString() ?? "" }),
@@ -427,6 +422,7 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
           <div className="space-y-1">
             <WhatIfText path={whatIfPath(found, days, target, seen)} days={days} />
             {found.left_out > 0 && <p className="text-sm break-keep">{t("leftOut", { minutes: found.left_out.toLocaleString() })}</p>}
+            {found.without_replicas > 0 && <p className="text-sm break-keep">{t("withoutReplicas", { minutes: found.without_replicas.toLocaleString() })}</p>}
           </div>
           <BusyChart found={found} until={Date.parse(until)} limits={seen} />
         </>

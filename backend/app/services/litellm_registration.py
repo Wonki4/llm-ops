@@ -106,10 +106,17 @@ def registration_preview(dep: CustomModelDeployment, api_base: str | None = None
     return registration_fields(litellm_name(dep), served_model_name(dep), base)
 
 
-def names_routed_to(dep: CustomModelDeployment, connections: list[dict]) -> list[str]:
-    """The names in LiteLLM's list whose every connection leads to this deployment."""
-    # A disaggregated deployment is registered at its router's host, without the path.
-    intended = registration_preview(dep, f"https://{dep.ingress_host}" if pd_serving.is_pd(dep) else None)
+def names_routed_to(
+    dep: CustomModelDeployment, connections: list[dict], router_base: str | None = None
+) -> list[str]:
+    """The names in LiteLLM's list whose every connection leads to this deployment.
+
+    ``router_base``: the address of its router, where it is registered. Unknown, the router has the host of the
+    deployment, as the ones that the portal makes for a deployment do.
+    """
+    if router_base is None and pd_serving.is_pd(dep):
+        router_base = f"https://{dep.ingress_host}"  # without the path
+    intended = registration_preview(dep, router_base)
     here = (intended["api_base"].rstrip("/"), intended["litellm_model"])
     only_here: dict[str, bool] = {}
     for row in connections:

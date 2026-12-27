@@ -101,7 +101,7 @@ def _share(cached: int, of: int) -> float:
 def minutes_of(
     counted: Sequence[Counted], units: Mapping[datetime, float] | None = None, input_known: bool = True
 ) -> list[Minute]:
-    """Without the tokens read from the cache, and with ``units`` only the minutes that are in it.
+    """Without the tokens read from the cache, and with ``units`` only the minutes that have some.
 
     The log does not say how much that was of a call that failed. Counted in full, the failures of a busy
     model would make its input look many times larger, so they are taken to be like the calls beside them.
@@ -110,7 +110,7 @@ def minutes_of(
     usual = _share(sum(row.cached_tokens for row in counted), of)
     minutes = []
     for row in counted:
-        if units is not None and row.at not in units:
+        if units is not None and not units.get(row.at):
             continue
         answered = row.input_tokens - row.failed_input_tokens
         share = _share(row.cached_tokens, answered) if answered else usual

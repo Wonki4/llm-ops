@@ -122,6 +122,11 @@ def test_minutes_of_replicas_nobody_knows_are_left_out():
     assert minutes_of(rows, {}) == []
 
 
+def test_minutes_without_a_replica_say_nothing_of_what_one_takes():
+    rows = [counted(0, 10), counted(1, 10)]
+    assert [m.at for m in minutes_of(rows, {rows[0].at: 0, rows[1].at: 2})] == [rows[1].at]
+
+
 def test_the_usual_share_of_the_cache_comes_from_all_minutes():
     rows = [counted(0, 80, cached=900), counted(1, 0, failed=10)]
     assert [m.input_tokens for m in minutes_of(rows, {rows[1].at: 2})] == [1000]

@@ -18,6 +18,8 @@ from app.services.replica_history import sets
 RESERVE = 0.2  # for what a test does not show
 # Reported by more than this over what the requests had in common, the rest was left from the round before.
 _LEFT_OVER = 0.05
+# From this share on, the pools of a P/D deployment report as cached what the decode got from the prefill.
+ALL_CACHED = 0.99
 
 
 def basis_of(dep, saved: Mapping | None, measured: Mapping | None) -> dict[str, int]:
@@ -45,7 +47,7 @@ async def fitting_run(db: AsyncSession, dep) -> Run | None:
     return None
 
 
-def cached_share(run) -> tuple[float, str]:
+def cached_share(run, pd: bool = False) -> tuple[float, str]:
     """How much of the input the server read from its cache, from 0 to 1, and who says so.
 
     ``requests``: the answers. ``server``: the metrics of the server. ``load``: nobody, so it is what the
@@ -59,7 +61,9 @@ def cached_share(run) -> tuple[float, str]:
         "server": (metrics.get("cache") or {}).get("hit_rate"),
     }
     for source, share in reported.items():
-        if share is not None and 0 <= share <= round(shared + _LEFT_OVER, 6):
+        if share is None or (pd and share >= ALL_CACHED):
+            continue
+        if 0 <= share <= round(shared + _LEFT_OVER, 6):
             return share, source
     return shared, "load"
 
@@ -89,7 +93,7 @@ def value_of(run, basis: Mapping[str, int], input_known: bool = True) -> dict:
         # The same conversations over and over, so most of the input was in the cache, and nobody knows how much.
         unknown = "replayed"
     else:
-        share, source = cached_share(run)
+        share, source = cached_share(run, pd="prefill" in basis)
         if share >= 1:
             unknown = "cached"
         elif not input_known:

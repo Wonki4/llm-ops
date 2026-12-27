@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.custom_model_capacity import CustomDeploymentReplicas as Row
+from app.db.models.custom_model_deployment import CustomModelDeployment as Deployment
 from app.services import pd_serving
 
 # The reconciler comes by once a minute. After a longer break nobody knows what was in between.
@@ -22,6 +23,14 @@ _UNWATCHED = timedelta(minutes=5)
 # A day more than the longest period that can be looked at.
 _KEPT = timedelta(days=31)
 _MINUTE = timedelta(minutes=1)
+
+
+class Seen(NamedTuple):
+    """What the reconciler saw of one deployment, and when it looked."""
+
+    deployment_id: UUID
+    at: datetime
+    ready: dict[str, int]
 
 
 class Span(NamedTuple):
@@ -39,12 +48,20 @@ def ready_counts(dep) -> dict[str, int]:
     return {"aggregated": 0 if dep.status == "Missing" else dep.ready_replicas or 0}
 
 
-async def note_replicas(db: AsyncSession, dep, now: datetime) -> None:
-    ready = ready_counts(dep)
-    newest = select(func.max(Row.started_at)).where(Row.deployment_id == dep.id).scalar_subquery()
+async def note_replicas(db: AsyncSession, seen: Sequence[Seen]) -> None:
+    # One may have been deleted since it was looked at.
+    there = set(await db.scalars(select(Deployment.id).where(Deployment.id.in_([one.deployment_id for one in seen]))))
+    # In the same order in every worker, so that two of them never wait for each other.
+    for one in sorted(seen, key=lambda one: one.deployment_id):
+        if one.deployment_id in there:
+            await _note(db, *one)
+
+
+async def _note(db: AsyncSession, deployment_id: UUID, now: datetime, ready: dict[str, int]) -> None:
+    newest = select(func.max(Row.started_at)).where(Row.deployment_id == deployment_id).scalar_subquery()
     unchanged = await db.execute(
         update(Row)
-        .where(Row.deployment_id == dep.id, Row.started_at == newest)
+        .where(Row.deployment_id == deployment_id, Row.started_at == newest)
         .where(Row.ready == ready, Row.seen_at >= now - _UNWATCHED)
         # Another worker with a clock that is ahead may have been here already.
         .values(seen_at=func.greatest(Row.seen_at, now))
@@ -52,8 +69,8 @@ async def note_replicas(db: AsyncSession, dep, now: datetime) -> None:
     )
     if unchanged.rowcount:
         return
-    await db.execute(delete(Row).where(Row.deployment_id == dep.id, Row.seen_at < now - _KEPT))
-    row = {"deployment_id": dep.id, "started_at": now, "seen_at": now, "ready": ready}
+    await db.execute(delete(Row).where(Row.deployment_id == deployment_id, Row.seen_at < now - _KEPT))
+    row = {"deployment_id": deployment_id, "started_at": now, "seen_at": now, "ready": ready}
     await db.execute(insert(Row).values(row).on_conflict_do_nothing())
 
 
@@ -81,11 +98,12 @@ def sets(ready: Mapping[str, int | None], basis: Mapping[str, int]) -> float:
 def units_of(spans: Iterable[Span], basis: Mapping[str, int], minutes: Sequence[datetime]) -> dict[datetime, float]:
     """The sets of ``basis`` in each of the ascending ``minutes``.
 
-    A minute that nobody watched from beginning to end, or in which nothing was ready, is not in it.
+    A minute that nobody watched from beginning to end is not in it. One in which nothing was ready has 0.
     """
     found = {}
     for span in spans:
-        if units := sets(span.ready, basis):
+        if span.ready.keys() == basis.keys():
+            units = sets(span.ready, basis)
             watched = slice(bisect_left(minutes, span.start), bisect_right(minutes, span.end - _MINUTE))
             found.update(dict.fromkeys(minutes[watched], units))
     return found
