@@ -1,11 +1,15 @@
 import json
+import re
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.orm import make_transient_to_detached
 
 from app.api import models_catalog
 from app.db.models.custom_external_serving import CustomExternalServing
+from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.services import model_live_latency as latency
 from app.services.cluster_prometheus import PrometheusConfigError, PrometheusConnection
 from app.services.clusters import NamespaceScope
@@ -242,6 +246,48 @@ def test_managed_registration_with_custom_base_pins_only_its_own_service():
     dep.litellm_api_base = "https://different-cluster.internal/v1"
     owners, _ = latency._registered_targets([dep], [])
     assert all(url != dep.litellm_api_base for url, _ in owners["id"])
+
+
+def deployment_from(query, **values):
+    """A deployment as ``query`` returns it. Reading a column that it does not select raises, as in a request."""
+    selected = re.findall(r"custom_model_deployment\.(\w+)", str(query).split("FROM")[0])
+    row = CustomModelDeployment(**{name: values.get(name) for name in selected})
+    make_transient_to_detached(row)
+    return row
+
+
+@pytest.mark.parametrize(
+    "deployed, service",
+    [
+        ({"serving_mode": "aggregated"}, "chat-svc"),
+        ({"serving_mode": "aggregated", "legacy_names": True}, "chat-service"),
+        ({"serving_mode": "aggregated", "llmd_release_id": uuid.uuid4(), "router_stack_id": uuid.uuid4()}, "chat-svc"),
+        ({"serving_mode": "pd"}, "chat-svc-dc"),
+        ({"serving_mode": "pd", "legacy_names": True}, "chat-decode-service"),
+    ],
+)
+async def test_a_deployment_is_measured_in_its_own_cluster(monkeypatch, mock_db, mock_litellm, deployed, service):
+    wire_clusters(monkeypatch, mock_db)
+    url = f"http://{service}.serving.svc.cluster.local/v1"
+
+    def db_rows(query):
+        if query.column_descriptions[0]["entity"] is not CustomModelDeployment:
+            return SimpleNamespace(all=lambda: [])
+        row = deployment_from(
+            query, id=uuid.uuid4(), cluster_id="A", namespace="serving", model_name="chat", engine="vllm",
+            litellm_model_id="managed", litellm_api_base=url, ingress_host="chat.internal", ingress_path="/",
+            **deployed,
+        )
+        return SimpleNamespace(all=lambda: [row])
+
+    mock_db.scalars.side_effect = db_rows
+    # Both clusters have a Service of that name. Only the deployment tells which one is meant.
+    same = {"paths": [], "services": {service: {"app": "engine"}}}
+    monkeypatch.setattr(latency.route_snapshots, "read", AsyncMock(return_value=same))
+    mock_litellm.get_model_info.return_value = [registration("chat", "managed", url)]
+    result = await latency.model_live_latency(mock_db, mock_litellm, "chat")
+    assert result["unmapped_count"] == 0
+    assert {(r["cluster_id"], r["metrics"]["ttft"]["p50_ms"]) for r in result["rows"]} == {("A", 10)}
 
 
 async def test_history_preserves_cluster_isolation_and_gaps(monkeypatch, mock_db, mock_litellm):
