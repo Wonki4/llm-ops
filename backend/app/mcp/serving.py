@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 import uuid
-from decimal import Decimal
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -25,11 +24,14 @@ from app.services import aggregated_router, llmd_stacks, pd_serving, recipe_reap
 from app.services.clusters import k8s_for_cluster
 from app.services.deployment_status import classify
 from app.services.litellm_registration import (
+    PRICE_NAMES,
+    PricesPerMillion,
     _http_base,
     litellm_name,
+    per_million,
+    prices_per_million,
     registration,
     registration_preview,
-    registration_prices,
     registration_state,
 )
 from app.services.llmd_manifests import llmd_service_name
@@ -168,30 +170,6 @@ async def delete(deployment_id, confirm_model_name, user, db):
     return {**result, "model_name": dep.model_name, "removed_litellm_model_id": entry}
 
 
-# LiteLLM's price fields and the names the MCP shows them under, in USD per 1M tokens.
-PRICE_NAMES = {
-    "input_cost_per_token": "input",
-    "output_cost_per_token": "output",
-    "cache_read_input_token_cost": "cache_read",
-}
-_MILLION = 1_000_000
-
-
-def prices_per_million(prices: dict | None) -> dict | None:
-    if not prices:
-        return None
-    return {short: _per_million(prices.get(field)) for field, short in PRICE_NAMES.items()}
-
-
-def _per_token(per_million: float) -> float:
-    # Through Decimal, so 0.2 per 1M is stored as 2e-07 and not 2.0000000000000002e-07.
-    return float(Decimal(str(per_million)) / _MILLION)
-
-
-def _per_million(per_token) -> float | None:
-    return None if per_token is None else round(per_token * _MILLION, 9)
-
-
 def _other_scheme(api_base: str) -> str:
     scheme, rest = api_base.split("://", 1)
     return f"{'http' if scheme.lower() == 'https' else 'https'}://{rest}"
@@ -219,7 +197,6 @@ async def registration_check(deployment_id, model_name, user, db):
         **status,
         "deployment_id": str(dep.id),
         "api_base_candidates": [base, _other_scheme(base)] if base else [],
-        "saved_prices_per_million_tokens": prices_per_million(registration_prices(dep)),
     }
 
 
@@ -281,9 +258,15 @@ async def register(deployment_id, prices, model_name, api_base, user, db):
         model_name = deployment_registration.RegistrationRequest(litellm_model_name=model_name).litellm_model_name
     if api_base is not None:
         dep.litellm_api_base = _http_base(api_base)
-    dep.litellm_prices = {field: _per_token(prices[short]) for field, short in PRICE_NAMES.items()}
     reason = await deployment_registration.register_deployment(
-        db, get_litellm_client(), dep, user, name=model_name, set_name=model_name is not None
+        db,
+        get_litellm_client(),
+        dep,
+        user,
+        name=model_name,
+        set_name=model_name is not None,
+        prices=PricesPerMillion(**prices),
+        set_prices=True,
     )
     _, router_base, _ = await deployment_registration.registration_target(db, dep)
     return {
@@ -322,7 +305,7 @@ async def model_prices(user, db):
                 "model_name": row.get("model_name"),
                 "provider_model": (row.get("litellm_params") or {}).get("model"),
                 "litellm_model_id": model_id,
-                "prices": {short: _per_million(base.get(field)) for field, short in PRICE_NAMES.items()},
+                "prices": {short: per_million(base.get(field)) for field, short in PRICE_NAMES.items()},
                 "portal_deployment": None
                 if owner is None
                 else {

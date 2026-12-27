@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import GlobalRole
 from app.main import app
 from app.services.access_group_settings import GroupOrder, group_order, save_default, save_order
@@ -51,7 +52,7 @@ def a_litellm():
 
 
 @pytest.fixture
-async def litellm(client, db):
+async def litellm(client, db, servings):
     await three_people(db)
     found = a_litellm()
     sign_in(ADMIN, db)
@@ -284,6 +285,51 @@ async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db
     assert (await client.delete(f"{URL}/reasoning")).status_code == 200
     assert await group_order(db) == GroupOrder(("legacy",), None)
     assert [row.team_id for row in await db.scalars(select(Budget))] == ["legacy"]
+
+
+async def out_of_litellm(db, **groups):
+    """Deployments without an entry: each keeps the groups that its next entry gets."""
+    fields = {"namespace": "prod", "image": "i", "model_path": "/m", "ingress_host": "h"}
+    for name, kept in groups.items():
+        db.add(CustomModelDeployment(model_name=name, litellm_access_groups=kept, **fields))
+    await db.commit()
+
+
+async def groups_for_later(db):
+    rows = await db.execute(select(CustomModelDeployment.model_name, CustomModelDeployment.litellm_access_groups))
+    return dict(rows.tuples().all())
+
+
+async def test_a_deleted_group_does_not_come_back_with_a_model_that_is_out_of_litellm(client, litellm, servings):
+    await out_of_litellm(servings, a=["reasoning", "legacy"], b=["legacy"], c=None)
+    assert (await client.delete(f"{URL}/reasoning")).status_code == 200
+    assert await groups_for_later(servings) == {"a": ["legacy"], "b": ["legacy"], "c": None}
+
+
+async def test_a_model_taken_out_of_a_group_does_not_come_back_with_its_other_deployment(client, litellm, servings):
+    """Two deployments are called glm and one of them has no entry now. A model that only is not in LiteLLM was not
+    on the admin's list, so nobody took it out."""
+    await out_of_litellm(servings, first=["reasoning", "legacy"], away=["reasoning"])
+    await servings.execute(
+        text("UPDATE custom_model_deployment SET litellm_model_name = 'glm' WHERE model_name = 'first'")
+    )
+    await servings.commit()
+    assert (await client.put(f"{URL}/reasoning", json={"model_names": ["gpt-oss", "qwen"]})).status_code == 200
+    assert await groups_for_later(servings) == {"first": ["legacy"], "away": ["reasoning"]}
+
+
+async def test_a_change_that_litellm_refused_keeps_the_groups_for_later(client, litellm, servings):
+    await out_of_litellm(servings, glm=["reasoning"])
+    refused = httpx.Response(400, json={"detail": "no"}, request=httpx.Request("PUT", "http://litellm"))
+    litellm.update_access_group.side_effect = httpx.HTTPStatusError("no", request=refused.request, response=refused)
+    assert (await client.put(f"{URL}/reasoning", json={"model_names": ["gpt-oss"]})).status_code == 502
+    assert await groups_for_later(servings) == {"glm": ["reasoning"]}
+
+
+async def test_a_new_group_starts_without_the_models_of_an_earlier_one_of_that_name(client, litellm, servings):
+    await out_of_litellm(servings, away=["fresh", "legacy"])
+    assert (await client.post(URL, json={"name": "fresh", "model_names": ["glm"]})).status_code == 200
+    assert await groups_for_later(servings) == {"away": ["legacy"]}
 
 
 async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm, db):

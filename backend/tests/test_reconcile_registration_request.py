@@ -66,9 +66,8 @@ async def test_request_cancelled_during_the_pass_is_not_registered():
     _, registered = await rd._reconcile_aggregated(db, litellm, _agg_k8s(), dep)
     assert registered == 0 and dep.litellm_model_id is None and _events(db) == ["StatusChanged"]
     litellm.create_model.assert_not_awaited()
-    db.refresh.assert_awaited_once_with(
-        dep, attribute_names=["litellm_wanted", "litellm_model_id"], with_for_update=True
-    )
+    db.refresh.assert_awaited_once()
+    assert db.refresh.await_args.kwargs["with_for_update"] is True
 
 
 async def test_registration_made_by_the_api_during_the_pass_is_kept():

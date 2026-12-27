@@ -6,11 +6,13 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { useRegisterDeployment, useUnregisterDeployment, useUpdateDeploymentLitellmName } from "@/hooks/use-api";
+import { useWarningText } from "@/hooks/use-warning-text";
 import { callName } from "@/lib/serving-registrations";
 import type { ModelDeployment } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { DeploymentRegisterDialog } from "@/components/deployment-register-dialog";
 import { ServingApiBaseEditor } from "@/components/model-api-base-editor";
 
 /**
@@ -18,11 +20,13 @@ import { ServingApiBaseEditor } from "@/components/model-api-base-editor";
  * may be shared with other deployments) and what LiteLLM sends the server.
  * Renaming drops the old LiteLLM entry; the reconciler registers the new name once the
  * deployment is Ready, but only when it was registered or a registration request stands.
- * Re-register fixes an entry in place.
+ * Re-register fixes an entry in place. A first registration asks for the prices in its dialog.
  */
 export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("adminDeployments");
+  const warningText = useWarningText();
   const [draft, setDraft] = useState(dep.litellm_model_name ?? "");
+  const [asking, setAsking] = useState(false);
   const rename = useUpdateDeploymentLitellmName(dep.id);
   const registerDeployment = useRegisterDeployment(dep.id);
   const unregister = useUnregisterDeployment(dep.id);
@@ -34,19 +38,20 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   function save() {
     if (dep.litellm_model_id && !confirm(t("litellmRenameConfirm", { name: next ?? dep.model_name }))) return;
     rename.mutate(next, {
-      onSuccess: (saved) => toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess")),
+      onSuccess: (saved) => {
+        const kept = saved.warnings?.find((warning) => warning.startsWith("entry_not_replaced:"));
+        if (kept) toast.warning(warningText(kept));
+        else toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess"));
+      },
       onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
     });
   }
 
   function register() {
-    if (hasEntry && !confirm(t("litellmReregisterConfirm"))) return;
-    registerDeployment.mutate(undefined, {
-      // `hasEntry` is this render's value, so it says whether there was an entry before the press.
-      onSuccess: (result) => toast.success(t(
-        hasEntry ? "litellmReregisterSuccess"
-          : result.registration_state === "registered" ? "litellmRegisterSuccess" : "litellmRegisterWaiting",
-      )),
+    if (!hasEntry) return setAsking(true);
+    if (!confirm(t("litellmReregisterConfirm"))) return;
+    registerDeployment.mutate({}, {
+      onSuccess: () => toast.success(t("litellmReregisterSuccess")),
       onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
     });
   }
@@ -107,6 +112,7 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
           </div>
         )}
       </CardContent>
+      <DeploymentRegisterDialog dep={asking ? dep : null} onClose={() => setAsking(false)} />
     </Card>
   );
 }

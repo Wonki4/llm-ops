@@ -80,10 +80,27 @@ async def groups_kept_here(db: AsyncSession) -> set[str]:
     return await groups_with_values(db) | {*listed, *([default] if default else [])}
 
 
+async def forget_group_for_later(db: AsyncSession, group: str, models: Iterable[str] | None = None) -> bool:
+    """Deployments that are out of LiteLLM do not go back into ``group``: all of them, or those called ``models``.
+
+    Answers whether there was one."""
+    called = "" if models is None else " AND coalesce(litellm_model_name, model_name) = ANY(:models)"
+    result = await db.execute(
+        text(
+            "UPDATE custom_model_deployment SET litellm_access_groups = litellm_access_groups - :group"
+            f" WHERE litellm_access_groups ? :group{called}"
+        ),
+        {"group": group} | ({} if models is None else {"models": list(models)}),
+    )
+    return result.rowcount > 0
+
+
 async def forget_group(db: AsyncSession, group: str) -> None:
-    """Without its rules and its place a new group of that name starts with nothing."""
+    """Without its rules and its place a new group of that name starts with nothing, and a model that is out of
+    LiteLLM for now does not bring the name back."""
     for table in (Budget, RateLimit):
         await db.execute(delete(table).where(table.scope == GROUP, table.team_id == group))
+    await forget_group_for_later(db, group)
     listed = (await group_order(db)).listed
     if group in listed:
         await db.execute(

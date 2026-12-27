@@ -44,18 +44,19 @@ def _serve(mock_db, row):
 # ─── what LiteLLM is told ─────────────────────────────────────────────────────
 
 
-def test_saved_prices_go_to_litellm_as_model_info():
+def test_saved_prices_go_to_litellm_where_it_keeps_them():
+    """LiteLLM drops the prices of a model_info that is sent to it."""
     row = _agg(status="Ready", litellm_prices=PRICES)
 
-    assert registration(row)["model_info"] == PRICES
+    assert registration(row)["extra_params"] == PRICES and "model_info" not in registration(row)
 
 
 def test_a_row_without_prices_registers_as_before():
     row = _agg(status="Ready")
 
-    assert "model_info" not in registration(row)
+    assert not {"extra_params", "model_info"} & registration(row).keys()
     assert rd._registration_id(row, registration(row)) == rd._registration_id(
-        row, {k: v for k, v in registration(row).items() if k != "model_info"}
+        row, {k: v for k, v in registration(row).items() if k != "extra_params"}
     )
 
 
@@ -78,7 +79,7 @@ async def test_register_sends_the_prices_and_the_chosen_http_base(mcp, mock_lite
 
     kwargs = mock_litellm.create_model.await_args.kwargs
     assert kwargs["api_base"] == "http://llama.internal/v1" and kwargs["model_name"] == "team/llama"
-    assert kwargs["model_info"] == PRICES
+    assert kwargs["extra_params"] == PRICES
     assert row.litellm_prices == PRICES and row.litellm_api_base == "http://llama.internal/v1"
     assert result["state"] == "registered" and result["litellm_model_id"] == "new-id"
     assert result["prices_per_million_tokens"] == pytest.approx({"input": 0.2, "output": 0.8, "cache_read": 0.05})
@@ -110,7 +111,7 @@ async def test_register_again_replaces_the_entry_with_the_new_prices(mcp, mock_l
 
     await tools.register_model(str(row.id), 0.2, 0.8, 0.05)
 
-    assert mock_litellm.create_model.await_args.kwargs["model_info"] == PRICES
+    assert mock_litellm.create_model.await_args.kwargs["extra_params"] == PRICES
     mock_litellm.delete_model.assert_awaited_once_with("old-id")
     assert row.litellm_model_id == "new-id"
 

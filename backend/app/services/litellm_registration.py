@@ -11,19 +11,52 @@ Two names are involved and they differ on purpose:
 """
 
 import logging
+from decimal import Decimal
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, HttpUrl
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl
 
-from app.clients.litellm import BASE_PRICE_FIELDS, LiteLLMClient
+from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_model_deployment import CustomModelDeployment
-from app.services import pd_serving
+from app.services import litellm_entries, pd_serving
 from app.services.benchmark_serving import served_and_model_arg, serving_cli
 from app.services.model_deployment_manifests import serving_api_key
 from app.services.serving_engines import container_launch, render_engine_args
 
 logger = logging.getLogger(__name__)
+
+# LiteLLM's price fields and the names people see them under, in USD per 1M tokens.
+PRICE_NAMES = {
+    "input_cost_per_token": "input",
+    "output_cost_per_token": "output",
+    "cache_read_input_token_cost": "cache_read",
+}
+_MILLION = 1_000_000
+
+
+def per_million(per_token: float | None) -> float | None:
+    return None if per_token is None else round(per_token * _MILLION, 9)
+
+
+def prices_per_million(prices: dict | None) -> dict | None:
+    if not prices:
+        return None
+    return {short: per_million(prices.get(field)) for field, short in PRICE_NAMES.items()}
+
+
+class PricesPerMillion(BaseModel):
+    """What a deployment costs, in USD per 1M tokens. LiteLLM counts cached input as free when its price is
+    missing, so all three are required."""
+
+    model_config = ConfigDict(extra="forbid")
+    input: float = Field(ge=0, allow_inf_nan=False)
+    output: float = Field(ge=0, allow_inf_nan=False)
+    cache_read: float = Field(ge=0, allow_inf_nan=False)
+
+    def per_token(self) -> dict[str, float]:
+        # Through Decimal, so 0.2 per 1M is stored as 2e-07 and not 2.0000000000000002e-07.
+        return {field: float(Decimal(str(getattr(self, short))) / _MILLION) for field, short in PRICE_NAMES.items()}
 
 
 def registration_state(dep) -> str:
@@ -52,6 +85,22 @@ async def remove_entry(litellm: LiteLLMClient, model_id: str) -> bool:
         logger.warning("LiteLLM entry %s could not be removed", model_id, exc_info=delete_error)
         return False
     return True
+
+
+async def keep_entry_values(dep: CustomModelDeployment) -> None:
+    """Save on the row what only its LiteLLM entry holds, before the entry is replaced or removed.
+
+    Prices can be typed into LiteLLM, and its access groups are labels on the entry. ``registration`` gives
+    both to the next entry. Raises when LiteLLM's database cannot be read; an entry that is gone changes nothing.
+    """
+    entry = await litellm_entries.stored_entry(dep.litellm_model_id)
+    if entry is None:
+        return
+    params = entry.get("litellm_params") or {}
+    prices = {key: value for key, value in params.items() if "cost" in key and type(value) in (int, float)}
+    if prices:
+        dep.litellm_prices = prices
+    dep.litellm_access_groups = (entry.get("model_info") or {}).get("access_groups") or None
 
 
 def litellm_name(dep: CustomModelDeployment) -> str:
@@ -133,15 +182,14 @@ def registration(dep: CustomModelDeployment, api_base: str | None = None) -> dic
     auth_source = pd_serving.role_view(dep, "decode").pool if pd_serving.is_pd(dep) else dep
     flags = [*render_engine_args(getattr(auth_source, "engine_args", None)), *(auth_source.vllm_extra_args or [])]
     payload = {**registration_preview(dep, api_base), "api_key": serving_api_key(flags, auth_source.env)}
-    prices = registration_prices(dep)
-    if prices:
-        # LiteLLM bills a deployment by its model_info; the cache price is read only from there.
-        payload["model_info"] = prices
+    if prices := registration_prices(dep):
+        payload["extra_params"] = prices  # litellm_params: LiteLLM 1.102 drops prices from a model_info it is sent
+    if groups := getattr(dep, "litellm_access_groups", None):
+        payload["model_info"] = {"access_groups": groups}
     return payload
 
 
 def registration_prices(dep: CustomModelDeployment) -> dict | None:
     """The deployment's own USD-per-token prices, None when it has none."""
     saved = getattr(dep, "litellm_prices", None) or {}
-    prices = {key: saved[key] for key in BASE_PRICE_FIELDS if saved.get(key) is not None}
-    return prices or None
+    return {key: value for key, value in saved.items() if value is not None} or None
