@@ -3577,6 +3577,7 @@
     "p95": "활동 분 P95",
     "coverage": "관측 구간 {first} ~ {last} UTC · 요청이 기록된 분 {active}/{total} · 실패 {errors}건",
     "logsUnavailable": "연결된 LiteLLM DB에서 요청 단위 기록을 읽을 수 없습니다.",
+    "logsTooLong": "이 기간에는 요청 기록이 너무 많아 세다가 멈췄습니다. 조회 기간을 줄여 보세요.",
     "noCoverage": "이 기간에 확인 가능한 요청 기록이 없습니다.",
     "missing": "토큰 수 누락 {tokens}건 · 호출명 누락 {aliases}건",
     "submitted": "제출한 예상 수요",

@@ -303,7 +303,12 @@ async def simulate(
             rows = await forecasts(db, target, body.on_date)
             demand = rows[0]["rates"] if rows else None
         else:
-            demand = (await observed(proxy, target, body.days))[target.source]
+            seen = await observed(proxy, target, body.days)
+            if seen["coverage"] == "too_long":
+                raise HTTPException(
+                    422, f"The request log of {body.days} days is too long to read. Choose a shorter period"
+                )
+            demand = seen[target.source]
         if demand is None or any(demand[k] is None for k in DIMENSIONS):
             raise HTTPException(422, f"No complete {target.source} demand for {target.subject} / {target.model}")
         demands.append(demand)

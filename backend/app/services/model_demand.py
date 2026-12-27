@@ -12,6 +12,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 DIMENSIONS = ("rpm", "input_tpm", "output_tpm")
+# LiteLLM needs its database for every call, and its log has no index for a team or a user: whatever is asked, all
+# calls of the period are read. So it is done on one core, and let go when it takes longer than this.
+LONGEST = "30s"
 Scope = Literal["team", "user", "personal", "key"]
 Source = Literal["submitted", "peak", "p95"]
 SCOPE_PREDICATES = {
@@ -132,10 +135,14 @@ async def observed(db, target: DemandScope, days: int, now=None):
     """)
     try:
         async with db.begin_nested():
+            await db.execute(text(f"SET LOCAL statement_timeout = '{LONGEST}'"))
+            await db.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
             row = (await db.execute(query, params)).mappings().one()
     except DBAPIError as exc:
         # Missing or inaccessible request logs are normal in retention-restricted installations.
         code = getattr(exc.orig, "sqlstate", None)
+        if code == "57014":
+            return {**result, "coverage": "too_long"}
         if code not in {"42P01", "42703", "42501"}:
             raise
         return {**result, "coverage": "unavailable"}

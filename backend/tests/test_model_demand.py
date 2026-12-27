@@ -16,6 +16,7 @@ from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import GlobalRole
 from app.services import deployment_capacity as dc
+from app.services import model_demand as service
 from app.services.benchmark_credentials import public_snapshot
 from app.services.capacity_identity import deployment_identity
 from app.services.litellm_registration import names_routed_to, registration_preview
@@ -250,6 +251,54 @@ async def test_observed_request_minutes_and_forecasts_in_postgres(postgres):
     assert (await forecasts(db, target, date(2026, 6, 1)))[0]["rates"] == body.rates()
     assert (await forecasts(db, target, date(2027, 6, 1))) == []
     assert len(await forecasts(db, target)) == 1
+
+
+async def test_a_log_that_is_too_long_to_read_is_let_go(postgres, monkeypatch):
+    """LiteLLM needs its database for every call."""
+    db = postgres
+    await db.execute(
+        text("""INSERT INTO "LiteLLM_SpendLogs" SELECT timestamp '2026-06-01' + n * interval '0.1 second',
+             'u1','A','k','shared/model',100,1,'success' FROM generate_series(1, 200000) n""")
+    )
+    now, target = datetime(2026, 6, 2, tzinfo=UTC), DemandScope(**TEAM)
+    assert (await observed(db, target, 7, now))["requests"] == 200_000
+    monkeypatch.setattr(service, "LONGEST", "1ms")
+    stopped = await observed(db, target, 7, now)
+    assert (stopped["coverage"], stopped["peak"], stopped["p95"]) == ("too_long", None, None)
+    assert await forecasts(db, target) == []  # the session goes on
+
+
+async def test_the_log_is_read_on_one_core_and_for_half_a_minute_at_most(postgres):
+    db, seen = postgres, []
+    execute = db.execute
+
+    async def watched(statement, *args, **kwargs):
+        if "LiteLLM_SpendLogs" in str(statement):
+            for name in ("max_parallel_workers_per_gather", "statement_timeout"):
+                seen.append((await execute(text(f"SHOW {name}"))).scalar())
+        return await execute(statement, *args, **kwargs)
+
+    db.execute = watched
+    try:
+        await observed(db, DemandScope(**TEAM), 7)
+    finally:
+        del db.execute
+    assert seen == ["0", "30s"]
+
+
+async def test_a_simulation_tells_that_the_log_is_too_long(monkeypatch):
+    monkeypatch.setattr(api, "capacities", AsyncMock(return_value=([{"aliases": [TEAM["model"]]}], None)))
+    monkeypatch.setattr(api, "disjoint_consumers", AsyncMock())
+    stopped = {"coverage": "too_long", "peak": None, "p95": None}
+    monkeypatch.setattr(api, "observed", AsyncMock(return_value=stopped))
+    body = api.Simulation(
+        run_id=uuid4(), deployment_id=uuid4(), days=30, on_date=date(2026, 6, 1), reserve_percent=20,
+        consumers=[Consumer(**TEAM, source="peak")],
+    )  # fmt: skip
+    with pytest.raises(HTTPException) as told:
+        await api.simulate(body, None, None, None, None)
+    assert told.value.status_code == 422
+    assert told.value.detail == "The request log of 30 days is too long to read. Choose a shorter period"
 
 
 async def test_published_validation_producer_to_allocation():

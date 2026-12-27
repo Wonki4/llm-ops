@@ -258,6 +258,9 @@ function DemandDetails({
   const data = useQuery({
     queryKey: ["model-demand", target, days],
     queryFn: () => apiFetch<Demand>("/api/model-demand?" + params),
+    // Each time reads LiteLLM's whole request log of the period.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const obs = data.data?.observed,
     limits = data.data?.current_limits;
@@ -295,7 +298,9 @@ function DemandDetails({
               : t(
                   obs.coverage === "unavailable"
                     ? "logsUnavailable"
-                    : "noCoverage",
+                    : obs.coverage === "too_long"
+                      ? "logsTooLong"
+                      : "noCoverage",
                 )}{" "}
             {t("missing", {
               tokens: obs.missing_tokens ?? "—",

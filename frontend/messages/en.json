@@ -3577,6 +3577,7 @@
     "p95": "Active-minute P95",
     "coverage": "Observed {first} – {last} UTC · recorded active minutes {active}/{total} · failures {errors}",
     "logsUnavailable": "Request-level logs are unavailable in the connected LiteLLM database.",
+    "logsTooLong": "There are too many request records in this period to count them all. Choose a shorter period.",
     "noCoverage": "No request records are available for the selected period.",
     "missing": "Missing token counts {tokens} · unattributed aliases {aliases}",
     "submitted": "Submitted forecast",
