@@ -11,11 +11,13 @@ that, and of slots that moved, by asking the cluster again.
 
 import asyncio
 import hashlib
+import re
 from binascii import crc32
 from collections import defaultdict
+from collections.abc import Awaitable, Iterator
 from contextlib import suppress
 from functools import cache
-from itertools import count
+from itertools import chain, count
 from time import monotonic
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
@@ -163,18 +165,34 @@ class _Shard:
             await self.redis.connection_pool.disconnect(inuse_connections=False)
 
 
+# What stands before the hosts, the login included, then the hosts, and what comes after them.
+_URL = re.compile(r"(\w+://(?:[^/?#]*@)?)([^/?#]*)(.*)", re.DOTALL)  # a secret may end with a line break
+
+
+def _addresses() -> list[tuple[str, int] | None]:
+    """Where the settings say to ask for the shards. None is their one address, which may lead to a single Redis.
+
+    Several, with commas between them, are nodes of one cluster. Any one that answers is enough.
+    """
+    url = _URL.fullmatch(settings.redis_url)
+    if not url or "," not in url[2]:
+        return [None]
+    urls = [urlsplit(f"//{host.strip()}") for host in url[2].split(",") if host.strip()]
+    return [(url.hostname or "", url.port or 6379) for url in urls]
+
+
 def _url_of(address: tuple[str, int] | None) -> str:
-    """Every node takes the user, the password and the options of the one in the settings."""
+    """Every node takes the user, the password and the options of the settings."""
     if address is None:
         return settings.redis_url
-    url = urlsplit(settings.redis_url)
-    login, at, _ = url.netloc.rpartition("@")
+    before, _, after = _URL.fullmatch(settings.redis_url).groups()
     host = f"[{address[0]}]" if ":" in address[0] else address[0]
-    return url._replace(netloc=f"{login}{at}{host}:{address[1]}").geturl()
+    return f"{before}{host}:{address[1]}{after}"
 
 
 _shards: dict[tuple[str, int] | None, _Shard] = {}  # by address
 _home: list[_Shard | None] = []  # by part. Empty until somebody asked
+_unknown: Exception | None = None  # why no part has a shard
 _looking: asyncio.Task | None = None
 _look_at = 0.0
 
@@ -200,39 +218,61 @@ def _look_again(first: _Shard | None = None) -> asyncio.Task:
 
 
 async def _find_shards(first: _Shard | None = None) -> Exception | None:
-    """Ask ``first``, then the other shards, and at last the address in the settings."""
+    """Ask ``first``, then the other shards, and at last the addresses in the settings."""
     error: Exception | None = None
-    seed: _Shard | None = None
+    seeds: list[_Shard] = []
     incomplete: list[_Shard | None] = []
-    for shard in [*sorted(_shards.values(), key=lambda x: (x is not first, x.is_away, x.is_cut_off)), None]:
-        if shard is None and None in _shards:
-            break  # it was asked already
-        try:
-            shard = shard or (seed := _Shard())
-            slots = await shard.redis.execute_command("CLUSTER", "SLOTS")
-        except (RedisError, OSError, ValueError) as e:  # the last is an address nobody can read
-            # A node of a cluster may refuse as well. So only the address in the settings can lead to a single Redis.
-            if isinstance(e, ResponseError) and not isinstance(e, _AWAY) and shard.address is None:
+    known = sorted(_shards.values(), key=lambda x: (x is not first, x.is_away, x.is_cut_off))
+    try:
+        seeds += [_Shard(address) for address in _addresses() if address not in _shards]
+    except ValueError:  # its words may hold a piece of the password
+        error = ValueError("APP_REDIS_URL cannot be read. Percent-encode special characters in the password")
+    for answer in chain(map(_slots_of, known), _all_at_once(seeds)):
+        shard, slots = await answer
+        if isinstance(slots, Exception):
+            # A node of a cluster may refuse as well. So only the one address in the settings can lead to a single
+            # Redis. Of several, each gateway might take another one, and count for itself.
+            refused = isinstance(slots, ResponseError) and not isinstance(slots, _AWAY)
+            if refused and shard.address is None:
                 await _settle_in([shard] * PARTS)
                 return None
-            error = e
-        else:
-            homes = _homes(slots, shard)
-            if shard.address is None:
-                await shard.hang_up()
-            if all(homes):
-                await _settle_in(homes)
-                return None
-            if not any(incomplete):
-                incomplete = homes  # a node that has just started knows little, or a shard is lost
+            if refused or error is None:  # what one says tells more than that another is not there
+                error = slots
+            continue
+        homes = _homes(slots, shard)
+        if all(homes):
+            await _settle_in(homes)
+            return None
+        if not any(incomplete):
+            incomplete = homes  # a node that has just started knows little, or a shard is lost
     if any(incomplete):
         await _settle_in(incomplete)
         return None
     error = error or ClusterDownError("The cluster has no shards")
-    if seed and not _home:  # it stands for all until it says more
-        seed.leave_alone(error)
-        await _settle_in([seed] * PARTS)
+    if not any(_home):
+        if seeds and seeds[0].address is None:  # it stands for all until it says more
+            seeds[0].leave_alone(error)
+            await _settle_in([seeds[0]] * PARTS)
+        else:
+            await _settle_in([None] * PARTS, error)
     return error
+
+
+async def _slots_of(shard: _Shard) -> tuple[_Shard, list | Exception]:
+    """What it says about who has which slots, or why it does not."""
+    try:
+        return shard, await shard.redis.execute_command("CLUSTER", "SLOTS")
+    except (RedisError, OSError) as e:
+        return shard, e
+    finally:
+        if _shards.get(shard.address) is not shard:  # it was only asked this
+            await shard.hang_up()
+
+
+def _all_at_once(shards: list[_Shard]) -> Iterator[Awaitable[tuple[_Shard, list | Exception]]]:
+    """What they say, the fastest first, so that nobody waits for one that is gone. Asks when the first is needed."""
+    if shards:
+        yield from asyncio.as_completed([_slots_of(shard) for shard in shards])
 
 
 def _homes(slots: list, asked: _Shard) -> list[_Shard | None]:
@@ -252,8 +292,9 @@ def _homes(slots: list, asked: _Shard) -> list[_Shard | None]:
     return homes
 
 
-async def _settle_in(homes: list[_Shard | None]) -> None:
-    global _shards
+async def _settle_in(homes: list[_Shard | None], error: Exception | None = None) -> None:
+    global _shards, _unknown
+    _unknown = error
     gone, _shards = _shards, {shard.address: shard for shard in homes if shard}
     _home[:] = homes
     for address in gone.keys() - _shards.keys():
@@ -266,6 +307,11 @@ def layout() -> list[list[int]]:
     for part in range(PARTS):
         of_shard[_home[part] if _home else None].append(part)
     return list(of_shard.values())
+
+
+def reason(error: Exception) -> str:
+    """For a line in the log. Printed with %r, the errors of Redis show their kind and not what is wrong."""
+    return f"{type(error).__name__}: {error}"
 
 
 # ─── Scripts ──────────────────────────────────────────────────
@@ -292,7 +338,7 @@ async def _to_their_shards(calls: list[Script]) -> list:
         return await shard.evaluate(calls)
     if None in of_shard:
         _look_soon()
-    answers: list[Any] = [ClusterDownError(f"No shard has the slot of part {call.part}") for call in calls]
+    answers: list[Any] = [_unknown or ClusterDownError(f"No shard has the slot of part {x.part}") for x in calls]
     asked = [(shard, at) for shard, at in of_shard.items() if shard]
     for (_, at), found in zip(
         asked, await asyncio.gather(*(shard.evaluate([calls[i] for i in at]) for shard, at in asked)), strict=True
@@ -337,6 +383,6 @@ class Lane:
 
 def forget() -> None:
     """Start over, as in a new process."""
-    global _shards, _looking, _look_at
-    _shards, _looking, _look_at = {}, None, 0.0
+    global _shards, _unknown, _looking, _look_at
+    _shards, _unknown, _looking, _look_at = {}, None, None, 0.0
     _home.clear()

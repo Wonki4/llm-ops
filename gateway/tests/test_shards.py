@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections import Counter
+from urllib.parse import urlsplit
 
 import pytest
 from redis.asyncio import ConnectionPool, Redis
@@ -285,6 +286,117 @@ async def test_redis_6_says_it_in_other_words(redis):
     words = "ERR Error running script (call to f_1): @user_script:1: @user_script: 1: -READONLY You can't write."
     [answer] = await shards.send([Script(0, "return redis.error_reply(ARGV[1])", ["test"], [words])])
     assert isinstance(answer, ReadOnlyError)
+
+
+# ─── Several addresses ────────────────────────────────────────
+
+
+def node_of(url):
+    return urlsplit(url).netloc
+
+
+async def test_a_cluster_is_found_through_any_of_several_addresses(cluster, monkeypatch):
+    for nodes in (f"127.0.0.1:1,{node_of(settings.redis_url)}", f"{node_of(settings.redis_url)}, 127.0.0.1:1"):
+        monkeypatch.setattr(settings, "redis_url", f"redis://{nodes}")
+        shards.forget()
+        assert await shards.run([write(part, part) for part in range(PARTS)]) == [str(part) for part in range(PARTS)]
+        assert sorted(map(len, shards.layout())) == [21, 21, 22]
+
+
+async def test_an_address_that_does_not_answer_keeps_nobody_waiting(cluster, monkeypatch):
+    async def silent(reader, writer):
+        await reader.read()
+        writer.close()
+
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(settings, "redis_url", f"redis://127.0.0.1:{port},{node_of(settings.redis_url)}")
+        shards.forget()
+        before = time.monotonic()
+        assert await shards.run([write(0)]) == ["x"]
+        assert time.monotonic() - before < 0.5
+        await asyncio.sleep(1.1)  # until the other question was given up
+
+
+async def test_several_addresses_are_never_a_single_redis(redis, single, monkeypatch):
+    """Which of them answers first may differ from gateway to gateway, and each would count for itself."""
+    later = 0
+    monkeypatch.setattr(shards, "monotonic", lambda: time.monotonic() + later)
+    monkeypatch.setattr(settings, "redis_url", f"redis://127.0.0.1:1,{node_of(settings.redis_url)}")
+    shards.forget()
+    for later in (0, 0, 2, 4):
+        [answer] = await shards.send([write(0)])
+        assert isinstance(answer, ResponseError) and "cluster support disabled" in str(answer)
+        await shards._looking
+    assert await redis.keys("*") == []
+
+
+async def test_several_addresses_nobody_answers_at_are_asked_again(cluster, monkeypatch):
+    later = 0
+    monkeypatch.setattr(shards, "monotonic", lambda: time.monotonic() + later)
+    there = node_of(settings.redis_url)
+    monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1,127.0.0.1:2")
+    shards.forget()
+    for _ in range(2):
+        assert isinstance((await shards.send([write(0)]))[0], RedisConnectionError)
+    monkeypatch.setattr(settings, "redis_url", f"redis://127.0.0.1:1,{there}")
+    later = 2
+    assert isinstance((await shards.send([write(0)]))[0], RedisConnectionError), "nobody waits for it"
+    await shards._looking
+    assert await shards.run([write(0)]) == ["x"]
+
+
+async def test_the_addresses_are_asked_again_once_all_shards_are_gone(cluster, monkeypatch):
+    monkeypatch.setattr(settings, "redis_url", f"redis://127.0.0.1:1,{node_of(settings.redis_url)}")
+    shards.forget()
+    gone = shards._Shard(("127.0.0.1", 2))
+    await shards._settle_in([gone] * PARTS)
+    assert isinstance((await shards.send([write(0)]))[0], RedisConnectionError)
+    await shards._looking
+    assert await shards.run([write(0)]) == ["x"]
+
+
+async def test_several_addresses_share_the_login_and_the_options(says, monkeypatch):
+    says([], "rediss://us%40er:pa%2Fss@10.0.0.1:7001,[fd00::1]:7002,redis.example/0?ssl_cert_reqs=none")
+    asked = []
+
+    async def execute(self, *command):
+        asked.append(self.connection_pool.connection_kwargs)
+        raise RedisConnectionError("nobody there")
+
+    monkeypatch.setattr(Redis, "execute_command", execute)
+    assert isinstance(await shards._find_shards(), RedisConnectionError)
+    assert {(o["host"], o["port"]) for o in asked} == {("10.0.0.1", 7001), ("fd00::1", 7002), ("redis.example", 6379)}
+    assert {(o["username"], o["password"], o["ssl_cert_reqs"]) for o in asked} == {("us@er", "pa/ss", "none")}
+
+
+@pytest.mark.parametrize("nodes", ["seed:7000", "seed:7000/0", "seed:7000,seed:7009", "seed:7000,seed:7009/0"])
+async def test_a_line_break_at_the_end_does_no_harm(says, nodes):
+    """Secrets often have one."""
+    says([[0, SLOTS - 1, ["10.0.0.1", 7001, "id-1"]]], f"redis://:secret@{nodes}\n")
+    assert await shards._find_shards() is None
+    [(address, shard)] = shards._shards.items()
+    options = shard.redis.connection_pool.connection_kwargs
+    assert address == (options["host"], options["port"]) == ("10.0.0.1", 7001) and options["password"] == "secret"
+
+
+@pytest.mark.parametrize("nodes", ["10.0.0.1:6379", "10.0.0.1:6379,10.0.0.2:6379"])
+async def test_an_address_nobody_can_read_does_not_show_the_password(monkeypatch, nodes):
+    monkeypatch.setattr(settings, "redis_url", f"redis://:sec/ret@{nodes}")
+    shards.forget()
+    for _ in range(2):
+        [answer] = await shards.send([write(0)])
+        assert isinstance(answer, ValueError) and "APP_REDIS_URL" in str(answer) and "sec" not in shards.reason(answer)
+    shards.forget()
+
+
+async def test_several_addresses_nobody_can_read_are_an_answer_and_not_an_error(monkeypatch):
+    monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1,127.0.0.1:port")
+    shards.forget()
+    for _ in range(2):
+        [answer] = await shards.send([write(0)])
+        assert isinstance(answer, ValueError) and "APP_REDIS_URL" in str(answer)
+    shards.forget()
 
 
 # ─── What a cluster says about itself ─────────────────────────

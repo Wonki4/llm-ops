@@ -16,7 +16,7 @@ import httpx
 from redis.exceptions import RedisError
 
 from app import limit_rules
-from app.shards import PARTS, Script, run_one
+from app.shards import PARTS, Script, reason, run_one
 from app.spend import LIST
 
 logger = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ async def run() -> None:
         try:
             await hand_over(turn % PARTS)
         except (RedisError, OSError) as e:
-            logger.warning("Redis does not give out what was spent, trying again: %r", e)
+            logger.warning("Redis does not give out what was spent, trying again: %s", reason(e))
         except Exception:
             logger.exception("Could not hand over what was spent, trying again")
         # A slow gateway is late with a list rather than leaving it out, up to one round.

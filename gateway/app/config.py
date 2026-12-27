@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     # Redis that counts requests and tokens for every gateway replica, e.g.
     # redis://redis:6379/0. Empty disables the limits. The rules come from the
     # backend, so backend_base_url / backend_api_key are required as well.
+    # For a cluster name one node or several: redis://10.0.0.1:6379,10.0.0.2:6379
     redis_url: str = ""
 
     model_config = {"env_prefix": "APP_", "env_file": ".env", "extra": "ignore"}
