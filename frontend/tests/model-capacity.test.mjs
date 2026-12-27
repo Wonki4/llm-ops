@@ -8,10 +8,13 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["model-budgets", "model-rate-limits", "model-capacity"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { about, badCells, barsOf, chartTop, draftOf, isSaved, limitsOf, share, whatIfPath } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, sameBasis, share, startOf, totalOf, whatIfPath, wholePercent } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const draft = (rpm, input_tpm = "", output_tpm = "") => ({ rpm, input_tpm, output_tpm });
 const HOUR = 3_600_000;
+const ONE = { aggregated: 1 };
+const SET = { prefill: 3, decode: 2 };
+const DEPLOYMENT = { id: "11111111-1111-1111-1111-111111111111", name: "glm-5", ready: { aggregated: 5 } };
 
 test("the form starts from what is saved", () => {
   assert.deepEqual(draftOf({ rpm: 600, input_tpm: null, output_tpm: 307200 }), draft("600", "", "307,200"));
@@ -20,6 +23,41 @@ test("the form starts from what is saved", () => {
 
 test("a rate of nothing is not filled in, as a limit starts at one", () => {
   assert.deepEqual(draftOf({ rpm: 5, input_tpm: 10, output_tpm: 0 }), draft("5", "10", ""));
+});
+
+test("a rate that nobody knows leaves its cell empty", () => {
+  assert.deepEqual(draftOf({ rpm: 200, input_tpm: null, output_tpm: 60000 }), draft("200", "", "60,000"));
+});
+
+test("a set of both pools is the same by its counts, in any order", () => {
+  assert.equal(sameBasis(SET, { decode: 2, prefill: 3 }), true);
+  assert.equal(sameBasis(SET, { prefill: 1, decode: 2 }), false);
+  assert.equal(sameBasis(ONE, { aggregated: 1 }), true);
+  assert.equal(sameBasis(ONE, SET), false);
+  assert.equal(sameBasis(ONE, null), false);
+  assert.equal(sameBasis(null, null), true);
+});
+
+test("the table says what its values are for", () => {
+  assert.deepEqual([null, ONE, SET].map(basisMessage), [["wholeModel", {}], ["perReplica", {}], ["perSet", { prefill: 3, decode: 2 }]]);
+});
+
+test("a value for something else does not start the form", () => {
+  const stored = { rpm: 1000, input_tpm: null, output_tpm: null, basis: null };
+  assert.equal(startOf({ stored, basis: ONE }), null);
+  assert.equal(startOf({ stored, basis: null }), stored);
+  assert.equal(startOf({ stored: null, basis: ONE }), null);
+});
+
+test("the whole model takes the value of every running replica", () => {
+  assert.deepEqual(totalOf({ rpm: 200, input_tpm: 40000, output_tpm: null }, 5), { rpm: 1000, input_tpm: 200000, output_tpm: null });
+  // 4 of the 3 prefills of a set.
+  assert.deepEqual(totalOf({ rpm: 200, input_tpm: 300, output_tpm: 1 }, 4 / 3), { rpm: 266, input_tpm: 400, output_tpm: 1 });
+  assert.deepEqual(totalOf({ rpm: 10, input_tpm: null, output_tpm: null }, 0.7), { rpm: 7, input_tpm: null, output_tpm: null });
+});
+
+test("a part of the input is never told as none or as all of it", () => {
+  assert.deepEqual([0, 0.0004, 0.004, 0.876, 0.999, 1].map(wholePercent), [0, 0.01, 0.01, 0.88, 0.99, 1]);
 });
 
 test("numbers are read with commas and spaces, and empty is unlimited", () => {
@@ -33,24 +71,42 @@ test("a cell that is no number is named, and there are no limits meanwhile", () 
 });
 
 test("there is something to save while another name on the server has other values", () => {
-  const stored = { rpm: 600, input_tpm: null, output_tpm: null, first_token: 5, everywhere: true };
+  const stored = { rpm: 600, input_tpm: null, output_tpm: null, first_token: 5, everywhere: true, basis: null, deployment_id: null };
   const limits = limitsOf(draft("600"));
-  assert.equal(isSaved(limits, 5, stored), true);
-  assert.equal(isSaved(limits, 5, { ...stored, everywhere: false }), false);
-  assert.equal(isSaved(limits, 10, stored), false);
-  assert.equal(isSaved(limitsOf(draft("601")), 5, stored), false);
-  assert.equal(isSaved(limitsOf(draft("")), 10, null), true);
-  assert.equal(isSaved(limitsOf(draft("1")), 5, null), false);
+  assert.equal(isSaved(limits, 5, stored, null, null), true);
+  assert.equal(isSaved(limits, 5, { ...stored, everywhere: false }, null, null), false);
+  assert.equal(isSaved(limits, 10, stored, null, null), false);
+  assert.equal(isSaved(limitsOf(draft("601")), 5, stored, null, null), false);
+  assert.equal(isSaved(limitsOf(draft("")), 10, null, null, null), true);
+  assert.equal(isSaved(limitsOf(draft("1")), 5, null, null, null), false);
+});
+
+test("there is something to save while the same value is for something else or from another deployment", () => {
+  const stored = { rpm: 200, input_tpm: null, output_tpm: null, first_token: 5, everywhere: true, basis: ONE, deployment_id: DEPLOYMENT.id };
+  const limits = limitsOf(draft("200"));
+  assert.equal(isSaved(limits, 5, stored, ONE, DEPLOYMENT.id), true);
+  assert.equal(isSaved(limits, 5, stored, ONE, "another"), false);
+  assert.equal(isSaved(limits, 5, stored, null, null), false);
+  assert.equal(isSaved(limits, 5, stored, SET, DEPLOYMENT.id), false);
 });
 
 test("the question names every model and only the values there are", () => {
-  const path = whatIfPath(["org/a", "b c"], 14, 5, { rpm: 600, input_tpm: null, output_tpm: 170000 });
+  const found = { names: ["org/a", "b c"], basis: null, deployment: null };
+  const path = whatIfPath(found, 14, 5, { rpm: 600, input_tpm: null, output_tpm: 170000 });
   assert.equal(path, "/api/admin/model-capacity/what-if?name=org%2Fa&name=b+c&days=14&first_token=5&rpm=600&output_tpm=170000");
 });
 
+test("the question names the deployment and what the values are for, where there is one", () => {
+  const path = whatIfPath({ names: ["a"], basis: ONE, deployment: DEPLOYMENT }, 14, 5, { rpm: 200, input_tpm: null, output_tpm: null });
+  const asked = new URL(path, "http://portal").searchParams;
+  assert.equal(asked.get("deployment"), DEPLOYMENT.id);
+  assert.equal(asked.get("basis"), '{"aggregated":1}');
+});
+
 test("without a value there is nothing to ask", () => {
-  assert.equal(whatIfPath(["a"], 14, 5, limitsOf(draft(""))), null);
-  assert.equal(whatIfPath(["a"], 14, 5, limitsOf(draft("600", "abc"))), null);
+  const found = { names: ["a"], basis: null, deployment: null };
+  assert.equal(whatIfPath(found, 14, 5, limitsOf(draft(""))), null);
+  assert.equal(whatIfPath(found, 14, 5, limitsOf(draft("600", "abc"))), null);
 });
 
 test("a bar stands at its hour and is an hour wide", () => {

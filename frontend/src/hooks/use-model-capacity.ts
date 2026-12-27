@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
-import type { ModelCapacity, Rates, WhatIf } from "@/lib/model-capacity";
+import type { Basis, ModelCapacity, Rates, WhatIf } from "@/lib/model-capacity";
 
 const KEY = "model-capacity";
 const URL = "/api/admin/model-capacity";
@@ -30,7 +30,7 @@ export function useWhatIf(path: string | null) {
 export function useSaveCapacity(model: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (values: Rates & { first_token: number }) =>
+    mutationFn: (values: Rates & { first_token: number; deployment: string | null; basis: Basis }) =>
       apiFetch<Pick<ModelCapacity, "names" | "stored">>(`${URL}?${new URLSearchParams({ model })}`, { method: "PUT", body: JSON.stringify(values) }),
     onSuccess: ({ names, stored }) => {
       // The form shows what is saved at once. The rest of the page follows.

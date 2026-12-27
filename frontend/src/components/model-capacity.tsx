@@ -1,7 +1,8 @@
 "use client";
 
 // What one model can take a minute: as measured, as its use shows, and as a super admin sets it.
-// Nothing refuses a request because of it yet.
+// Where one deployment is behind the model, everything is for one of its replicas, and one line shows
+// what all that run now take together. Nothing refuses a request because of it yet.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -17,7 +18,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useDebounced } from "@/hooks/use-debounced";
 import { useModelCapacity, useSaveCapacity, useWhatIf } from "@/hooks/use-model-capacity";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
-import { about, badCells, barsOf, chartTop, draftOf, isSaved, limitsOf, PERIODS, RATES, sameLimits, share, TARGETS, whatIfPath, type Bar, type Draft, type ModelCapacity as Capacity, type Rate, type Rates } from "@/lib/model-capacity";
+import {
+  about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, PERIODS, RATES, sameBasis, sameLimits, share, startOf, TARGETS, totalOf, whatIfPath, wholePercent,
+  type Bar, type Basis, type Draft, type ModelCapacity as Capacity, type Rate, type Rates, type Shape,
+} from "@/lib/model-capacity";
 import { cn } from "@/lib/utils";
 
 const HOUR = 3_600_000;
@@ -53,10 +57,25 @@ function Line({ title, note, values, action }: { title: string; note: React.Reac
   );
 }
 
-const shown = (rates: Record<Rate, number>) => Object.fromEntries(RATES.map((rate) => [rate, rates[rate].toLocaleString()])) as Record<Rate, string>;
+const shown = (rates: Rates, without = "-") => Object.fromEntries(RATES.map((rate) => [rate, rates[rate]?.toLocaleString() ?? without])) as Record<Rate, string>;
+
+/** Requests of another length get another value from the same server, so each value says what its requests were like. */
+function ShapeNote({ shape }: { shape: Shape | null }) {
+  const t = useTranslations("modelCapacity");
+  const tag = useLocaleTag();
+  if (!shape) return null;
+  const { input_tokens: input, output_tokens: output, cached } = shape;
+  return (
+    <Note>
+      {t("shape", { input: input.toLocaleString(), output: output.toLocaleString() })}
+      {cached !== null && ` · ${cached ? t("shapeCached", { share: wholePercent(cached).toLocaleString(tag, { style: "percent" }) }) : t("nothingCached")}`}
+    </Note>
+  );
+}
 
 function MeasuredLine({ found, fill }: { found: Capacity; fill: (rates: Rates) => void }) {
   const t = useTranslations("modelCapacity");
+  const tag = useLocaleTag();
   const { measured } = found;
   if (!measured) return <Line title={t("measured")} note={<Note>{t(found.names_known ? "notMeasured" : "measuredUnknown")}</Note>} />;
   return (
@@ -70,7 +89,15 @@ function MeasuredLine({ found, fill }: { found: Capacity; fill: (rates: Rates) =
               {t("openRun")}
             </Link>
           </Note>
-          {measured.scaling && <Note>{t("measuredScaled", { measured: measured.scaling.measured_replicas, replicas: measured.scaling.replicas })}</Note>}
+          <ShapeNote shape={measured.shape} />
+          {measured.input_unknown === "replayed" && <Note>{t("inputReplayed")}</Note>}
+          {measured.input_unknown === "cached" && <Note>{t("inputAllCached")}</Note>}
+          {!measured.input_unknown && measured.cached_from === "load" && !!measured.shape?.cached && <Note>{t("cachedFromLoad")}</Note>}
+          {measured.input_times && (
+            <p className="text-xs font-medium break-keep">
+              {measured.input_times > 1 ? t("inputLonger", { times: measured.input_times.toLocaleString(tag, { maximumFractionDigits: 1 }) }) : t("inputShorter")}
+            </p>
+          )}
         </>
       }
       values={shown(measured.rates)}
@@ -86,20 +113,31 @@ function MeasuredLine({ found, fill }: { found: Capacity; fill: (rates: Rates) =
 /** Numbers are offered only where the records show what the servers can take. Otherwise it says why they do not. */
 function RecordedLine({ found, fill }: { found: Capacity; fill: (rates: Rates) => void }) {
   const t = useTranslations("modelCapacity");
-  const { state, met, rates, gap } = found.recorded;
+  const moment = useMoment();
+  const { state, met, rates, gap, shape } = found.recorded;
+  const nothing = () => {
+    if (!found.until) return t("noRecords");
+    if (!found.left_out) return t("noRequests");
+    return found.since ? t("replicasUnknownSince", { time: moment(parseServerDate(found.since).getTime()) }) : t("replicasUnknown");
+  };
   const note = {
-    none: () => t(found.until ? "noRequests" : "noRecords"),
+    none: nothing,
     few_records: () => t("fewRecords", { met }),
     mostly_slow: () => t("mostlySlow"),
-    other_cause: () => t("otherCause", { rpm: rates?.rpm.toLocaleString() ?? "" }),
-    never_busy: () => t("neverBusy", { rpm: rates?.rpm.toLocaleString() ?? "" }),
+    other_cause: () => t("otherCause", { rpm: rates?.rpm?.toLocaleString() ?? "" }),
+    never_busy: () => t("neverBusy", { rpm: rates?.rpm?.toLocaleString() ?? "" }),
     gap: () => gap && t("gap", { rate: t(gap.rate), held: gap.held.toLocaleString(), slow: gap.slow_at.toLocaleString() }),
     proposed: () => t("proposedHint"),
   }[state]();
   return (
     <Line
       title={t("recorded")}
-      note={<Note>{note}</Note>}
+      note={
+        <>
+          <Note>{note}</Note>
+          {rates && <ShapeNote shape={shape} />}
+        </>
+      }
       values={rates ? shown(rates) : undefined}
       action={
         state === "proposed" &&
@@ -111,6 +149,22 @@ function RecordedLine({ found, fill }: { found: Capacity; fill: (rates: Rates) =
       }
     />
   );
+}
+
+/** What all replicas that run now take with the value for one of them. */
+function TotalLine({ found, limits }: { found: Capacity; limits: Rates | null }) {
+  const t = useTranslations("modelCapacity");
+  const { deployment, running } = found;
+  if (!deployment || running === null) return null;
+  const { ready } = deployment;
+  const none = Object.values(ready).every((count) => !count);
+  const note = () => {
+    if (none) return t("noneRunning");
+    if ("aggregated" in ready) return t("replicasRunning", { count: ready.aggregated });
+    return running ? t("poolsRunning", { ...ready, sets: running.toLocaleString(undefined, { maximumFractionDigits: 2 }) }) : t("onePoolRunning", ready);
+  };
+  const some = running > 0 && RATES.some((rate) => limits?.[rate]);
+  return <Line title={t("total")} note={<Note>{note()}</Note>} values={some ? shown(totalOf(limits, running), t("noLimit")) : undefined} />;
 }
 
 function WhatIfText({ path, days }: { path: string | null; days: number }) {
@@ -155,7 +209,9 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
   const t = useTranslations("modelCapacity");
   const tag = useLocaleTag();
   const moment = useMoment();
-  const [rate, setRate] = useState<Rate>("rpm");
+  const [chosen, setRate] = useState<Rate>("rpm");
+  const rates = RATES.filter((id) => id !== "input_tpm" || found.input_known);
+  const rate = rates.includes(chosen) ? chosen : "rpm";
   const [at, setAt] = useState<number | null>(null);
 
   const start = until - found.days * 24 * HOUR;
@@ -187,9 +243,11 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
   return (
     <figure className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <figcaption className="text-sm font-medium">{t("chartTitle")}</figcaption>
+        <figcaption className="text-sm font-medium">
+          {t("chartTitle")} <span className="font-normal text-muted-foreground">· {t(...basisMessage(found.basis))}</span>
+        </figcaption>
         <div role="group" aria-label={t("chartRate")} className="inline-flex flex-wrap gap-1 rounded-md border p-1 text-xs">
-          {RATES.map((id) => (
+          {rates.map((id) => (
             <button
               key={id}
               type="button"
@@ -260,11 +318,14 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
   const t = useTranslations("modelCapacity");
   const moment = useMoment();
   const save = useSaveCapacity(model);
-  const { stored, until } = found;
-  const draft = typed ?? draftOf(stored);
+  const { stored, until, basis } = found;
+  const deployment = found.deployment?.id ?? null;
+  const start = startOf(found);
+  const draft = typed ?? draftOf(start);
   const bad = badCells(draft);
   const limits = limitsOf(draft);
-  const same = isSaved(limits, target, stored);
+  const same = isSaved(limits, target, stored, basis, deployment);
+  const [kind, counts] = basisMessage(basis);
   // While a cell is no number, the sentences and the line stay at the last values that were.
   const [lastLimits, setLastLimits] = useState(limits);
   if (limits && !sameLimits(limits, lastLimits)) setLastLimits(limits);
@@ -274,7 +335,7 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
     e.preventDefault();
     if (!limits || same || !found.names_known || save.isPending) return;
     save.mutate(
-      { ...limits, first_token: target },
+      { ...limits, first_token: target, deployment, basis },
       {
         onSuccess: () => {
           setTyped(null);
@@ -289,10 +350,11 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
     <>
       <form onSubmit={submit} noValidate className="space-y-2">
         <div className="rounded-lg border">
+          <p className="border-b p-2 text-sm font-medium break-keep sm:hidden">{t(kind, counts)}</p>
           <Table className="max-sm:block">
             <TableHeader className="max-sm:hidden">
               <TableRow>
-                <TableHead />
+                <TableHead>{t(kind, counts)}</TableHead>
                 {RATES.map((rate) => (
                   <TableHead key={rate} className="text-right">
                     {t(rate)}
@@ -310,6 +372,17 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
                   <>
                     <Note>{t("emptyHint")}</Note>
                     {stored && <Note>{t("savedBy", { time: moment(parseServerDate(stored.updated_at).getTime()), user: stored.updated_by ?? "-", seconds: stored.first_token })}</Note>}
+                    {stored && !start && (
+                      <p className="text-xs font-medium break-keep">
+                        {t("savedForOther", {
+                          saved: t(...basisMessage(stored.basis)),
+                          values: RATES.flatMap((rate) => (stored[rate] ? [`${stored[rate].toLocaleString()} ${t(rate)}`] : [])).join(", "),
+                          kind,
+                          basis: t(kind, counts),
+                        })}
+                      </p>
+                    )}
+                    {start && start.deployment_id !== deployment && <p className="text-xs font-medium break-keep">{t("otherDeployment")}</p>}
                     {stored && !stored.everywhere && <Note>{t("notEverywhere")}</Note>}
                   </>
                 }
@@ -338,9 +411,11 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
                   </Button>
                 }
               />
+              <TotalLine found={found} limits={seen} />
             </TableBody>
           </Table>
         </div>
+        <Note>{t(found.input_known ? "withoutCached" : "inputUnknown")}</Note>
         {bad.length > 0 && (
           <p role="alert" className="text-sm text-destructive">
             {t("badNumber")}
@@ -349,7 +424,10 @@ function Values({ found, target, days, typed, setTyped, model }: { found: Capaci
       </form>
       {until && found.hours.length > 0 && (
         <>
-          <WhatIfText path={whatIfPath(found.names, days, target, seen)} days={days} />
+          <div className="space-y-1">
+            <WhatIfText path={whatIfPath(found, days, target, seen)} days={days} />
+            {found.left_out > 0 && <p className="text-sm break-keep">{t("leftOut", { minutes: found.left_out.toLocaleString() })}</p>}
+          </div>
           <BusyChart found={found} until={Date.parse(until)} limits={seen} />
         </>
       )}
@@ -362,7 +440,7 @@ export function ModelCapacity({ modelName }: { modelName: string }) {
   const moment = useMoment();
   const [days, setDays] = useState(14);
   const [asked, setAsked] = useState<number | null>(null);
-  const [typed, setTyped] = useState<Draft | null>(null);
+  const [typed, setTyped] = useState<{ draft: Draft; basis: Basis } | null>(null);
   const { data: found, error, dataUpdatedAt, isPlaceholderData } = useModelCapacity(modelName, days, asked);
   const target = asked ?? found?.first_token ?? 5;
   const until = found?.until ? Date.parse(found.until) : null;
@@ -404,13 +482,23 @@ export function ModelCapacity({ modelName }: { modelName: string }) {
           </div>
           {until && <span className="text-muted-foreground">{t("until", { time: moment(until) })}</span>}
         </div>
-        <Note>{t("periodHint")}</Note>
+        {found && <Note>{t(found.basis ? "periodHintReplicas" : "periodHint")}</Note>}
+        {found?.since && found.hours.length > 0 && <p className="text-sm break-keep">{t("since", { time: moment(parseServerDate(found.since).getTime()) })}</p>}
         {until && dataUpdatedAt - until > 3 * HOUR && <p className="text-sm break-keep">{t("late")}</p>}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
       {found ? (
         <div className={cn("space-y-5", isPlaceholderData && "opacity-60")}>
-          <Values found={found} target={target} days={days} typed={typed} setTyped={setTyped} model={modelName} />
+          <Values
+            // What was typed for one replica means something else for the whole model.
+            key={JSON.stringify(basisMessage(found.basis))}
+            found={found}
+            target={target}
+            days={days}
+            typed={typed && sameBasis(typed.basis, found.basis) ? typed.draft : null}
+            setTyped={(draft) => setTyped(draft && { draft, basis: found.basis })}
+            model={modelName}
+          />
         </div>
       ) : (
         !error && <p aria-busy="true" className="text-sm text-muted-foreground">{t("loading")}</p>
