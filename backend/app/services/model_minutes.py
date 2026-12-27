@@ -12,14 +12,20 @@ from app.services.model_load import TARGETS, Counted
 _MARKER = "model_minutes_until"
 
 
-async def collected_until(db: AsyncSession) -> datetime | None:
-    """Every hour before this moment is in. None as long as there is none."""
+async def read_mark(db: AsyncSession) -> datetime | None:
+    """Every minute before this moment is in. None as long as there is none."""
     found = await db.scalar(text("SELECT value FROM custom_portal_settings WHERE key = :key"), {"key": _MARKER})
     return datetime.fromisoformat(found) if found else None
 
 
+async def collected_until(db: AsyncSession) -> datetime | None:
+    """Every hour before this moment is in. A screen shows whole hours."""
+    mark = await read_mark(db)
+    return mark and mark.replace(minute=0, second=0, microsecond=0)
+
+
 async def save_collected_until(db: AsyncSession, until: datetime) -> None:
-    """The caller commits it together with the hour."""
+    """The caller commits it together with the minutes."""
     await db.execute(
         text(
             "INSERT INTO custom_portal_settings (key, value) VALUES (:key, :value) "

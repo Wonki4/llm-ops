@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.db.models.custom_model_capacity import CustomModelMinute as Row
 from app.jobs import collect_model_minutes as job
 from app.services.model_load import Counted
-from app.services.model_minutes import collected_until, read_minutes, save_collected_until
+from app.services.model_minutes import collected_until, read_mark, read_minutes, save_collected_until
 
-NOW = datetime(2026, 12, 22, 15, 30, tzinfo=UTC)
+NOW = datetime(2026, 12, 22, 15, tzinfo=UTC)
 HOUR = datetime(2026, 12, 22, 13, tzinfo=UTC)  # the last one that is over for an hour
 AT = HOUR + timedelta(minutes=10, seconds=20)
 NONE_LATE = [0] * 8
@@ -53,8 +53,14 @@ async def logs(db):
                 "(:start, :end, :first, :model, :status, :cache, :input, :output, cast(:metadata AS jsonb))"
             ),
             dict(
-                start=start, end=start + timedelta(seconds=call["took"]), first=first, model=call["model"],
-                status=call["status"], cache=call["cache"], input=tokens[0], output=tokens[1],
+                start=start,
+                end=start + timedelta(seconds=call["took"]),
+                first=first,
+                model=call["model"],
+                status=call["status"],
+                cache=call["cache"],
+                input=tokens[0],
+                output=tokens[1],
                 metadata=json.dumps(metadata),
             ),
         )
@@ -75,7 +81,30 @@ async def inputs(db):
 
 
 async def collect(db, now=NOW):
-    return await job.collect_next_hour(db, db, now, pause=0)
+    """All that is due, piece by piece. Whether there was anything."""
+    pieces = 0
+    while await job.collect_next(db, db, now, minutes=10):
+        pieces += 1
+    return pieces > 0
+
+
+@pytest.fixture
+def sessions(db, monkeypatch):
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    monkeypatch.setattr(job, "async_session_factory", session)
+    monkeypatch.setattr(job, "litellm_session_factory", session)
+    monkeypatch.setattr(job, "_now", lambda: NOW)
+
+
+async def before(db, model, requests, minute=HOUR - timedelta(minutes=1)):
+    """A minute that is in already."""
+    counts = dict(requests=requests, input_tokens=requests, output_tokens=requests, known=requests)
+    nothing = dict.fromkeys(("cached_tokens", "failed", "failed_input_tokens", "unanswered"), 0)
+    db.add(Row(model=model, minute=minute, **counts, **nothing, late=NONE_LATE))
+    await db.commit()
 
 
 # ─── What counts ──────────────────────────────────────────────
@@ -163,6 +192,62 @@ async def test_a_cached_count_of_parts_and_of_too_much(db, logs):
     assert await inputs(db) == (200, 112, 0, 0)
 
 
+def ending(every, wanted, at=AT):
+    """Calls that are looked into, or not, when one in ``every`` is: those that end in the first part of 37 seconds."""
+    return [call(first=1, took=s) for s in range(2, 60) if ((at.timestamp() + s) % 37 * every < 37) is wanted]
+
+
+async def test_a_busy_model_tells_its_cache_from_some_of_its_calls(db, logs):
+    """The rest of the log is not opened, as that is what the reading costs. Ten minutes share one rate."""
+    await before(db, "glm-5", 600)  # one in three is enough
+    later = AT + timedelta(minutes=5)
+    for at, cached in ((AT, 60), (later, 100)):
+        first, *_, last = ending(3, True, at)
+        await logs(first, at=at, tokens=(100, 1), cached=cached)
+        await logs(last, at=at, tokens=(300, 1), cached=cached)
+    for one in ending(3, False)[:3]:
+        await logs(one, tokens=(1000, 1), cached=0)
+    await logs(ending(3, False, later)[0], at=later, tokens=(1000, 1), cached=0)
+    await logs(failed("503", "ServiceUnavailableError") | {"took": ending(3, False)[0]["took"]}, tokens=(5000, 0))
+    assert await collect(db)
+    found = (
+        await db.execute(
+            select(Row.requests, Row.input_tokens, Row.cached_tokens, Row.unanswered)
+            .where(Row.minute >= HOUR)
+            .order_by(Row.minute)
+        )
+    ).all()
+    # 320 of the 800 tokens that were looked at came from the cache. A call that failed tells nothing of it.
+    assert found == [(6, 8400, 1360, 1), (3, 1400, 560, 0)]
+
+
+async def test_a_quiet_model_beside_a_busy_one_is_counted_in_full(db, logs):
+    await before(db, "glm-5", 5000)
+    await before(db, "quiet", 200)
+    for n in range(12):
+        await logs(call(first=1, took=3 * n + 2, model="quiet"), cached=n)
+        await logs(call(first=1, took=3 * n + 2, model="new"), cached=n)
+    assert await collect(db)
+    cached = await db.execute(select(Row.model, Row.cached_tokens).where(Row.minute >= HOUR).order_by(Row.model))
+    assert cached.all() == [("new", 66), ("quiet", 66)]
+
+
+async def test_how_busy_a_model_is_comes_from_the_hour_before(db, logs):
+    await before(db, "glm-5", 9000, HOUR - timedelta(hours=1, minutes=1))
+    await before(db, "glm-5", 9000, HOUR + timedelta(minutes=30))
+    for n in range(12):
+        await logs(call(first=1, took=3 * n + 2), cached=n)
+    assert await job.collect_next(db, db, NOW, minutes=10) and await job.collect_next(db, db, NOW, minutes=10)
+    assert await db.scalar(select(Row.cached_tokens).where(Row.minute == AT.replace(second=0))) == 66
+
+
+async def test_a_busy_model_without_a_call_that_was_looked_into(db, logs):
+    await before(db, "glm-5", 600)
+    await logs(ending(3, False)[0], cached=90)
+    assert await collect(db)
+    assert await db.scalar(select(Row.cached_tokens).where(Row.minute >= HOUR)) == 0
+
+
 async def test_a_session_in_another_time_zone(db, logs):
     await db.execute(text("SET TIME ZONE 'Asia/Kolkata'"))
     await logs(call(first=1), at=HOUR)
@@ -172,26 +257,43 @@ async def test_a_session_in_another_time_zone(db, logs):
     assert await collected_until(db) == HOUR + timedelta(hours=1)
 
 
-# ─── Which hour is next ───────────────────────────────────────
+# ─── Which minutes are next ───────────────────────────────────
 
 
-async def test_the_first_time_it_goes_back_fourteen_days(db, logs):
+async def test_the_first_time_it_goes_back_one_day(db, logs):
     await db.execute(text("DELETE FROM custom_portal_settings"))
-    begin = NOW.replace(minute=0) - timedelta(days=14)
+    begin = NOW - timedelta(days=1)
     await logs(call(first=1), at=begin)
     await logs(call(first=1), at=begin - timedelta(seconds=1))
     assert await collected_until(db) is None
     assert await collect(db)
     assert [row[1] for row in await rows(db)] == [begin]
-    assert await collected_until(db) == begin + timedelta(hours=1)
-
-
-async def test_an_hour_is_read_once_it_is_over_for_an_hour(db, logs):
-    assert not await collect(db, HOUR + timedelta(hours=2, seconds=-1))
-    assert await collected_until(db) == HOUR
-    assert await collect(db, HOUR + timedelta(hours=2))
     assert await collected_until(db) == HOUR + timedelta(hours=1)
-    assert not await collect(db, HOUR + timedelta(hours=2))
+
+
+async def test_ten_minutes_are_read_once_they_are_over_for_an_hour(db, logs):
+    ten = timedelta(minutes=10)
+    assert not await collect(db, HOUR + ten + timedelta(minutes=59, seconds=59))
+    assert await read_mark(db) == HOUR
+    assert await collect(db, HOUR + ten + timedelta(hours=1))
+    assert await read_mark(db) == HOUR + ten
+    assert not await collect(db, HOUR + ten + timedelta(hours=1))
+
+
+async def test_a_piece_is_saved_with_the_mark_that_it_is_in(db, logs):
+    await logs(call(first=1), at=HOUR + timedelta(minutes=2))
+    await logs(call(first=1), at=HOUR + timedelta(minutes=5))
+    assert await job.collect_next(db, db, NOW, minutes=5)
+    await db.rollback()
+    assert [row[1] for row in await rows(db)] == [HOUR + timedelta(minutes=2)]
+    assert await read_mark(db) == HOUR + timedelta(minutes=5)
+
+
+async def test_a_screen_is_told_of_whole_hours_only(db, logs):
+    await save_collected_until(db, HOUR + timedelta(minutes=50))
+    assert await collected_until(db) == HOUR
+    assert await job.collect_next(db, db, NOW, minutes=10)
+    assert await collected_until(db) == HOUR + timedelta(hours=1)
 
 
 async def test_the_same_hour_twice_gives_the_same(db, logs):
@@ -205,11 +307,11 @@ async def test_the_same_hour_twice_gives_the_same(db, logs):
 
 async def test_after_a_long_break_it_goes_on_with_what_is_still_kept(db, logs):
     await save_collected_until(db, NOW - timedelta(days=50))
-    begin = NOW.replace(minute=0) - timedelta(days=30)
-    await logs(call(first=1), at=begin + timedelta(minutes=45))
-    assert await collect(db)
+    begin = NOW - timedelta(days=30)
+    await logs(call(first=1), at=begin + timedelta(minutes=5))
+    assert await job.collect_next(db, db, NOW, minutes=10)
     assert len(await rows(db)) == 1
-    assert await collected_until(db) == begin + timedelta(hours=1)
+    assert await read_mark(db) == begin + timedelta(minutes=10)
 
 
 async def test_what_is_older_than_thirty_days_goes_away(db, logs):
@@ -237,36 +339,99 @@ async def test_only_one_works_at_a_time(db, logs):
     assert await collect(db)
 
 
-async def test_a_missing_log_table_is_told_and_tried_again(db, monkeypatch, caplog):
-    @asynccontextmanager
-    async def session():
-        yield db
-
-    monkeypatch.setattr(job, "async_session_factory", session)
-    monkeypatch.setattr(job, "litellm_session_factory", session)
-    assert await job.turn() == 300
+async def test_a_missing_log_table_is_told_and_tried_again(db, sessions, caplog):
+    assert await job.turn(0) == (0, 300)
     assert "LiteLLM_SpendLogs" in caplog.text and "Traceback" not in caplog.text
 
 
-async def test_it_hurries_while_there_is_more(db, logs, monkeypatch):
-    @asynccontextmanager
-    async def session():
-        yield db
-
-    monkeypatch.setattr(job, "async_session_factory", session)
-    monkeypatch.setattr(job, "litellm_session_factory", session)
-    monkeypatch.setattr(job, "PAUSE", 0)
-    monkeypatch.setattr(job, "_now", lambda: NOW)
-    assert [await job.turn(), await job.turn()] == [20, 300]
+async def test_it_goes_on_after_a_short_rest_while_there_is_more(db, logs, sessions):
+    await save_collected_until(db, HOUR + timedelta(minutes=40))
+    await db.commit()
+    assert [await job.turn(0) for _ in range(3)] == [(0, 1), (0, 1), (0, 300)]
+    assert await collected_until(db) == HOUR + timedelta(hours=1)
 
 
-async def test_a_connection_that_went_dead_does_not_hold_the_turn(db, monkeypatch, caplog):
+# ─── A database that is busy ──────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("size", "took", "then"),
+    [
+        (0, 21, (1, 21)), (1, 60, (2, 60)), (3, 59, (3, 59)),  # less at once, and a rest as long as the work
+        (0, 12, (0, 12)), (2, 12, (2, 12)),
+        (3, 4, (2, 4)), (1, 0.2, (0, 1)), (0, 0.2, (0, 1)),  # more again
+    ],
+)  # fmt: skip
+async def test_how_much_is_read_at_once_follows_how_long_it_took(sessions, monkeypatch, size, took, then):
+    clock, asked = [100.0], []
+
+    async def read(_db, _litellm_db, _now, minutes):
+        asked.append(minutes)
+        clock[0] += took
+        return True
+
+    monkeypatch.setattr(job, "collect_next", read)
+    monkeypatch.setattr(job, "_clock", lambda: clock[0])
+    next_size, rest = await job.turn(size)
+    assert (next_size, round(rest, 3)) == then and asked == [(10, 5, 2, 1)[size]]
+
+
+async def test_what_took_too_long_is_read_in_smaller_pieces(db, logs, sessions, monkeypatch, caplog):
+    """Else it would start again and again, and never get on."""
+    await logs(call(first=1), at=HOUR + timedelta(minutes=1))
+    await db.commit()
+    count_them, asked = job._count, []
+
+    async def slow(litellm_db, start, end, every):
+        asked.append((end - start) / timedelta(minutes=1))
+        if end - start > timedelta(minutes=2):
+            await litellm_db.execute(text("SET LOCAL statement_timeout = '20ms'"))
+            await litellm_db.execute(text("SELECT pg_sleep(1)"))
+        return await count_them(litellm_db, start, end, every)
+
+    monkeypatch.setattr(job, "_count", slow)
+    size = 0
+    for _ in range(3):
+        size, rest = await job.turn(size)
+        assert rest == 1
+        await db.rollback()
+    assert asked == [10, 5, 2]
+    assert await read_mark(db) == HOUR + timedelta(minutes=2) and len(await rows(db)) == 1
+    assert not caplog.records
+
+
+async def test_when_even_one_minute_takes_too_long_it_waits(db, logs, sessions, monkeypatch, caplog):
+    async def slow(litellm_db, *_):
+        await litellm_db.execute(text("SET LOCAL statement_timeout = '20ms'"))
+        await litellm_db.execute(text("SELECT pg_sleep(1)"))
+
+    monkeypatch.setattr(job, "_count", slow)
+    assert await job.turn(3) == (3, 300)
+    assert "statement timeout" in caplog.text
+
+
+async def test_the_log_is_read_on_one_core_and_not_for_long(db, logs):
+    await db.execute(text("SET max_parallel_workers_per_gather = 2"))
+    await db.commit()
+    seen, execute = [], db.execute
+
+    async def watched(statement, *args, **kwargs):
+        if "LiteLLM_SpendLogs" in str(statement):
+            for name in ("max_parallel_workers_per_gather", "statement_timeout"):
+                seen.append((await execute(text(f"SHOW {name}"))).scalar())
+        return await execute(statement, *args, **kwargs)
+
+    db.execute = watched
+    try:
+        assert await job.collect_next(db, db, NOW, minutes=10)
+    finally:
+        del db.execute
+    assert seen == ["0", "1min"]
+
+
+async def test_a_connection_that_went_dead_does_not_hold_the_turn(db, sessions, monkeypatch, caplog):
     """The driver waits for an answer even when it is told to stop, and once more to close."""
     answered = asyncio.Event()
-
-    @asynccontextmanager
-    async def session():
-        yield db
 
     async def dead(*_):
         try:
@@ -274,23 +439,17 @@ async def test_a_connection_that_went_dead_does_not_hold_the_turn(db, monkeypatc
         except asyncio.CancelledError:
             await answered.wait()
 
-    monkeypatch.setattr(job, "async_session_factory", session)
-    monkeypatch.setattr(job, "litellm_session_factory", session)
-    monkeypatch.setattr(job, "collect_next_hour", dead)
+    monkeypatch.setattr(job, "collect_next", dead)
     monkeypatch.setattr(job, "TOO_LONG", 0.05)
-    turn = asyncio.create_task(job.turn())
+    turn = asyncio.create_task(job.turn(0))
     done, _ = await asyncio.wait({turn}, timeout=2)
     answered.set()
-    assert done and turn.result() == 300
+    assert done and turn.result() == (0, 300)
     assert "TimeoutError" in caplog.text
 
 
-async def test_a_worker_that_is_told_to_stop_stops_the_hour_too(db, monkeypatch):
+async def test_a_worker_that_is_told_to_stop_stops_the_reading_too(db, sessions, monkeypatch):
     started, stopped = asyncio.Event(), asyncio.Event()
-
-    @asynccontextmanager
-    async def session():
-        yield db
 
     async def long(*_):
         started.set()
@@ -299,10 +458,8 @@ async def test_a_worker_that_is_told_to_stop_stops_the_hour_too(db, monkeypatch)
         finally:
             stopped.set()
 
-    monkeypatch.setattr(job, "async_session_factory", session)
-    monkeypatch.setattr(job, "litellm_session_factory", session)
-    monkeypatch.setattr(job, "collect_next_hour", long)
-    turn = asyncio.create_task(job.turn())
+    monkeypatch.setattr(job, "collect_next", long)
+    turn = asyncio.create_task(job.turn(0))
     await started.wait()
     turn.cancel()
     await asyncio.wait({turn})
@@ -313,11 +470,11 @@ async def test_the_portal_takes_the_lock_from_a_worker_that_went_silent(db, logs
     await logs(call(first=1))
     allowed = set()
 
-    async def count(session, *_):
+    async def look(session, *_):
         allowed.add(await session.scalar(text("SHOW idle_in_transaction_session_timeout")))
         return []
 
-    monkeypatch.setattr(job, "_count", count)
+    monkeypatch.setattr(job, "_count", look)
     assert await collect(db)
     assert allowed == {"10min"}
 
