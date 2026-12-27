@@ -8,6 +8,7 @@ import pytest
 from app.usage import StreamUsage, called_models, expected, tokens_per_call, with_stream_usage
 
 DATA = "data:image/png;base64," + "A" * 40_000
+CHAT_PATH, MESSAGES_PATH = "chat/completions", "messages"
 
 
 @pytest.mark.parametrize(
@@ -139,6 +140,15 @@ def test_text_that_looks_like_a_data_url_counts():
 # ─── Usage in a whole response ────────────────────────────────
 
 CHAT = {"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}
+CACHED = {
+    "choices": [],
+    "usage": {
+        "prompt_tokens": 1000,
+        "completion_tokens": 7,
+        "total_tokens": 1007,
+        "prompt_tokens_details": {"cached_tokens": 900},
+    },
+}
 MESSAGES = {
     "type": "message",
     "usage": {
@@ -155,25 +165,69 @@ RESPONSES = {
 
 
 @pytest.mark.parametrize(
-    ("payload", "calls", "tokens"),
+    ("path", "payload", "calls", "tokens"),
     [
-        (CHAT, 1, [18]),
-        ({"usage": {"prompt_tokens": 11, "completion_tokens": 7}}, 1, [18]),
-        ({"data": [], "usage": {"prompt_tokens": 11, "total_tokens": 11}}, 1, [11]),
-        (MESSAGES, 1, [1118]),
-        (RESPONSES, 1, [18]),
-        ({"text": "transcribed"}, 1, [0]),
-        ({"usage": None}, 1, [0]),
-        ("text", 1, [0]),
+        (CHAT_PATH, CHAT, 1, [18]),
+        (CHAT_PATH, {"usage": {"prompt_tokens": 11, "completion_tokens": 7}}, 1, [18]),
+        ("embeddings", {"data": [], "usage": {"prompt_tokens": 11, "total_tokens": 11}}, 1, [11]),
+        ("audio/transcriptions", {"text": "transcribed"}, 1, [0]),
+        (CHAT_PATH, {"usage": None}, 1, [0]),
+        (CHAT_PATH, "text", 1, [0]),
         # One answer per model of a comma list, in the order asked.
-        ([CHAT, {"usage": {"total_tokens": 5}}], 2, [18, 5]),
+        (CHAT_PATH, [CHAT, {"usage": {"total_tokens": 5}}], 2, [18, 5]),
         # Which of the named models answered is not known, so each is counted.
-        (CHAT, 2, [18, 18]),
-        ([CHAT, CHAT], 3, [36, 36, 36]),
+        (CHAT_PATH, CHAT, 2, [18, 18]),
+        (CHAT_PATH, [CHAT, CHAT], 3, [36, 36, 36]),
+        (CHAT_PATH, [CHAT, CACHED], 2, [18, 107]),
     ],
 )
-def test_tokens_of_a_whole_response(payload, calls, tokens):
-    assert tokens_per_call(payload, calls) == tokens
+def test_tokens_of_a_whole_response(path, payload, calls, tokens):
+    assert tokens_per_call(path, payload, calls) == tokens
+
+
+@pytest.mark.parametrize(
+    ("path", "usage", "tokens"),
+    [
+        (CHAT_PATH, CACHED["usage"], 107),
+        ("responses", RESPONSES["usage"], 14),
+        # Anthropic's input leaves out what was read from the cache and what was written to it.
+        (MESSAGES_PATH, MESSAGES["usage"], 118),
+        # A model of Anthropic's on the chat route. LiteLLM says twice what was cached.
+        (
+            CHAT_PATH,
+            {
+                "prompt_tokens": 1111,
+                "completion_tokens": 7,
+                "total_tokens": 1118,
+                "cache_read_input_tokens": 1000,
+                "cache_creation_input_tokens": 100,
+                "prompt_tokens_details": {"cached_tokens": 1000, "cache_creation_tokens": 100},
+            },
+            118,
+        ),
+        # A model server that does not say what it read from its cache.
+        (CHAT_PATH, {"prompt_tokens": 1000, "completion_tokens": 7, "prompt_tokens_details": None}, 1007),
+        (CHAT_PATH, {"prompt_tokens": 1000, "total_tokens": 1007, "completion_tokens": 7}, 1007),
+        # One that says it read more than there was.
+        (CHAT_PATH, CACHED["usage"] | {"prompt_tokens_details": {"cached_tokens": 5000}}, 7),
+        # Tokens that only the total has, such as those of a model's own tools.
+        (CHAT_PATH, CACHED["usage"] | {"total_tokens": 1207}, 307),
+    ],
+)
+def test_what_was_read_from_the_cache_does_not_count(path, usage, tokens):
+    assert tokens_per_call(path, {"usage": usage}, 1) == [tokens]
+    holder = {"response": {"usage": usage}} if path == "responses" else {"usage": usage}
+    stream = StreamUsage(path, strip=False)
+    stream.feed(sse(holder))
+    assert stream.tokens == tokens
+
+
+def test_a_message_that_says_at_its_start_what_was_cached():
+    stream = StreamUsage(MESSAGES_PATH, strip=False)
+    started = {"input_tokens": 11, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 100}
+    stream.feed(sse({"type": "message_start", "message": {"usage": started | {"output_tokens": 1}}}))
+    stream.feed(sse({"type": "message_delta", "usage": {"output_tokens": 7}}))
+    assert stream.tokens == 118
 
 
 # ─── Usage in a stream ────────────────────────────────────────
@@ -221,7 +275,7 @@ def relay(stream, body, size):
 @pytest.mark.parametrize("eol", ["\n", "\r\n"])
 @pytest.mark.parametrize("usage", [LITELLM_USAGE, VLLM_USAGE])
 def test_usage_nobody_asked_for_is_taken_out_of_the_stream(usage, eol, size):
-    stream = StreamUsage(strip=True)
+    stream = StreamUsage(CHAT_PATH, strip=True)
     asked = sse(HELLO, STOP, usage, "[DONE]", eol=eol)
     assert relay(stream, asked, size) == sse(HELLO, STOP, "[DONE]", eol=eol)
     assert stream.tokens == 18
@@ -229,17 +283,17 @@ def test_usage_nobody_asked_for_is_taken_out_of_the_stream(usage, eol, size):
 
 @pytest.mark.parametrize("size", [1, 7, 10_000])
 @pytest.mark.parametrize(
-    ("body", "tokens"),
+    ("path", "body", "tokens"),
     [
-        (sse(HELLO, STOP, LITELLM_USAGE, "[DONE]"), 18),
-        (ANTHROPIC, 18),
-        (RESPONSES_STREAM, 18),
-        (sse(HELLO, STOP, "[DONE]"), None),
-        (b': keep-alive\n\ndata: not json with "usage"\n\n', None),
+        (CHAT_PATH, sse(HELLO, STOP, LITELLM_USAGE, "[DONE]"), 18),
+        (MESSAGES_PATH, ANTHROPIC, 18),
+        ("responses", RESPONSES_STREAM, 14),
+        (CHAT_PATH, sse(HELLO, STOP, "[DONE]"), None),
+        (CHAT_PATH, b': keep-alive\n\ndata: not json with "usage"\n\n', None),
     ],
 )
-def test_other_streams_pass_untouched(body, tokens, size):
-    stream = StreamUsage(strip=False)
+def test_other_streams_pass_untouched(path, body, tokens, size):
+    stream = StreamUsage(path, strip=False)
     assert relay(stream, body, size) == body
     assert stream.tokens == tokens
 
@@ -255,20 +309,20 @@ def test_other_streams_pass_untouched(body, tokens, size):
     ],
 )
 def test_a_stream_says_when_its_answer_is_over(events, answered, size):
-    stream = StreamUsage(strip=True)
+    stream = StreamUsage(CHAT_PATH, strip=True)
     relay(stream, sse(*events), size)
     assert (stream.answered, stream.complete) == (answered, False)
 
 
 @pytest.mark.parametrize(("body", "pieces"), [(sse(*[HELLO] * 40), 40), (ANTHROPIC, 2), (RESPONSES_STREAM, 1)])
 def test_the_pieces_of_an_answer_are_counted(body, pieces):
-    stream = StreamUsage(strip=False)
+    stream = StreamUsage(CHAT_PATH, strip=False)
     stream.feed(body)
     assert pieces <= stream.pieces <= pieces + 2, "the first and the last event may be empty"
 
 
 def test_what_a_stream_used_is_there_before_it_is_complete():
-    stream = StreamUsage(strip=False)
+    stream = StreamUsage(CHAT_PATH, strip=False)
     stream.feed(sse({"type": "message_start", "message": {"usage": {"input_tokens": 500, "output_tokens": 1}}}))
     assert (stream.counts, stream.complete) == ({"input_tokens": 500, "output_tokens": 1}, False)
     stream.feed(sse({"type": "message_delta", "usage": {"output_tokens": 40}}))
@@ -277,26 +331,26 @@ def test_what_a_stream_used_is_there_before_it_is_complete():
 
 def test_chunks_are_not_held_back_unless_an_event_may_have_to_go():
     half = sse(HELLO)[:20]
-    assert StreamUsage(strip=False).feed(half) == half
-    assert StreamUsage(strip=True).feed(half) == b""
+    assert StreamUsage(CHAT_PATH, strip=False).feed(half) == half
+    assert StreamUsage(CHAT_PATH, strip=True).feed(half) == b""
 
 
 def test_only_a_chunk_that_carries_nothing_else_is_taken_out():
     last = chat_chunk({"content": "!"}, "stop", usage=USAGE)
-    stream = StreamUsage(strip=True)
+    stream = StreamUsage(CHAT_PATH, strip=True)
     assert relay(stream, sse(last), 10_000) == sse(last)
     assert stream.tokens == 18
 
 
 def test_a_stream_cut_in_the_middle_of_an_event_is_passed_on_as_it_is():
     cut = sse(HELLO) + sse(STOP)[:-9]
-    stream = StreamUsage(strip=True)
+    stream = StreamUsage(CHAT_PATH, strip=True)
     assert relay(stream, cut, 5) == cut
     assert stream.tokens is None
 
 
 def test_the_start_of_a_message_is_not_its_final_usage():
-    stream = StreamUsage(strip=False)
+    stream = StreamUsage(CHAT_PATH, strip=False)
     start = {"type": "message_start", "message": {"usage": {"input_tokens": 500, "output_tokens": 1}}}
     stream.feed(sse(start))
     assert stream.tokens is None
@@ -337,7 +391,7 @@ def test_usage_is_asked_for_only_where_it_would_be_missing(path, payload, option
 
 def test_a_huge_event_does_not_hold_up_the_gateway():
     event = sse({"choices": [{"index": 0, "delta": {"content": "x" * 10_000_000}}]})
-    stream, passed, began = StreamUsage(strip=True), [], time.perf_counter()
+    stream, passed, began = StreamUsage(CHAT_PATH, strip=True), [], time.perf_counter()
     for i in range(0, len(event), 65536):
         passed.append(stream.feed(event[i : i + 65536]))
     assert time.perf_counter() - began < 1

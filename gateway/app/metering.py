@@ -37,6 +37,7 @@ from app.usage import (
     StreamUsage,
     called_models,
     expected,
+    poses_as_a_server,
     tokens_per_call,
     usage_per_answer,
     with_stream_usage,
@@ -128,15 +129,16 @@ class Meter:
         answers = [(self._models[i : i + 1] or self._models, tokens) for i, tokens in enumerate(used)]
         if not isinstance(payload, list):
             answers = [(self._models, tokens) for tokens in used]
-        [total] = tokens_per_call(payload, 1)
+        [total] = tokens_per_call(self._path, payload, 1)
         await asyncio.gather(
-            self._correct(tokens_per_call(payload, len(self._per_call)), total), self._charge(answers, deployment)
+            self._correct(tokens_per_call(self._path, payload, len(self._per_call)), total),
+            self._charge(answers, deployment),
         )
 
     async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
         """Pass a stream on, and count it when it is over or the client has left."""
         global _streams
-        usage = StreamUsage(strip=self._strip_usage)
+        usage = StreamUsage(self._path, strip=self._strip_usage)
         chunks = response.aiter_bytes()
         reading: asyncio.Task | None = None
         ended = False
@@ -365,6 +367,9 @@ async def admit(
     if len(set(models)) > _MAX_MODELS:
         message = f"A request can name at most {_MAX_MODELS} models"
         return _error(path, 400, "invalid_request_error", "too_many_models", message)
+    if poses_as_a_server(payload):
+        message = "kv_transfer_params is only for model servers. Send the request without it"
+        return _error(path, 400, "invalid_request_error", "unsupported_parameter", message)
     if not key or not models:
         return None, body
 

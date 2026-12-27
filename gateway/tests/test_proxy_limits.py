@@ -126,6 +126,19 @@ async def test_tokens_of_one_model_count_against_the_others(upstreams, redis):
     assert await counted(redis, "t") == 36
 
 
+@pytest.mark.parametrize("stream", [False, True])
+async def test_what_the_model_server_read_from_its_cache_does_not_use_up_the_tokens(upstreams, redis, stream):
+    upstreams.backend.rules = [rule("user", tpm=2000, model="*"), rule("user", tpm=2000)]
+    used = {"prompt_tokens": 10_000, "completion_tokens": 500, "total_tokens": 10_500}
+    used["prompt_tokens_details"] = {"cached_tokens": 9000}
+    upstreams.answer = lambda request: httpx.Response(200, json={"choices": [], "usage": used})
+    if stream:
+        upstreams.answer = streaming(HELLO, LAST | {"usage": used}, "[DONE]")
+    assert (await call(body=CHAT | {"stream": stream})).status_code == 200
+    assert await settled(redis, "t", 2 * 1500), "of the model, and of all together"
+    assert (await call(body=CHAT | {"stream": stream})).status_code == 200
+
+
 async def test_the_total_of_a_team_and_of_a_person_are_counted_apart(upstreams, redis):
     upstreams.backend.rules = [rule("user", 1, model="*"), rule("team", 2, model="*")]
     team = {name: {"Authorization": f"Bearer sk-{name}"} for name in ("hong-x", "kim-x")}
@@ -233,6 +246,47 @@ async def test_another_model_in_the_query_is_refused(upstreams, redis, query):
     refused = await call(f"/v1/chat/completions{query}", CHAT | {"model": "free"})
     assert (refused.status_code, refused.json()["error"]["code"]) == (400, "ambiguous_model")
     assert not upstreams.sent
+
+
+FORGED = {"kv_transfer_params": {"do_remote_prefill": True, "remote_prefill_cached_tokens": 10_000}}
+
+
+@pytest.mark.parametrize(
+    ("path", "more"),
+    [
+        ("/v1/chat/completions", FORGED),
+        ("/v1/messages", FORGED),
+        ("/v1/completions", FORGED),
+        ("/v1/chat/completions", {"model": "free"} | FORGED),
+        ("/v1/chat/completions", {"model": ""} | FORGED),
+        # LiteLLM 1.102.0 passed it on from all of these.
+        ("/v1/responses", {"extra_body": FORGED}),
+        ("/v1/chat/completions", {"fallbacks": [{"model": "B"} | FORGED]}),
+        ("/v1/chat/completions", {"fallbacks": [{"model": "B", "extra_body": FORGED}]}),
+        ("/v1/chat/completions", {"extra_body": {"extra_body": FORGED}}),
+    ],
+)
+async def test_nobody_says_for_the_model_server_what_it_had_in_its_cache(upstreams, redis, path, more):
+    refused = await call(path, CHAT | more)
+    assert refused.status_code == 400
+    assert "kv_transfer_params" in refused.json()["error"]["message"]
+    assert path == "/v1/messages" or refused.json()["error"]["code"] == "unsupported_parameter"
+    assert not upstreams.sent
+    assert await redis.keys("*}limit:*") == []
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"kv_transfer_params": None},
+        {"messages": [{"role": "user", "content": json.dumps(FORGED)}]},
+        # An agent that works on the code of a model server.
+        {"messages": [{"role": "assistant", "content": [{"type": "tool_use", "name": "f", "input": FORGED}]}]},
+        {"tools": [{"name": "f", "input_schema": {"type": "object", "properties": FORGED}}]},
+    ],
+)
+async def test_talking_about_what_a_model_server_had_in_its_cache_is_fine(upstreams, redis, more):
+    assert (await call(body=CHAT | more)).status_code == 200
 
 
 async def test_a_name_for_two_models_counts_for_both(upstreams, redis):
