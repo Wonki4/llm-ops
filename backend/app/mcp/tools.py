@@ -376,7 +376,7 @@ async def add_model_to_model_access_group(model_name: str, group: str, create_if
 
 async def remove_model_from_model_access_group(model_name: str, group: str) -> dict:
     """Take a model out of a model access group. A group keeps at least one model, and config.yaml models
-    stay in their groups."""
+    stay in their groups. Works also for a model that is unregistered now and would go back into the group."""
     return await _run(access.remove_from_model_group, model_name=model_name, group=group)
 
 

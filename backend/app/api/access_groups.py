@@ -24,6 +24,7 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
 from app.services.access_group_settings import (
     forget_group,
+    forget_group_for_later,
     group_order,
     groups_kept_here,
     groups_with_values,
@@ -303,6 +304,7 @@ async def create_access_group(
         await litellm.create_access_group(name, models)
     except httpx.HTTPStatusError as e:
         raise _litellm_error(e)
+    await forget_group_for_later(db, name)
     default = (await group_order(db)).default
     await save_order(db, [*(other for other in others if other != default), name], admin.user_id)
     await db.commit()
@@ -321,7 +323,10 @@ async def update_access_group(
     litellm: LiteLLMClient = Depends(get_litellm_client),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """The group's models become ``model_names``. Locked (config) members must stay listed."""
+    """The group's models become ``model_names``. Locked (config) members must stay listed.
+
+    A model taken out stays out when another deployment of that name is registered again. A model that is not
+    in LiteLLM now is not on the list, so nobody took it out: it comes back with its next registration."""
     catalog = await _catalog(litellm)
     members = await _models_of(db, catalog, group)
     locked = [m for m, is_locked in members.items() if is_locked]
@@ -349,6 +354,9 @@ async def update_access_group(
             await litellm.delete_access_group(group)  # untags the DB models; the config ones keep it
     except httpx.HTTPStatusError as e:
         raise _litellm_error(e)
+    if taken_out := [m for m in members if m not in wanted]:
+        await forget_group_for_later(db, group, taken_out)
+        await db.commit()
     return {"name": group, "model_names": wanted}
 
 

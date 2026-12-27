@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from app.api import access_groups
 from app.clients.litellm import get_litellm_client
 from app.db.session import litellm_session_factory
+from app.services.access_group_settings import forget_group_for_later
 from app.services.personal_access import (
     ALL_PROXY_MODELS,
     PREGRANT_MARKER,
@@ -61,9 +62,15 @@ async def add_to_model_group(model_name, group, create_if_missing, user, db):
 
 async def remove_from_model_group(model_name, group, user, db):
     litellm = get_litellm_client()
-    members = list((await access_groups._catalog(litellm)).members(group))
-    if model_name not in members:
-        return {"group": group, "model_name": model_name, "status": "not_member", "models": members}
+    catalog = await access_groups._catalog(litellm)
+    members = list(catalog.groups.get(group, ()))
+    if model_name not in members:  # it may be out of LiteLLM for now, and go back into the group later
+        found = await forget_group_for_later(db, group, [model_name])
+        await db.commit()
+        if not found:
+            await access_groups._models_of(db, catalog, group)  # 404 for a group that is nowhere
+        status = "removed" if found else "not_member"
+        return {"group": group, "model_name": model_name, "status": status, "models": members}
     body = access_groups.UpdateGroupRequest(model_names=[m for m in members if m != model_name])
     result = await access_groups.update_access_group(group=group, body=body, _admin=user, litellm=litellm, db=db)
     return {"group": group, "model_name": model_name, "status": "removed", "models": result["model_names"]}

@@ -52,7 +52,7 @@ def a_litellm():
 
 
 @pytest.fixture
-async def litellm(client, db):
+async def litellm(client, db, servings):
     await three_people(db)
     found = a_litellm()
     sign_in(ADMIN, db)
@@ -118,7 +118,6 @@ async def test_groups_come_in_their_order_and_the_one_for_everybody_last(client,
     ]
 
 
-@pytest.mark.usefixtures("servings")
 async def test_a_group_litellm_lost_is_listed_until_it_is_deleted(client, litellm, db):
     await value(db, "lost")
     await save_order(db, ["lost", "empty"], "ADMIN")
@@ -267,7 +266,6 @@ async def test_update_group_rejects(client, litellm, group, models, status, matc
     litellm.create_access_group.assert_not_awaited()
 
 
-@pytest.mark.usefixtures("servings")
 async def test_delete_group_revokes_it_from_users(client, litellm, db):
     resp = await client.delete(f"{URL}/reasoning")
     assert resp.status_code == 200, resp.text
@@ -280,7 +278,6 @@ async def test_delete_group_revokes_it_from_users(client, litellm, db):
     }
 
 
-@pytest.mark.usefixtures("servings")
 async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db):
     await value(db, "reasoning")
     await value(db, "legacy")
@@ -290,18 +287,51 @@ async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db
     assert [row.team_id for row in await db.scalars(select(Budget))] == ["legacy"]
 
 
-async def test_a_deleted_group_does_not_come_back_with_a_model_that_is_out_of_litellm(client, litellm, servings):
-    """A deployment without an entry keeps the groups that its next entry gets."""
+async def out_of_litellm(db, **groups):
+    """Deployments without an entry: each keeps the groups that its next entry gets."""
     fields = {"namespace": "prod", "image": "i", "model_path": "/m", "ingress_host": "h"}
-    for name, groups in (("a", ["reasoning", "legacy"]), ("b", ["legacy"]), ("c", None)):
-        servings.add(CustomModelDeployment(model_name=name, litellm_access_groups=groups, **fields))
-    await servings.commit()
+    for name, kept in groups.items():
+        db.add(CustomModelDeployment(model_name=name, litellm_access_groups=kept, **fields))
+    await db.commit()
+
+
+async def groups_for_later(db):
+    rows = await db.execute(select(CustomModelDeployment.model_name, CustomModelDeployment.litellm_access_groups))
+    return dict(rows.tuples().all())
+
+
+async def test_a_deleted_group_does_not_come_back_with_a_model_that_is_out_of_litellm(client, litellm, servings):
+    await out_of_litellm(servings, a=["reasoning", "legacy"], b=["legacy"], c=None)
     assert (await client.delete(f"{URL}/reasoning")).status_code == 200
-    kept = await servings.execute(select(CustomModelDeployment.model_name, CustomModelDeployment.litellm_access_groups))
-    assert dict(kept.tuples().all()) == {"a": ["legacy"], "b": ["legacy"], "c": None}
+    assert await groups_for_later(servings) == {"a": ["legacy"], "b": ["legacy"], "c": None}
 
 
-@pytest.mark.usefixtures("servings")
+async def test_a_model_taken_out_of_a_group_does_not_come_back_with_its_other_deployment(client, litellm, servings):
+    """Two deployments are called glm and one of them has no entry now. A model that only is not in LiteLLM was not
+    on the admin's list, so nobody took it out."""
+    await out_of_litellm(servings, first=["reasoning", "legacy"], away=["reasoning"])
+    await servings.execute(
+        text("UPDATE custom_model_deployment SET litellm_model_name = 'glm' WHERE model_name = 'first'")
+    )
+    await servings.commit()
+    assert (await client.put(f"{URL}/reasoning", json={"model_names": ["gpt-oss", "qwen"]})).status_code == 200
+    assert await groups_for_later(servings) == {"first": ["legacy"], "away": ["reasoning"]}
+
+
+async def test_a_change_that_litellm_refused_keeps_the_groups_for_later(client, litellm, servings):
+    await out_of_litellm(servings, glm=["reasoning"])
+    refused = httpx.Response(400, json={"detail": "no"}, request=httpx.Request("PUT", "http://litellm"))
+    litellm.update_access_group.side_effect = httpx.HTTPStatusError("no", request=refused.request, response=refused)
+    assert (await client.put(f"{URL}/reasoning", json={"model_names": ["gpt-oss"]})).status_code == 502
+    assert await groups_for_later(servings) == {"glm": ["reasoning"]}
+
+
+async def test_a_new_group_starts_without_the_models_of_an_earlier_one_of_that_name(client, litellm, servings):
+    await out_of_litellm(servings, away=["fresh", "legacy"])
+    assert (await client.post(URL, json={"name": "fresh", "model_names": ["glm"]})).status_code == 200
+    assert await groups_for_later(servings) == {"away": ["legacy"]}
+
+
 async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm, db):
     await value(db, "lost")
     await people(db, KIM=["lost", "glm"])
@@ -311,7 +341,6 @@ async def test_a_group_litellm_lost_is_deleted_without_asking_it(client, litellm
     assert (await access(db))["KIM"] == ["glm"] and "lost" not in await names(client)
 
 
-@pytest.mark.usefixtures("servings")
 async def test_deleting_goes_on_where_it_broke_off(client, litellm, db, monkeypatch):
     """LiteLLM deleted the group, but people still have its name: they would be in a new group of that name."""
     monkeypatch.setattr("app.api.access_groups.remove", AsyncMock(side_effect=RuntimeError("connection lost")))

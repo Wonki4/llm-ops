@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from app.mcp import access, tools
 from app.services.personal_access import PREGRANT_MARKER
-from tests.test_access_groups_api import a_litellm, three_people, value
+from tests.test_access_groups_api import a_litellm, groups_for_later, out_of_litellm, three_people, value
 from tests.test_group_members import people
 
 UNIFIED = [
@@ -40,7 +40,7 @@ UNIFIED = [
 
 
 @pytest.fixture
-async def env(monkeypatch, db, super_user):
+async def env(monkeypatch, db, servings, super_user):
     """Tools as the super user. LiteLLM users: USER001 has reasoning, USER002 gpt-oss, USER003 everything."""
     await three_people(db)
     litellm = a_litellm()
@@ -115,6 +115,17 @@ async def test_removes_a_model_from_a_model_access_group(env):
 
     env.update_access_group.assert_awaited_once_with("reasoning", ["gpt-oss"])
     assert result["status"] == "removed" and result["models"] == ["gpt-oss"]
+
+
+async def test_takes_a_group_from_a_model_that_is_out_of_litellm_now(env, servings):
+    await out_of_litellm(servings, away=["reasoning", "legacy"])
+
+    result = await tools.remove_model_from_model_access_group("away", "reasoning")
+
+    assert result["status"] == "removed" and result["models"] == ["glm", "gpt-oss"]
+    assert await groups_for_later(servings) == {"away": ["legacy"]}
+    assert (await tools.remove_model_from_model_access_group("away", "reasoning"))["status"] == "not_member"
+    env.update_access_group.assert_not_awaited()
 
 
 async def test_the_last_model_is_not_removed_from_a_group(env):
