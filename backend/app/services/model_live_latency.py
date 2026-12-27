@@ -315,6 +315,7 @@ async def _resolve_targets(db, litellm, name, now):
                     dep.cluster_id,
                     dep.namespace,
                     dep.model_name,
+                    dep.legacy_names,
                     dep.engine,
                     dep.serving_mode,
                     dep.llmd_release_id,
