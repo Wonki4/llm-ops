@@ -344,7 +344,7 @@ async def test_a_row_of_the_list(portal):
     total |= {"raised_until": None}
     assert item == {
         "user_id": "A", "name": "홍길동", "access": True, "own": False, "tpm": None, "rpm": None, "share": 0.8,
-        "model": "*", "total": total, **total,
+        "model": "*", "total": total, "also_used_up": None, **total,
     }  # fmt: skip
 
 

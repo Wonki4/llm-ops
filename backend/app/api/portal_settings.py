@@ -1,6 +1,7 @@
 """Portal settings endpoints (Super User only)."""
 
 import json
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +14,8 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db
 from app.services import common_labels
 from app.services.deployment_capacity import DEFAULT_NO_AFFINITY_DISCOUNT
+from app.services.litellm_totals import NO_BUDGET
+from app.services.personal_budget_requests import ENABLED_KEY, MAX_KEY, is_enabled, the_most
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -23,6 +26,8 @@ class UpdateSettingsRequest(BaseModel):
     default_team_id: str | None = None
     personal_keys_beta_enabled: bool | None = None
     capacity_no_affinity_discount_percent: float | None = Field(None, ge=0, le=90)
+    personal_budget_requests_enabled: bool | None = None
+    personal_budget_request_max: Decimal | None = Field(None, gt=0, lt=NO_BUDGET, decimal_places=2)
 
 
 PERSONAL_KEYS_BETA_KEY = "personal_keys_beta_enabled"
@@ -67,7 +72,7 @@ async def get_settings(
     """Get portal settings. All authenticated users can read."""
     visible_keys = [
         "default_tpm_limit", "default_rpm_limit", "default_team_id", "hidden_teams",
-        "hidden_teams_strict", PERSONAL_KEYS_BETA_KEY, NO_AFFINITY_DISCOUNT_KEY,
+        "hidden_teams_strict", PERSONAL_KEYS_BETA_KEY, NO_AFFINITY_DISCOUNT_KEY, ENABLED_KEY, MAX_KEY,
     ]
     result = await db.execute(
         text("SELECT key, value FROM custom_portal_settings WHERE key = ANY(:keys)"), {"keys": visible_keys}
@@ -81,6 +86,8 @@ async def get_settings(
         "hidden_teams_strict": json.loads(settings.get("hidden_teams_strict", "[]")),
         PERSONAL_KEYS_BETA_KEY: _as_bool(settings.get(PERSONAL_KEYS_BETA_KEY)),
         NO_AFFINITY_DISCOUNT_KEY: _as_discount(settings.get(NO_AFFINITY_DISCOUNT_KEY)),
+        ENABLED_KEY: is_enabled(settings.get(ENABLED_KEY)),
+        MAX_KEY: the_most(settings.get(MAX_KEY)),
     }
 
 
@@ -95,6 +102,8 @@ async def update_settings(
     for key, value in updates.items():
         if isinstance(value, bool):
             value = "true" if value else "false"
+        if key == MAX_KEY and value is None:
+            value = ""  # as much as they want
         if value is not None:
             await db.execute(
                 text(

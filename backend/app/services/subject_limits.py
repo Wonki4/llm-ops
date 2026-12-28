@@ -491,14 +491,22 @@ async def save_rows(
     await db.commit()
 
 
+async def _budgets_of_person(db: AsyncSession, litellm_db: AsyncSession, user_id: str) -> dict[str, Found]:
+    person, groups = Subject("user", user_id=user_id), await groups_of(db, litellm_db, [user_id])
+    return (await rules_of(db, Budget, [person], groups=groups))[person]
+
+
+async def applied_budget(db: AsyncSession, litellm_db: AsyncSession, user_id: str) -> Budget | None:
+    """The rule over all models that counts for a person, without what is raised for a period."""
+    found = (await _budgets_of_person(db, litellm_db, user_id)).get(ALL_MODELS, Found())
+    return found.own or found.other
+
+
 async def raise_budgets(
     db: AsyncSession, litellm_db: AsyncSession, user_id: str, amounts: Mapping[str, Decimal], by: str
 ) -> None:
     """More for one person on each of these models, until the period of the budget ends. The caller commits."""
-    person, at = Subject("user", user_id=user_id), datetime.now(UTC)
-    groups = await groups_of(db, litellm_db, [user_id])
-    budgets = (await rules_of(db, Budget, [person], groups=groups))[person]
-    raises = {}
+    at, budgets, raises = datetime.now(UTC), await _budgets_of_person(db, litellm_db, user_id), {}
     for model, amount in amounts.items():
         found = budgets.get(model, Found())
         applied, name = found.own or found.other, "all models" if model == ALL_MODELS else model

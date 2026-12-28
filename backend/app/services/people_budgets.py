@@ -138,8 +138,12 @@ async def people_rows(
         now = totals.get(user_id, Totals(user_id))
         single = {model: held(person, model, found) for model, found in budgets[person].items()}
         total = single.pop(ALL_MODELS, None)
-        this_month = sum(spent[person, month].values())
-        first = _shown(total, filter(None, single.values()), _old(now, at))
+        this_month, old = sum(spent[person, month].values()), _old(now, at)
+        first = _shown(total, filter(None, single.values()), old)
+        full = {
+            "models": sorted(m for m, one in single.items() if one and (one.share or 0) >= 1),
+            "old": old is not None and old.spent >= old.nanos,
+        }
         of_rate = rates[person].get(ALL_MODELS, Found())
         rate = total_rate(now, of_rate)
         row = _budget(first, this_month, month)
@@ -159,6 +163,7 @@ async def people_rows(
             "tpm": rate["tpm"],
             "rpm": rate["rpm"],
             "total": _budget(total, this_month, month),
+            "also_used_up": full if any(full.values()) else None,  # beside the total
         }
     return rows
 
