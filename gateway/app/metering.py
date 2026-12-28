@@ -41,6 +41,7 @@ from app.usage import (
     called_models,
     expected,
     poses_as_a_server,
+    read_json,
     tokens_per_call,
     usage_per_answer,
     with_stream_usage,
@@ -306,11 +307,6 @@ def _keep_one_key(headers: dict[str, str]) -> str:
     return value
 
 
-def _integer(digits: str) -> int | float:
-    """LiteLLM's parser reads large integers as floats. Python refuses those with thousands of digits."""
-    return int(digits) if len(digits) < 20 else float(digits)
-
-
 async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
     """The models named in form fields, and the payload. Raises RecursionError for absurd nesting."""
     if "form" in request.headers.get("content-type", "").lower():
@@ -318,10 +314,7 @@ async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
             if form:
                 fields = {k: v for k, v in form.items() if isinstance(v, str)}
                 return [v for v in form.getlist("model") if isinstance(v, str)], fields
-    try:
-        return [], json.loads(body, parse_int=_integer)
-    except ValueError:
-        return [], None  # LiteLLM refuses it
+    return [], read_json(body)
 
 
 def _error(path: str, status: int, kind: str, code: str, message: str, headers: dict | None = None) -> JSONResponse:

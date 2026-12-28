@@ -73,6 +73,14 @@ class Owner(NamedTuple):
     groups: tuple[str, ...] = ()  # for a personal key what the person was given: access groups, single models too
 
 
+class InputRule(NamedTuple):
+    """Which model answers a call to another one, by the length of its input: (up to so many tokens, model), the
+    shortest first. The last row has no limit."""
+
+    text: tuple[tuple[int | None, str], ...]
+    media: tuple[tuple[int | None, str], ...] | None  # for images and files, where they have rows of their own
+
+
 class Window(NamedTuple):
     """The time from one start of a budget to the next. The backend decides when that is."""
 
@@ -105,7 +113,7 @@ def part_for(key_hash: str, owner: Owner | None) -> int:
 
 async def rules_for(key: str, name: str) -> list[Limit]:
     """The limits a call with ``key`` to ``name`` has to stay within: of every model it may reach, and of all models."""
-    rules = await _current_rules()
+    rules = await current_rules()
     models = _with_rules([name], rules, rules.of_model) if rules else []
     if not models:
         return []
@@ -125,7 +133,7 @@ async def rules_for(key: str, name: str) -> list[Limit]:
 
 async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     """The budgets a call with ``key`` has to stay within: of every model it may reach, and of all models."""
-    rules = await _current_rules()
+    rules = await current_rules()
     if not rules or not rules.budgets:
         return []
     models = _with_rules(names, rules, rules.budgets)
@@ -209,6 +217,7 @@ class Rules:
     prices: dict[str, tuple[float, ...]]
     windows: dict[str, list[Window]]  # by cycle: this one and the next ones
     groups: dict[str, int]  # the access groups that have rules, and which of them counts first
+    input_rules: dict[str, InputRule]  # by the model that is called
     takes_costs: bool  # a backend older than this gateway does not
     read_at: float
 
@@ -270,6 +279,20 @@ class Rules:
                 return [self.by_deployment_id[form]]
         return self.by_target.get(name) or forms
 
+    def input_rule(self, name: str) -> tuple[str, InputRule] | None:
+        """The model that is called by ``name``, and its rule for the input. None without one.
+
+        Only LiteLLM's models have such rules: not the id of a deployment, and no name LiteLLM does not list.
+        """
+        if len(name) > _MAX_NAME:
+            return None
+        for form in _forms(name):
+            if form in self.models or not self.models and form in self.input_rules:
+                return (form, self.input_rules[form]) if form in self.input_rules else None
+            if form in self.by_deployment_id:
+                return None
+        return None
+
 
 def _forms(name: str) -> list[str]:
     """The name as given, and what is left of it without the marks for Claude Code."""
@@ -287,7 +310,7 @@ _rules: Rules | None = None
 _reading: asyncio.Task | None = None
 
 
-async def _current_rules() -> Rules | None:
+async def current_rules() -> Rules | None:
     global _reading
     now = monotonic()
     age = now - _rules.read_at if _rules else float("inf")
@@ -324,7 +347,12 @@ async def _read_rules() -> None:
             for cycle, found in answer.get("windows", {}).items()
         }
         groups = {name: place for place, name in enumerate(answer.get("groups", []))}
-        return Rules(dict(of_model), dict(budgets), *known, prices, windows, groups, "budgets" in answer, asked_at)
+        input_rules = {  # a backend older than this gateway sends none
+            model: InputRule(*(steps and tuple((up_to, m) for up_to, m in steps) for steps in (r["text"], r["media"])))
+            for model, r in answer.get("input_rules", {}).items()
+        }
+        takes_costs = "budgets" in answer
+        return Rules(dict(of_model), dict(budgets), *known, prices, windows, groups, input_rules, takes_costs, asked_at)
 
     try:
         _rules = await ask_backend("GET", "rate-limits", read) or _rules

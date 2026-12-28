@@ -47,6 +47,19 @@ _MAX_RESERVED_OUTPUT = 1000
 # ─── Requests ─────────────────────────────────────────────────
 
 
+def _integer(digits: str) -> int | float:
+    """LiteLLM's parser reads large integers as floats. Python refuses those with thousands of digits."""
+    return int(digits) if len(digits) < 20 else float(digits)
+
+
+def read_json(body: bytes) -> Any:
+    """None when it is none, which LiteLLM refuses. Raises RecursionError for absurd nesting."""
+    try:
+        return json.loads(body, parse_int=_integer)
+    except ValueError:
+        return None
+
+
 def _names(value: Any) -> list[str]:
     """Model names in a ``model`` value. LiteLLM calls every model of a comma list."""
     values = value if isinstance(value, list) else [value]
