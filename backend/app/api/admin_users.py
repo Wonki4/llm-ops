@@ -21,6 +21,7 @@ from app.services.personal_access import (
     models_for,
     validate_selection,
 )
+from app.services.portal_keys import is_only_gateway
 from app.services.subject_limits import follow_rate
 from app.services.team_membership import remove_member_from_team
 
@@ -316,7 +317,10 @@ async def update_personal_access(
     limits = {name: getattr(body, name) for name in limit_fields if name in body.model_fields_set}
     # The groups are those they are in from now on.
     await follow_rate(db, Subject("user", user_id=user_id), admin.user_id, limits, groups=models)
-    await write_user_row(litellm, litellm_db, user_id, portal_user["email"], {"models": models, **limits})
+    to_litellm = {"models": models, **limits}
+    if await is_only_gateway(db):
+        to_litellm |= dict.fromkeys({"tpm_limit", "rpm_limit"} & limits.keys())
+    await write_user_row(litellm, litellm_db, user_id, portal_user["email"], to_litellm)
 
     deleted = 0
     if body.access == "none" and body.delete_personal_keys:

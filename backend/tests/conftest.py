@@ -26,6 +26,7 @@ from app.db.models.custom_model_spend import (
     CustomSpendBatch,
 )
 from app.db.models.custom_personal_budget import CustomPersonalBudgetRaise, CustomPersonalBudgetRequest
+from app.db.models.custom_personal_key_rate import CustomPersonalKeyRate
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.main import app
@@ -339,6 +340,7 @@ async def db():
             CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomModelSpendDay, CustomModelSpendHour,
             CustomSpendBatch, CustomMemberBudgetBoost, CustomModelMinute, CustomModelCapacity,
             CustomInputRule, CustomPersonalBudgetRaise, CustomPersonalBudgetRequest,
+            CustomPersonalKeyRate,
         ):
             await conn.run_sync(table.__table__.create, checkfirst=True)
         for statement in (

@@ -49,6 +49,7 @@ from app.services.model_prices import has_price
 from app.services.model_rate_limits import Served, served_models
 from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_model_info, expand_grant
 from app.services.personal_raises import Raise, drop_raises, put_raise, raises_of
+from app.services.portal_keys import default_rate_limits, hold_only_gateway, is_only_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -422,6 +423,9 @@ async def _table(
                 "litellm": old if any(v is not None for v in old.values()) else None,
             }
         )
+    per_key = None
+    if subject.scope in ("user", GROUP) and not await is_only_gateway(db):
+        per_key = dict(zip(("tpm", "rpm"), await default_rate_limits(db, None), strict=True))
     listed = {row["model"] for row in rows}
     rows[0]["without"] = sorted(without & listed)  # what the default says of a model nobody here can call is no news
     return {
@@ -429,6 +433,7 @@ async def _table(
         "name": now.name,
         "boost": shown_boost(boost),
         "left_out": sorted(of_owner),  # by the total of the person whose key it is
+        "per_key": per_key,  # what LiteLLM holds every personal key to besides, over all models
         "rows": rows,
     }
 
@@ -504,6 +509,7 @@ async def save_rows(
     total = changes.get(ALL_MODELS)
     if total and table["boost"] and (total.reset or total.has_budget):
         raise HTTPException(status_code=409, detail=_RAISED)
+    await _keep_everybody_held(db, subject, total)
 
     for change in sent:
         if change.outside_total is not None and (change.model == ALL_MODELS or subject.scope not in ("user", GROUP)):
@@ -542,6 +548,11 @@ async def save_rows(
     if subject.scope == "user" and subject.user_id and not keeps_raise:
         await drop_raises(db, subject.user_id, [c.model for c in changes.values() if c.reset or c.has_budget])
     if total and in_litellm(subject):
+        given = _for_litellm(subject, total, rows[ALL_MODELS])
+        if subject.scope == "user" and await is_only_gateway(db):
+            # What LiteLLM still has would hold the person beside the new one.
+            unchanged = now.rate == (None, None) or not (total.reset or total.has_rate)
+            given = {"rate": UNCHANGED if unchanged else (None, None)}
         try:
             await write_totals(
                 litellm,
@@ -552,7 +563,7 @@ async def save_rows(
                 window=windows[ALL_MODELS],
                 raised=await _only_raised(db, subject) if is_each_member else (),
                 own_rates=await _with_own_rates(db, subject) if is_each_member else (),
-                **_for_litellm(subject, total, rows[ALL_MODELS]),
+                **given,
             )
         except httpx.HTTPError as error:
             logger.warning("LiteLLM did not take the total of %s", subject, exc_info=True)
@@ -656,6 +667,19 @@ async def _keep_members_rates(db: AsyncSession, litellm_db: AsyncSession, each: 
         if now.own_rate:
             tpm, rpm = now.rate
             await _put(db, RateLimit, member, ALL_MODELS, {"tpm": tpm, "rpm": rpm, "updated_by": by})
+
+
+_BOTH_NEEDED = (
+    "Only the gateway counts TPM and RPM of personal keys, so everybody needs both. "
+    "Let LiteLLM count them again before you take one away."
+)
+
+
+async def _keep_everybody_held(db: AsyncSession, subject: Subject, total: Change | None) -> None:
+    """Without TPM and RPM in LiteLLM the default is what holds those who have no others."""
+    takes_away = total and (total.reset or (total.has_rate and None in (total.tpm, total.rpm)))
+    if takes_away and subject == Subject("user") and await hold_only_gateway(db):
+        raise HTTPException(status_code=409, detail=_BOTH_NEEDED)
 
 
 def _for_litellm(subject: Subject, total: Change, row: dict) -> dict:

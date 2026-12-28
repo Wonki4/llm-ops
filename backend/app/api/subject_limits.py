@@ -23,6 +23,7 @@ from app.services.model_budgets import Subject
 from app.services.own_limits import list_members, list_own
 from app.services.people_budgets import count_people, list_people
 from app.services.personal_access import access_groups_from_model_info
+from app.services.personal_key_rates import count_in_both, only_in_gateway, read_status
 from app.services.personal_raises import drop_raises
 from app.services.subject_limits import Change, models_served, raise_budgets, read_table, save_rows
 
@@ -248,6 +249,27 @@ async def read_people(
 @router.get("/api/admin/limits/people/summary")
 async def read_people_summary(tables: OfAdmin) -> dict:
     return await count_people(tables.db, tables.litellm_db)
+
+
+PageSize = Annotated[int, Query(ge=1, le=100)]
+
+
+@router.get("/api/admin/limits/personal-keys")
+async def read_personal_keys(tables: OfAdmin, page: int = Query(1, ge=1), page_size: PageSize = 10) -> dict:
+    """Whether LiteLLM counts TPM and RPM of personal keys too, and the keys it has other values for."""
+    return await read_status(tables.db, tables.litellm_db, page, page_size)
+
+
+@router.put("/api/admin/limits/personal-keys")
+async def count_only_in_gateway(tables: OfAdmin) -> dict:
+    await only_in_gateway(tables.db, tables.litellm_db, by=tables.user.user_id)
+    return await read_status(tables.db, tables.litellm_db)
+
+
+@router.delete("/api/admin/limits/personal-keys")
+async def count_in_litellm_too(tables: OfAdmin) -> dict:
+    await count_in_both(tables.db, tables.litellm_db, by=tables.user.user_id)
+    return await read_status(tables.db, tables.litellm_db)
 
 
 @router.get("/api/admin/limits/own")

@@ -7,9 +7,11 @@ when it needs it (reveal, gateway SSO).
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
+from collections.abc import Iterable
 
 from fastapi import HTTPException
 from httpx import HTTPStatusError
@@ -89,6 +91,45 @@ async def default_rate_limits(db: AsyncSession, team_id: str | None) -> tuple[in
     return tpm_limit, rpm_limit
 
 
+# ─── Personal keys whose TPM and RPM only the gateway counts ──
+
+ONLY_GATEWAY_KEY = "personal_rates_only_gateway"
+
+
+async def is_only_gateway(db: AsyncSession) -> bool:
+    """Whether personal keys have no TPM and RPM in LiteLLM. Until a super user says so, both count."""
+    found = text("SELECT value FROM custom_portal_settings WHERE key = :key")
+    return await db.scalar(found, {"key": ONLY_GATEWAY_KEY}) == "true"
+
+
+async def hold_only_gateway(db: AsyncSession) -> bool:
+    """The same, and nobody else can change it until the transaction ends."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": ONLY_GATEWAY_KEY})
+    return await is_only_gateway(db)
+
+
+async def set_only_gateway(db: AsyncSession, on: bool, by: str) -> None:
+    await db.execute(
+        text(
+            "INSERT INTO custom_portal_settings (key, value, updated_by) VALUES (:key, :value, :by) "
+            "ON CONFLICT (key) DO UPDATE SET value = :value, updated_by = :by, updated_at = now()"
+        ),
+        {"key": ONLY_GATEWAY_KEY, "value": "true" if on else "false", "by": by},
+    )
+
+
+async def write_down(db: AsyncSession, keys: Iterable[str], rate: tuple[int, int]) -> None:
+    """What keys would have in LiteLLM, for when it counts again."""
+    await db.execute(
+        text(
+            "INSERT INTO custom_personal_key_rate (key_hash, tpm, rpm) "
+            "SELECT key, :tpm, :rpm FROM unnest(CAST(:keys AS text[])) AS key "
+            "ON CONFLICT (key_hash) DO UPDATE SET tpm = excluded.tpm, rpm = excluded.rpm"
+        ),
+        {"keys": list(keys), "tpm": rate[0], "rpm": rate[1]},
+    )
+
+
 async def issue_portal_key(
     litellm: LiteLLMClient,
     db: AsyncSession,
@@ -105,7 +146,9 @@ async def issue_portal_key(
     ``metadata`` is extended with the reconstruction fields (``sk_key_id``,
     ``sk_iat``). Retries on LiteLLM 5xx / transport errors.
     """
-    tpm_limit, rpm_limit = await default_rate_limits(db, team_id)
+    rate = await default_rate_limits(db, team_id)
+    only_gateway = not team_id and await is_only_gateway(db)
+    tpm_limit, rpm_limit = (None, None) if only_gateway else rate
     last_error: Exception | None = None
 
     for attempt in range(_MAX_RETRIES):
@@ -125,6 +168,8 @@ async def issue_portal_key(
                 rpm_limit=rpm_limit,
                 metadata={**metadata, "sk_key_id": key_id, "sk_iat": iat},
             )
+            if only_gateway:
+                await write_down(db, [hashlib.sha256(sk_key.encode()).hexdigest()], rate)
             return sk_key, result
         except HTTPStatusError as e:
             if e.response.status_code >= 500:

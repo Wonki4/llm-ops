@@ -16,6 +16,7 @@ from app.services import common_labels
 from app.services.deployment_capacity import DEFAULT_NO_AFFINITY_DISCOUNT
 from app.services.litellm_totals import NO_BUDGET
 from app.services.personal_budget_requests import ENABLED_KEY, MAX_KEY, is_enabled, the_most
+from app.services.portal_keys import ONLY_GATEWAY_KEY
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -73,6 +74,7 @@ async def get_settings(
     visible_keys = [
         "default_tpm_limit", "default_rpm_limit", "default_team_id", "hidden_teams",
         "hidden_teams_strict", PERSONAL_KEYS_BETA_KEY, NO_AFFINITY_DISCOUNT_KEY, ENABLED_KEY, MAX_KEY,
+        ONLY_GATEWAY_KEY,
     ]
     result = await db.execute(
         text("SELECT key, value FROM custom_portal_settings WHERE key = ANY(:keys)"), {"keys": visible_keys}
@@ -88,6 +90,7 @@ async def get_settings(
         NO_AFFINITY_DISCOUNT_KEY: _as_discount(settings.get(NO_AFFINITY_DISCOUNT_KEY)),
         ENABLED_KEY: is_enabled(settings.get(ENABLED_KEY)),
         MAX_KEY: the_most(settings.get(MAX_KEY)),
+        ONLY_GATEWAY_KEY: settings.get(ONLY_GATEWAY_KEY) == "true",
     }
 
 
