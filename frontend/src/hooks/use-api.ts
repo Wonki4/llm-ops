@@ -1279,13 +1279,6 @@ export function useSaveDefaultAccessGroup() {
   );
 }
 
-/** The first group that sets a budget or a limit counts for someone in several. */
-export function useSaveAccessGroupOrder() {
-  return useAccessGroupMutation((names: string[]) =>
-    apiFetch<{ names: string[] }>("/api/admin/access-group-order", { method: "PUT", body: JSON.stringify({ names }) }),
-  );
-}
-
 export function useAddAccessGroupUsers() {
   return useAccessGroupMutation(({ group, user_ids }: { group: string; user_ids: string[] }) =>
     apiFetch<{ results: AccessGroupGrantResult[] }>(`${accessGroupPath(group)}/users`, {

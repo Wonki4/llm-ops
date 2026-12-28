@@ -75,11 +75,11 @@ function OwnLine({ item }: { item: OwnSubject }) {
   );
 }
 
-/** The access groups with values, the one that counts first for someone in several on top. */
+/** The access groups with values. */
 function GroupsWithValues() {
   const t = useTranslations("subjectLimits");
   const query = useAccessGroups();
-  const groups = query.data?.groups.map((group, i) => ({ ...group, place: i + 1 })).filter((group) => group.has_limits);
+  const groups = query.data?.groups.filter((group) => group.has_limits);
   return (
     <Card>
       <CardContent className="space-y-3">
@@ -94,10 +94,9 @@ function GroupsWithValues() {
         )}
         {groups && groups.length > 0 && (
           <ul className="divide-y rounded-lg border text-sm">
-            {groups.map(({ name, place, user_count }) => (
+            {groups.map(({ name, user_count }) => (
               <li key={name}>
                 <Link href={`/admin/access-groups?group=${encodeURIComponent(name)}&tab=limits`} className={`${LINE} hover:bg-muted/50`}>
-                  <span className="text-xs text-muted-foreground tabular-nums">{place}</span>
                   <span className="min-w-0 flex-1 font-mono break-all">{name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{t("people", { count: user_count })}</span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />

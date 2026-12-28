@@ -25,7 +25,8 @@ export interface LimitRow {
   tpm: number | null;
   rpm: number | null;
   own_rate: boolean;
-  rate_from: string | null;
+  tpm_from: string | null;
+  rpm_from: string | null;
   other_tpm: number | null;
   other_rpm: number | null;
   /** More than the budget until its period ends. Only people have one. */

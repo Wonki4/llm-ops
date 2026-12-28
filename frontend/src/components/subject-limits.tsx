@@ -161,7 +161,7 @@ function ShownRow({ row, table, path, editable, hasSpend }: { row: LimitRow; tab
       </Cell>
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
-          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} from={row.rate_from} />
+          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} from={row[`${kind}_from`]} />
           <RateNote row={row} kind={kind} />
         </Cell>
       ))}
@@ -260,7 +260,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
           <div className="flex justify-end">{input(kind, kind.toUpperCase(), row[`other_${kind}`], row.own_rate)}</div>
-          {from(kind, row.rate_from)}
+          {from(kind, row[`${kind}_from`])}
           <RateNote row={row} kind={kind} />
         </Cell>
       ))}
