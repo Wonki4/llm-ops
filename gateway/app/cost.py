@@ -1,10 +1,10 @@
 """What an answer costs, and which model pays for it.
 
 Every answer costs money once. Four kinds of tokens have their own price, that of the
-deployment that answered, which LiteLLM names in a header.
+deployment that answered. LiteLLM names it and its model in headers.
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Container, Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -22,6 +22,13 @@ class Tokens(NamedTuple):
     output: int
     cache_read: int
     cache_write: int
+
+
+class Answerer(NamedTuple):
+    """Who answered, by the headers of LiteLLM. Empty is what it does not say."""
+
+    deployment: str = ""
+    group: str = ""  # the model, by the name LiteLLM called it
 
 
 @dataclass(frozen=True)
@@ -60,20 +67,30 @@ def dearest(rules: Rules, models: Collection[str]) -> tuple[float, ...]:
     return tuple(map(max, zip(*possible, strict=True))) if possible else _FREE
 
 
-def cost_of(rules: Rules, path: str, names: Sequence[str], deployment: str, tokens: Tokens) -> Cost:
+def cost_of(
+    rules: Rules, path: str, names: Sequence[str], by: Answerer, tokens: Tokens, outside: Container[str] = ()
+) -> Cost:
     """The money of one answer. ``names`` are the models of the request, the one to answer first.
 
-    ``deployment`` is what LiteLLM's header says. After a fallback the header of a Messages answer
-    names the deployment that failed, so it counts there only when the request names a single model.
+    The model that answered pays, also when LiteLLM's own settings made another one do it. When several may have
+    answered and nobody says which, one pays that is not ``outside`` the total of the person: that total must
+    never miss money.
     """
-    if path == "messages" and len(set(names)) > 1:
-        deployment = ""
-    meant = [rules.meant_by(name) for name in names]
-    answered = rules.by_deployment_id.get(deployment)
-    model = answered if any(answered in models for models in meant) else meant[0][0]
+    asked = [rules.meant_by(name) for name in names]
+    if by.group:
+        possible = rules.meant_by(by.group)
+        went_on = set(possible).isdisjoint(asked[0])
+    else:
+        possible = list(dict.fromkeys(model for models in asked for model in models))
+        went_on = len(set(names)) > 1  # maybe
+    # After a fallback the header of a Messages answer names the deployment that failed.
+    deployment = "" if path == "messages" and went_on else by.deployment
+    model = rules.by_deployment_id.get(deployment)
+    if model not in possible:
+        model = next((m for m in possible if m not in outside), possible[0])
     if (price := rules.prices.get(deployment)) is None:
-        # Any of the named models' deployments may have answered. Rather too much than too little.
-        named = {m for models in meant for m in models}
-        price = dearest(rules, named) if not deployment or named & rules.models else _FREE
+        # Any deployment of these models may have answered. Rather too much than too little.
+        is_served = not rules.models.isdisjoint(possible)
+        price = dearest(rules, possible) if not deployment or is_served else _FREE
     dollars = sum(count * rate for count, rate in zip(tokens, price, strict=True))
     return Cost(model, deployment, round(dollars * _NANO), tokens, price)

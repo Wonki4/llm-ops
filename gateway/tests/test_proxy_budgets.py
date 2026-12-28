@@ -282,6 +282,29 @@ async def test_a_fallback_is_paid_once_by_the_model_that_answered(upstreams, red
     assert await of_hong(redis) == [["B", "b1", ON_B, 1, 11, 7, 0, 0]]
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("more", [{}, {"fallbacks": ["B"]}])
+async def test_messages_are_paid_by_the_model_that_answered(upstreams, redis, more, stream):
+    """LiteLLM names the deployment that failed there, but the right model, also when its own settings went on."""
+    headers = {"x-litellm-model-id": "a1", "x-litellm-model-group": "B"}
+    usage = {"input_tokens": 11, "output_tokens": 7}
+    upstreams.answer = lambda request: httpx.Response(200, headers=headers, json={"type": "message", "usage": usage})
+    if stream:
+        said = {"type": "message_start", "message": {"usage": usage}}, {"type": "message_stop"}
+        headers |= {"content-type": "text/event-stream"}
+        upstreams.answer = lambda request: httpx.Response(200, headers=headers, content=events(*said))
+    await call("/v1/messages", CHAT | more | {"stream": stream})
+    assert await of_hong(redis) == [["B", "", ON_B, 1, 11, 7, 0, 0]]
+
+
+async def test_a_list_of_answers_is_not_all_by_one_model(upstreams, redis):
+    answers = [{"choices": [], "usage": USAGE}] * 2
+    headers = {"x-litellm-model-group": "A"}
+    upstreams.answer = lambda request: httpx.Response(200, headers=headers, json=answers)
+    await call(body=CHAT | {"model": "A,B"})
+    assert [row[0] for row in await of_hong(redis)] == ["A", "B"]
+
+
 async def test_nobody_names_a_cheap_model_beside_the_one_that_is_called(upstreams, redis):
     """LiteLLM's chat route calls the models of the query. By the body these answers would cost half."""
     upstreams.answer = answered(None, [{"choices": [], "usage": USAGE}] * 2)

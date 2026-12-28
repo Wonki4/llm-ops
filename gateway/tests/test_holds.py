@@ -5,7 +5,7 @@ import math
 import pytest
 
 from app import holds
-from app.cost import Tokens, cost_of
+from app.cost import Answerer, Tokens, cost_of
 from app.holds import OTHERS, Lesson, calls_of, lesson_of
 from app.limit_rules import Rules
 from app.usage import Called, Expected
@@ -34,7 +34,7 @@ def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), 
 
 
 def answer(of, names, deployment, *tokens):
-    return cost_of(of, CHAT, names, deployment, Tokens(*tokens))
+    return cost_of(of, CHAT, names, Answerer(deployment), Tokens(*tokens))
 
 
 # ─── What a call may cost ─────────────────────────────────────

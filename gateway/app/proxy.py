@@ -351,7 +351,7 @@ async def _forward(
         await client.aclose()
     if meter:
         if upstream.is_success:
-            await meter.settle(content, upstream.headers.get(metering.DEPLOYMENT_HEADER, ""))
+            await meter.settle(content, upstream.headers)
         else:
             await meter.settle()
 
