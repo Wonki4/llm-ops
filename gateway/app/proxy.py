@@ -6,6 +6,7 @@ relayed in real time.
 """
 
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
 
@@ -59,6 +60,12 @@ _CREDENTIAL_HEADERS = frozenset(
         "x-litellm-api-key",
     }
 )
+# Azure API Management.  LiteLLM takes a key from here too, but it may also be the one
+# the API management asks for itself, so it does not count as a credential of its own.
+_KEY_HEADERS = _CREDENTIAL_HEADERS | {"ocp-apim-subscription-key"}
+
+# Where LiteLLM finds the key in an AWS SigV4 value (LangChain sends one for Bedrock).
+_AWS_CREDENTIAL = re.compile(r"(Credential=(?:Bearer\s+)?)([^/\s,]+)")
 
 
 def _ensure_sk(token: str) -> str:
@@ -72,14 +79,17 @@ def _ensure_sk(token: str) -> str:
 def _ensure_sk_credential(value: str) -> str:
     """Inject the ``sk-`` prefix into a credential header value.
 
-    Handles both bare keys (``mykey``) and ``Bearer``-scheme values
-    (``Bearer mykey``).  Non-key schemes (``Basic`` for Langfuse, AWS SigV4
-    from LangChain) are left untouched so we never mangle them.
+    Handles bare keys (``mykey``), ``Bearer`` values (``Bearer mykey``) and the
+    key in an AWS SigV4 value, whose signature LiteLLM does not check.  ``Basic``
+    (Langfuse) is left untouched, as the prefix would break it.
     """
-    for scheme in ("Bearer ", "bearer "):
-        if value.startswith(scheme):
-            return f"{scheme}{_ensure_sk(value[len(scheme) :])}"
-    if value.startswith("Basic ") or value.startswith("AWS4-HMAC-SHA256"):
+    scheme, _, token = value.partition(" ")
+    if token and scheme.lower() == "bearer":
+        # LiteLLM knows only these two spellings.
+        return f"{scheme if scheme in ('Bearer', 'bearer') else 'Bearer'} {_ensure_sk(token)}"
+    if value.startswith("AWS4-HMAC-SHA256"):
+        return _AWS_CREDENTIAL.sub(lambda m: m[1] + _ensure_sk(m[2]), value)
+    if scheme == "Basic" and token:
         return value
     return _ensure_sk(value)
 
@@ -93,7 +103,7 @@ def _forward_headers(headers: dict[str, str]) -> dict[str, str]:
     """
     fwd = {k: v for k, v in headers.items() if k.lower() not in _HOP_HEADERS}
     for name, value in fwd.items():
-        if name.lower() in _CREDENTIAL_HEADERS:
+        if name.lower() in _KEY_HEADERS:
             fwd[name] = _ensure_sk_credential(value)
     return fwd
 
