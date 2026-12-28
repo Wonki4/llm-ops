@@ -5,7 +5,14 @@ import time
 
 import pytest
 
-from app.usage import StreamUsage, called_models, expected, tokens_per_call, with_stream_usage
+from app.usage import (
+    StreamUsage,
+    called_models,
+    expected,
+    poses_as_a_server,
+    tokens_per_call,
+    with_stream_usage,
+)
 
 DATA = "data:image/png;base64," + "A" * 40_000
 CHAT_PATH, MESSAGES_PATH = "chat/completions", "messages"
@@ -120,6 +127,109 @@ def test_every_model_a_request_may_call_is_found(in_query, payload, models):
     assert called_models(in_query, payload).models == models
 
 
+def test_a_called_model_may_be_called_instead_of_another_as_well():
+    asked = {"model": "A,F,F", "fallbacks": ["B", "A", {"model": "A"}]}
+    assert called_models([], asked) == (["A", "F", "F", "B"], 3, ("A",))
+    assert called_models([], {"model": "A", "fallbacks": ["B"]}) == (["A", "B"], 1, ())
+
+
+LONG = [{"content": "x" * 2000}]
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"fallbacks": ["B", {"model": "B", "messages": LONG}]},
+        {"fallbacks": [{"messages": LONG}]},  # the same model once more
+        {"context_window_fallbacks": [{"A": [{"model": "B", "messages": LONG}]}]},
+        {"router_settings_override": {"fallbacks": [{"model": "B", "messages": LONG}]}},
+        {"fallbacks": [{"model": "C", "fallbacks": [{"model": "B", "messages": LONG}]}]},
+        {"extra_body": {"messages": LONG}},
+        {"fallbacks": [{"model": "B", "extra_body": {"messages": LONG}}]},
+    ],
+)
+def test_the_input_is_the_largest_a_request_may_send(more):
+    """LiteLLM lays these over the request before it calls a model."""
+    asked = {"model": "A", "messages": [{"content": "x" * 400}]}
+    plain, likely = expected("chat/completions", asked), expected("chat/completions", asked | more)
+    assert (plain.input, likely.input) == (100, 500)
+    assert likely.reserved == plain.reserved + 400
+
+
+def test_what_is_laid_over_a_request_adds_up():
+    first, second = {"model": "B", "messages": LONG}, {"model": "C", "tools": "x" * 400}
+    asked = {"model": "A", "messages": [{"content": "x" * 400}], "system": "x" * 40, "fallbacks": [first, second]}
+    assert expected("chat/completions", asked).input == 500 + 100 + 10
+    assert expected("chat/completions", asked | {"fallbacks": [{"model": "B", "messages": []}]}).input == 100 + 10
+
+
+def test_files_only_a_fallback_has_count_as_well():
+    picture = {"type": "image_url", "image_url": {"url": "https://x/y.png"}}
+    asked = {"model": "A", "messages": [{"content": "x" * 400}]}
+    likely = expected("chat/completions", asked | {"fallbacks": [{"messages": [{"content": [picture, picture]}]}]})
+    assert (likely.text, likely.files) == (100, 2)
+
+
+@pytest.mark.parametrize(
+    ("model", "fallbacks", "named"),
+    [
+        ("A", [{"A": ["C"], "model": "B"}], ["A", "B", "C"]),
+        ("A", ["X", {"A": [{"model": "C"}], "model": "B"}], ["A", "X", "B", "C"]),
+        ("input", [{"input": ["B"]}], ["input", "B"]),
+        ("messages", [{"messages": [{"model": "B", "fallbacks": [{"messages": ["C"]}]}]}], ["messages", "B", "C"]),
+        ("A", [{"A": [{"C": ["D"], "model": "B"}]}], ["A", "B"]),  # only right below a field for fallbacks
+    ],
+)
+def test_the_first_name_in_an_object_may_be_the_model_that_failed(model, fallbacks, named):
+    """LiteLLM looks at nothing else to tell for which model the object lists others."""
+    for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks"):
+        assert called_models([], {"model": model, field: fallbacks}).models == named
+        # The name it looks for may be said elsewhere.
+        said = {"model": "Z", "litellm_metadata": {"model_group": model}, field: fallbacks}
+        assert called_models([], said).models == ["Z", *named[1:]]
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"input": ["C", {"model": "C"}]},
+        {"messages": [{"role": "user", "content": ["C", {"type": "text", "model": "C"}]}]},
+        {"tags": ["C"], "extra_body": {"C": 1}},
+    ],
+)
+def test_what_a_fallback_sends_names_no_models(more):
+    assert called_models([], {"model": "A", "fallbacks": [{"model": "B"} | more]}) == (["A", "B"], 1, ())
+
+
+@pytest.mark.parametrize("name", ["input", "messages", "data", "file_data"])
+def test_an_input_below_the_model_that_failed_counts(name):
+    """Where images are is no way to hide one: they are not measured themselves."""
+    first = {"model": "input", "messages": LONG[:0], "fallbacks": [{name: [{"model": "B", "input": LONG}]}]}
+    second = first | {"fallbacks": [{"input": [{"model": "C"} | first]}]}
+    assert expected("chat/completions", first).input >= 500
+    assert expected("chat/completions", second).input >= 500
+
+
+def test_many_fallbacks_are_read_in_no_time():
+    began = time.perf_counter()
+    called = called_models([], {"model": "A", "fallbacks": [{"model": "B"}] * 100_000})
+    assert called.models == ["A", "B"]
+    assert time.perf_counter() - began < 1
+
+
+@pytest.mark.parametrize("names", ["x", "input", "fallbacks", "input messages prompt tools", "input data"])
+def test_nested_fallbacks_are_measured_in_no_time(names):
+    nested, names = ["B"], names.split()
+    for i in range(5000):
+        nested = [{names[i % len(names)]: [{"fallbacks": nested}], "query": "x" * 40}]
+    began = time.perf_counter()
+    asked = {"model": "A", "messages": LONG, "fallbacks": nested}
+    assert called_models([], asked).models == ["A", "B"]
+    assert expected("chat/completions", asked).input > 500
+    assert not poses_as_a_server(asked)
+    assert time.perf_counter() - began < 0.5
+
+
 @pytest.mark.parametrize(
     ("outside", "model"), [(["B"], "A"), (["A,A"], "A"), (["B,A"], "A,B"), (["A", "B"], "B"), (["A", "B"], None)]
 )
@@ -139,7 +249,7 @@ def test_thousands_of_names_are_read_in_no_time():
 def test_deeply_nested_fallbacks_do_not_break_the_reader():
     nested = ["B"]
     for _ in range(5000):
-        nested = [{"x": nested}]
+        nested = [{"x": [{"fallbacks": nested}]}]
     assert called_models([], {"model": "A", "fallbacks": nested}).models == ["A", "B"]
 
 

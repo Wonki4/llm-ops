@@ -392,7 +392,7 @@ async def _acquire(
 ) -> tuple[Owner | None, list[list[Limit]], list[Call], Reservation | Refusal | Spent | InUse | None]:
     """Hold a request against all that applies to its key. Also returns whose that is, the limits of each model it
     names, and what these may cost."""
-    models, calls = called  # all models together count the calls, and not every model that is named
+    models, calls = called.models, called.calls  # all models together count the calls, not every model named
     names = list(dict.fromkeys(models))
     # One after the other: only the first has something to wait for, and that only for a new key.
     limits_of = {name: await rules_for(key, name) for name in names}
@@ -406,7 +406,8 @@ async def _acquire(
             requests = calls if limit.model == ALL_MODELS else requests + 1
             claims[limit] = (requests, requests * likely.reserved)
     rules = known()
-    may_cost = calls_of(rules, hash_key(key), called, likely) if rules else []
+    who = (owner and (owner.user or owner.team)) or hash_key(key)
+    may_cost = calls_of(rules, hash_key(key), who, called, likely) if rules else []
     answer = await rate_limit.acquire(claims, budgets, may_cost)
     if isinstance(answer, Missing):
         await spend.load(answer.budgets)

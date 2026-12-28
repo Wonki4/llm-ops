@@ -301,7 +301,7 @@ async def test_a_day_and_a_month_are_counted_apart(redis):
 
 def calling(model="A", *, input=100, most=-1, times=1, is_called=True, price=(1e-9, 2e-9), share=1.0, start=100.0):
     """100 nano-dollars for the input and 200 for the output, unless told otherwise."""
-    return Call((model,), f"k:{model}", times, is_called, input, most, price, share, start)
+    return Call((model,), f"k:{model}", "HONG", times, is_called, input, most, price, share, start)
 
 
 async def held(redis, slot="*") -> dict[str, int]:
@@ -376,18 +376,20 @@ async def test_a_call_refused_for_a_moment_uses_no_rpm(redis):
 @pytest.mark.parametrize(
     ("days_ago", "numbers", "more", "amount"),
     [
-        (0, "9000 9000 50", {}, 100 + 100),
+        (0, "9000 9000 150", {}, 100 + 300),
         # (paid + 1000 x share to start with) / (guessed + 1000) of the input
-        (0, "800 9000 50", {}, 18 + 100),
-        (1, "800 9000 50", {}, 18 + 100),
-        (2, "800 9000 50", {}, 300),
-        (0, "800 9000 50", {"share": 3.0}, 38 + 100),
-        (0, "999999 0 50", {}, 1000 + 100),  # never more than ten times the guess
-        (0, "0 0 0", {}, 100),
+        (0, "800 9000 150", {}, 18 + 300),
+        (1, "800 9000 150", {}, 18 + 300),
+        (2, "800 9000 150", {}, 300),
+        (0, "800 9000 150", {"share": 3.0}, 38 + 300),
+        (0, "999999 0 150", {}, 1000 + 300),  # never more than ten times the guess
+        # Short answers do not make the next one short: what others have on the model is held all the same.
+        (0, "9000 9000 20", {}, 100 + 200),
+        (0, "0 0 0", {}, 100 + 200),
+        (0, "9000 9000 20", {"most": 60}, 100 + 120),
         (0, "9000 9000 5000", {"most": 60}, 100 + 120),
-        (0, "9000 9000 20", {"most": 60}, 100 + 40),
         (0, "9000 9000 20", {"most": 0}, 100),
-        (0, "9000 9000 20", {"times": 3}, 3 * 140),
+        (0, "9000 9000 150", {"times": 3}, 3 * 400),
     ],
 )
 async def test_what_is_usual_for_the_key_says_how_much_is_held(redis, days_ago, numbers, more, amount):
@@ -402,19 +404,29 @@ async def test_todays_numbers_come_before_yesterdays(redis):
     one = budget(10**6)
     await spent(redis, 0, one)
     await usual(redis, 1, "9000 9000 5000")
-    await usual(redis, 0, "9000 9000 50")
+    await usual(redis, 0, "9000 9000 150")
     await rate_limit.acquire({}, [one], [calling()])
-    assert await held(redis) == {"user:HONG:A": 200}
+    assert await held(redis) == {"user:HONG:A": 400}
 
 
 async def test_every_budget_holds_what_can_be_spent_of_it(redis):
-    """A and B are called, and C only if they fail. C is no part of the total of all models then."""
-    budgets = [budget(10**6, model=m) for m in ("A", "B", "C", "*")]
+    """A and B are called, and C or D only if they fail. Each call then costs what the dearest it may end at does."""
+    budgets = [budget(10**6, model=m) for m in ("A", "B", "C", "D", "*")]
     await spent(redis, 0, *budgets)
-    calls = [calling("A", times=2), calling("B", input=1000), calling("C", input=5000, is_called=False)]
+    instead = [calling(m, input=n, is_called=False, times=3) for m, n in (("C", 600), ("D", 10))]
+    calls = [calling("A", times=2), calling("B", input=1000), *instead]
     answer = await rate_limit.acquire({}, budgets, calls)
-    amounts = {"user:HONG:A": 600, "user:HONG:B": 1200, "user:HONG:C": 5200, "user:HONG:*": 1800}
+    amounts = {"user:HONG:A": 600, "user:HONG:B": 1200, "user:HONG:C": 2400, "user:HONG:D": 630}
+    amounts["user:HONG:*"] = 2 * 800 + 1200
     assert await held(redis) == amounts == answer.held.amounts
+
+
+async def test_a_free_call_may_end_at_a_model_that_is_not(redis):
+    budgets = [budget(10**6, model=m) for m in ("A", "B", "*")]
+    await spent(redis, 0, *budgets)
+    calls = [calling(price=(0.0, 0.0), times=2), calling("B", is_called=False, times=2)]
+    await rate_limit.acquire({}, budgets, calls)
+    assert await held(redis) == {"user:HONG:B": 600, "user:HONG:*": 600}
 
 
 async def test_a_name_for_two_models_is_held_for_both(redis):
@@ -466,7 +478,8 @@ async def test_absurd_prices_do_not_break_the_count(redis):
     budgets = [budget(10**18), budget(10**18, model="*")]
     await spent(redis, 0, *budgets)
     for dollars in (1e-300, 1e6, 1e300):
-        answer = await rate_limit.acquire({}, budgets, [calling(price=(dollars, dollars), input=10**9)])
+        call = calling(price=(dollars, dollars), input=10**9, times=100_000)
+        answer = await rate_limit.acquire({}, budgets, [call, call._replace(is_called=False)])
         assert isinstance(answer, Reservation), dollars
 
 

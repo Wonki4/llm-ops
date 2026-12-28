@@ -53,27 +53,37 @@ def _names(value: Any) -> list[str]:
     return [name for v in values if isinstance(v, str) for part in v.split(",") if (name := part.strip())]
 
 
-def _fallbacks(payload: dict) -> Iterator[str]:
+def _fallbacks(payload: dict) -> Iterator[tuple[str | None, dict, frozenset[str]]]:
+    """What may be called instead: a model, and the object LiteLLM lays over the request then. None is the same model.
+
+    An object in a field for fallbacks is such a call, or lists what to call instead of the model that is its first
+    key: {"A": ["B"]}. Which one it is depends on what failed, so it is read as both. In such a list are only calls.
+
+    Also tells which fields for input it is in itself. What it has in these is measured with them already, and once
+    has to be enough, however deep it goes.
+    """
     override = payload.get("router_settings_override")
-    todo = [s.get(f) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
-    while todo:
-        # LiteLLM iterates over these, which gives the keys of an object.
-        value = todo.pop(0)
+    nothing: frozenset[str] = frozenset()
+    todo = [(s.get(f), True, nothing) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
+    for value, may_list, within in todo:  # grows on the way
         if not isinstance(value, list | dict):
             continue
-        for item in value:
+        for item in value:  # LiteLLM does the same, which gives the keys of an object
             if isinstance(item, str):
-                yield item
-            elif isinstance(item, dict) and isinstance(item.get("model"), str):
-                yield item["model"]
-                todo += [item.get(f) for f in _FALLBACK_FIELDS]
-            elif isinstance(item, dict):
-                todo += item.values()
+                yield item, {}, nothing
+            elif isinstance(item, dict) and item:
+                model, first = item.get("model"), next(iter(item))
+                yield model if isinstance(model, str) else None, item, within
+                todo += [(item[f], True, within) for f in _FALLBACK_FIELDS if f in item]
+                if may_list and first not in _FALLBACK_FIELDS:
+                    inside = within | {first} if first in _INPUT_FIELDS else within
+                    todo.append((item[first], False, nothing if first in _BINARY_FIELDS else inside))
 
 
 class Called(NamedTuple):
     models: list[str]  # every one the request may call: first those it does, in their order
     calls: int  # how many calls it is. Models beyond that are only called instead of others.
+    also: tuple[str, ...] = ()  # those it does call that may be called instead of others as well
 
 
 def called_models(outside: list[str], payload: Any) -> Called | None:
@@ -89,8 +99,9 @@ def called_models(outside: list[str], payload: Any) -> Called | None:
             return None
         models = models or names
     already = set(models)
-    fallbacks = dict.fromkeys(n for f in _fallbacks(body) for n in _names(f))
-    return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)))
+    fallbacks = dict.fromkeys(n for f, _, _ in _fallbacks(body) for n in _names(f))
+    also = tuple(n for n in fallbacks if n in already)
+    return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)), also)
 
 
 def poses_as_a_server(payload: Any) -> bool:
@@ -99,12 +110,17 @@ def poses_as_a_server(payload: Any) -> bool:
     LiteLLM passes it on from the body, from ``extra_body`` and from a fallback. What people write is not looked at.
     """
     todo = [payload]
+    if isinstance(payload, dict):  # a fallback may be below a model that is called like a field for input
+        todo += [item for _, item, _ in _fallbacks(payload)]
+    seen = set()
     while todo:
         item = todo.pop()
         if isinstance(item, dict):
             if item.get(_BETWEEN_SERVERS) is not None:
                 return True
-            todo += [v for k, v in item.items() if k not in _INPUT_FIELDS]
+            if id(item) not in seen:
+                seen.add(id(item))
+                todo += [v for k, v in item.items() if k not in _INPUT_FIELDS]
         elif isinstance(item, list):
             todo += item
     return False
@@ -115,7 +131,7 @@ def _is_data_url(field: str, value: Any) -> bool:
 
 
 def _content(value: Any) -> tuple[int, int]:
-    """Tokens of the text by its length, and how many images, sounds and files come with it."""
+    """How long the text is, and how many images, sounds and files come with it."""
     chars = numbers = files = 0
     todo = [value]
     while todo:
@@ -129,11 +145,26 @@ def _content(value: Any) -> tuple[int, int]:
             todo += item
         elif isinstance(item, int) and not isinstance(item, bool):
             numbers += 1  # input that is tokens already
-    return chars // _CHARS_PER_TOKEN + numbers, files
+    return chars + numbers * _CHARS_PER_TOKEN, files
+
+
+def _largest_input(payload: dict) -> tuple[int, int]:
+    """Tokens of text and files in the largest input a request may send.
+
+    LiteLLM lays fallbacks that are objects over the request, one after the other, and ``extra_body`` at the end.
+    """
+    laid = [(payload, frozenset()), *((item, within) for _, item, within in _fallbacks(payload))]
+    laid += [(body, within) for x, within in laid if isinstance(body := x.get("extra_body"), dict)]
+    text = files = 0
+    for field in _INPUT_FIELDS:
+        found = [_content(x[field]) for x, within in laid if field in x and field not in within]
+        text += max((chars for chars, _ in found), default=0)
+        files += max((n for _, n in found), default=0)
+    return text // _CHARS_PER_TOKEN, files
 
 
 class Expected(NamedTuple):
-    """What a request looks like it will use."""
+    """What a request looks like it will use, with the largest input it may send."""
 
     text: int
     files: int
@@ -154,7 +185,7 @@ class Expected(NamedTuple):
 def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
         return Expected(0, 0, 0, 0 if path in _WITHOUT_OUTPUT else None)
-    text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
+    text, files = _largest_input(payload)
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
     output = min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0
