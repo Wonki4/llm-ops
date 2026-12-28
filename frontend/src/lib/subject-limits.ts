@@ -28,6 +28,8 @@ export interface LimitRow {
   rate_from: string | null;
   other_tpm: number | null;
   other_rpm: number | null;
+  /** More than the budget until its period ends. Only people have one. */
+  raise: { budget: number; until: string } | null;
   /** What LiteLLM applies besides: TPM and RPM, and a budget for all models. null for defaults and groups. */
   litellm: LitellmBudget | LitellmRate | null;
 }
@@ -90,6 +92,13 @@ export interface OwnSubject extends RateLimitSubject {
   /** How many models have a value of their own, and whether there is a budget over all of them. */
   models: number;
   total: boolean;
+  /** What applies over all models, and whether it is the subject's own. */
+  budget: number | null;
+  period: string | null;
+  own_budget: boolean;
+  tpm: number | null;
+  rpm: number | null;
+  own_rate: boolean;
 }
 
 /** The page where the values of a subject are changed. The key of a system has none. */
@@ -97,6 +106,40 @@ export function settingsOf({ scope, team_id, user_id, key_owner }: Pick<OwnSubje
   if (scope === "team" || scope === "team_user") return `/admin/teams/${encodeURIComponent(team_id)}?tab=budget`;
   const person = scope === "key" ? key_owner : user_id;
   return person && `/admin/users/${encodeURIComponent(person)}?tab=${scope === "key" ? "keys" : "personal"}`;
+}
+
+export interface RaiseChange {
+  model: string;
+  budget: number;
+}
+
+/** The budget as long as it is raised. */
+export const raisedAmount = (row: LimitRow): number | null => (row.budget === null ? null : (row.raise?.budget ?? row.budget));
+
+export const raisableRows = (rows: LimitRow[]) => rows.filter((row) => row.budget !== null);
+
+/** The amounts typed that are none, or no more than the budget. */
+export function tooLittle(rows: LimitRow[], typed: Record<string, string>): string[] {
+  return raisableRows(rows).flatMap((row) => {
+    const amount = parseMoney(typed[row.model] ?? "");
+    return amount === undefined || (amount !== null && amount <= (row.budget ?? 0)) ? [row.model] : [];
+  });
+}
+
+/** The raises to save. An empty field changes nothing. */
+export function raisesOf(rows: LimitRow[], typed: Record<string, string>): RaiseChange[] {
+  return raisableRows(rows).flatMap((row) => {
+    const budget = parseMoney(typed[row.model] ?? "");
+    return budget && budget > (row.budget ?? 0) && budget !== row.raise?.budget ? [{ model: row.model, budget }] : [];
+  });
+}
+
+/** Why a person's budgets cannot be raised until their period ends, or why it would not help. */
+export function whyNoRaise(rows: LimitRow[]): "unlimited" | "onlyOld" | "oldUsedUp" | null {
+  const old = rows[0] && litellmBudget(rows[0]);
+  if (old && old.budget && (old.spent ?? 0) >= old.budget) return "oldUsedUp";
+  if (raisableRows(rows).length) return null;
+  return old?.budget != null ? "onlyOld" : "unlimited";
 }
 
 export interface LimitChange {

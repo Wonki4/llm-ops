@@ -8,13 +8,13 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, lowerRate, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
   budget: null, own_budget: false, other_budget: null, period: more?.budget == null ? null : "1mo", other_period: null,
   tpm: null, rpm: null, own_rate: false, other_tpm: null, other_rpm: null,
-  litellm: null, ...more,
+  litellm: null, raise: null, ...more,
 });
 const rows = [
   row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, other_period: "1d", litellm: { budget: 50, spent: 45, period: "1mo", state: "same", restarts: ["1d", "6h"] } }),
@@ -39,6 +39,36 @@ test("of two rates that both hold the lower one is shown", () => {
 test("nobody types more than the most they may", () => {
   const typed = [["", 5], ["5", 5], ["6", 5], ["1", 0], ["900000", null]];
   assert.deepEqual(typed.map((x) => aboveMost(...x)), [false, false, true, true, false]);
+});
+
+const limited = [row("*", { budget: 10 }), row("A", { budget: 5, raise: { budget: 9, until: "2027-01-01" } }), row("B", { tpm: 5 }), row("C", { budget: 3, usable: false })];
+
+test("only a budget there is can be raised", () => {
+  assert.deepEqual(raisableRows(limited).map((x) => x.model), ["*", "A", "C"]);
+  assert.deepEqual(raisableRows([row("*"), row("A", { budget: 0 })]).map((x) => x.model), ["A"]);
+});
+
+test("a raise is more than the budget, and only what was typed is sent", () => {
+  const of = (typed) => [raisesOf(limited, typed), tooLittle(limited, typed)];
+  assert.deepEqual(of({}), [[], []]);
+  assert.deepEqual(of({ "*": " $1,020.50 ", A: "" }), [[{ model: "*", budget: 1020.5 }], []]);
+  assert.deepEqual(of({ "*": "10", A: "abc" }), [[], ["*", "A"]]);
+  assert.deepEqual(of({ A: "9" }), [[], []], "as it is already");
+  assert.deepEqual(of({ A: "6" }), [[{ model: "A", budget: 6 }], []], "less than the raise, more than the budget");
+  assert.deepEqual(of({ "*": "0" }), [[], ["*"]]);
+});
+
+test("why nothing can be raised", () => {
+  const old = (spent) => ({ budget: 20, spent, period: "1mo", state: "differs", restarts: [] });
+  assert.equal(whyNoRaise(limited), null);
+  assert.equal(whyNoRaise([row("*"), row("A", { tpm: 5 })]), "unlimited");
+  assert.equal(whyNoRaise([row("*", { litellm: old(5) })]), "onlyOld");
+  assert.equal(whyNoRaise([row("*", { budget: 10, litellm: old(20) })]), "oldUsedUp");
+  assert.equal(whyNoRaise([row("*", { budget: 10, litellm: old(19.99) })]), null);
+});
+
+test("what applies while a budget is raised", () => {
+  assert.deepEqual(limited.map(raisedAmount), [10, 9, null, 3]);
 });
 
 test("nothing typed is nothing to save", () => {

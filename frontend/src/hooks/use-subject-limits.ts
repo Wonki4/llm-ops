@@ -3,7 +3,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import type { RateLimitScope } from "@/lib/model-rate-limits";
-import type { LimitChange, LimitsTable, OwnMember, OwnSubject } from "@/lib/subject-limits";
+import type { PeopleAsked, PeopleCounts, PersonRow } from "@/lib/people-limits";
+import type { LimitChange, LimitsTable, OwnMember, OwnSubject, RaiseChange } from "@/lib/subject-limits";
 
 const KEY = "subject-limits";
 
@@ -27,16 +28,59 @@ export function useOwnSubjects(scope: RateLimitScope, search: string, page: numb
   return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<{ total: number; items: OwnSubject[] }>(path), placeholderData: keepPreviousData });
 }
 
+/** Everyone with personal keys, or a part of them. */
+export function usePeople({ state, group, search, page }: PeopleAsked, pageSize: number) {
+  const path = `/api/admin/limits/people?${new URLSearchParams({ ...(state && { state }), group, search, page: String(page), page_size: String(pageSize) })}`;
+  return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<{ total: number; items: PersonRow[] }>(path), placeholderData: keepPreviousData });
+}
+
+export function usePeopleCounts() {
+  const path = "/api/admin/limits/people/summary";
+  return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<PeopleCounts>(path) });
+}
+
+/** The table of what was saved, for all that shows it. */
+function useShowSaved(path: string) {
+  const qc = useQueryClient();
+  return (table: LimitsTable) => {
+    qc.setQueryData([KEY, path], table);
+    // Members' tables, lists and LiteLLM's numbers elsewhere on the page may follow from this one.
+    return qc.invalidateQueries({ predicate: (query) => query.queryKey[1] !== path });
+  };
+}
+
 /** `onSaved` is called also when the table is gone by then, as for someone who moves into the list of members. */
 export function useSaveLimits(path: string, onSaved: () => void) {
-  const qc = useQueryClient();
+  const show = useShowSaved(path);
   return useMutation({
     mutationFn: (rows: LimitChange[]) => apiFetch<LimitsTable>(path, { method: "PUT", body: JSON.stringify({ rows }) }),
     onSuccess: (table) => {
-      qc.setQueryData([KEY, path], table);
       onSaved();
-      // Members' tables, lists and LiteLLM's numbers elsewhere on the page may follow from this one.
-      return qc.invalidateQueries({ predicate: (query) => query.queryKey[1] !== path });
+      return show(table);
+    },
+  });
+}
+
+/** More for a person until the period of each budget ends. */
+export function useSaveRaise(path: string, onSaved: () => void) {
+  const show = useShowSaved(path);
+  return useMutation({
+    mutationFn: (rows: RaiseChange[]) => apiFetch<LimitsTable>(`${path}/raise`, { method: "PUT", body: JSON.stringify({ rows }) }),
+    onSuccess: (table) => {
+      onSaved();
+      return show(table);
+    },
+  });
+}
+
+/** `onEnded` is called before the new table shows: the button that ended it is gone with the raise. */
+export function useEndRaise(path: string, onEnded: () => void) {
+  const show = useShowSaved(path);
+  return useMutation({
+    mutationFn: (model: string) => apiFetch<LimitsTable>(`${path}/raise?${new URLSearchParams({ model })}`, { method: "DELETE" }),
+    onSuccess: (table) => {
+      onEnded();
+      return show(table);
     },
   });
 }
