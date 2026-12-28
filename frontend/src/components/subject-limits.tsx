@@ -3,7 +3,7 @@
 // The budgets and limits of one subject as one table, with a row per model that has any.
 // Every screen that sets them uses this table. The backend decides who may change it.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -270,12 +270,13 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
 
 // ─── For a person: for good, or until the period ends ─────────
 
-function HowLong({ once, table, onChange }: { once: boolean; table: LimitsTable; onChange: (once: boolean) => void }) {
+/** The choice between the two, with what the chosen one means below. */
+export function OnceOrForGood({ once, noOnce = false, hint, onChange, children }: { once: boolean; noOnce?: boolean; hint: string; onChange: (once: boolean) => void; children?: React.ReactNode }) {
   const t = useTranslations("subjectLimits");
-  const problem = whyNoRaise(table.rows);
+  const name = useId();
   const choice = (value: boolean, label: string) => (
     <label className="cursor-pointer rounded-md px-3 py-1 text-sm has-checked:bg-primary has-checked:text-primary-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-50">
-      <input type="radio" name="how-long" className="sr-only" checked={once === value} disabled={value && problem !== null} onChange={() => onChange(value)} />
+      <input type="radio" name={name} className="sr-only" checked={once === value} disabled={value && noOnce} onChange={() => onChange(value)} />
       {label}
     </label>
   );
@@ -286,9 +287,19 @@ function HowLong({ once, table, onChange }: { once: boolean; table: LimitsTable;
         {choice(false, t("forGood"))}
         {choice(true, t("once"))}
       </div>
-      <Note>{t(once ? "onceHint" : "forGoodHint")}</Note>
-      {problem && <p className="text-xs break-keep text-amber-700 dark:text-amber-400">{t(`noRaise_${problem}`)}</p>}
+      <Note>{hint}</Note>
+      {children}
     </fieldset>
+  );
+}
+
+function HowLong({ once, table, onChange }: { once: boolean; table: LimitsTable; onChange: (once: boolean) => void }) {
+  const t = useTranslations("subjectLimits");
+  const problem = whyNoRaise(table.rows);
+  return (
+    <OnceOrForGood once={once} noOnce={problem !== null} hint={t(once ? "onceHint" : "forGoodHint")} onChange={onChange}>
+      {problem && <p className="text-xs break-keep text-amber-700 dark:text-amber-400">{t(`noRaise_${problem}`)}</p>}
+    </OnceOrForGood>
   );
 }
 

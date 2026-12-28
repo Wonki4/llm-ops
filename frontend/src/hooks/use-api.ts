@@ -799,6 +799,9 @@ export interface PortalSettings {
   capacity_no_affinity_discount_percent?: number;
   default_team_id: string;
   hidden_teams: string[];
+  /** Whether people may ask for a larger budget of their personal keys, and for how much at most. null is no limit. */
+  personal_budget_requests_enabled: boolean;
+  personal_budget_request_max: number | null;
 }
 
 export function usePortalSettings() {

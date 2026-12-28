@@ -15,6 +15,8 @@ export interface BudgetRow {
   window: Window;
   source: "default" | "team" | "exception" | null;
   rule_id: string | null;
+  /** The end of the period for which a person's budget is raised. */
+  raised_until?: string | null;
 }
 
 /** A user's personal keys, a user's keys in a team, a key or a team. All models together come first. */

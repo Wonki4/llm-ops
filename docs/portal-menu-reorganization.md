@@ -38,7 +38,7 @@ LiteLLM 권한·요금 데이터를 재사용한다.
 | | 사용자 | `/admin/users/{id}?tab=teams|personal|keys` | 소속 팀 / 개인 모델 권한 / API 키 |
 | | 모델 접근 그룹 | `/admin/access-groups?group={name}&tab=models|teams|users` | 모델 / 할당된 팀 / 할당된 사용자 |
 | | 요청 관리 | `/admin/requests?type=join|budget` | 팀 가입 / 예산 변경, 별도 상태 필터 |
-| | 예산·사용량 | `/admin/finance?tab=budget|usage` | 기존 예산·사용량 폼과 표·캘린더 재사용 |
+| | 예산·사용량 | `/admin/finance?tab=limits|usage|budget` | 예산·한도, 사용량, LiteLLM 예산 |
 | | 기본 할당 정책 | `/admin/policies?tab=teams|keys` | 신규 사용자·팀 정책 / API 키 기본값 |
 
 관리자 모델 상세의 기준 주소는 `/admin/models/detail/{호출명}`이다. `connections`, `catalog`,

@@ -7,6 +7,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { usePeriodText } from "@/components/budget-period";
+import { AskForBudget } from "@/components/personal-budget-request";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe, useModels, useMyTeams } from "@/hooks/use-api";
@@ -221,6 +222,7 @@ function BudgetTable({ rows }: { rows: BudgetRow[] }) {
   const t = useTranslations("modelBudgets");
   const shared = useTranslations("modelRateLimits");
   const tp = useTranslations("budgetPeriods");
+  const person = useTranslations("peopleLimits");
   const text = usePeriodText();
   const total = rows.filter((x) => x.model === ALL_MODELS);
   return (
@@ -233,7 +235,7 @@ function BudgetTable({ rows }: { rows: BudgetRow[] }) {
           </TableCell>
           <TableCell className="break-keep whitespace-normal">
             {x.budget === null ? NOTHING : text.budget(x.budget, x.period)}
-            {x.period && <div className="text-xs font-normal text-muted-foreground">{tp("againAt", { when: text.again(x.window) })}</div>}
+            {x.period && <div className="text-xs font-normal text-muted-foreground">{x.raised_until ? person("onceUntil", { when: text.again(x.window) }) : tp("againAt", { when: text.again(x.window) })}</div>}
           </TableCell>
         </TableRow>
       ))}
@@ -353,9 +355,11 @@ export function MyBudgets() {
     );
   const mine = query.data?.subjects.find((x) => x.scope === "user");
   if (!query.data || !mine || !hasBudget(mine)) return null;
+  const total = mine.models.find((x) => x.model === ALL_MODELS);
   return (
     <SubjectCard testId="my-budgets" title={t("title")} hint={`${t("mineHint")} ${t("late")}`}>
       <BudgetTable rows={mine.models} />
+      {total && <AskForBudget total={total} />}
     </SubjectCard>
   );
 }

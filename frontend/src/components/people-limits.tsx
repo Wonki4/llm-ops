@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAccessGroups } from "@/hooks/use-api";
 import { useDebounced } from "@/hooks/use-debounced";
+import { usePersonalRequests } from "@/hooks/use-personal-budget-requests";
 import { usePeople, usePeopleCounts } from "@/hooks/use-subject-limits";
 import { ALL_MODELS, money } from "@/lib/model-budgets";
 import { fullness, peopleAsked, percentOf, STATES, withPeopleAsked, type PeopleAsked, type PersonBudget, type PersonRow } from "@/lib/people-limits";
@@ -58,9 +59,11 @@ export function PeopleCounts() {
   const t = useTranslations("peopleLimits");
   const [asked, ask] = usePeopleAsked();
   const query = usePeopleCounts();
+  const requests = usePersonalRequests({ status: "pending", search: "", page: 1 }, 1);
+  const error = query.error ?? requests.error;
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {(["used_up", "near", "own"] as const).map((state) => (
           <button
             key={state}
@@ -75,10 +78,13 @@ export function PeopleCounts() {
             <Count label={t(`count_${state}`)} value={query.data?.[state]} color={state === "own" ? undefined : COLORS[state]} />
           </button>
         ))}
+        <Link href="/admin/requests?type=personal&status=pending" className={COUNT}>
+          <Count label={t("count_requests")} value={requests.data?.waiting} />
+        </Link>
       </div>
-      {query.isError && (
+      {error && (
         <p role="alert" className="text-sm text-destructive">
-          {query.error.message}
+          {error.message}
         </p>
       )}
     </div>
@@ -164,7 +170,7 @@ function Person({ person, onEdit }: { person: PersonRow; onEdit: () => void }) {
 }
 
 /** Finds by name or id. What is typed goes into the address once it is settled. */
-function SearchPeople({ value, onSearch }: { value: string; onSearch: (text: string) => void }) {
+export function SearchPeople({ value, onSearch }: { value: string; onSearch: (text: string) => void }) {
   const t = useTranslations("subjectLimits");
   const [text, setText] = useState(value);
   const [known, setKnown] = useState(value);
