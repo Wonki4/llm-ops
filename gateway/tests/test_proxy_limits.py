@@ -25,7 +25,8 @@ async def test_without_redis_nothing_changes(upstreams):
     headers = {"Authorization": "Bearer sk-hong", "x-api-key": "sk-other", "content-type": "application/json"}
     for _ in range(5):
         assert (await call(content=raw, headers=headers)).status_code == 200
-    assert upstreams.backend.asked == 0
+    # Only the rules for the input work without it.
+    assert (upstreams.backend.asked_rules, upstreams.backend.asked_owners) == (1, [])
     assert upstreams.sent[0].content == raw
     assert upstreams.sent[0].headers["x-api-key"] == "sk-other"
 
@@ -350,7 +351,7 @@ async def test_a_path_out_of_v1_is_not_forwarded(upstreams, redis):
 async def test_a_request_cannot_name_hundreds_of_models(upstreams, redis):
     refused = await call(body=CHAT | {"fallbacks": [f"m{i}" for i in range(100)]})
     assert refused.status_code == 400
-    assert (upstreams.backend.asked, upstreams.sent) == (0, [])
+    assert (upstreams.backend.asked_owners, upstreams.sent) == ([], [])
 
 
 # ─── Tokens ───────────────────────────────────────────────────

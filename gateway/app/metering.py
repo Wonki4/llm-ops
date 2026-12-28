@@ -408,6 +408,12 @@ async def _acquire(
     return owner, per_call, may_cost, answer
 
 
+def inside(base_url: str, target: httpx.URL) -> str | None:
+    """The path below /v1 that LiteLLM gets, or None for one that leads out of it."""
+    prefix = f"{httpx.URL(base_url).path.rstrip('/')}/v1/"
+    return target.path.removeprefix(prefix).rstrip("/") if target.path.startswith(prefix) else None
+
+
 async def admit(
     request: Request, base_url: str, target: httpx.URL, headers: dict[str, str], body: bytes
 ) -> tuple[Meter | None, bytes] | JSONResponse:
@@ -417,10 +423,9 @@ async def admit(
     shows only there. Returns the meter, if it calls a model, and the body to forward.
     ``headers`` keep a single credential.
     """
-    prefix = f"{httpx.URL(base_url).path.rstrip('/')}/v1/"
-    if not target.path.startswith(prefix):
+    path = inside(base_url, target)
+    if path is None:
         return _error("", 404, "invalid_request_error", "not_found", "Not found")
-    path = target.path.removeprefix(prefix).rstrip("/")
     key = _keep_one_key(headers)
     if path in _NOT_A_CALL:
         return None, body

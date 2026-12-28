@@ -9,6 +9,7 @@ from tokens import ISSUER, keycloak_token, portal_key
 
 import app.proxy as proxy
 import app.sso as sso
+from app import limit_rules
 from app.config import settings
 from app.main import app
 
@@ -28,6 +29,8 @@ class Upstreams:
         if request.url.path == "/api/external/token-auth":
             self.backend_calls.append({"headers": dict(request.headers), "json": json.loads(request.content)})
             return httpx.Response(self.backend_status, json=self.backend_body)
+        if request.url.path == "/api/external/rate-limits":
+            return httpx.Response(200, json={"rules": [], "names": None})
         self.litellm_calls.append(request)
         return httpx.Response(200, json={"object": "list", "data": []})
 
@@ -47,8 +50,10 @@ def upstreams(monkeypatch):
     monkeypatch.setattr(settings, "backend_base_url", "http://backend:8000")
     monkeypatch.setattr(settings, "backend_api_key", "test-api-key")
     sso._cache.clear()
+    limit_rules.forget()
     yield up
     sso._cache.clear()
+    limit_rules.forget()
 
 
 def _client() -> httpx.AsyncClient:
