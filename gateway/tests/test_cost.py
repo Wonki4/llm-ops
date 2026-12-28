@@ -138,6 +138,55 @@ def test_when_nobody_says_who_answered_a_model_within_the_total_pays():
     assert payer(CHAT, ["A", "B"], outside=("A", "B")) == "A"
 
 
+def with_alias(prices=None):
+    """``old`` is another name for B. LiteLLM lists it with B's deployment."""
+    known = rules(prices or {"a1": flat(1e-6), "b": flat(9e-6)}, {"a1": "A", "b": "B"}, ("A", "B", "old"))
+    return replace(known, aliases={"b": ["old"]})
+
+
+@pytest.mark.parametrize(
+    ("path", "names", "by", "pays", "deployment", "nanos"),
+    [
+        # The one that failed is named. What the other costs is known by its own deployments.
+        (MESSAGES, ["A"], ("a1", "B"), "B", "", 9_000_000),
+        (MESSAGES, ["A"], ("a1", "old"), "old", "", 9_000_000),
+        (MESSAGES, ["A", "old"], ("a1", "old"), "old", "", 9_000_000),
+        (MESSAGES, ["old"], ("b", "old"), "old", "b", 9_000_000),
+        (CHAT, ["old"], ("b", "old"), "old", "b", 9_000_000),
+        (CHAT, ["b"], ("b", "b"), "B", "b", 9_000_000),
+        # A name that LiteLLM knows only from the key. It says the model's own, and nothing failed.
+        (MESSAGES, ["mine"], ("a1", "A"), "A", "a1", 1_000_000),
+    ],
+)
+def test_a_model_that_has_an_alias(path, names, by, pays, deployment, nanos):
+    cost = cost_of(with_alias(), path, names, Answerer(*by), Tokens(1000, 0, 0, 0))
+    assert (cost.model, cost.deployment, cost.nanos) == (pays, deployment, nanos)
+
+
+def test_a_name_whose_deployments_nobody_knows_costs_what_the_dearest_does():
+    """A backend from before gives those of a model with an alias to the alias alone."""
+    known = rules({"a1": flat(1e-6), "b": flat(9e-6)}, {"a1": "A", "b": "old"}, ("A", "B", "old"))
+    assert cost_of(known, MESSAGES, ["A"], Answerer("a1", "B"), Tokens(1000, 0, 0, 0)).nanos == 9_000_000
+    free = rules({"b": flat(9e-6)}, {"a1": "A", "b": "B"})
+    assert cost_of(free, MESSAGES, ["B"], Answerer("b", "A"), Tokens(1000, 0, 0, 0)).nanos == 0
+
+
+def test_the_money_of_a_model_within_the_total_gets_there_under_every_name():
+    def payer(path, names, by=(), outside=("old",), known=None):
+        return cost_of(known or with_alias(), path, names, Answerer(*by), Tokens(1, 1, 0, 0), outside).model
+
+    assert payer(CHAT, ["old"], ("b", "old")) == payer(MESSAGES, ["old"], ("b", "old")) == "B"
+    assert payer(MESSAGES, ["A"], ("a1", "old")) == "B", "the deployment is the one that failed"
+    assert payer(CHAT, ["old"]) == "B"
+    assert payer(CHAT, ["old"], ("b", "old"), outside=("B", "old")) == "old"
+    assert payer(CHAT, ["A"], ("b", ""), outside=("A",)) == "B", "it says who answered, though not by its name"
+    # LiteLLM does not list every alias.
+    unlisted = rules({}, {"a1": "A", "b": "B"})
+    assert payer(CHAT, ["old"], ("b", "old"), known=unlisted) == "B"
+    assert payer(MESSAGES, ["A"], ("a1", "old"), known=unlisted) == "A", "nobody knows, so the one asked for"
+    assert payer(CHAT, ["old"], ("b", "old"), outside=("B", "old"), known=unlisted) == "old"
+
+
 def test_without_a_known_deployment_each_price_is_the_highest():
     known = rules({"a1": (1e-6, 9e-6, 0, 0), "a2": (3e-6, 2e-6, 1e-7, 0)}, {"a1": "A", "a2": "A"})
     assert cost_of(known, CHAT, ["A"], Answerer(), Tokens(10, 10, 10, 10)).nanos == 30_000 + 90_000 + 1_000

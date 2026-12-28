@@ -59,9 +59,9 @@ def tokens_of(path: str, usage: Mapping[str, int]) -> Tokens:
 def dearest(rules: Rules, models: Collection[str]) -> tuple[float, ...]:
     """The highest price of each kind that an answer of these models may have.
 
-    A name LiteLLM does not list may be an alias, which may stand for any model.
+    A name without a known deployment may be an alias, which may stand for any model.
     """
-    if rules.models.isdisjoint(models):
+    if rules.deployments.keys().isdisjoint(models):
         models = rules.models
     possible = [rates for model in models if (rates := rules.dearest.get(model))]
     return tuple(map(max, zip(*possible, strict=True))) if possible else _FREE
@@ -74,20 +74,23 @@ def cost_of(
 
     The model that answered pays, also when LiteLLM's own settings made another one do it. When several may have
     answered and nobody says which, one pays that is not ``outside`` the total of the person: that total must
-    never miss money.
+    never miss money. So the model behind an alias pays when only the alias is outside.
     """
     asked = [rules.meant_by(name) for name in names]
     if by.group:
         possible = rules.meant_by(by.group)
-        went_on = set(possible).isdisjoint(asked[0])
+        is_its_own = any(by.deployment in rules.deployments.get(model, ()) for model in possible)
+        went_on = not is_its_own and set(possible).isdisjoint(asked[0])
     else:
         possible = list(dict.fromkeys(model for models in asked for model in models))
         went_on = len(set(names)) > 1  # maybe
     # After a fallback the header of a Messages answer names the deployment that failed.
     deployment = "" if path == "messages" and went_on else by.deployment
-    model = rules.by_deployment_id.get(deployment)
-    if model not in possible:
-        model = next((m for m in possible if m not in outside), possible[0])
+    model = answered = rules.by_deployment_id.get(deployment)
+    if answered not in possible:
+        behind = [rules.by_deployment_id[d] for m in possible for d in rules.deployments.get(m, ())]
+        likely = [*possible, *([answered] if answered else behind or [m for models in asked for m in models])]
+        model = next((m for m in likely if m not in outside), possible[0])
     if (price := rules.prices.get(deployment)) is None:
         # Any deployment of these models may have answered. Rather too much than too little.
         is_served = not rules.models.isdisjoint(possible)

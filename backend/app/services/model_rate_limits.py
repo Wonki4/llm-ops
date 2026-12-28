@@ -137,6 +137,7 @@ class Names:
     models: list[str] = field(default_factory=list)
     by_deployment_id: dict[str, str] = field(default_factory=dict)
     by_target: dict[str, list[str]] = field(default_factory=dict)  # litellm_params.model
+    aliases: dict[str, list[str]] = field(default_factory=dict)  # by deployment id: the other names of its model
 
 
 @dataclass(frozen=True)
@@ -152,13 +153,17 @@ _read_again_at = float("-inf")
 
 
 def _read(rows: list[dict]) -> Names:
-    by_id, by_target = {}, defaultdict(set)
+    """LiteLLM lists its aliases after the models, with the deployments of the model that each stands for."""
+    by_id, aliases, by_target = {}, defaultdict(list), defaultdict(set)
     for row in rows:
+        name = row["model_name"]
         if deployment := (row.get("model_info") or {}).get("id"):
-            by_id[deployment] = row["model_name"]
+            if by_id.setdefault(deployment, name) != name:
+                aliases[deployment].append(name)
         if target := (row.get("litellm_params") or {}).get("model"):
-            by_target[target].add(row["model_name"])
-    return Names(sorted({r["model_name"] for r in rows}), by_id, {t: sorted(m) for t, m in by_target.items()})
+            by_target[target].add(name)
+    targets = {target: sorted(names) for target, names in by_target.items()}
+    return Names(sorted({row["model_name"] for row in rows}), by_id, targets, dict(aliases))
 
 
 async def served_models(litellm: LiteLLMClient, *, fresh: bool = False) -> Served | None:

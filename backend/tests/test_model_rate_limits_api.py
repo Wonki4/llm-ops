@@ -104,9 +104,8 @@ async def test_a_user_in_a_group_has_the_limit_of_the_group(client, db):
 
 async def test_the_gateway_gets_every_rule_and_the_names_of_the_models(gateway, db):
     sign_in(person("admin", GlobalRole.SUPER_USER), db)
-    known = [
-        {"model_name": "org/A", "model_info": {"id": "deployment-of-a"}, "litellm_params": {"model": "hosted_vllm/A"}}
-    ]
+    of_a = {"model_info": {"id": "deployment-of-a"}, "litellm_params": {"model": "hosted_vllm/A"}}
+    known = [{"model_name": "org/A"} | of_a, {"model_name": "old"} | of_a]  # LiteLLM lists its aliases at the end
     app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=known))
     await put(db, scope="user", rpm=100, tpm=5000)
     await put(db, scope="team_user", team_id="team-x", user_id="HONG", rpm=None)
@@ -119,9 +118,10 @@ async def test_the_gateway_gets_every_rule_and_the_names_of_the_models(gateway, 
         | {"team_id": "team-x", "user_id": "HONG"},
     ]
     assert answer["names"] == {
-        "models": ["org/A"],
+        "models": ["old", "org/A"],
         "by_deployment_id": {"deployment-of-a": "org/A"},
-        "by_target": {"hosted_vllm/A": ["org/A"]},
+        "aliases": {"deployment-of-a": ["old"]},
+        "by_target": {"hosted_vllm/A": ["old", "org/A"]},
     }
 
 

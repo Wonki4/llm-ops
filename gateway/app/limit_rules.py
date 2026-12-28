@@ -15,7 +15,7 @@ import json
 import logging
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Collection, Container, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from math import inf
 from sys import intern
@@ -269,17 +269,27 @@ class Rules:
     input_rules: dict[str, InputRule]  # by the model that is called
     takes_costs: bool  # a backend older than this gateway does not
     read_at: float
+    aliases: dict[str, list[str]] = field(default_factory=dict)  # by deployment id: LiteLLM's other names for its model
+
+    @cached_property
+    def deployments(self) -> dict[str, list[str]]:
+        """By every name that LiteLLM lists. An alias has those of the model it stands for."""
+        found = defaultdict(list)
+        for deployment, model in self.by_deployment_id.items():
+            for name in (model, *self.aliases.get(deployment, ())):
+                found[name].append(deployment)
+        return dict(found)
 
     @cached_property
     def dearest(self) -> dict[str, tuple[float, ...]]:
         """By model: the highest of each price of its deployments. Nobody knows before which one answers."""
         of_model = defaultdict(list)
-        for deployment, model in self.by_deployment_id.items():
-            if rates := self.prices.get(deployment):
-                of_model[model].append(rates)
+        for model, deployments in self.deployments.items():
+            of_model[model] += (rates for deployment in deployments if (rates := self.prices.get(deployment)))
         return {
             model: tuple(max((x for x in of_kind if 0 < x < inf), default=0.0) for of_kind in zip(*found, strict=True))
             for model, found in of_model.items()
+            if found
         }
 
     def window(self, cycle: str, now: float) -> Window | None:
@@ -345,8 +355,18 @@ class Rules:
         return tuple(sorted(model for model, found in applied.items() if self._first(model, found).outside))
 
     def only_reaches(self, names: Sequence[str], models: Collection[str]) -> bool:
-        """Whether a call to these names cannot end at any other model, as far as LiteLLM's names tell."""
-        return all(len(name) <= _MAX_NAME and all(m in models for m in self.meant_by(name)) for name in names)
+        """Whether a call to these names cannot end at any other model, as far as LiteLLM's names tell.
+
+        An alias is not enough: the model it stands for has to be one of them too. LiteLLM does not list every alias,
+        so a name it does not list may end anywhere.
+        """
+
+        def is_one(model: str) -> bool:
+            if model not in models or self.models and model not in self.models:
+                return False
+            return all(self.by_deployment_id[d] in models for d in self.deployments.get(model, ()))
+
+        return all(len(name) <= _MAX_NAME and all(map(is_one, self.meant_by(name))) for name in names)
 
     def meant_by(self, name: str) -> list[str]:
         """The models a request may mean by ``name``, most likely first.
@@ -417,10 +437,11 @@ async def _read_rules() -> None:
             budgets[b["model"]][of_whom] = Amount(b["nanos"], intern(b["cycle"]), b.get("outside_total", False))
         if (names := answer["names"]) is not None:
             known = frozenset(names["models"]), names["by_deployment_id"], names["by_target"]
+            aliases = names.get("aliases", {})  # a backend older than this gateway sends none
         elif _rules:  # a backend that has just started and cannot reach LiteLLM
-            known = _rules.models, _rules.by_deployment_id, _rules.by_target
+            known, aliases = (_rules.models, _rules.by_deployment_id, _rules.by_target), _rules.aliases
         else:
-            known = frozenset(), {}, {}
+            known, aliases = (frozenset(), {}, {}), {}
         if (prices := answer.get("prices")) is not None:
             prices = {deployment: tuple(map(float, p)) for deployment, p in prices.items()}
         else:
@@ -450,6 +471,7 @@ async def _read_rules() -> None:
             input_rules,
             takes_costs,
             asked_at,
+            aliases,
         )
 
     try:

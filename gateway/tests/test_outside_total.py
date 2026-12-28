@@ -8,7 +8,7 @@ import httpx
 import pytest
 from limit_state import CHAT, FOREVER, MONTH, USAGE, budget, call, rule
 
-from app import holds, rate_limit, shards, spend
+from app import holds, limit_rules, rate_limit, shards, spend
 from app.cost import Cost, Tokens
 from app.holds import Call
 from app.limit_rules import Budget, Owner, Window, budgets_for, hash_key, rules_for
@@ -378,6 +378,28 @@ async def test_a_call_that_may_end_at_both_needs_the_total(sold, redis):
     sold.backend.budgets[0] = budget("user", 0, "*")
     assert await codes(CHAT | {"fallbacks": ["B"]}, OF_B | {"fallbacks": ["A"]}, CHAT | {"model": "A,B"}) == [429] * 3
     assert await codes(CHAT, CHAT | {"model": "A,A"}, CHAT | {"fallbacks": ["A"]}) == [200] * 3
+
+
+async def test_an_alias_is_outside_only_with_the_model_behind_it(sold, redis):
+    """A name may stay marked when its model is gone and LiteLLM sends the calls on to another one."""
+    sold.backend.names |= {"models": ["A", "B", "old"], "aliases": {"b1": ["old"]}}
+    sold.backend.budgets.append(budget("user", None, "old", outside=True))
+    of_old, headers = CHAT | {"model": "old"}, {"x-litellm-model-group": "old", "x-litellm-model-id": "b1"}
+    sold.answer = lambda request: httpx.Response(200, headers=headers, json={"choices": [], "usage": USAGE})
+    assert await codes(of_old, of_old, of_old, OF_B, CHAT) == [200, 200, 429, 429, 200]
+    sold.backend.budgets.append(budget("user", None, "B", outside=True))
+    sold.backend.rules = [rule("user", 0, model="*")]
+    limit_rules.forget()
+    assert await codes(of_old, OF_B, CHAT) == [200] * 3
+
+
+async def test_a_name_that_litellm_does_not_list_is_never_outside(sold, redis):
+    sold.backend.budgets.append(budget("user", None, "old", outside=True))
+    sold.backend.budgets[0] = budget("user", 0, "*")
+    assert await codes(CHAT | {"model": "old"}, CHAT) == [429, 200]
+    sold.backend.names = None  # nobody could ask LiteLLM yet
+    limit_rules.forget()
+    assert await codes(CHAT | {"model": "old"}, CHAT) == [200, 200]
 
 
 async def test_the_model_the_input_chooses_counts(sold, redis):
