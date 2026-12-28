@@ -42,6 +42,32 @@ def reserved(path, payload):
     return expected(path, payload).reserved
 
 
+@pytest.mark.parametrize(
+    ("path", "asked", "most"),
+    [
+        ("chat/completions", {"max_tokens": 5000}, 5000),
+        ("chat/completions", {"max_tokens": 300, "max_completion_tokens": 5000}, 5000),
+        ("chat/completions", {"max_tokens": 5000, "max_completion_tokens": 300}, 5000),
+        ("chat/completions", {"max_tokens": 5000, "n": 3}, 15_000),
+        ("chat/completions", {"max_tokens": 5000, "n": "3"}, 5000),
+        ("chat/completions", {"max_tokens": 5000, "n": 0}, 5000),
+        ("chat/completions", {"max_tokens": 10**18, "n": 10**18}, 10**9),
+        ("chat/completions", {"n": 3}, None),
+        ("completions", {"max_tokens": 100, "prompt": "hi"}, 100),
+        ("completions", {"max_tokens": 100, "prompt": ["hi", "ho", "hey"], "n": 2}, 600),
+        ("completions", {"max_tokens": 100, "prompt": [[1, 2], [3]]}, 200),
+        ("completions", {"max_tokens": 100, "prompt": [1, 2, 3]}, 100),
+        ("completions", {"max_tokens": 100, "prompt": []}, 100),
+        ("chat/completions", {"max_tokens": None}, None),
+        ("responses", {"max_output_tokens": 700}, 700),
+        ("messages", {"max_tokens": 32_000}, 32_000),
+        ("embeddings", {"input": "hi"}, 0),
+    ],
+)
+def test_the_output_a_request_allows(path, asked, most):
+    assert expected(path, asked).most == most
+
+
 # ─── Which models a request calls ─────────────────────────────
 
 
@@ -304,7 +330,7 @@ def test_other_streams_pass_untouched(path, body, tokens, size):
     [
         ([HELLO], False),
         ([HELLO, STOP], True),
-        ([chat_chunk({"content": "it says \"finish_reason\": \"stop\""}, None)], False),
+        ([chat_chunk({"content": 'it says "finish_reason": "stop"'}, None)], False),
         ([HELLO, {"choices": [{"index": 0, "text": "", "finish_reason": "length"}]}], True),
     ],
 )

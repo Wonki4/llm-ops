@@ -15,6 +15,8 @@ import logging
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
+from math import inf
 from sys import intern
 from time import monotonic, time
 from typing import Any, NamedTuple
@@ -209,6 +211,18 @@ class Rules:
     groups: dict[str, int]  # the access groups that have rules, and which of them counts first
     takes_costs: bool  # a backend older than this gateway does not
     read_at: float
+
+    @cached_property
+    def dearest(self) -> dict[str, tuple[float, ...]]:
+        """By model: the highest of each price of its deployments. Nobody knows before which one answers."""
+        of_model = defaultdict(list)
+        for deployment, model in self.by_deployment_id.items():
+            if rates := self.prices.get(deployment):
+                of_model[model].append(rates)
+        return {
+            model: tuple(max((x for x in of_kind if 0 < x < inf), default=0.0) for of_kind in zip(*found, strict=True))
+            for model, found in of_model.items()
+        }
 
     def window(self, cycle: str, now: float) -> Window | None:
         """The one ``now`` is in. None when the backend has been away for too long to know."""

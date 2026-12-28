@@ -5,7 +5,7 @@ import re
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
-from app.cost import tokens_of
+from app.cost import MOST_TOKENS, tokens_of
 
 # LiteLLM takes models to fall back to from the request as well.
 _FALLBACK_FIELDS = ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
@@ -123,6 +123,7 @@ class Expected(NamedTuple):
     text: int
     files: int
     output: int  # as much as it allows, up to 1,000
+    most: int | None = None  # as much as it allows all its answers together, None when it does not say
 
     @property
     def reserved(self) -> int:
@@ -137,11 +138,24 @@ class Expected(NamedTuple):
 
 def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
-        return Expected(0, 0, 0)
+        return Expected(0, 0, 0, None if path in _OUTPUT_LIMITS else 0)
     text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
-    return Expected(text, files, min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0)
+    if not fields:
+        return Expected(text, files, 0, 0)
+    # Of two different ones some model servers take this, some that. And they never take less than one token.
+    most = min(max(*asked, 1) * _answers(path, payload), MOST_TOKENS) if asked else None
+    return Expected(text, files, min([*asked, _MAX_RESERVED_OUTPUT]), most)
+
+
+def _answers(path: str, payload: dict) -> int:
+    """How many answers a request asks for. Its limit is for each of them."""
+    n, prompts = payload.get("n"), payload.get("prompt")
+    each = n if isinstance(n, int) and n > 0 else 1
+    if path != "completions" or not isinstance(prompts, list) or not prompts or isinstance(prompts[0], int):
+        return each  # numbers are the tokens of a single prompt
+    return each * len(prompts)
 
 
 def with_stream_usage(path: str, payload: Any) -> dict | None:

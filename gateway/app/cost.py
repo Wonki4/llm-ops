@@ -4,16 +4,17 @@ Every answer costs money once. Four kinds of tokens have their own price, that o
 deployment that answered, which LiteLLM names in a header.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
 from app.limit_rules import Rules
 
 _NANO = 10**9
+_FREE = (0.0, 0.0, 0.0, 0.0)
 
 # More than any answer holds. A model server that reports nonsense must not break the sums.
-_MOST_TOKENS = 10**9
+MOST_TOKENS = 10**9
 
 
 class Tokens(NamedTuple):
@@ -29,13 +30,14 @@ class Cost:
     deployment: str  # empty when nobody knows which one answered
     nanos: int  # nano-dollars
     tokens: Tokens
+    price: tuple[float, ...] = _FREE  # dollars per token of each kind
 
 
 def tokens_of(path: str, usage: Mapping[str, int]) -> Tokens:
     """The four kinds of tokens in what an answer says it used."""
 
     def most(*names: str) -> int:
-        return min(_MOST_TOKENS, max(0, *(usage.get(name, 0) for name in names)))
+        return min(MOST_TOKENS, max(0, *(usage.get(name, 0) for name in names)))
 
     output = most("completion_tokens", "output_tokens")
     read = most("cache_read_input_tokens", "cached_tokens")
@@ -45,6 +47,17 @@ def tokens_of(path: str, usage: Mapping[str, int]) -> Tokens:
         given = most("total_tokens")
     # Anthropic counts cached input apart from the input, everyone else inside it.
     return Tokens(given if path == "messages" else max(0, given - read - write), output, read, write)
+
+
+def dearest(rules: Rules, models: Collection[str]) -> tuple[float, ...]:
+    """The highest price of each kind that an answer of these models may have.
+
+    A name LiteLLM does not list may be an alias, which may stand for any model.
+    """
+    if rules.models.isdisjoint(models):
+        models = rules.models
+    possible = [rates for model in models if (rates := rules.dearest.get(model))]
+    return tuple(map(max, zip(*possible, strict=True))) if possible else _FREE
 
 
 def cost_of(rules: Rules, path: str, names: Sequence[str], deployment: str, tokens: Tokens) -> Cost:
@@ -61,9 +74,6 @@ def cost_of(rules: Rules, path: str, names: Sequence[str], deployment: str, toke
     if (price := rules.prices.get(deployment)) is None:
         # Any of the named models' deployments may have answered. Rather too much than too little.
         named = {m for models in meant for m in models}
-        if not deployment and not named & rules.models:
-            named = rules.models  # an alias, which may stand for any of them
-        possible = [p for d, m in rules.by_deployment_id.items() if m in named and (p := rules.prices.get(d))]
-        price = [max(rates) for rates in zip(*possible, strict=True)] if possible else (0, 0, 0, 0)
+        price = dearest(rules, named) if not deployment or named & rules.models else _FREE
     dollars = sum(count * rate for count, rate in zip(tokens, price, strict=True))
-    return Cost(model, deployment, round(dollars * _NANO), tokens)
+    return Cost(model, deployment, round(dollars * _NANO), tokens, price)
