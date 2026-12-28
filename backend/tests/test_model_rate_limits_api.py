@@ -140,7 +140,7 @@ async def test_the_gateway_gets_budgets_prices_and_periods(gateway, db):
     db.add(CustomModelBudget(model="C", scope="user", nanos=2, **ten))
     await db.commit()
     answer = (await gateway.get("/api/external/rate-limits")).json()
-    subject = {"scope": "user", "team_id": "", "key_hash": ""}
+    subject = {"scope": "user", "team_id": "", "key_hash": "", "outside_total": False}
     assert sorted(answer["budgets"], key=lambda b: b["model"]) == [
         subject | {"model": "*", "user_id": "", "nanos": 50 * 10**9, "cycle": "1mo"},
         subject | {"model": "A", "user_id": "HONG", "nanos": None, "cycle": "1mo"},

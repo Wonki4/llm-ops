@@ -10,9 +10,11 @@ from app.services.group_values import by_size, largest, parts
 from app.services.model_budgets import DOLLAR
 
 
-def budget(dollars, period="1mo", group=""):
+def budget(dollars, period="1mo", group="", outside=False):
     nanos = None if dollars is None else round(dollars * DOLLAR)
-    return CustomModelBudget(model="*", scope="group", team_id=group, nanos=nanos, period=period)
+    return CustomModelBudget(
+        model="*", scope="group", team_id=group, nanos=nanos, period=period, outside_total=outside
+    )
 
 
 def rate(group, tpm, rpm):
@@ -48,6 +50,21 @@ def test_of_equal_budgets_the_name_decides():
     groups = {name: budget(10, "3d", name) for name in "cab"}
     assert by_size(groups) == ["a", "b", "c"]
     assert largest(groups.values()).team_id == "a"
+
+
+def test_a_group_that_takes_the_model_out_of_the_total_comes_first():
+    """No limit within the total and $500 beside it must not become no limit beside it."""
+    groups = {"a": budget(None, group="a"), "b": budget(5, group="b", outside=True)}
+    groups["c"] = budget(500, group="c", outside=True)
+    assert by_size(groups) == ["c", "b", "a"]
+    assert largest(groups.values()).team_id == "c"
+
+
+def test_then_tpm_and_rpm_are_of_those_groups_too():
+    dev, ml, ops = rate("dev", None, 900), rate("ml", 100, 60), rate("ops", 50, 70)
+    of_both = largest([dev, ml, ops], {"ml", "ops", "without-a-rate"})
+    assert (of_both.tpm, of_both.rpm) == (100, 70)
+    assert largest([dev, ml], {"without-a-rate"}) is dev
 
 
 def test_tpm_and_rpm_are_each_the_largest():

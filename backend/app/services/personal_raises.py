@@ -20,6 +20,7 @@ class Raise(NamedTuple):
     nanos: int
     period: str  # of the budget it was given for
     ends_at: datetime
+    outside_total = False  # it says nothing of that, what it lies over does
 
     def lifts(self, nanos: int | None, of_time: Window) -> bool:
         """Whether it counts instead of a budget. Nobody gets a budget through it, and a larger one stays.

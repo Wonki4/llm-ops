@@ -1,10 +1,12 @@
 """What someone in several access groups gets: the largest value, each of budget, TPM and RPM for itself.
 
-So nobody gets less by coming into one more group. The gateway is told the order of the budgets, and does the
-same for TPM and RPM (``Rules.rate`` in its ``limit_rules.py``).
+So nobody gets less by coming into one more group. A group that takes the model out of the total of all models
+comes before those that do not. Then the values are of such groups only: mixed, they would be a value that no
+group gives. The gateway is told the order of the budgets, and does the same for TPM and RPM (``Rules.rate`` in
+its ``limit_rules.py``).
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from fractions import Fraction
 from typing import Any, NamedTuple, Protocol
 
@@ -18,18 +20,20 @@ class Amount(Protocol):
 
     nanos: int | None
     period: str
+    outside_total: bool
 
 
 def by_size(budgets: Mapping[str, Amount]) -> list[str]:
-    """The groups with a budget for one model, the largest first.
+    """The groups with a budget for one model, in the order they count. The first is the one that applies.
 
-    Budgets of other periods are compared by what they allow a day, and no limit is the largest. Of equal ones the
-    longer period comes first and then the name, so that the gateways and all screens mean the same group.
+    Those that take it out of the total come first, and of these or the others the largest. Budgets of other
+    periods are compared by what they allow a day, and no limit is the largest. Of equal ones the longer period
+    comes first and then the name, so that the gateways and all screens mean the same group.
     """
 
-    def size(group: str) -> tuple[bool, Fraction, int]:
+    def size(group: str) -> tuple[bool, bool, Fraction, int]:
         nanos, hours = budgets[group].nanos, hours_in(budgets[group].period)
-        return nanos is None, Fraction(nanos or 0, hours), hours
+        return bool(budgets[group].outside_total), nanos is None, Fraction(nanos or 0, hours), hours
 
     return sorted(sorted(budgets), key=size, reverse=True)
 
@@ -67,10 +71,13 @@ def _largest_rate(rates: Iterable[RateLimit]) -> RateLimit | LargestRate:
     return of_tpm if much(of_tpm.rpm) == much(of_rpm.rpm) else LargestRate(of_tpm, of_rpm)
 
 
-def largest(rules: Iterable[Budget] | Iterable[RateLimit]) -> Any:
-    """The value of someone in the groups these rules are of. They are for one model, and of one kind."""
+def largest(rules: Iterable[Budget] | Iterable[RateLimit], outside: Collection[str] = ()) -> Any:
+    """The value of someone in the groups these rules are of. They are for one model, and of one kind.
+
+    ``outside`` are the groups whose budget takes the model out of the total. A budget says so itself.
+    """
     rules = list(rules)
     if isinstance(rules[0], RateLimit):
-        return _largest_rate(rules)
+        return _largest_rate([rule for rule in rules if rule.team_id in outside] or rules)
     of_group = {rule.team_id: rule for rule in rules}
     return of_group[by_size(of_group)[0]]

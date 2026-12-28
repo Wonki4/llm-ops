@@ -3,8 +3,9 @@
 Money is counted in nano-dollars. A budget is held against the sums of ``spend_of``.
 """
 
+import json
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -54,6 +55,22 @@ class SpendRow(NamedTuple):
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def left_out(name: str) -> list[str] | None:
+    """What a total leaves out, by the name a gateway has for it: ``*``, or ``*["glm-vision"]``. None is a model."""
+    if name == ALL_MODELS:
+        return []
+    try:
+        models = json.loads(name.removeprefix(ALL_MODELS)) if name.startswith(ALL_MODELS) else None
+    except ValueError:
+        return None
+    return models if isinstance(models, list) and all(isinstance(model, str) for model in models) else None
+
+
+def in_total(spent: Mapping[str, int], without: Collection[str] = ()) -> int:
+    """What counts in the total of all models but ``without``. Every such sum is made here."""
+    return sum(nanos for model, nanos in spent.items() if model not in without)
 
 
 def dollars(nanos: int | None) -> float | None:
@@ -253,6 +270,19 @@ async def people_over(
     if not questions:
         return {}
     return {(user_id, model): int(nanos) for user_id, model, nanos in await db.execute(union_all(*questions))}
+
+
+async def people_spent(
+    db: AsyncSession, window: Window, models: Mapping[str, Iterable[str]]
+) -> dict[tuple[str, str], int]:
+    """What these people spent on these models with their personal keys. ``models`` are by person."""
+    table, in_window = _rows_of(window)
+    people, names = zip(*((user_id, model) for user_id, of in models.items() for model in of), strict=True)
+    asked = _rows_from("asked", person=people, model=names)
+    theirs = and_(asked.c.person == table.user_id, asked.c.model == table.model)
+    by = table.user_id, table.model
+    rows = select(*by, func.sum(table.nanos)).join(asked, theirs).where(*in_window, table.team_id == "").group_by(*by)
+    return {(user_id, model): int(nanos) for user_id, model, nanos in await db.execute(rows)}
 
 
 def _rows_from(name: str, **columns: Iterable) -> Any:

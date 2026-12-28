@@ -261,7 +261,9 @@ async def test_who_has_no_personal_access_is_not_out_of_budget(db):
     assert [(await row_of(db, name))["access"] for name in ("A", "B", "C", "GONE")] == [False, False, True, False]
 
 
-async def test_finding_everybody_agrees_with_looking_at_each(db):
+@pytest.mark.parametrize("outside", [0, 0.4])
+async def test_finding_everybody_agrees_with_looking_at_each(db, outside):
+    """``outside`` is how many of the budgets of a model take it out of the total."""
     chance = random.Random(7)
     names = [f"P{i:03}" for i in range(300)]
     groups = ["dev", "ml", "ops"]
@@ -276,7 +278,8 @@ async def test_finding_everybody_agrees_with_looking_at_each(db):
     for subject, model, dollars in sorted(rules, key=str):
         if (subject, model) not in seen:
             seen.add((subject, model))
-            await budget(db, subject, model, dollars, chance.choice(["1mo", "7d", "1d", "6h"]))
+            period, is_outside = chance.choice(["1mo", "7d", "1d", "6h"]), model != "*" and chance.random() < outside
+            await budget(db, subject, model, dollars, period, outside=is_outside)
     for name in names:
         models = [*chance.sample(groups, chance.choice([0, 1, 2, 3])), "standard"]
         old = {"max_budget": 20.0, "spend": chance.uniform(0, 30)} if chance.random() < 0.2 else {}

@@ -8,7 +8,7 @@ rate would also lift a budget that is set later.
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, String, UniqueConstraint, false, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,6 +30,8 @@ class CustomModelBudget(CustomBase):
     nanos: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # nano-dollars a period, None = unlimited
     period: Mapped[str] = mapped_column(String(8), nullable=False, default="1mo", server_default="1mo")
     since: Mapped[date | None] = mapped_column(Date, nullable=True)  # the first day, for "10d" and the like
+    # Whether the model does not count in the person's total over all models. Only for people and access groups.
+    outside_total: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     updated_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

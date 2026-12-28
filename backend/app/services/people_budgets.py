@@ -19,11 +19,20 @@ from app.services.budget_periods import MONTH, Window, known_period, window
 from app.services.group_members import people_called
 from app.services.group_values import by_size
 from app.services.litellm_totals import Totals, people_totals
-from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, people_over, spent_in
+from app.services.model_budgets import (
+    ALL_MODELS,
+    DOLLAR,
+    Subject,
+    dollars,
+    in_total,
+    people_over,
+    people_spent,
+    spent_in,
+)
 from app.services.own_limits import known_people, subjects_with_own
 from app.services.personal_access import NO_DEFAULT_MODELS, grant_entries, has_grant
 from app.services.personal_raises import Raise, raises_of
-from app.services.subject_limits import Found, rules_of, total_rate, window_of
+from app.services.subject_limits import Found, outside_total, rules_of, total_rate, window_of
 
 NEAR = 0.8  # of a budget
 
@@ -123,22 +132,22 @@ async def people_rows(
     raises = await raises_of(db, at, people)
     known, month = await known_people(db, people), window(MONTH, None, at)
     asked = {(person, month) for person in people.values()}
-    asked |= {(p, window_of(found.own or found.other, at)) for p in people.values() for found in budgets[p].values()}
+    asked |= {(p, window_of(found.applied, at)) for p in people.values() for found in budgets[p].values()}
     spent = await spent_in(db, asked)
+    without = {person: outside_total(budgets[person]) for person in people.values()}
 
     def held(person: Subject, model: str, found: Found) -> Held | None:
-        rule = found.own or found.other
-        of_time = window_of(rule, at)
+        of_time = window_of(found.applied, at)
         by_model = spent[person, of_time]
-        nanos = sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)
-        return _held(model, rule, nanos, of_time, raises.get((person.user_id, model)))
+        nanos = in_total(by_model, without[person]) if model == ALL_MODELS else by_model.get(model, 0)
+        return _held(model, found.applied, nanos, of_time, raises.get((person.user_id, model)))
 
     rows = {}
     for user_id, person in people.items():
         now = totals.get(user_id, Totals(user_id))
         single = {model: held(person, model, found) for model, found in budgets[person].items()}
         total = single.pop(ALL_MODELS, None)
-        this_month, old = sum(spent[person, month].values()), _old(now, at)
+        this_month, old = in_total(spent[person, month], without[person]), _old(now, at)
         first = _shown(total, filter(None, single.values()), old)
         full = {
             "models": sorted(m for m, one in single.items() if one and (one.share or 0) >= 1),
@@ -148,9 +157,8 @@ async def people_rows(
         rate = total_rate(now, of_rate)
         row = _budget(first, this_month, month)
         for rule in (budgets[person].get(ALL_MODELS, Found()), of_rate):
-            applied = rule.own or rule.other
-            if row["source"] is None and applied:
-                row["source"], row["group"] = _source(applied)
+            if row["source"] is None and rule.applied:
+                row["source"], row["group"] = _source(rule.applied)
         if row["source"] is None and (rate["tpm"], rate["rpm"]) != (None, None):
             row["source"] = "litellm"
         rows[user_id] = row | {
@@ -186,7 +194,8 @@ async def _near_an_old_budget(litellm_db: AsyncSession, at: datetime) -> list[st
 async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | None = None) -> list[Crowded]:
     """Everybody with personal access who spent ``NEAR`` of a budget or more, the fullest first.
 
-    It asks for those who spent enough for the smallest budget somebody could have, and looks at them only.
+    It asks for those who spent enough for the smallest budget somebody could have, and looks at them only. What
+    is outside the total of someone is taken off after that, as it only makes the total smaller.
     """
     at = at or _now()
     rules = {
@@ -245,6 +254,20 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
         for who, nanos in (await people_over(db, of_time, least[of_time], own[of_time])).items()
     }
     await look_up({*await _near_an_old_budget(litellm_db, at), *(user_id for user_id, *_ in spent)})
+    by_whom: dict[tuple[str, str], set[str]] = defaultdict(set)  # who takes which models out of the total
+    for (scope, group, user_id, model), rule in rules.items():
+        if rule.outside_total:
+            by_whom[scope, group or user_id].add(model)
+    without: dict[Window, dict[str, list[str]]] = defaultdict(dict)
+    for user_id, model, of_time in spent if by_whom else ():
+        if model == ALL_MODELS and applied(user_id, model)[1] == of_time:
+            who = [("user", ""), ("user", user_id), *((GROUP, name) for name in groups[user_id])]
+            perhaps = set().union(*(by_whom[one] for one in who if one in by_whom))
+            if theirs := [m for m in perhaps if applied(user_id, m)[0].outside_total]:
+                without[of_time][user_id] = theirs
+    for of_time, models in without.items():
+        for (user_id, _), nanos in (await people_spent(db, of_time, models)).items():
+            spent[user_id, ALL_MODELS, of_time] -= nanos
     held: dict[str, list[Held]] = defaultdict(list)
     for (user_id, model, of_time), nanos in spent.items():
         rule, its_time = applied(user_id, model)

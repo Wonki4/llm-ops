@@ -47,9 +47,9 @@ async def models_of(db, table, key, value, models):
     await db.execute(text(f'UPDATE "{table}" SET models = :m WHERE {key} = :v'), {"m": models, "v": value})
 
 
-async def budget(db, subject, model="*", dollars=None, period="1mo", since=None):
+async def budget(db, subject, model="*", dollars=None, period="1mo", since=None, outside=False):
     nanos = None if dollars is None else round(dollars * DOLLAR)
-    db.add(Budget(model=model, **subject._asdict(), nanos=nanos, period=period, since=since))
+    db.add(Budget(model=model, **subject._asdict(), nanos=nanos, period=period, since=since, outside_total=outside))
     await db.commit()
 
 

@@ -35,6 +35,7 @@ from app.services.model_rate_limits import (
     team_names,
 )
 from app.services.personal_raises import raises_of
+from app.services.subject_limits import groups_outside, outside_total, rules_of
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["model-rate-limits"])
@@ -44,7 +45,9 @@ _AWAY = timedelta(days=2)
 # ─── What applies to one user ─────────────────────────────────
 
 
-def _applied(scope: str, rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None) -> dict:
+def _applied(
+    scope: str, rule: Rule, *, team_id="", user_id="", key_hash="", key_alias=None, team_alias=None, without=()
+) -> dict:
     return {
         "rule_id": str(rule.id),
         "model": rule.model,
@@ -57,6 +60,7 @@ def _applied(scope: str, rule: Rule, *, team_id="", user_id="", key_hash="", key
         "rpm": rule.rpm,
         "tpm": rule.tpm,
         "source": source_of(rule),
+        "without": sorted(without) if rule.model == ALL_MODELS else [],
     }
 
 
@@ -88,11 +92,14 @@ async def applied_to_user(db: AsyncSession, litellm_db: AsyncSession, user_id: s
         Rule.user_id.in_(["", user_id]),
         Rule.key_hash.in_(["", *aliases]),
     )
+    person, groups_first = Subject("user", user_id=user_id), await groups_outside(db)
+    without = outside_total((await rules_of(db, Budget, [person], groups={user_id: groups}))[person])
     rows = []
-    for of_model in rules.values():
-        alone = pick(of_model, Caller(user_id=user_id, team_id="", key_hash="", groups=groups))
+    for model, of_model in rules.items():
+        caller = Caller(user_id=user_id, team_id="", key_hash="", groups=groups)
+        alone = pick(of_model, caller, groups_first.get(model, ()))
         if "user" in alone:
-            rows.append(_applied("user", alone["user"], user_id=user_id))
+            rows.append(_applied("user", alone["user"], user_id=user_id, without=without))
         for team in teams:
             picked = pick(of_model, Caller(user_id=user_id, team_id=team, key_hash=""))
             for scope in ("team_user", "team"):
@@ -123,6 +130,7 @@ class _Amount(NamedTuple):
     nanos: int | None
     period: str
     since: date | None
+    outside_total: bool
 
 
 _Budgets = dict[tuple[str, Subject], _Amount]
@@ -210,9 +218,10 @@ async def rules_for_gateway(db: AsyncSession, litellm_db: AsyncSession, litellm:
         "rules": [dict(r._mapping) for r in rules],
         "budgets": [
             {"model": model, **subject._asdict(), "nanos": b.nanos, "cycle": cycle(b.period, b.since)}
+            | {"outside_total": b.outside_total}
             for (model, subject), b in budgets.items()
         ],
-        "budget_groups": {model: by_size(found) for model, found in of_groups.items()},  # the largest first
+        "budget_groups": {model: by_size(found) for model, found in of_groups.items()},  # the one that counts first
         # A gateway from before that takes the first group with a value, in this order.
         "groups": (await kept_groups(db)).in_order(with_values),
         "input_rules": await input_rules(db),

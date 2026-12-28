@@ -7,7 +7,7 @@ picks in the same way (``Rules.subjects`` in its ``limit_rules.py``).
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import NamedTuple, Protocol, TypeVar
@@ -63,14 +63,17 @@ class Rule(Protocol):
 R = TypeVar("R", bound=Rule)
 
 
-def pick(rules: Iterable[R], caller: Caller) -> dict[str, R]:
-    """The one rule per scope that applies to ``caller``. ``rules`` are those of a single model."""
+def pick(rules: Iterable[R], caller: Caller, outside: Collection[str] = ()) -> dict[str, R]:
+    """The one rule per scope that applies to ``caller``. ``rules`` are those of a single model.
+
+    ``outside`` are the groups that take this model out of the total, which count first. Rate limits do not say so.
+    """
     by_subject = {(r.scope, r.team_id, r.user_id, r.key_hash): r for r in rules}
     picked = {}
     for scope in SCOPES:
         for subjects in _candidates(scope, caller):
             if found := [by_subject[subject] for subject in subjects if subject in by_subject]:
-                picked[scope] = largest(found)
+                picked[scope] = largest(found, outside)
                 break
     return picked
 
