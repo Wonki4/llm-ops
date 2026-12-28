@@ -254,6 +254,12 @@ export function leavesOut([total, ...models]: LimitRow[], typed?: Record<string,
   return typed ? Object.values(typed).some((row) => row.outside) : !!total.without?.length || models.some((row) => row.outside_total);
 }
 
+/** A rate in words, without what has no limit. */
+export function limitsText(rate: LitellmRate | null): string {
+  const parts = [["TPM", rate?.tpm], ["RPM", rate?.rpm]] as const;
+  return parts.flatMap(([name, value]) => (value == null ? [] : `${name} ${value.toLocaleString("en-US")}`)).join(", ");
+}
+
 /** TPM or RPM to send along with a budget. Null leaves it as it is: sent again, a common value would become the member's own. */
 export function changedRate(typed: string, now: number | null): number | null {
   const text = typed.trim();

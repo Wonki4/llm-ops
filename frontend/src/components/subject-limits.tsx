@@ -19,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEndRaise, useLimitsTable, useSaveLimits, useSaveRaise } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, leavesOut, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, leavesOut, limitsText, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -469,6 +469,9 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
   const addable = table.rows.filter((x) => x.usable && x.model !== ALL_MODELS && !listed.some((y) => y.model === x.model));
   const asked = listed.length > MANY ? search.trim().toLowerCase() : "";
   const shown = listed.filter((x) => x.model.toLowerCase().includes(asked));
+  // What LiteLLM counts, it counts over all models, also those outside the total.
+  const isLeftOut = leavesOut(table.rows, edit?.values);
+  const ofPerson = isPerson(table) ? limitsText(table.rows[0].litellm) : "";
   const inherited = table.rows.some((x) => (!x.own_budget && (x.budget !== null || x.outside_total)) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
 
   function cancel() {
@@ -542,7 +545,8 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         </Table>
       </div>
       {table.left_out.length > 0 && <Note>{t("keyTotalHint")}</Note>}
-      {table.per_key && leavesOut(table.rows, edit?.values) && (
+      {ofPerson && isLeftOut && <Note>{t("perPersonHint", { rate: ofPerson })}</Note>}
+      {table.per_key && isLeftOut && (
         <Note>
           {t.rich("perKeyHint", {
             tpm: table.per_key.tpm.toLocaleString(),

@@ -3710,6 +3710,7 @@
     "takeOut": "Leave out of the total",
     "outsideHint": "This model can still be used when the total is used up. Without a budget, TPM and RPM nothing limits it.",
     "keyTotalHint": "A total set for the key itself counts all models.",
+    "perPersonHint": "LiteLLM lets this person have only {rate} over all models.",
     "perKeyHint": "LiteLLM lets each key have only TPM {tpm} and RPM {rpm}. <link>Change where they are counted</link>",
     "raised": "Raised to {budget} until {date}",
     "cancelRaiseFirst": "Cancel the raise before you change the budget.",

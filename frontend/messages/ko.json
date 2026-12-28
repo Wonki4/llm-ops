@@ -3710,6 +3710,7 @@
     "takeOut": "합계에서 빼기",
     "outsideHint": "합계를 다 써도 이 모델은 계속 쓸 수 있습니다. 예산과 TPM, RPM을 비우면 아무 제한이 없습니다.",
     "keyTotalHint": "키에 직접 정한 합계에는 모든 모델이 들어갑니다.",
+    "perPersonHint": "LiteLLM이 이 사람에게는 모든 모델을 합쳐 {rate}까지만 보냅니다.",
     "perKeyHint": "LiteLLM이 키마다 TPM {tpm}, RPM {rpm}까지만 보냅니다. <link>세는 곳 바꾸기</link>",
     "raised": "{date}까지 {budget}으로 임시 증액",
     "cancelRaiseFirst": "예산을 고치려면 임시 증액을 먼저 취소하세요.",
