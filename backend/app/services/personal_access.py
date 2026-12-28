@@ -128,6 +128,25 @@ def key_models_allowed(
     return [m for m in (key_models or []) if m not in reach]
 
 
+def teams_with(model: str, groups: dict[str, list[str]], number: int = 0) -> tuple[str, dict]:
+    """The SQL condition that a row ``t`` of LiteLLM's teams may use ``model``, and its parameters.
+
+    ``groups`` are the model access groups. ``number`` tells several conditions in one query apart.
+    """
+    entries, name, every = f"entries_{number}", f"model_{number}", f"all_models_{number}"
+    condition = f"""(COALESCE(cardinality(t.models), 0) = 0 OR t.models && CAST(:{entries} AS TEXT[])
+        OR EXISTS (SELECT 1 FROM "LiteLLM_AccessGroupTable" g WHERE g.access_group_id = ANY(t.access_group_ids)
+                   AND (:{name} = ANY(g.access_model_names) OR :{every} = ANY(g.access_model_names))))"""
+    via = [group for group, names in groups.items() if model in names]
+    return condition, {entries: [model, ALL_PROXY_MODELS, *via], name: model, every: ALL_PROXY_MODELS}
+
+
+def people_with(model: str, groups: dict[str, list[str]], number: int = 0) -> tuple[str, dict]:
+    """The same for a row ``t`` of LiteLLM's users: who may use ``model`` with their personal keys."""
+    via = [group for group, names in groups.items() if model in names]
+    return f"t.models && CAST(:entries_{number} AS TEXT[])", {f"entries_{number}": [model, ALL_PROXY_MODELS, *via]}
+
+
 def access_groups_from_model_info(rows: list[dict]) -> dict[str, list[str]]:
     """``{group: [model_name, ...]}`` from LiteLLM ``/model/info`` rows."""
     out: dict[str, list[str]] = {}

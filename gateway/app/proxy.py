@@ -9,13 +9,14 @@ import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from app import metering, rate_limit, sso
+from app import input_rules, metering, rate_limit, sso
 from app.config import settings
 from app.trusted_system import resolve_system_key
 
@@ -25,6 +26,13 @@ _LITELLM_BASE = settings.litellm_base_url.rstrip("/")
 
 # Inference can take a long time (long outputs, thinking models).
 _TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
+
+# Says which model was called, where a rule for the input chose it.
+_MODEL_HEADER = "x-gateway-model"
+_PLAIN = "".join(map(chr, range(0x20, 0x7F))).replace("%", "")  # what a header can carry as it is
+
+# LiteLLM's name for the refusal of a model server that takes no input this long.
+_TOO_LONG = b"ContextWindowExceededError"
 
 # Hop-by-hop headers that must NOT be forwarded between proxy hops.
 _HOP_HEADERS = frozenset(
@@ -172,6 +180,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
     * Detects ``text/event-stream`` responses and relays SSE chunks in
       real time via :class:`StreamingResponse`.
     * Non-streaming responses are read in full and returned directly.
+    * Calls another model where a rule for the input says so.
     * Refuses requests over a rate limit or budget when Redis is configured.
     """
 
@@ -219,6 +228,37 @@ async def proxy_inference(request: Request, path: str) -> Response:
 
     body = await request.body()
 
+    # ── Rules for the input ──────────────────────────────────────
+    # Each model is called like any other: with its limits, its budget and what the key may use.
+    choice = None
+    if request.method == "POST":
+        target = httpx.URL(target_url)
+        inside = metering.inside(_LITELLM_BASE, target) or ""
+        choice = await input_rules.choose(inside, "model" in target.params, incoming, body)
+    if choice is None:
+        return await _send(request, target_url, fwd_headers, body)
+    fwd_headers.pop("content-length", None)  # another name has another length
+    too_long = None
+    for model in choice.models:
+        response = await _send(request, target_url, dict(fwd_headers), choice.body(model))
+        if too_long and response.status_code in (401, 403):
+            # They may not use this one. What they can act on is what the model before it said.
+            model, response = too_long
+            break
+        if not _is_too_long(response):
+            break
+        too_long = model, response
+    response.headers[_MODEL_HEADER] = quote(model, safe=_PLAIN)
+    return response
+
+
+def _is_too_long(response: Response) -> bool:
+    """LiteLLM says so before a stream starts, so this is never one."""
+    return response.status_code == 400 and _TOO_LONG in getattr(response, "body", b"")
+
+
+async def _send(request: Request, target_url: str, fwd_headers: dict[str, str], body: bytes) -> Response:
+    """Send a request to LiteLLM, once it is counted."""
     # ── Rate limits and budgets ──────────────────────────────────
     # Off without a Redis address. Counts the request under the final key.
     meter: metering.Meter | None = None

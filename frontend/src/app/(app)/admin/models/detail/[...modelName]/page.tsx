@@ -14,10 +14,11 @@ import { ModelCapacity } from "@/components/model-capacity";
 import { ModelCatalogEditor } from "@/components/model-catalog-editor";
 import { ModelConnectionList } from "@/components/model-connection-list";
 import { ModelCostScheduleSection } from "@/components/model-cost-schedule-section";
+import { ModelInputRules } from "@/components/model-input-rules";
 import { formatModelPrice } from "@/lib/model-pricing";
 import { accessGroupsOf } from "@/lib/access-groups";
 
-const tabs = ["connections", "catalog", "pricing", "assignments", "capacity"];
+const tabs = ["connections", "catalog", "pricing", "assignments", "capacity", "inputs"];
 function Pricing({name}: {name:string}) {
   const t = useTranslations("portalModels");
   const query = useModelConnections(name);
@@ -42,7 +43,8 @@ function Detail() {
   const query = useModels(); const model = query.data?.find(m => m.model_name === name);
   if (query.isPending) return <p aria-busy="true">{t("loading")}</p>;
   if (query.isError) return <p role="alert">{query.error.message}</p>;
-  if (!model) return <p>{t("notFound")}</p>;
+  // A rule stays when its model is gone, and the pages of the models it calls lead here.
+  if (!model) return <div className="space-y-6"><p>{t("notFound")}</p>{tab === "inputs" && <ModelInputRules key={name} modelName={name} />}</div>;
   const base = `/admin/models/detail/${modelName.map(encodeURIComponent).join("/")}`;
   return <div className="space-y-6"><Link className="text-sm underline" href="/admin/models">← {t("title")}</Link>
     <div><h1 className="text-2xl font-bold">{model.catalog?.display_name || name}</h1><p className="font-mono text-sm text-muted-foreground">{name}</p></div>
@@ -57,6 +59,7 @@ function Detail() {
     {tab === "pricing" && <Pricing name={name} />}
     {tab === "assignments" && <ModelAssignments name={name} groups={accessGroupsOf(model)} />}
     {tab === "capacity" && <ModelCapacity key={name} modelName={name} />}
+    {tab === "inputs" && <ModelInputRules key={name} modelName={name} />}
   </div>;
 }
 export default function Page() {return <AdminPage><Suspense><Detail /></Suspense></AdminPage>;}

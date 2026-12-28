@@ -22,6 +22,7 @@ from app.api import (
     deployment_registration,
     external,
     gpu_profiles,
+    input_rules,
     k8s_clusters,
     keys,
     llmd,
@@ -87,6 +88,7 @@ app.include_router(model_demand.router)
 app.include_router(model_rate_limits.router)
 app.include_router(model_budgets.router)
 app.include_router(model_capacity.router)
+app.include_router(input_rules.router)
 app.include_router(subject_limits.router)
 app.include_router(budgets.router)
 app.include_router(portal_settings.router)

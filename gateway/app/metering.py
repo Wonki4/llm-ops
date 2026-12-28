@@ -41,6 +41,7 @@ from app.usage import (
     called_models,
     expected,
     poses_as_a_server,
+    read_json,
     tokens_per_call,
     usage_per_answer,
     with_stream_usage,
@@ -306,11 +307,6 @@ def _keep_one_key(headers: dict[str, str]) -> str:
     return value
 
 
-def _integer(digits: str) -> int | float:
-    """LiteLLM's parser reads large integers as floats. Python refuses those with thousands of digits."""
-    return int(digits) if len(digits) < 20 else float(digits)
-
-
 async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
     """The models named in form fields, and the payload. Raises RecursionError for absurd nesting."""
     if "form" in request.headers.get("content-type", "").lower():
@@ -318,10 +314,7 @@ async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
             if form:
                 fields = {k: v for k, v in form.items() if isinstance(v, str)}
                 return [v for v in form.getlist("model") if isinstance(v, str)], fields
-    try:
-        return [], json.loads(body, parse_int=_integer)
-    except ValueError:
-        return [], None  # LiteLLM refuses it
+    return [], read_json(body)
 
 
 def _error(path: str, status: int, kind: str, code: str, message: str, headers: dict | None = None) -> JSONResponse:
@@ -415,6 +408,12 @@ async def _acquire(
     return owner, per_call, may_cost, answer
 
 
+def inside(base_url: str, target: httpx.URL) -> str | None:
+    """The path below /v1 that LiteLLM gets, or None for one that leads out of it."""
+    prefix = f"{httpx.URL(base_url).path.rstrip('/')}/v1/"
+    return target.path.removeprefix(prefix).rstrip("/") if target.path.startswith(prefix) else None
+
+
 async def admit(
     request: Request, base_url: str, target: httpx.URL, headers: dict[str, str], body: bytes
 ) -> tuple[Meter | None, bytes] | JSONResponse:
@@ -424,10 +423,9 @@ async def admit(
     shows only there. Returns the meter, if it calls a model, and the body to forward.
     ``headers`` keep a single credential.
     """
-    prefix = f"{httpx.URL(base_url).path.rstrip('/')}/v1/"
-    if not target.path.startswith(prefix):
+    path = inside(base_url, target)
+    if path is None:
         return _error("", 404, "invalid_request_error", "not_found", "Not found")
-    path = target.path.removeprefix(prefix).rstrip("/")
     key = _keep_one_key(headers)
     if path in _NOT_A_CALL:
         return None, body

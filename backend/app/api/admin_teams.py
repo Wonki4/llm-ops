@@ -17,6 +17,7 @@ from app.services.personal_access import (
     NO_DEFAULT_MODELS,
     access_groups_from_model_info,
     models_for,
+    teams_with,
     validate_selection,
 )
 
@@ -86,11 +87,9 @@ async def list_teams(
         where += " AND :access_group = ANY(t.models)"
         params["access_group"] = access_group
     if model_name:
-        entries = [model_name, ALL_PROXY_MODELS, *[g for g, names in groups.items() if model_name in names]]
-        where += """ AND (COALESCE(cardinality(t.models), 0) = 0 OR t.models && CAST(:entries AS TEXT[])
-            OR EXISTS (SELECT 1 FROM "LiteLLM_AccessGroupTable" g WHERE g.access_group_id = ANY(t.access_group_ids)
-                       AND ( :model = ANY(g.access_model_names) OR :all_models = ANY(g.access_model_names))))"""
-        params.update(entries=entries, model=model_name, all_models=ALL_PROXY_MODELS)
+        may_use, more = teams_with(model_name, groups)
+        where += f" AND {may_use}"
+        params |= more
     total = (await db.execute(text(f'SELECT COUNT(*) FROM "LiteLLM_TeamTable" t WHERE {where}'), params)).scalar_one()
     result = await db.execute(
         text(
