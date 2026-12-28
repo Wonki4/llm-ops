@@ -31,7 +31,14 @@ from app.services.access_group_settings import (
     save_order,
 )
 from app.services.group_members import add, add_ahead, page_of, remove
-from app.services.personal_access import ALL_PROXY_MODELS, grant_state, normalize_user_id, validate_group_name
+from app.services.personal_access import (
+    ALL_PROXY_MODELS,
+    grant_state,
+    has_grant,
+    normalize_user_id,
+    remove_grant_entry,
+    validate_group_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -478,7 +485,7 @@ async def remove_group_users(
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
-    """Take ``group`` out of each user's grant (nothing left → no personal access)."""
+    """Take ``group`` out of each user's grant. ``keeps_access`` says whether they can still use personal keys."""
     await _models_of(db, await _catalog(litellm), group)
     parsed = _parse_ids(body.user_ids)
     grants = await _grants(litellm_db, [uid for _, uid in parsed if uid])
@@ -498,5 +505,6 @@ async def remove_group_users(
             status_ = "error"
         else:
             status_ = "removed" if group in grants.get(uid, []) else "not_member"
-        results.append({"input": raw, "user_id": uid, "status": status_})
+        keeps = has_grant(remove_grant_entry(grants[uid], group)) if status_ == "removed" else None
+        results.append({"input": raw, "user_id": uid, "status": status_, "keeps_access": keeps})
     return {"group": group, "dry_run": body.dry_run, "results": results}

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from sqlalchemy import func, or_, select, text, union
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.access_group_settings import GROUP
-from app.services.litellm_totals import members_totals, members_with_own_values, totals_of
+from app.services.access_group_settings import GROUP, groups_of
+from app.services.litellm_totals import Totals, members_totals, members_with_own_values, totals_of
+from app.services.member_budget_boost import active_boost
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, spent_in
 from app.services.model_rate_limits import keys_named, team_names
 from app.services.subject_limits import Found, rules_of, shown_boost, total_budget, total_rate
@@ -125,7 +126,31 @@ async def list_own(
         if _matches(search, *(value for value in item.values() if isinstance(value, str) and value != subject.scope)):
             items.append(item)
     items.sort(key=_order)
-    return {"total": len(items), "items": items[(page - 1) * page_size :][:page_size]}
+    in_page = items[(page - 1) * page_size :][:page_size]
+    applied = await _over_all_models(db, litellm_db, [_subject_of(item) for item in in_page])
+    return {"total": len(items), "items": [item | applied[_subject_of(item)] for item in in_page]}
+
+
+def _subject_of(item: dict) -> Subject:
+    return Subject(*(item[name] for name in Subject._fields))
+
+
+async def _over_all_models(
+    db: AsyncSession, litellm_db: AsyncSession, subjects: list[Subject]
+) -> dict[Subject, dict[str, Any]]:
+    """What applies to each over all models, as the first row of its own table says."""
+    people = [s.user_id for s in subjects if s.scope == "user"]
+    groups = await groups_of(db, litellm_db, people) if people else {}
+    budgets, rates = [await rules_of(db, table, subjects, ALL_MODELS, groups) for table in (Budget, RateLimit)]
+    found, at = {}, datetime.now(UTC)
+    for subject in subjects:
+        now = await totals_of(litellm_db, subject) or Totals(subject.user_id)  # someone who left the team
+        boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
+        budget = total_budget(subject, now, budgets[subject].get(ALL_MODELS, Found()), boost, at)
+        rate = total_rate(now, rates[subject].get(ALL_MODELS, Found()))
+        found[subject] = {name: budget[name] for name in ("budget", "period", "own_budget")}
+        found[subject] |= {name: rate[name] for name in ("tpm", "rpm", "own_rate")}
+    return found
 
 
 _ORDER = ("user", "team", "team_user", "key")

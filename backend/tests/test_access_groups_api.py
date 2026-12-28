@@ -449,6 +449,21 @@ async def test_remove_users(client, litellm, db):
     assert (await access(db))["USER001"] == ["no-default-models"]
 
 
+async def test_remove_users_says_who_is_left_without_personal_keys(client, litellm, db):
+    more = [("ONE", ["reasoning"]), ("TWO", ["reasoning", "standard"]), ("MODEL", ["reasoning", "glm-5"])]
+    more += [("ALL", ["reasoning", "all-proxy-models"]), ("MARK", ["reasoning", "no-default-models", ""])]
+    for user_id, models in more:
+        await db.execute(
+            text('INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES (:u, :m)'), {"u": user_id, "m": models}
+        )
+    await db.commit()
+    sent = {"user_ids": [*(user_id for user_id, _ in more), "USER002", "홍길동"]}
+    keeps = {"ONE": False, "TWO": True, "MODEL": True, "ALL": True, "MARK": False, "USER002": None, "홍길동": None}
+    for dry_run in (True, False):
+        resp = await client.post(f"{URL}/reasoning/users/remove", json=sent | {"dry_run": dry_run})
+        assert {r["input"]: r["keeps_access"] for r in resp.json()["results"]} == keeps
+
+
 async def test_remove_users_reports_who_was_not_written(client, litellm, db):
     await db.execute(text("""ALTER TABLE "LiteLLM_UserTable" ADD CHECK (models <> '{no-default-models}')"""))
     await db.commit()
