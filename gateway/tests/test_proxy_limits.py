@@ -73,7 +73,7 @@ async def test_nobody_is_refused_with_the_values_of_a_group_they_have_left(upstr
     monkeypatch.setattr(limit_rules, "_GATHER_AGING", 0.05)
     limit_rules.forget()
     played, key = upstreams.backend, hash_key("sk-hong")
-    played.groups, played.owners = ["old", "new"], {key: ["HONG", "", ["old"]]}
+    played.owners = {key: ["HONG", "", ["old"]]}
     if kind == "limit":
         played.rules = [rule("group", 1, team_id="old"), rule("group", 3, team_id="new")]
     else:

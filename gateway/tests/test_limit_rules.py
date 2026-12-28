@@ -114,41 +114,66 @@ async def test_a_group_sits_between_the_person_and_the_default(backend):
         budget("group", 60, team_id="researchers"),
         budget("user", 200, user_id="HONG"),
     ]
-    backend.groups = ["researchers", "developers"]
+    backend.budget_groups = {"A": ["researchers", "developers"]}
     given = {
         "sk-0": ["KIM", "", []],
         "sk-1": ["KIM", "", ["developers"]],
         "sk-2": ["KIM", "", ["developers", "glm-5", "researchers"]],
-        "sk-3": ["KIM", "", ["without-a-value", "researchers"]],
-        "sk-4": ["HONG", "", ["developers"]],
+        "sk-3": ["KIM", "", ["researchers", "developers"]],
+        "sk-4": ["KIM", "", ["without-a-value", "researchers"]],
+        "sk-5": ["HONG", "", ["developers"]],
     }
     backend.owners = {hash_key(key): owner for key, owner in given.items()}
+    limits = [(await applying(key))["user"] for key in given]
+    budgets = [[(b.subject, b.nanos, b.who) for b in await budgets_for(key, ["A"])] for key in given]
+    assert budgets == [[(who, rpm, ("", who, ""))] for who, rpm in limits]
+    assert [rpm for _, rpm in limits] == [10, 50, 60, 60, 60, 200]
 
-    async def shown():
-        limits = [(await applying(key))["user"] for key in given]
-        budgets = [[(b.subject, b.nanos, b.who) for b in await budgets_for(key, ["A"])] for key in given]
-        assert budgets == [[(who, rpm, ("", who, ""))] for who, rpm in limits]
-        return [rpm for _, rpm in limits]
 
-    assert await shown() == [10, 50, 60, 60, 200]
-    backend.groups = ["developers", "researchers"]
-    backend.now += 31
-    assert await shown() == [10, 50, 50, 60, 200]
+async def test_tpm_and_rpm_are_each_the_largest_of_the_groups(backend):
+    """As the backend's ``test_tpm_and_rpm_are_each_the_largest`` and ``test_no_limit_is_the_largest``."""
+    backend.owners = {KEY: ["HONG", "", ["a", "b"]]}
+
+    async def of(a, b):
+        backend.rules = [rule("user", 1, 1), rule("group", *a, team_id="a"), rule("group", *b, team_id="b")]
+        backend.now += 31
+        return [(limit.rpm, limit.tpm) for limit in await rules_for("sk-hong", "A")]
+
+    assert await of((5, 500), (60, 100)) == [(60, 500)]
+    assert await of((60, 100), (5, 500)) == [(60, 500)]
+    assert await of((5, None), (60, 100)) == [(60, None)]
+    assert await of((None, 500), (60, None)) == []
+
+
+async def test_the_largest_budget_is_the_one_the_backend_puts_first(backend):
+    """It knows how much a day a budget of any period allows."""
+    backend.budgets = [
+        budget("user", 1000),
+        budget("group", 100, team_id="dev"),
+        budget("group", 5, team_id="ml", cycle="1d"),
+        budget("group", 100, model="B", team_id="dev"),
+        budget("group", 3, model="B", team_id="ml", cycle="1d"),
+        budget("group", None, model="*", team_id="dev"),
+        budget("group", 7, model="*", team_id="ml"),
+    ]
+    backend.budget_groups = {"A": ["ml", "dev"], "B": ["dev", "ml"], "*": ["dev", "ml"]}
+    backend.owners = {KEY: ["HONG", "", ["dev", "ml"]]}
+    found = {b.model: (b.nanos, b.window.id) for b in await budgets_for("sk-hong", ["A", "B"])}
+    assert found == {"A": (5, "1d@2026-12-23T00"), "B": (100, MONTH)}
 
 
 async def test_a_group_does_not_reach_a_team_of_its_name(backend):
-    backend.rules, backend.groups = [rule("group", 50, team_id="team-x")], ["team-x"]
-    backend.budgets = [budget("group", 50, team_id="team-x")]
+    backend.rules, backend.budgets = [rule("group", 50, team_id="team-x")], [budget("group", 50, team_id="team-x")]
     backend.owners = {KEY: ["HONG", "team-x", ["team-x"]]}
     assert await applying() == {}
     assert await budgets_for("sk-hong", ["A"]) == []
 
 
-async def test_a_backend_from_before_the_groups(backend):
-    """It names no groups, and a rule of a group would not come from it either."""
-    backend.rules = [rule("user", 10), rule("group", 50, team_id="developers")]
-    backend.owners = {KEY: ["HONG", ""]}
-    assert await applying() == {"user": ("HONG", 10)}
+async def test_a_backend_from_before_the_largest_counted(backend):
+    """It does not say which budget is the largest. Someone in one group has the budget of it all the same."""
+    backend.budgets = [budget("user", 10), budget("group", 50, team_id="developers")]
+    backend.owners = {KEY: ["HONG", "", ["glm-5", "developers"]]}
+    assert [b.nanos for b in await budgets_for("sk-hong", ["A"])] == [50]
 
 
 async def test_other_subjects_do_not_apply(backend):

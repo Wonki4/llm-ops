@@ -43,6 +43,9 @@ _GATHER_AGING = 1.0  # owners to check again are collected for this long
 
 _TIMEOUT = httpx.Timeout(3.0, connect=1.0)
 
+Whose = tuple[str, str, str, str]  # whose rule it is: scope, team, user and key
+Candidates = list[list[Whose]]  # most specific first. Of several in one step the largest counts.
+Rate = tuple[int | None, int | None]  # RPM and TPM
 _ANYONE = ("", "", "")
 ALL_MODELS = "*"  # a limit or a budget over all models together
 
@@ -125,7 +128,7 @@ async def rules_for(key: str, name: str) -> list[Limit]:
     for model in models:
         of_model = rules.of_model[model]
         for scope, subject, candidates in rules.subjects(key_hash, owner):
-            rpm, tpm = next((of_model[c] for c in candidates if c in of_model), (None, None))
+            rpm, tpm = _largest_rate([of_model[whose] for whose in next(_that_have(candidates, of_model), [])])
             if rpm is not None or tpm is not None:
                 limits.append(Limit(scope, subject, model, rpm, tpm, part))
     return limits
@@ -140,6 +143,21 @@ async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     if not models or (owner := await owner_of(key)) is None:
         return []
     return rules.budgets_of(hash_key(key), owner, models, time())
+
+
+def _that_have(candidates: Candidates, of_model: Container[Whose]) -> Iterator[list[Whose]]:
+    """The steps with a rule for the model, each without those that have none."""
+    for step in candidates:
+        if found := [whose for whose in step if whose in of_model]:
+            yield found
+
+
+def _largest_rate(rates: Sequence[Rate]) -> Rate:
+    """RPM and TPM each for itself. None is no limit, so it is the largest."""
+    if not rates:
+        return None, None
+    rpms, tpms = zip(*rates, strict=True)
+    return None if None in rpms else max(rpms), None if None in tpms else max(tpms)
 
 
 def _with_rules(names: Sequence[str], rules: "Rules", of_model: Container[str]) -> list[str]:
@@ -206,9 +224,9 @@ async def ask_backend(
 
 @dataclass(frozen=True)
 class Rules:
-    # Limits and budgets by model, then by (scope, team, user, key).
-    of_model: dict[str, dict[tuple[str, str, str, str], tuple[int | None, int | None]]]
-    budgets: dict[str, dict[tuple[str, str, str, str], tuple[int | None, str]]]  # money and cycle
+    # Limits and budgets by model, then by whose they are.
+    of_model: dict[str, dict[Whose, Rate]]
+    budgets: dict[str, dict[Whose, tuple[int | None, str]]]  # money and cycle
     # What LiteLLM serves, by each of the names it takes for it.
     models: frozenset[str]
     by_deployment_id: dict[str, str]
@@ -216,7 +234,8 @@ class Rules:
     # By deployment id: dollars per token for input, output, cache read and cache write.
     prices: dict[str, tuple[float, ...]]
     windows: dict[str, list[Window]]  # by cycle: this one and the next ones
-    groups: dict[str, int]  # the access groups that have rules, and which of them counts first
+    groups: frozenset[str]  # the access groups that have rules
+    places: dict[str, dict[str, int]]  # by model: which of these groups has the largest budget, from 0
     input_rules: dict[str, InputRule]  # by the model that is called
     takes_costs: bool  # a backend older than this gateway does not
     read_at: float
@@ -237,32 +256,35 @@ class Rules:
         """The one ``now`` is in. None when the backend has been away for too long to know."""
         return next((w for w in self.windows.get(cycle, []) if now < w.ends_at), None)
 
-    def subjects(self, key_hash: str, owner: Owner) -> Iterator[tuple[str, str, list[tuple[str, str, str, str]]]]:
-        """What a call counts for: the scope, the subject its counter belongs to, and whose rule it takes as
-        (scope, team, user, key), most specific first. The backend's ``pick`` does the same for the screens.
+    def subjects(self, key_hash: str, owner: Owner) -> Iterator[tuple[str, str, Candidates]]:
+        """What a call counts for: the scope, the subject its counter belongs to, and whose rule it takes. The
+        backend's ``pick`` does the same for the screens.
         """
         user, team = owner.user, owner.team
         if user and not team:  # personal keys only
-            groups = sorted((g for g in owner.groups if g in self.groups), key=self.groups.__getitem__)
             # A group's rule has the name of the group in the place of the team.
-            yield "user", user, [("user", "", user, ""), *(("group", g, "", "") for g in groups), ("user", *_ANYONE)]
+            groups = [("group", name, "", "") for name in owner.groups if name in self.groups]
+            yield "user", user, [[("user", "", user, "")], groups, [("user", *_ANYONE)]]
         if user and team:
-            of_team = ("team_user", team, user, ""), ("team_user", team, "", "")
-            yield "team_user", f"{team}:{user}", [*of_team, ("team_user", *_ANYONE)]
-        yield "key", key_hash, [("key", "", "", key_hash), ("key", *_ANYONE)]
+            of_team = [("team_user", team, user, "")], [("team_user", team, "", "")]
+            yield "team_user", f"{team}:{user}", [*of_team, [("team_user", *_ANYONE)]]
+        yield "key", key_hash, [[("key", "", "", key_hash)], [("key", *_ANYONE)]]
         if team:
-            yield "team", team, [("team", team, "", ""), ("team", *_ANYONE)]
+            yield "team", team, [[("team", team, "", "")], [("team", *_ANYONE)]]
 
     def budgets_of(self, key_hash: str, owner: Owner | None, models: Sequence[str], now: float) -> list[Budget]:
         """The budgets of these models that hold whoever has the key. Without an owner those of the key alone."""
         subjects = list(self.subjects(key_hash, owner or Owner("", "")))
         budgets, part = [], part_for(key_hash, owner)
         for model in models:
-            of_model = self.budgets.get(model, {})
+            of_model, places = self.budgets.get(model, {}), self.places.get(model, {})
             for scope, subject, candidates in subjects:
-                nanos, cycle = next((of_model[c] for c in candidates if c in of_model), (None, ""))
+                if not (found := next(_that_have(candidates, of_model), None)):
+                    continue
+                # Several are groups. The backend says which is the largest, whatever their periods.
+                nanos, cycle = of_model[min(found, key=lambda whose: places.get(whose[1], inf))]
                 if nanos is not None and (window := self.window(cycle, now)):
-                    budgets.append(Budget(scope, subject, model, nanos, candidates[0][1:], window, part))
+                    budgets.append(Budget(scope, subject, model, nanos, candidates[0][0][1:], window, part))
         return budgets
 
     def meant_by(self, name: str) -> list[str]:
@@ -346,13 +368,27 @@ async def _read_rules() -> None:
             cycle: [Window(name, float(start), float(end), says) for name, start, end, says in found]
             for cycle, found in answer.get("windows", {}).items()
         }
-        groups = {name: place for place, name in enumerate(answer.get("groups", []))}
+        rules = *answer["rules"], *answer.get("budgets", [])
+        groups = frozenset(intern(r["team_id"]) for r in rules if r["scope"] == "group")
+        ranked = answer.get("budget_groups", {})  # a backend older than this gateway sends none
+        places = {model: {name: place for place, name in enumerate(names)} for model, names in ranked.items()}
         input_rules = {  # a backend older than this gateway sends none
             model: InputRule(*(steps and tuple((up_to, m) for up_to, m in steps) for steps in (r["text"], r["media"])))
             for model, r in answer.get("input_rules", {}).items()
         }
         takes_costs = "budgets" in answer
-        return Rules(dict(of_model), dict(budgets), *known, prices, windows, groups, input_rules, takes_costs, asked_at)
+        return Rules(
+            dict(of_model),
+            dict(budgets),
+            *known,
+            prices,
+            windows,
+            groups,
+            places,
+            input_rules,
+            takes_costs,
+            asked_at,
+        )
 
     try:
         _rules = await ask_backend("GET", "rate-limits", read) or _rules

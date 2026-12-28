@@ -221,7 +221,6 @@ async def test_the_budget_can_be_used_up_by_trying_again(upstreams, redis):
 async def test_nobody_is_refused_for_a_moment_with_the_budget_of_a_group_they_have_left(upstreams, redis):
     """Like a budget that is used up: who the key belongs to is looked at once more before."""
     backend = upstreams.backend
-    backend.groups = ["small", "large"]
     backend.budgets = [budget("group", DOLLAR, team_id="small"), budget("group", 100 * DOLLAR, team_id="large")]
     backend.owners = {KEY: ["HONG", "", ["small"]]}
     answer = Waiting()

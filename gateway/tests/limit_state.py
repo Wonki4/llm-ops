@@ -46,7 +46,8 @@ class PlayedBackend:
         }
         self.owners: dict[str, list | None] = {}  # user, team, and what the person was given
         self.input_rules: dict[str, dict] | None = {}  # None is a backend from before them
-        self.groups: list[str] | None = None  # those with values, in order. None is a backend from before them.
+        # By model: the groups with a budget, the largest first. None is a backend from before that.
+        self.budget_groups: dict[str, list[str]] | None = None
         self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model, or with the window first
         self.asked_totals: list[list[tuple[str, ...]]] = []
         self.asked_windows: list[set[str]] = []
@@ -77,8 +78,8 @@ class PlayedBackend:
             answer = {"rules": self.rules, "names": self.names}
             if self.input_rules is not None:
                 answer["input_rules"] = self.input_rules
-            if self.groups is not None:
-                answer["groups"] = self.groups
+            if self.budget_groups is not None:
+                answer["budget_groups"] = self.budget_groups
             if self.windows is not None:  # otherwise a backend from before the budgets
                 answer |= {"budgets": self.budgets, "prices": self.prices, "windows": self.windows}
         elif (request.method, request.url.path) == ("POST", "/api/external/key-owners"):

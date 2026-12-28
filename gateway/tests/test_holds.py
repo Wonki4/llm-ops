@@ -25,7 +25,7 @@ def nothing_known():
 def rules(prices=None, by_deployment_id=None, by_target=None):
     by_deployment_id = {"a1": "A", "a2": "A", "b1": "B"} if by_deployment_id is None else by_deployment_id
     prices = {"a1": DEAR, "a2": CHEAP, "b1": CHEAP} if prices is None else prices
-    return Rules({}, {}, frozenset("AB"), by_deployment_id, by_target or {}, prices, {}, {}, {}, True, 0.0)
+    return Rules({}, {}, frozenset("AB"), by_deployment_id, by_target or {}, prices, {}, frozenset(), {}, {}, True, 0.0)
 
 
 def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), who=WHO):

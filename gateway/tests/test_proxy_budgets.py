@@ -102,7 +102,7 @@ async def test_personal_and_team_keys_have_their_own_budget(upstreams, redis):
 
 async def test_the_budget_of_a_group_is_for_each_person_in_it(upstreams, redis):
     backend = upstreams.backend
-    backend.groups = ["developers", "everyone"]
+    backend.budget_groups = {"A": ["developers", "everyone"]}
     backend.budgets = [
         budget("user", 5 * DOLLAR),
         budget("group", ON_A, team_id="everyone"),
