@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
+from app.services.group_values import largest
 from app.services.personal_access import grant_entries
 
 logger = logging.getLogger(__name__)
@@ -30,23 +31,24 @@ class Caller:
     user_id: str
     team_id: str
     key_hash: str
-    groups: tuple[str, ...] = ()  # the person's access groups, the one that counts most first
+    groups: tuple[str, ...] = ()  # the person's access groups
 
 
-def _candidates(scope: str, caller: Caller) -> list[tuple[str, str, str, str]]:
+def _candidates(scope: str, caller: Caller) -> list[list[tuple[str, str, str, str]]]:
     """Whose rules may count, as (scope, team_id, user_id, key_hash), most specific first. Empty when the scope
-    has no subject here. A group's rule is about one person, with the name of the group in the team_id.
+    has no subject here. A group's rule is about one person, with the name of the group in the team_id. Those of
+    all their groups are together: the largest counts.
     """
     team, user, key = caller.team_id, caller.user_id, caller.key_hash
-    default = (scope, "", "", "")
+    default = [(scope, "", "", "")]
     if scope == "user":  # Personal keys only. A team key has the limits of its team.
         groups = [("group", name, "", "") for name in caller.groups]
-        return [(scope, "", user, ""), *groups, default] if user and not team else []
+        return [[(scope, "", user, "")], groups, default] if user and not team else []
     if scope == "team_user":
-        return [(scope, team, user, ""), (scope, team, "", ""), default] if team and user else []
+        return [[(scope, team, user, "")], [(scope, team, "", "")], default] if team and user else []
     if scope == "key":
-        return [(scope, "", "", key), default] if key else []
-    return [(scope, team, "", ""), default] if team else []
+        return [[(scope, "", "", key)], default] if key else []
+    return [[(scope, team, "", "")], default] if team else []
 
 
 class Rule(Protocol):
@@ -66,9 +68,9 @@ def pick(rules: Iterable[R], caller: Caller) -> dict[str, R]:
     by_subject = {(r.scope, r.team_id, r.user_id, r.key_hash): r for r in rules}
     picked = {}
     for scope in SCOPES:
-        for subject in _candidates(scope, caller):
-            if rule := by_subject.get(subject):
-                picked[scope] = rule
+        for subjects in _candidates(scope, caller):
+            if found := [by_subject[subject] for subject in subjects if subject in by_subject]:
+                picked[scope] = largest(found)
                 break
     return picked
 

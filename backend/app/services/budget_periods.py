@@ -58,6 +58,13 @@ def _number(period: str) -> int:
     return int(re.match(r"\d+", period).group())
 
 
+def hours_in(period: str) -> int:
+    """How long it is, with a month as LiteLLM counts it: 30 days."""
+    if period == MONTH:
+        return _AS_MONTH * 24
+    return _number(period) * (1 if period.endswith("h") else 24)
+
+
 def is_period(value: Any) -> bool:
     if value == MONTH:
         return True

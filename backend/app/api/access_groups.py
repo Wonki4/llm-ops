@@ -25,10 +25,10 @@ from app.db.session import get_db, get_litellm_db
 from app.services.access_group_settings import (
     forget_group,
     forget_group_for_later,
-    group_order,
     groups_kept_here,
     groups_with_values,
-    save_order,
+    kept_groups,
+    save_names,
 )
 from app.services.group_members import add, add_ahead, page_of, remove
 from app.services.personal_access import (
@@ -43,7 +43,6 @@ from app.services.personal_access import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/access-groups", tags=["access-groups"])
-order_router = APIRouter(tags=["access-groups"])  # below the prefix its path would be the name of a group
 
 Search = Annotated[str, Query(max_length=128)]
 Page = Annotated[int, Query(ge=1)]
@@ -91,9 +90,9 @@ async def _catalog(litellm: LiteLLMClient) -> _Catalog:
     return _Catalog(await litellm.get_model_info())
 
 
-async def _in_order(db: AsyncSession, catalog: _Catalog) -> list[str]:
-    """Every group: LiteLLM's, and those it lost with their last model."""
-    return (await group_order(db)).sort({*catalog.groups, *await groups_kept_here(db)})
+async def _all_groups(db: AsyncSession, catalog: _Catalog) -> list[str]:
+    """LiteLLM's, and those it lost with their last model. By name."""
+    return sorted({*catalog.groups, *await groups_kept_here(db)})
 
 
 async def _models_of(db: AsyncSession, catalog: _Catalog, group: str) -> dict[str, bool]:
@@ -172,12 +171,12 @@ async def list_access_groups(
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
 ) -> dict:
-    """Every group in order (with its models, locked ones marked) and every model (editable = has a DB deployment)."""
+    """Every group (with its models, locked ones marked) and every model (editable = has a DB deployment)."""
     catalog = await _catalog(litellm)
     sql = 'SELECT entry, COUNT(*) AS n FROM "LiteLLM_UserTable", unnest(models) AS entry GROUP BY entry'
     counts = {r["entry"]: r["n"] for r in await _fetch(litellm_db, sql)}
-    default, with_values = (await group_order(db)).default, await groups_with_values(db)
-    members = {name: sorted(catalog.groups.get(name, {}).items()) for name in await _in_order(db, catalog)}
+    default, with_values = (await kept_groups(db)).default, await groups_with_values(db)
+    members = {name: sorted(catalog.groups.get(name, {}).items()) for name in await _all_groups(db, catalog)}
     groups = [
         {
             "name": name,
@@ -191,30 +190,6 @@ async def list_access_groups(
     ]
     models = [{"model_name": name, **info} for name, info in sorted(catalog.models.items())]
     return {"groups": groups, "models": models}
-
-
-class GroupNames(BaseModel):
-    names: list[str]
-
-
-@order_router.put("/api/admin/access-group-order")
-async def save_access_group_order(
-    body: GroupNames,
-    admin: CustomUser = Depends(require_super_user),
-    litellm: LiteLLMClient = Depends(get_litellm_client),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """The first group that sets a value counts for someone in several.
-
-    Names that are gone are dropped, and groups the sender did not know of keep their order behind the others.
-    """
-    catalog = await _catalog(litellm)
-    current, default = await _in_order(db, catalog), (await group_order(db)).default
-    sent = [name for name in dict.fromkeys(body.names) if name in current]
-    names = sent + [name for name in current if name not in sent]
-    await save_order(db, [name for name in names if name != default], admin.user_id)
-    await db.commit()
-    return {"names": await _in_order(db, catalog)}
 
 
 @router.get("/model-users")
@@ -297,7 +272,7 @@ async def create_access_group(
 ) -> dict:
     """A new group comes behind the others, and before the one everybody gets."""
     catalog = await _catalog(litellm)
-    name, others = body.name.strip(), await _in_order(db, catalog)
+    name, others = body.name.strip(), await _all_groups(db, catalog)
     if name in others:
         raise HTTPException(status_code=409, detail=f"access group {name!r} already exists")
     try:
@@ -312,8 +287,7 @@ async def create_access_group(
     except httpx.HTTPStatusError as e:
         raise _litellm_error(e)
     await forget_group_for_later(db, name)
-    default = (await group_order(db)).default
-    await save_order(db, [*(other for other in others if other != default), name], admin.user_id)
+    await save_names(db, sorted([*others, name]), admin.user_id)
     await db.commit()
     return {"name": name, "model_names": models}
 
@@ -378,9 +352,8 @@ async def delete_access_group(
     """Remove the group from its models, then from every user's grant, then its budgets and limits: what is
     left of a deleted name would come back to life if a group of that name were created again."""
     catalog = await _catalog(litellm)
-    order = await group_order(db)
     await _models_of(db, catalog, group)
-    if group == order.default:
+    if group == (await kept_groups(db)).default:
         raise HTTPException(409, "This group is given to everyone; choose another default group first")
     if catalog.locked(group):
         raise HTTPException(
@@ -392,7 +365,7 @@ async def delete_access_group(
     if assigned_teams:
         raise HTTPException(409, "Remove this group's team assignments before deleting it")
     if group in catalog.groups:
-        await save_order(db, [name for name in await _in_order(db, catalog) if name != order.default], admin.user_id)
+        await save_names(db, await _all_groups(db, catalog), admin.user_id)
         await db.commit()
         try:
             await litellm.delete_access_group(group)

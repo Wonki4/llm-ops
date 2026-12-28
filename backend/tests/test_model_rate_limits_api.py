@@ -14,7 +14,7 @@ from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_user import GlobalRole
 from app.jobs.apply_cost_schedule import schedule_tz
 from app.main import app
-from app.services.access_group_settings import save_default, save_order
+from app.services.access_group_settings import save_default
 from app.services.budget_periods import today
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
@@ -206,17 +206,26 @@ async def test_the_gateway_gets_the_owners_of_many_keys_at_once(gateway, db):
     assert await owners() == of_teams | {KEY2: ["HONG", "", []]}
 
 
-async def test_the_gateway_gets_the_groups_with_values_in_order(gateway, db):
+async def test_the_gateway_gets_the_groups_with_the_largest_budget_first(gateway, db):
     sign_in(person("nobody"), db)
     app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=[]))
-    assert (await gateway.get("/api/external/rate-limits")).json()["groups"] == []
-    await put(db, scope="group", team_id="b", rpm=1)
-    db.add(CustomModelBudget(model="A", scope="group", team_id="a", nanos=1))
-    db.add(CustomModelBudget(model="A", scope="group", team_id="everyone", nanos=1))
+    answer = (await gateway.get("/api/external/rate-limits")).json()
+    assert (answer["groups"], answer["budget_groups"]) == ([], {})
+    await put(db, scope="group", team_id="only-rpm", rpm=1)
+    for model, group, nanos, period in (
+        ("A", "a", 100, "1mo"),
+        ("A", "b", 5, "1d"),
+        ("A", "everyone", 3, "1d"),
+        ("B", "a", None, "1mo"),
+        ("B", "b", 9, "1mo"),
+    ):
+        db.add(CustomModelBudget(model=model, scope="group", team_id=group, nanos=nanos, period=period))
+    db.add(CustomModelBudget(model="A", scope="team", team_id="team-x", nanos=1000))
     await db.commit()
     await save_default(db, "everyone", "ADMIN")
-    await save_order(db, ["without-a-value", "b"], "ADMIN")
-    assert (await gateway.get("/api/external/rate-limits")).json()["groups"] == ["b", "a", "everyone"]
+    answer = (await gateway.get("/api/external/rate-limits")).json()
+    assert answer["budget_groups"] == {"A": ["b", "a", "everyone"], "B": ["a", "b"]}
+    assert answer["groups"] == ["a", "b", "everyone", "only-rpm"], "for a gateway from before the largest counted"
 
 
 @pytest.mark.parametrize("key_hashes", [["sk-a-raw-key"], [KEY1] * 1001])

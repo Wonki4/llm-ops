@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost as Boost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.access_group_settings import GROUP, groups_of
+from app.services.access_group_settings import GROUP, granted_to
 from app.services.litellm_totals import Totals, members_totals, members_with_own_values, totals_of
 from app.services.member_budget_boost import active_boost
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, spent_in
@@ -149,7 +149,7 @@ async def _over_all_models(
 ) -> dict[Subject, dict[str, Any]]:
     """What applies to each over all models, as the first row of its own table says."""
     people = [s.user_id for s in subjects if s.scope == "user"]
-    groups = await groups_of(db, litellm_db, people) if people else {}
+    groups = await granted_to(litellm_db, people) if people else {}
     budgets, rates = [await rules_of(db, table, subjects, ALL_MODELS, groups) for table in (Budget, RateLimit)]
     found, at = {}, datetime.now(UTC)
     for subject in subjects:

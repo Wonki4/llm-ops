@@ -42,7 +42,7 @@ async def list_model_groups(user, db):
 async def add_to_model_group(model_name, group, create_if_missing, user, db):
     litellm = get_litellm_client()
     catalog = await access_groups._catalog(litellm)
-    if group in await access_groups._in_order(db, catalog):
+    if group in await access_groups._all_groups(db, catalog):
         members = list(catalog.groups.get(group, ()))
         if model_name in members:
             return {"group": group, "model_name": model_name, "status": "already", "models": members}

@@ -17,7 +17,7 @@ from app.auth.deps import get_current_user
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.access_group_settings import groups_of
+from app.services.access_group_settings import granted_to
 from app.services.budget_periods import MONTH, window
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spent_in
 from app.services.model_rate_limits import Caller, pick, source_of, team_names
@@ -141,7 +141,7 @@ async def list_mine(
     user_id = user.litellm_user_id or user.user_id
     keys, teams = await _keys_and_teams(litellm_db, user_id)
     if team_id is None:
-        groups = (await groups_of(db, litellm_db, [user_id]))[user_id]
+        groups = tuple((await granted_to(litellm_db, [user_id])).get(user_id, ()))
         person = Caller(user_id=user_id, team_id="", key_hash="", groups=groups)
         shown = [_Shown(Subject("user", user_id=user_id), person)]
         for key, alias in keys.items():

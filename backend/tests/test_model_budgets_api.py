@@ -7,7 +7,6 @@ import pytest
 from sqlalchemy import text
 
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
-from app.services.access_group_settings import save_order
 from app.services.model_budgets import SpendRow, add_spend
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
@@ -64,10 +63,10 @@ async def test_a_user_sees_spend_beside_budgets(client, db):
     ]
 
 
-async def test_a_user_in_two_groups_has_the_budget_of_the_first(client, db):
+async def test_a_user_in_two_groups_has_the_larger_budget(client, db):
     await put(db, budget=10)
     await put(db, scope="group", budget=50, team_id="developers")
-    await put(db, scope="group", budget=80, team_id="researchers")
+    await put(db, scope="group", budget=20, team_id="researchers")
     await db.execute(
         text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{developers,researchers}')""")
     )
@@ -80,7 +79,7 @@ async def test_a_user_in_two_groups_has_the_budget_of_the_first(client, db):
         return seen(mine)
 
     assert await shown() == [row("glm-5", 12, 50, "group")]
-    await save_order(db, ["researchers", "developers"], "ADMIN")
+    await db.execute(text("UPDATE custom_model_budget SET nanos = 80e9 WHERE team_id = 'researchers'"))
     assert await shown() == [row("glm-5", 12, 80, "group")]
     await put(db, budget=200, user_id="HONG")
     assert await shown() == [row("glm-5", 12, 200, "exception")]

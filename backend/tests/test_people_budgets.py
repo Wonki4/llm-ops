@@ -11,7 +11,6 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_user import GlobalRole
 from app.main import app
 from app.services import model_budgets, people_budgets
-from app.services.access_group_settings import save_order
 from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend
 from app.services.people_budgets import count_people, crowded, list_people, people_rows
 from tests.conftest import person, sign_in
@@ -82,17 +81,41 @@ async def test_the_default_the_group_and_the_own_value(db):
     assert await shares(db) == {"A": 2}
 
 
-async def test_the_group_that_is_higher_in_the_list_counts(db):
-    await known(db, "A", ["dev", "ml"])
-    await used(db, "A", 9)
+async def test_the_largest_of_several_groups_counts(db):
+    for user_id, models in {"A": ["dev", "ml"], "B": ["ml", "dev"], "C": ["dev"]}.items():
+        await known(db, user_id, models)
+        await used(db, user_id, 9)
     await budget(db, group("dev"), "*", 10)
     await budget(db, group("ml"), "*", 100)
-    await save_order(db, ["ml", "dev"], "ADMIN")
-    assert shown(await row_of(db)) == (9, 100, "*", "group", "ml")
-    assert await shares(db) == {}
-    await save_order(db, ["dev", "ml"], "ADMIN")
-    assert shown(await row_of(db)) == (9, 10, "*", "group", "dev")
+    for user_id in "AB":
+        assert shown(await row_of(db, user_id)) == (9, 100, "*", "group", "ml")
+    assert await shares(db) == {"C": 0.9}
+
+
+async def test_the_largest_is_by_what_a_day_allows(db):
+    await known(db, "A", ["dev", "ml"])
+    await used(db, "A", 4.5)
+    await used(db, "A", 80, ago=timedelta(days=2))
+    await budget(db, group("dev"), "*", 100)
+    await budget(db, group("ml"), "*", 5, period="1d")
+    assert shown(await row_of(db)) == (4.5, 5, "*", "group", "ml")
     assert await shares(db) == {"A": 0.9}
+
+
+async def test_each_model_and_tpm_and_rpm_have_their_own_largest(db):
+    await known(db, "A", ["dev", "ml"])
+    await used(db, "A", 4)
+    await budget(db, group("dev"), "*", 10)
+    await budget(db, group("ml"), "*", 8)
+    await budget(db, group("dev"), "glm-5", 3)
+    await budget(db, group("ml"), "glm-5", 5)
+    await limit(db, group("dev"), "*", tpm=500, rpm=5)
+    await limit(db, group("ml"), "*", tpm=100, rpm=60)
+    row = await row_of(db)
+    assert shown(row) == (4, 5, "glm-5", "group", "ml")
+    assert shown(row["total"], "spent", "budget", "source", "group") == (4, 10, "group", "dev")
+    assert (row["tpm"], row["rpm"]) == (500, 60)
+    assert await shares(db) == {"A": 0.8}
 
 
 async def test_the_fullest_budget_is_the_one_shown(db):
@@ -243,7 +266,8 @@ async def test_finding_everybody_agrees_with_looking_at_each(db):
     names = [f"P{i:03}" for i in range(300)]
     groups = ["dev", "ml", "ops"]
     rules = {(EVERYONE, "*", 10), (EVERYONE, "m1", 3), (EVERYONE, "m2", None), (EVERYONE, "m3", 0)}
-    rules |= {(group("dev"), "*", 40), (group("dev"), "m1", 2), (group("ml"), "*", None), (group("ops"), "m2", 4)}
+    rules |= {(group("dev"), "*", 40), (group("dev"), "m1", 2), (group("ml"), "*", 45), (group("ops"), "m2", 4)}
+    rules |= {(group("ops"), "*", 12), (group("ml"), "m1", 4), (group("ml"), "m2", None), (group("dev"), "m2", 1)}
     rules |= {
         (someone(name), chance.choice(["*", "m1", "m2"]), chance.choice([None, 0, 2, 6, 25]))
         for name in chance.sample(names, 60)
@@ -254,7 +278,7 @@ async def test_finding_everybody_agrees_with_looking_at_each(db):
             seen.add((subject, model))
             await budget(db, subject, model, dollars, chance.choice(["1mo", "7d", "1d", "6h"]))
     for name in names:
-        models = [*chance.sample(groups, chance.choice([0, 0, 1, 2])), "standard"]
+        models = [*chance.sample(groups, chance.choice([0, 1, 2, 3])), "standard"]
         old = {"max_budget": 20.0, "spend": chance.uniform(0, 30)} if chance.random() < 0.2 else {}
         await known(db, name, models if chance.random() < 0.95 else ["no-default-models"], **old)
     rows = [

@@ -96,7 +96,7 @@ def test_a_group_sits_between_the_person_and_the_default():
     assert rpms(rules, kim) == {"user": 10}
     assert rpms(rules, replace(kim, groups=("developers",))) == {"user": 50}
     assert rpms(rules, replace(kim, groups=("researchers", "developers"))) == {"user": 60}
-    assert rpms(rules, replace(kim, groups=("developers", "researchers"))) == {"user": 50}
+    assert rpms(rules, replace(kim, groups=("developers", "researchers"))) == {"user": 60}, "the larger one"
     assert rpms(rules, replace(kim, groups=("without-a-value", "researchers"))) == {"user": 60}
     assert rpms(rules, replace(PERSONAL, groups=("developers",))) == {"user": 200}
 

@@ -14,9 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.access_group_settings import GROUP, group_order
+from app.services.access_group_settings import GROUP
 from app.services.budget_periods import MONTH, Window, known_period, window
 from app.services.group_members import people_called
+from app.services.group_values import by_size
 from app.services.litellm_totals import Totals, people_totals
 from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, people_over, spent_in
 from app.services.own_limits import known_people, subjects_with_own
@@ -116,8 +117,7 @@ async def people_rows(
     """The fullest budget of each person, their TPM and RPM, and where these come from."""
     people, at = {user_id: Subject("user", user_id=user_id) for user_id in user_ids}, at or _now()
     totals = await people_totals(litellm_db, people)
-    order = await group_order(db)
-    groups = {user_id: order.sort(grant_entries(now.models)) for user_id, now in totals.items()}
+    groups = {user_id: grant_entries(now.models) for user_id, now in totals.items()}
     budgets = await rules_of(db, Budget, people.values(), groups=groups)
     rates = await rules_of(db, RateLimit, people.values(), groups=groups)
     raises = await raises_of(db, at, people)
@@ -183,11 +183,6 @@ async def _near_an_old_budget(litellm_db: AsyncSession, at: datetime) -> list[st
     return list(rows)
 
 
-def _line(user_id: str, groups: Iterable[str]) -> list[tuple[str, str, str]]:
-    """Whose rule counts, the first one first: scope, group and person."""
-    return [("user", "", user_id), *((GROUP, name, "") for name in groups), ("user", "", "")]
-
-
 async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | None = None) -> list[Crowded]:
     """Everybody with personal access who spent ``NEAR`` of a budget or more, the fullest first.
 
@@ -198,19 +193,31 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
         (rule.scope, rule.team_id, rule.user_id, rule.model): rule
         for rule in await db.scalars(select(Budget).where(Budget.scope.in_(["user", GROUP])))
     }
-    raises, order = await raises_of(db, at), await group_order(db)
+    of_groups: dict[str, dict[str, Budget]] = defaultdict(dict)
+    for (scope, group, _, model), rule in rules.items():
+        if scope == GROUP:
+            of_groups[model][group] = rule
+    places = {model: {name: i for i, name in enumerate(by_size(found))} for model, found in of_groups.items()}
+    raises = await raises_of(db, at)
     people: dict[str, Totals] = {}
-    lines: dict[str, list[tuple[str, str, str]]] = {}  # of those with personal access
+    groups: dict[str, list[str]] = {}  # of those with personal access
 
     async def look_up(user_ids: set[str]) -> None:
         new = user_ids - people.keys()
         people.update(await people_totals(litellm_db, new) if new else {})
         for user_id in new & people.keys():
             if has_grant(people[user_id].models):
-                lines[user_id] = _line(user_id, order.sort(grant_entries(people[user_id].models)))
+                groups[user_id] = grant_entries(people[user_id].models)
 
     def applied(user_id: str, model: str) -> Budget | None:
-        return next((rule for who in lines.get(user_id, ()) if (rule := rules.get((*who, model)))), None)
+        if user_id not in groups:
+            return None
+        if own := rules.get(("user", "", user_id, model)):
+            return own
+        place = places.get(model, {})
+        if theirs := [name for name in groups[user_id] if name in place]:
+            return of_groups[model][min(theirs, key=place.__getitem__)]
+        return rules.get(("user", "", "", model))
 
     least: dict[Window, dict[str, int]] = defaultdict(dict)
     own: dict[Window, dict[tuple[str, str], int]] = defaultdict(dict)
@@ -240,7 +247,7 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
         if window_of(rule, at) == of_time and (one := _held(model, rule, nanos, of_time, raises.get((user_id, model)))):
             held[user_id].append(one)
     found = []
-    for user_id in lines:
+    for user_id in groups:
         total = applied(user_id, ALL_MODELS)
         # What is spent is among the others. This one says whether nothing is allowed at all.
         total = _held(ALL_MODELS, total, 0, window_of(total, at), raises.get((user_id, ALL_MODELS)))

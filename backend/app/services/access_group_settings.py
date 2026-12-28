@@ -1,7 +1,6 @@
-"""What the portal keeps about access groups: their order, and the one everybody gets.
+"""What the portal keeps about access groups: their names, and the one everybody gets.
 
-Someone in several groups has the value of the first one that sets it. The group everybody gets is the last,
-or no other group would ever count. The members themselves are in LiteLLM (``LiteLLM_UserTable.models``).
+Their values are among the budgets and limits. The members themselves are in LiteLLM (``LiteLLM_UserTable.models``).
 """
 
 import json
@@ -17,17 +16,12 @@ from app.services.personal_access import grant_entries
 
 GROUP = "group"  # the scope of a group's rules. Its name is in their team_id.
 
-_ORDER, _DEFAULT = "access_group_order", "default_access_group"
+_NAMES, _DEFAULT = "access_group_order", "default_access_group"  # the groups had an order once
 
 
-class GroupOrder(NamedTuple):
-    listed: tuple[str, ...]  # as an admin put them
+class KeptGroups(NamedTuple):
+    names: tuple[str, ...]  # LiteLLM forgets a group with its last model, the people in it do not
     default: str | None  # the group everybody gets
-
-    def sort(self, names: Iterable[str]) -> list[str]:
-        """The listed groups, the others by name, and the one for everybody."""
-        place = {name: i for i, name in enumerate(self.listed)}
-        return sorted(set(names), key=lambda name: (name == self.default, place.get(name, len(place)), name))
 
 
 def _names(value: str | None) -> tuple[str, ...]:
@@ -38,13 +32,13 @@ def _names(value: str | None) -> tuple[str, ...]:
     return tuple(name for name in found if isinstance(name, str)) if isinstance(found, list) else ()
 
 
-async def group_order(db: AsyncSession) -> GroupOrder:
+async def kept_groups(db: AsyncSession) -> KeptGroups:
     rows = await db.execute(
-        text("SELECT key, value FROM custom_portal_settings WHERE key IN (:order, :default)"),
-        {"order": _ORDER, "default": _DEFAULT},
+        text("SELECT key, value FROM custom_portal_settings WHERE key IN (:names, :default)"),
+        {"names": _NAMES, "default": _DEFAULT},
     )
     found = {row.key: row.value for row in rows}
-    return GroupOrder(_names(found.get(_ORDER)), found.get(_DEFAULT) or None)
+    return KeptGroups(_names(found.get(_NAMES)), found.get(_DEFAULT) or None)
 
 
 async def _save(db: AsyncSession, key: str, value: str, by: str) -> None:
@@ -57,9 +51,9 @@ async def _save(db: AsyncSession, key: str, value: str, by: str) -> None:
     )
 
 
-async def save_order(db: AsyncSession, names: Iterable[str], by: str) -> None:
+async def save_names(db: AsyncSession, names: Iterable[str], by: str) -> None:
     """The caller commits, as with everything here that writes."""
-    await _save(db, _ORDER, json.dumps(list(dict.fromkeys(names))), by)
+    await _save(db, _NAMES, json.dumps(list(dict.fromkeys(names))), by)
 
 
 async def save_default(db: AsyncSession, group: str | None, by: str) -> None:
@@ -76,8 +70,8 @@ async def groups_kept_here(db: AsyncSession) -> set[str]:
 
     A deletion that broke off leaves such a group: people may still have its name.
     """
-    listed, default = await group_order(db)
-    return await groups_with_values(db) | {*listed, *([default] if default else [])}
+    names, default = await kept_groups(db)
+    return await groups_with_values(db) | {*names, *([default] if default else [])}
 
 
 async def forget_group_for_later(db: AsyncSession, group: str, models: Iterable[str] | None = None) -> bool:
@@ -96,29 +90,22 @@ async def forget_group_for_later(db: AsyncSession, group: str, models: Iterable[
 
 
 async def forget_group(db: AsyncSession, group: str) -> None:
-    """Without its rules and its place a new group of that name starts with nothing, and a model that is out of
+    """Without its rules and its name a new group of that name starts with nothing, and a model that is out of
     LiteLLM for now does not bring the name back."""
     for table in (Budget, RateLimit):
         await db.execute(delete(table).where(table.scope == GROUP, table.team_id == group))
     await forget_group_for_later(db, group)
-    listed = (await group_order(db)).listed
-    if group in listed:
+    names = (await kept_groups(db)).names
+    if group in names:
         await db.execute(
             text("UPDATE custom_portal_settings SET value = :value WHERE key = :key"),
-            {"key": _ORDER, "value": json.dumps([name for name in listed if name != group])},
+            {"key": _NAMES, "value": json.dumps([name for name in names if name != group])},
         )
 
 
 async def granted_to(litellm_db: AsyncSession, user_ids: Iterable[str]) -> dict[str, list[str]]:
-    """The groups and single models each person was given, in no order."""
+    """The groups and single models each person was given. A single model does no harm where groups are looked for."""
     rows = await litellm_db.execute(
         text('SELECT user_id, models FROM "LiteLLM_UserTable" WHERE user_id = ANY(:ids)'), {"ids": list(user_ids)}
     )
     return {row.user_id: grant_entries(row.models) for row in rows}
-
-
-async def groups_of(db: AsyncSession, litellm_db: AsyncSession, user_ids: Iterable[str]) -> dict[str, tuple[str, ...]]:
-    """The groups of each person, the first one first. Single models they were given are among them and do no harm."""
-    granted = await granted_to(litellm_db, user_ids)
-    order = await group_order(db) if any(granted.values()) else GroupOrder((), None)
-    return {user_id: tuple(order.sort(granted.get(user_id, ()))) for user_id in user_ids}

@@ -108,6 +108,22 @@ async def test_a_raise_of_one_model(portal, db, litellm):  # noqa: F811
     assert (shown["budget"], shown["raise"]) == (3, {"budget": 12.5, "until": "2026-12-30"})
 
 
+async def test_a_raise_is_of_the_largest_budget_of_several_groups(portal, db, litellm):  # noqa: F811
+    """The gateways, the table and the list all mean the same one."""
+    await budget(db, EVERYONE, "*", 1000)
+    await budget(db, group("dev"), "*", 100)
+    await budget(db, group("vip"), "*", 5, "1d")
+    answer = await lift(portal, ("*", 20))
+    assert answer.status_code == 200, answer.text
+    shown = row(answer)
+    assert (shown["budget"], shown["period"], shown["budget_from"]) == (5, "1d", "vip")
+    assert shown["raise"] == {"budget": 20, "until": "2026-12-29"}
+    assert await told(db, litellm) == [(20, "1d")]
+    assert (await people_rows(db, db, ["A"]))["A"]["budget"] == 20
+    await db.execute(text("DELETE FROM custom_model_budget WHERE team_id = 'vip'"))
+    assert await told(db, litellm) == [], "it was for a day, and now a month counts"
+
+
 async def test_a_budget_of_hours_says_the_moment(portal, db):
     await budget(db, EVERYONE, "*", 10, "6h")
     assert row(await lift(portal, ("*", 20)))["raise"] == {"budget": 20, "until": "2026-12-28T18:00:00+09:00"}

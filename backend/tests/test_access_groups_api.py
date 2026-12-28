@@ -11,12 +11,11 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.models.custom_user import GlobalRole
 from app.main import app
-from app.services.access_group_settings import GroupOrder, group_order, save_default, save_order
+from app.services.access_group_settings import KeptGroups, kept_groups, save_default, save_names
 from tests.conftest import person, sign_in
 from tests.test_group_members import access, people
 
 URL = "/api/admin/access-groups"
-ORDER = "/api/admin/access-group-order"
 ADMIN = person("ADMIN001", GlobalRole.SUPER_USER)
 
 MODEL_INFO = [
@@ -97,7 +96,6 @@ async def test_list_groups_models_and_user_counts(client, litellm):
 async def test_access_groups_are_super_user_only(client, litellm, db):
     sign_in(person("USER001"), db)
     assert (await client.get(URL)).status_code == 403
-    assert (await client.put(ORDER, json={"names": ["reasoning"]})).status_code == 403
     assert (await client.post(f"{URL}/reasoning/users", json={"user_ids": ["user009"]})).status_code == 403
 
 
@@ -105,25 +103,25 @@ async def names(client):
     return [group["name"] for group in (await client.get(URL)).json()["groups"]]
 
 
-async def test_groups_come_in_their_order_and_the_one_for_everybody_last(client, litellm, db):
-    assert await names(client) == ["legacy", "reasoning"]
-    await save_order(db, ["reasoning", "legacy"], "ADMIN")
-    assert await names(client) == ["reasoning", "legacy"]
-    await save_default(db, "reasoning", "ADMIN")
-    await value(db, "legacy")
+async def test_groups_come_by_name(client, litellm, db):
+    await save_names(db, ["reasoning", "legacy"], "ADMIN")
+    await save_default(db, "legacy", "ADMIN")
+    await value(db, "reasoning")
+    await value(db, "a")
     groups = (await client.get(URL)).json()["groups"]
     assert [(g["name"], g["is_default"], g["has_limits"]) for g in groups] == [
-        ("legacy", False, True),
-        ("reasoning", True, False),
+        ("a", False, True),
+        ("legacy", True, False),
+        ("reasoning", False, True),
     ]
 
 
 async def test_a_group_litellm_lost_is_listed_until_it_is_deleted(client, litellm, db):
     await value(db, "lost")
-    await save_order(db, ["lost", "empty"], "ADMIN")
+    await save_names(db, ["lost", "empty"], "ADMIN")
     await people(db, KIM=["lost"])
-    first = (await client.get(URL)).json()["groups"][0]
-    assert first == {
+    lost = next(g for g in (await client.get(URL)).json()["groups"] if g["name"] == "lost")
+    assert lost == {
         "name": "lost",
         "models": [],
         "locked": False,
@@ -132,22 +130,9 @@ async def test_a_group_litellm_lost_is_listed_until_it_is_deleted(client, litell
         "has_limits": True,
     }
     assert (await client.get(f"{URL}/lost/users")).json()["total"] == 1
-    assert (await names(client))[1] == "empty"
+    assert await names(client) == ["empty", "legacy", "lost", "reasoning"]
     assert (await client.delete(f"{URL}/empty")).status_code == 200
     assert "empty" not in await names(client)
-
-
-async def test_saving_the_order(client, litellm, db):
-    for group in ("a", "b", "c"):
-        await value(db, group)
-    await save_default(db, "b", "ADMIN")
-    sent = ["b", "c", "gone", "reasoning", "c"]
-    resp = await client.put(ORDER, json={"names": sent})
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {"names": ["c", "reasoning", "a", "legacy", "b"]}
-    assert await names(client) == ["c", "reasoning", "a", "legacy", "b"]
-    await save_default(db, None, "ADMIN")
-    assert (await names(client))[0] == "c", "the place of the default group is not saved"
 
 
 async def test_group_members(client, litellm):
@@ -202,11 +187,12 @@ async def test_create_group(client, litellm):
     litellm.create_access_group.assert_awaited_once_with("vision", ["qwen", "mixed"])
 
 
-async def test_a_new_group_comes_after_the_others_and_before_the_one_for_everybody(client, litellm, db):
+async def test_with_a_new_group_all_are_remembered(client, litellm, db):
+    """One that loses its last model later would be gone, with people who still have its name."""
     await save_default(db, "legacy", "ADMIN")
     await value(db, "zeta")
     await client.post(URL, json={"name": "alpha", "model_names": ["qwen"]})
-    assert await group_order(db) == GroupOrder(("reasoning", "zeta", "alpha"), "legacy")
+    assert await kept_groups(db) == KeptGroups(("alpha", "legacy", "reasoning", "zeta"), "legacy")
 
 
 async def test_a_group_litellm_lost_gets_models_again_and_is_not_made_twice(client, litellm, db):
@@ -278,12 +264,12 @@ async def test_delete_group_revokes_it_from_users(client, litellm, db):
     }
 
 
-async def test_a_deleted_group_leaves_no_values_and_no_place(client, litellm, db):
+async def test_a_deleted_group_leaves_no_values_and_no_name(client, litellm, db):
     await value(db, "reasoning")
     await value(db, "legacy")
-    await save_order(db, ["reasoning", "legacy"], "ADMIN")
+    await save_names(db, ["reasoning", "legacy"], "ADMIN")
     assert (await client.delete(f"{URL}/reasoning")).status_code == 200
-    assert await group_order(db) == GroupOrder(("legacy",), None)
+    assert await kept_groups(db) == KeptGroups(("legacy",), None)
     assert [row.team_id for row in await db.scalars(select(Budget))] == ["legacy"]
 
 

@@ -24,8 +24,9 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.access_group_settings import GROUP, groups_of
+from app.services.access_group_settings import GROUP, granted_to
 from app.services.budget_periods import DAY, HOURS, MONTH, MOST_DAYS, WEEK, Window, counts_days, is_period, window
+from app.services.group_values import largest, parts
 from app.services.litellm_totals import (
     NO_BUDGET,
     NO_RATE,
@@ -97,13 +98,9 @@ class Found(NamedTuple):
     other: Any = None  # what applies without the own rule
 
 
-def _line(subject: Subject, groups: Iterable[str]) -> list[Subject]:
-    """The subject and those whose rules apply to it without its own, the closest first."""
-    line = [subject]
-    if subject.scope == "team_user" and subject.user_id:
-        line.append(Subject("team_user", subject.team_id))
-    if subject.scope == "user" and subject.user_id:
-        line += [Subject(GROUP, name) for name in groups]
+def _behind(subject: Subject) -> list[Subject]:
+    """Those whose rules apply to the subject without its own and without a group's, the closest first."""
+    line = [Subject("team_user", subject.team_id)] if subject.scope == "team_user" and subject.user_id else []
     if any(subject[1:]):
         # The values of a group are for each person in it.
         line.append(Subject("user" if subject.scope == GROUP else subject.scope))
@@ -119,22 +116,29 @@ async def rules_of(
 ) -> dict[Subject, dict[str, Found]]:
     """For each subject and model its own rule, and the one that applies without it.
 
-    ``groups`` are the access groups of the people among the subjects, by user, the first one first.
+    ``groups`` are the access groups of the people among the subjects, by user. The largest value of theirs applies.
     """
-    lines = {subject: _line(subject, (groups or {}).get(subject.user_id, ())) for subject in subjects}
+    subjects, in_groups = list(subjects), defaultdict(list)
+    for subject in subjects:
+        if subject.scope == "user" and subject.user_id:
+            in_groups[subject] = [Subject(GROUP, name) for name in (groups or {}).get(subject.user_id, ())]
     names = tuple_(table.scope, table.team_id, table.user_id, table.key_hash)
-    where = [names.in_({tuple(s) for line in lines.values() for s in line})]
+    asked = {tuple(s) for subject in subjects for s in (subject, *in_groups[subject], *_behind(subject))}
+    where = [names.in_(asked)]
     if model is not None:
         where.append(table.model == model)
     by_model: dict[str, dict[Subject, R]] = defaultdict(dict)
     for rule in await db.scalars(select(table).where(*where).execution_options(populate_existing=True)):
         by_model[rule.model][Subject(rule.scope, rule.team_id, rule.user_id, rule.key_hash)] = rule
+
+    def other(subject: Subject, rules: dict[Subject, R]) -> Any:
+        if of_groups := [rules[s] for s in in_groups[subject] if s in rules]:
+            return largest(of_groups)
+        return next((rules[s] for s in _behind(subject) if s in rules), None)
+
     return {
-        subject: {
-            name: Found(rules.get(subject), next((rules[s] for s in line[1:] if s in rules), None))
-            for name, rules in by_model.items()
-        }
-        for subject, line in lines.items()
+        subject: {name: Found(rules.get(subject), other(subject, rules)) for name, rules in by_model.items()}
+        for subject in subjects
     }
 
 
@@ -208,9 +212,8 @@ def window_of(rule: Budget | None, at: datetime) -> Window:
     return window(rule.period, rule.since, at) if period_of(rule) else window(MONTH, None, at)
 
 
-def _group_of(found: Found) -> str | None:
-    """The access group whose value applies."""
-    return found.other.team_id if found.own is None and found.other and found.other.scope == GROUP else None
+def _group_of(rule: Budget | RateLimit) -> str | None:
+    return rule.team_id if rule.scope == GROUP else None
 
 
 def _budget_of(found: Found, at: datetime) -> dict:
@@ -222,19 +225,21 @@ def _budget_of(found: Found, at: datetime) -> dict:
         "own_budget": found.own is not None,
         "other_budget": found.other and dollars(found.other.nanos),
         "other_period": period_of(found.other),
-        "budget_from": _group_of(found),
+        "budget_from": _group_of(found.other) if found.own is None and found.other else None,
     }
 
 
 def _rate_of(found: Found) -> dict:
     applied = found.own or found.other
+    tpm_from, rpm_from = map(_group_of, parts(found.other)) if found.own is None and found.other else (None, None)
     return {
         "tpm": applied and applied.tpm,
         "rpm": applied and applied.rpm,
         "own_rate": found.own is not None,
         "other_tpm": found.other and found.other.tpm,
         "other_rpm": found.other and found.other.rpm,
-        "rate_from": _group_of(found),
+        "tpm_from": tpm_from,
+        "rpm_from": rpm_from,
     }
 
 
@@ -322,7 +327,7 @@ async def _table(
 ) -> dict:
     for_many = not in_litellm(subject)
     served = await models_served(litellm)
-    groups = await groups_of(db, litellm_db, [subject.user_id]) if subject.scope == "user" and subject.user_id else {}
+    groups = await granted_to(litellm_db, [subject.user_id]) if subject.scope == "user" and subject.user_id else {}
     budgets = (await rules_of(db, Budget, [subject], groups=groups))[subject]
     rates = (await rules_of(db, RateLimit, [subject], groups=groups))[subject]
     boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
@@ -492,7 +497,7 @@ async def save_rows(
 
 
 async def _budgets_of_person(db: AsyncSession, litellm_db: AsyncSession, user_id: str) -> dict[str, Found]:
-    person, groups = Subject("user", user_id=user_id), await groups_of(db, litellm_db, [user_id])
+    person, groups = Subject("user", user_id=user_id), await granted_to(litellm_db, [user_id])
     return (await rules_of(db, Budget, [person], groups=groups))[person]
 
 
@@ -691,8 +696,8 @@ async def follow_rate(
     """The same for TPM and RPM over all models. ``changed`` is what LiteLLM was given, whatever else is in it.
 
     What was not changed there stays as it applied here, and who is given just what already applies gets no value of
-    their own. ``groups`` are those of a person, the first one first. ``only_own`` is for a screen that says the
-    default goes on: it changes the value the subject has of its own, and never makes one.
+    their own. ``groups`` are those of a person. ``only_own`` is for a screen that says the default goes on: it
+    changes the value the subject has of its own, and never makes one.
     """
     names = ("tpm_limit", "rpm_limit")
     if not any(name in changed for name in names):
