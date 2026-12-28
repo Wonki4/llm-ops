@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import type { RateLimitScope } from "@/lib/model-rate-limits";
+import type { PersonalKeyRates } from "@/lib/personal-key-rates";
 import type { PeopleAsked, PeopleCounts, PersonRow } from "@/lib/people-limits";
 import type { LimitChange, LimitsTable, OwnMember, OwnSubject, RaiseChange } from "@/lib/subject-limits";
 
@@ -39,6 +40,25 @@ export function usePeople({ state, group, search, page }: PeopleAsked, pageSize:
 export function usePeopleCounts() {
   const path = "/api/admin/limits/people/summary";
   return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<PeopleCounts>(path) });
+}
+
+const PERSONAL_KEYS = "/api/admin/limits/personal-keys";
+
+/** Who counts TPM and RPM of personal keys, and the keys that LiteLLM has other values for. */
+export function usePersonalKeyRates(page: number, pageSize: number) {
+  const path = `${PERSONAL_KEYS}?${new URLSearchParams({ page: String(page), page_size: String(pageSize) })}`;
+  return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<PersonalKeyRates>(path), placeholderData: keepPreviousData });
+}
+
+/** `onDone` gets whether only the gateway counts from now on. */
+export function useCountPersonalKeys(onDone: (onlyGateway: boolean) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (onlyGateway: boolean) => apiFetch<PersonalKeyRates>(PERSONAL_KEYS, { method: onlyGateway ? "PUT" : "DELETE" }),
+    onSuccess: (_, onlyGateway) => onDone(onlyGateway),
+    // Also when it stopped half way, to show what is left. New keys say what they get by the settings.
+    onSettled: () => Promise.all([qc.invalidateQueries(LIMITS), qc.invalidateQueries({ queryKey: ["portal-settings"] })]),
+  });
 }
 
 /** The table of what was saved, for all that shows it. */

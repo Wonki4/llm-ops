@@ -802,6 +802,8 @@ export interface PortalSettings {
   /** Whether people may ask for a larger budget of their personal keys, and for how much at most. null is no limit. */
   personal_budget_requests_enabled: boolean;
   personal_budget_request_max: number | null;
+  /** Whether new personal keys get no TPM and RPM in LiteLLM. It is changed where the default of people is. */
+  personal_rates_only_gateway: boolean;
 }
 
 export function usePortalSettings() {

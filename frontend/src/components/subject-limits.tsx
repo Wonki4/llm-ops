@@ -6,6 +6,7 @@
 import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2, Pencil, Plus } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 import { PeriodInput, useDay, usePeriodText } from "@/components/budget-period";
@@ -18,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEndRaise, useLimitsTable, useSaveLimits, useSaveRaise } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, leavesOut, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -541,6 +542,19 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         </Table>
       </div>
       {table.left_out.length > 0 && <Note>{t("keyTotalHint")}</Note>}
+      {table.per_key && leavesOut(table.rows, edit?.values) && (
+        <Note>
+          {t.rich("perKeyHint", {
+            tpm: table.per_key.tpm.toLocaleString(),
+            rpm: table.per_key.rpm.toLocaleString(),
+            link: (text) => (
+              <Link href="/admin/finance?tab=limits&for=user#personal-key-rates" className="underline">
+                {text}
+              </Link>
+            ),
+          })}
+        </Note>
+      )}
       {asked && !shown.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
       {edit && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

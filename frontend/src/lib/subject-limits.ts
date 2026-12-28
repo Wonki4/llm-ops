@@ -70,6 +70,8 @@ export interface LimitsTable {
   boost: { budget: number; expires_at: string } | null;
   /** Of a personal key: what the total of its owner leaves out. One set for the key itself leaves out nothing. */
   left_out: string[];
+  /** What LiteLLM holds every personal key to besides, over all models. null when only the gateway counts. */
+  per_key: { tpm: number; rpm: number } | null;
   rows: LimitRow[];
 }
 
@@ -245,6 +247,11 @@ export const canTakeOut = ({ scope }: Pick<LimitsTable, "scope">, { model }: Lim
 /** All models together, and each model something is set for. An own "no limit" is, as it keeps the default from applying. */
 export function listedRows(rows: LimitRow[]): LimitRow[] {
   return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || row.outside_total || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
+}
+
+/** Whether the total of all models leaves any out, by the table or by what is ticked while it is edited. */
+export function leavesOut([total, ...models]: LimitRow[], typed?: Record<string, { outside: boolean }>): boolean {
+  return typed ? Object.values(typed).some((row) => row.outside) : !!total.without?.length || models.some((row) => row.outside_total);
 }
 
 /** TPM or RPM to send along with a budget. Null leaves it as it is: sent again, a common value would become the member's own. */

@@ -148,8 +148,10 @@ export default function CreateKeyPage({
   // Effective TPM/RPM for the to-be-created key: team override first, then global portal default.
   const teamTpm = personal ? null : teamDetail?.default_tpm_limit ?? null;
   const teamRpm = personal ? null : teamDetail?.default_rpm_limit ?? null;
-  const effectiveTpm = teamTpm ?? portalSettings?.default_tpm_limit ?? null;
-  const effectiveRpm = teamRpm ?? portalSettings?.default_rpm_limit ?? null;
+  // A personal key gets none once only the gateway counts them.
+  const ofNewKeys = personal && portalSettings?.personal_rates_only_gateway ? undefined : portalSettings;
+  const effectiveTpm = teamTpm ?? ofNewKeys?.default_tpm_limit ?? null;
+  const effectiveRpm = teamRpm ?? ofNewKeys?.default_rpm_limit ?? null;
   const tpmSource = teamTpm != null ? t("sourceTeam") : t("sourceGlobal");
   const rpmSource = teamRpm != null ? t("sourceTeam") : t("sourceGlobal");
 

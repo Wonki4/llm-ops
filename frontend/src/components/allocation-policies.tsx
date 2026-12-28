@@ -108,7 +108,7 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
                 {t("apiKeyLimitsTitle")}
               </CardTitle>
               <CardDescription>
-                {t("apiKeyLimitsDescription")}
+                {t("apiKeyLimitsDescription")} {settings.personal_rates_only_gateway && t("apiKeyLimitsNotPersonal")}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

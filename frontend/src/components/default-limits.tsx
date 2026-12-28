@@ -10,6 +10,7 @@ import Link from "next/link";
 import { usePeriodText } from "@/components/budget-period";
 import { usePageTab } from "@/components/page-tabs";
 import { PeopleCounts, PeopleLimits } from "@/components/people-limits";
+import { PersonalKeyRates } from "@/components/personal-key-rates";
 import { PersonalRequestSettings } from "@/components/personal-budget-requests-admin";
 import { Pager, SubjectLimits } from "@/components/subject-limits";
 import { Badge } from "@/components/ui/badge";
@@ -181,6 +182,7 @@ export function DefaultLimits() {
         <TabsContent key={x} value={x} className="space-y-6">
           {x === "user" && <PeopleCounts />}
           <SubjectLimits path={`/api/admin/limits/defaults/${x}`} title={t(`default_${x}`)} hint={`${t(`defaultHint_${x}`)} ${t("besideOld")}`} />
+          {x === "user" && <PersonalKeyRates />}
           {x === "user" && <GroupsWithValues />}
           {x === "user" && <PersonalRequestSettings />}
           {x === "user" ? <PeopleLimits /> : <OwnSubjects scope={x} />}

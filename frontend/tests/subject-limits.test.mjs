@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, canTakeOut, changedRate, changesOf, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, canTakeOut, changedRate, changesOf, leavesOut, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -266,4 +266,12 @@ test("only models can be taken out, and only of the total of people", () => {
 
 test("a model outside the total has a row, also without any limit", () => {
   assert.deepEqual(listedRows([...marked, row("C")]).map((x) => x.model), ["*", "A", "B"]);
+});
+
+test("a table leaves models out as soon as one is ticked", () => {
+  assert.equal(leavesOut([row("*", { without: [] }), row("A")]), false);
+  assert.equal(leavesOut([row("*", { without: ["B"] }), row("A")]), true);
+  assert.equal(leavesOut([row("*"), row("A", { outside_total: true })]), true);
+  assert.equal(leavesOut([row("*"), row("A")], { A: { outside: true } }), true);
+  assert.equal(leavesOut([row("*", { without: ["A"] }), row("A", { outside_total: true })], { "*": { outside: false }, A: { outside: false } }), false);
 });
