@@ -19,6 +19,7 @@ from app.db.session import get_db, get_litellm_db
 from app.services.access_group_settings import GROUP, groups_kept_here
 from app.services.model_budgets import Subject
 from app.services.own_limits import list_members, list_own
+from app.services.people_budgets import count_people, list_people
 from app.services.personal_access import access_groups_from_model_info
 from app.services.subject_limits import Change, models_served, read_table, save_rows
 
@@ -188,6 +189,25 @@ async def read_default(scope: Scope, tables: OfAdmin) -> dict:
 @router.put("/api/admin/limits/defaults/{scope}")
 async def save_default(scope: Scope, body: Changes, tables: OfAdmin) -> dict:
     return await tables.save(Subject(scope), body)
+
+
+@router.get("/api/admin/limits/people")
+async def read_people(
+    tables: OfAdmin,
+    state: Literal["near", "used_up", "own"] | None = None,
+    group: str = Query("", max_length=256),
+    search: str = Query("", max_length=128),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+) -> dict:
+    """People with personal keys, with the budget of each that is fullest."""
+    asked = {"state": state, "group": group, "search": search.strip(), "page": page, "page_size": page_size}
+    return await list_people(tables.db, tables.litellm_db, **asked)
+
+
+@router.get("/api/admin/limits/people/summary")
+async def read_people_summary(tables: OfAdmin) -> dict:
+    return await count_people(tables.db, tables.litellm_db)
 
 
 @router.get("/api/admin/limits/own")

@@ -1,6 +1,6 @@
 """Who has budgets or limits of their own: the members of one team, and everyone."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import NamedTuple
 
@@ -17,12 +17,12 @@ from app.services.model_rate_limits import keys_named, team_names
 from app.services.subject_limits import Found, rules_of, shown_boost, total_budget, total_rate
 
 
-class _Own(NamedTuple):
+class Own(NamedTuple):
     models: int  # single models with a value
     total: bool  # a value over all models
 
 
-async def _subjects(db: AsyncSession, *where: Callable) -> dict[Subject, _Own]:
+async def subjects_with_own(db: AsyncSession, *where: Callable) -> dict[Subject, Own]:
     """Each subject with rules of its own."""
     tables = [
         select(t.scope, t.team_id, t.user_id, t.key_hash, t.model).where(*(condition(t) for condition in where))
@@ -31,10 +31,10 @@ async def _subjects(db: AsyncSession, *where: Callable) -> dict[Subject, _Own]:
     rules = union(*tables).subquery()
     names = (rules.c.scope, rules.c.team_id, rules.c.user_id, rules.c.key_hash)
     own = func.count().filter(rules.c.model != ALL_MODELS), func.bool_or(rules.c.model == ALL_MODELS)
-    return {Subject(*row[:4]): _Own(*row[4:]) for row in await db.execute(select(*names, *own).group_by(*names))}
+    return {Subject(*row[:4]): Own(*row[4:]) for row in await db.execute(select(*names, *own).group_by(*names))}
 
 
-async def _people(db: AsyncSession, user_ids: set[str]) -> dict[str, str | None]:
+async def names_of(db: AsyncSession, user_ids: Iterable[str]) -> dict[str, str | None]:
     """The name of each person, by their id in LiteLLM."""
     rows = await db.execute(
         text(
@@ -57,13 +57,13 @@ async def list_members(
     if await totals_of(litellm_db, Subject("team", team_id)) is None:
         return None
     of_a_member = [lambda t: t.scope == "team_user", lambda t: t.team_id == team_id, lambda t: t.user_id != ""]
-    rules = await _subjects(db, *of_a_member)
+    rules = await subjects_with_own(db, *of_a_member)
     models = {subject.user_id: own.models for subject, own in rules.items()}
     raised = select(Boost).where(Boost.team_id == team_id, Boost.status == "active")
     boosts = {boost.user_id: boost for boost in await db.scalars(raised)}
     asked = models.keys() | boosts.keys() | await members_with_own_values(litellm_db, team_id)
     totals = await members_totals(litellm_db, team_id, sorted(asked))
-    names = await _people(db, set(totals))
+    names = await names_of(db, set(totals))
     found = sorted(user_id for user_id in totals if _matches(search, user_id, names.get(user_id)))
     shown = {user_id: Subject("team_user", team_id, user_id) for user_id in found[(page - 1) * page_size :][:page_size]}
     rules, at = await rules_of(db, Budget, shown.values(), ALL_MODELS), datetime.now(UTC)
@@ -106,10 +106,10 @@ async def list_own(
     where = [lambda t: or_(t.team_id != "", t.user_id != "", t.key_hash != ""), lambda t: t.scope != GROUP]
     if scope:
         where.append(lambda t: t.scope == scope)
-    subjects = await _subjects(db, *where)
+    subjects = await subjects_with_own(db, *where)
     teams = await team_names(litellm_db, {s.team_id for s in subjects if s.team_id})
     keys = await keys_named(litellm_db, {s.key_hash for s in subjects if s.key_hash})
-    people = await _people(db, {s.user_id for s in subjects if s.user_id})
+    people = await names_of(db, {s.user_id for s in subjects if s.user_id})
     items = []
     for subject, own in subjects.items():
         if (subject.team_id and subject.team_id not in teams) or (subject.key_hash and subject.key_hash not in keys):

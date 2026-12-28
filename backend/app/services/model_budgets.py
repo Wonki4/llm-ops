@@ -6,9 +6,9 @@ Money is counted in nano-dollars. A budget is held against the sums of ``spend_o
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
-from sqlalchemy import DateTime, String, bindparam, delete, func, select, text
+from sqlalchemy import BigInteger, DateTime, String, and_, bindparam, delete, func, literal, select, text, union_all
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -222,11 +222,50 @@ async def spend_of(db: AsyncSession, window: Window, subjects: Iterable[Subject]
     return found
 
 
+async def people_over(
+    db: AsyncSession, window: Window, least: dict[str, int], own: dict[tuple[str, str], int]
+) -> dict[tuple[str, str], int]:
+    """Who spent how much on a model with their personal keys, where that is enough to matter.
+
+    That is ``least`` for the model, or what ``own`` says for the person and the model. Only those rows come here,
+    or a list of who is nearly out would read what everybody spent.
+    """
+    table, in_window = _rows_of(window)
+    spent, personal = func.sum(table.nanos), [*in_window, table.team_id == ""]
+    single = {model: nanos for model, nanos in least.items() if model != ALL_MODELS}
+    questions = []
+    if ALL_MODELS in least:
+        of_all = select(table.user_id, literal(ALL_MODELS), spent).where(*personal)
+        questions.append(of_all.group_by(table.user_id).having(spent >= least[ALL_MODELS]))
+    if single:
+        asked = _rows_from("asked", model=single, nanos=single.values())
+        of_one = select(table.user_id, table.model, spent).join(asked, asked.c.model == table.model).where(*personal)
+        questions.append(of_one.group_by(table.user_id, table.model, asked.c.nanos).having(spent >= asked.c.nanos))
+    if own:
+        people, models = zip(*own, strict=True)
+        theirs = _rows_from("theirs", person=people, model=models, nanos=own.values())
+        counts = theirs.c.model.in_([ALL_MODELS, table.model])
+        of_own = select(table.user_id, theirs.c.model, spent).join(
+            theirs, and_(theirs.c.person == table.user_id, counts)
+        )
+        by = table.user_id, theirs.c.model, theirs.c.nanos
+        questions.append(of_own.where(*personal).group_by(*by).having(spent >= theirs.c.nanos))
+    if not questions:
+        return {}
+    return {(user_id, model): int(nanos) for user_id, model, nanos in await db.execute(union_all(*questions))}
+
+
+def _rows_from(name: str, **columns: Iterable) -> Any:
+    """Lists as the columns of a table, however long they are. ``nanos`` are numbers, the others texts."""
+    kinds = {"nanos": BigInteger}
+    lists = [bindparam(None, list(x), ARRAY(kinds.get(c, String)), unique=True) for c, x in columns.items()]
+    return func.unnest(*lists).table_valued(*columns).render_derived(name=name)
+
+
 def _are_members(table, teams: list[str], users: list[str]) -> list:
     """That a row is of one of these teams and of the user beside it.
 
     Two lists of names would have PostgreSQL look for every user in every team, on every day.
     """
-    names = [bindparam(None, x, ARRAY(String), unique=True) for x in (teams, users)]
-    asked = func.unnest(*names).table_valued("team", "person").render_derived(name="asked")
+    asked = _rows_from("asked", team=teams, person=users)
     return [table.team_id == asked.c.team, table.user_id == asked.c.person]

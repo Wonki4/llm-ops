@@ -133,6 +133,18 @@ async def give_newcomer(litellm_db: AsyncSession, group: str, user_id: str) -> N
     await _change(litellm_db, _WITH, f"user_id = :user_id AND {_STANDING} = 'gives'", group=group, user_id=user_id)
 
 
+async def people_called(db: AsyncSession, search: str) -> list[str]:
+    """The ids in LiteLLM of those whose name or email address, as the portal knows it, has ``search`` in it."""
+    found = await db.scalars(
+        text(
+            "SELECT coalesce(litellm_user_id, user_id) FROM custom_users "
+            "WHERE strpos(lower(display_name), lower(:search)) > 0 OR strpos(lower(email), lower(:search)) > 0"
+        ),
+        {"search": search},
+    )
+    return list(found)
+
+
 async def page_of(
     db: AsyncSession, litellm_db: AsyncSession, names: list[str], search: str, page: int, page_size: int
 ) -> tuple[int, list[dict]]:
@@ -142,15 +154,8 @@ async def page_of(
     """
     who, values = f"FROM {_USERS} WHERE models && CAST(:names AS text[])", {"names": names}
     if search:
-        known = await db.scalars(
-            text(
-                "SELECT user_id FROM custom_users "
-                "WHERE strpos(lower(display_name), lower(:search)) > 0 OR strpos(lower(email), lower(:search)) > 0"
-            ),
-            {"search": search},
-        )
         who += " AND (strpos(lower(user_id), lower(:search)) > 0 OR user_id = ANY(:known))"
-        values |= {"search": search, "known": list(known)}
+        values |= {"search": search, "known": await people_called(db, search)}
     total = await litellm_db.scalar(text(f"SELECT count(*) {who}"), values)
     rows = await litellm_db.execute(
         text(f"SELECT user_id, models {who} ORDER BY user_id LIMIT :size OFFSET :before"),

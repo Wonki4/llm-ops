@@ -1,0 +1,280 @@
+"""The budgets of people: how full they are, who is out of one or nearly, and where their values come from.
+
+Only what personal keys spend counts. LiteLLM may hold an older budget of a person, which counts their team
+keys too. Whichever is fuller stops them first, so that is the one shown.
+"""
+
+from collections import defaultdict
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import NamedTuple
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.custom_model_budget import CustomModelBudget as Budget
+from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
+from app.services.access_group_settings import GROUP, group_order
+from app.services.budget_periods import MONTH, Window, known_period, window
+from app.services.group_members import people_called
+from app.services.litellm_totals import Totals, people_totals
+from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, people_over, spent_in
+from app.services.own_limits import names_of, subjects_with_own
+from app.services.personal_access import NO_DEFAULT_MODELS, grant_entries, has_grant
+from app.services.subject_limits import Found, rules_of, total_rate, window_of
+
+NEAR = 0.8  # of a budget
+
+_USERS = '"LiteLLM_UserTable"'
+_HAS_ACCESS = f"NOT COALESCE(models, '{{}}') <@ ARRAY['{NO_DEFAULT_MODELS}', '']"  # as personal_access.has_grant
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Held(NamedTuple):
+    """One budget of a person, and what is spent of it."""
+
+    model: str
+    source: str  # own | group | default | litellm
+    group: str | None
+    spent: int  # nano-dollars, as the amount
+    nanos: int
+    period: str | None
+    window: Window | None
+
+    @property
+    def share(self) -> float | None:
+        """How full it is. A budget of nothing was meant to stop them, so it is not a used up one."""
+        return self.spent / self.nanos if self.nanos else None
+
+
+class Crowded(NamedTuple):
+    user_id: str
+    share: float
+    models: list[str]  # their access in LiteLLM
+
+
+def _source(rule: Budget | RateLimit) -> tuple[str, str | None]:
+    if rule.scope == GROUP:
+        return "group", rule.team_id
+    return ("own" if rule.user_id else "default"), None
+
+
+def _old(now: Totals, at: datetime) -> Held | None:
+    """The budget LiteLLM has for the person. Once its date is over it starts again, within minutes."""
+    if now.budget is None:
+        return None
+    is_over = now.resets_at is not None and now.resets_at.replace(tzinfo=UTC) <= at
+    spent = 0 if is_over else round((now.spent or 0) * DOLLAR)
+    nanos = round(now.budget * DOLLAR)
+    return Held(ALL_MODELS, "litellm", None, spent, nanos, known_period(now.duration), now.window(at))
+
+
+def _shown(total: Held | None, single: Iterable[Held], old: Held | None) -> Held | None:
+    """The budget that stops the person first. One of nothing does so already, if it is over all models."""
+    for held in (total, old):
+        if held and held.share is None:
+            return held
+    return max((h for h in (total, old, *single) if h and h.share is not None), key=lambda h: h.share, default=None)
+
+
+# ─── A few people, with all there is to say ───────────────────
+
+
+def _budget(held: Held | None, spent: int, month: Window) -> dict:
+    """For the screens. Without a budget it is what was spent this month."""
+    if held is None:
+        shown = {"spent": dollars(spent), "budget": None, "period": None, "window": month.shown()}
+        return shown | {"source": None, "group": None}
+    return {
+        "spent": dollars(held.spent),
+        "budget": dollars(held.nanos),
+        "period": held.period,
+        "window": held.window and held.window.shown(),
+        "source": held.source,
+        "group": held.group,
+    }
+
+
+async def people_rows(
+    db: AsyncSession, litellm_db: AsyncSession, user_ids: Iterable[str], at: datetime | None = None
+) -> dict[str, dict]:
+    """The fullest budget of each person, their TPM and RPM, and where these come from."""
+    people, at = {user_id: Subject("user", user_id=user_id) for user_id in user_ids}, at or _now()
+    totals = await people_totals(litellm_db, people)
+    order = await group_order(db)
+    groups = {user_id: order.sort(grant_entries(now.models)) for user_id, now in totals.items()}
+    budgets = await rules_of(db, Budget, people.values(), groups=groups)
+    rates = await rules_of(db, RateLimit, people.values(), groups=groups)
+    names, month = await names_of(db, people), window(MONTH, None, at)
+    asked = {(person, month) for person in people.values()}
+    asked |= {(p, window_of(found.own or found.other, at)) for p in people.values() for found in budgets[p].values()}
+    spent = await spent_in(db, asked)
+
+    def held(person: Subject, model: str, found: Found) -> Held | None:
+        rule = found.own or found.other
+        if rule is None or rule.nanos is None:
+            return None
+        of_time = window_of(rule, at)
+        by_model = spent[person, of_time]
+        nanos = sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)
+        return Held(model, *_source(rule), nanos, rule.nanos, rule.period, of_time)
+
+    rows = {}
+    for user_id, person in people.items():
+        now = totals.get(user_id, Totals(user_id))
+        single = {model: held(person, model, found) for model, found in budgets[person].items()}
+        total = single.pop(ALL_MODELS, None)
+        this_month = sum(spent[person, month].values())
+        first = _shown(total, filter(None, single.values()), _old(now, at))
+        of_rate = rates[person].get(ALL_MODELS, Found())
+        rate = total_rate(now, of_rate)
+        row = _budget(first, this_month, month)
+        for rule in (budgets[person].get(ALL_MODELS, Found()), of_rate):
+            applied = rule.own or rule.other
+            if row["source"] is None and applied:
+                row["source"], row["group"] = _source(applied)
+        if row["source"] is None and (rate["tpm"], rate["rpm"]) != (None, None):
+            row["source"] = "litellm"
+        rows[user_id] = row | {
+            "user_id": user_id,
+            "name": names.get(user_id),
+            "access": has_grant(now.models),
+            "own": any(found.own for of_kind in (budgets, rates) for found in of_kind[person].values()),
+            "model": first.model if first else ALL_MODELS,
+            "share": first and first.share,
+            "tpm": rate["tpm"],
+            "rpm": rate["rpm"],
+            "total": _budget(total, this_month, month),
+        }
+    return rows
+
+
+# ─── Everybody who is nearly out ──────────────────────────────
+
+
+async def _near_an_old_budget(litellm_db: AsyncSession, at: datetime) -> list[str]:
+    rows = await litellm_db.scalars(
+        text(
+            f"SELECT user_id FROM {_USERS} WHERE max_budget > 0 AND spend >= :near * max_budget "
+            "AND (budget_reset_at IS NULL OR budget_reset_at > :at)"
+        ),
+        {"near": NEAR * 0.999, "at": at.astimezone(UTC).replace(tzinfo=None)},  # rounded here as everywhere
+    )
+    return list(rows)
+
+
+def _line(user_id: str, groups: Iterable[str]) -> list[tuple[str, str, str]]:
+    """Whose rule counts, the first one first: scope, group and person."""
+    return [("user", "", user_id), *((GROUP, name, "") for name in groups), ("user", "", "")]
+
+
+async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | None = None) -> list[Crowded]:
+    """Everybody with personal access who spent ``NEAR`` of a budget or more, the fullest first.
+
+    It asks for those who spent enough for the smallest budget somebody could have, and looks at them only.
+    """
+    at = at or _now()
+    rules = {
+        (rule.scope, rule.team_id, rule.user_id, rule.model): rule
+        for rule in await db.scalars(select(Budget).where(Budget.scope.in_(["user", GROUP])))
+    }
+    least: dict[Window, dict[str, int]] = defaultdict(dict)
+    own: dict[Window, dict[tuple[str, str], int]] = defaultdict(dict)
+    for (_, _, user_id, model), rule in rules.items():
+        if not rule.nanos:
+            continue
+        of_time, enough = window_of(rule, at), int(rule.nanos * NEAR)
+        if user_id:
+            own[of_time][user_id, model] = enough
+        else:
+            least[of_time][model] = min(least[of_time].get(model, enough), enough)
+    spent = {
+        (*who, of_time): nanos
+        for of_time in least.keys() | own.keys()
+        for who, nanos in (await people_over(db, of_time, least[of_time], own[of_time])).items()
+    }
+    near_an_old_one = await _near_an_old_budget(litellm_db, at)
+    people = await people_totals(litellm_db, {*near_an_old_one, *(user_id for user_id, *_ in spent)})
+    order = await group_order(db)
+    lines = {u: _line(u, order.sort(grant_entries(now.models))) for u, now in people.items() if has_grant(now.models)}
+
+    def applied(user_id: str, model: str) -> Budget | None:
+        return next((rule for who in lines[user_id] if (rule := rules.get((*who, model)))), None)
+
+    held: dict[str, list[Held]] = defaultdict(list)
+    for (user_id, model, of_time), nanos in spent.items():
+        rule = applied(user_id, model) if user_id in lines else None
+        if rule and rule.nanos and window_of(rule, at) == of_time:
+            held[user_id].append(Held(model, *_source(rule), nanos, rule.nanos, rule.period, of_time))
+    found = []
+    for user_id in lines:
+        total = applied(user_id, ALL_MODELS)
+        is_stopped = total is not None and total.nanos == 0
+        first = None if is_stopped else _shown(None, held[user_id], _old(people[user_id], at))
+        if first and (first.share or 0) >= NEAR:
+            found.append(Crowded(user_id, first.share, people[user_id].models))
+    return sorted(found, key=lambda c: (-c.share, c.user_id))
+
+
+# ─── The list ─────────────────────────────────────────────────
+
+
+async def _with_own(db: AsyncSession) -> set[str]:
+    return {s.user_id for s in await subjects_with_own(db, lambda t: t.scope == "user", lambda t: t.user_id != "")}
+
+
+async def _page_of_all(
+    db: AsyncSession, litellm_db: AsyncSession, group: str, search: str, page: int, page_size: int
+) -> tuple[int, list[str]]:
+    who, values = f"FROM {_USERS} WHERE {_HAS_ACCESS}", {}
+    if group:
+        who += " AND :group = ANY(models)"
+        values["group"] = group
+    if search:
+        who += " AND (strpos(lower(user_id), lower(:search)) > 0 OR user_id = ANY(:known))"
+        values |= {"search": search, "known": await people_called(db, search)}
+    total = await litellm_db.scalar(text(f"SELECT count(*) {who}"), values)
+    ids = await litellm_db.scalars(
+        text(f"SELECT user_id {who} ORDER BY user_id LIMIT :size OFFSET :before"),
+        values | {"size": page_size, "before": (page - 1) * page_size},
+    )
+    return total, list(ids)
+
+
+async def list_people(
+    db: AsyncSession,
+    litellm_db: AsyncSession,
+    *,
+    state: str | None = None,
+    group: str = "",
+    search: str = "",
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """One page of the people with personal access, or of those who are ``near`` the end of a budget, have
+    ``used_up`` one, or have values of their ``own``. The last ones are also listed without access."""
+    if state is None:
+        total, ids = await _page_of_all(db, litellm_db, group, search, page, page_size)
+    else:
+        if state == "own":
+            ids = sorted(await _with_own(db))
+            models = {u: now.models for u, now in (await people_totals(litellm_db, ids)).items()} if group else {}
+        else:
+            found = [c for c in await crowded(db, litellm_db) if state == "near" or c.share >= 1]
+            ids, models = [c.user_id for c in found], {c.user_id: c.models for c in found}
+        if group:
+            ids = [user_id for user_id in ids if group in models.get(user_id, ())]
+        if search:
+            known = set(await people_called(db, search))
+            ids = [user_id for user_id in ids if user_id in known or search.casefold() in user_id.casefold()]
+        total, ids = len(ids), ids[(page - 1) * page_size :][:page_size]
+    rows = await people_rows(db, litellm_db, ids)
+    return {"total": total, "items": [rows[user_id] for user_id in ids]}
+
+
+async def count_people(db: AsyncSession, litellm_db: AsyncSession) -> dict[str, int]:
+    shares = [c.share for c in await crowded(db, litellm_db)]
+    return {"near": len(shares), "used_up": sum(share >= 1 for share in shares), "own": len(await _with_own(db))}

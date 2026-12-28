@@ -233,6 +233,15 @@ async def members_with_own_values(litellm_db: AsyncSession, team_id: str) -> set
     return set(rows)
 
 
+async def people_totals(litellm_db: AsyncSession, user_ids: Iterable[str]) -> dict[str, Totals]:
+    """The values of each of these people. Those LiteLLM does not know are left out."""
+    rows = await litellm_db.execute(
+        text(f'SELECT user_id, NULL AS metadata, models, {_LIMITS} FROM "LiteLLM_UserTable" WHERE user_id = ANY(:ids)'),
+        {"ids": list(user_ids)},
+    )
+    return {row.user_id: Totals(name=row.user_id, **_of_row(row)) for row in rows}
+
+
 async def totals_of(litellm_db: AsyncSession, subject: Subject) -> Totals | None:
     """None when LiteLLM has no such team, member or key. A person it does not know has no values yet."""
     if subject.scope == "key":
@@ -249,13 +258,8 @@ async def totals_of(litellm_db: AsyncSession, subject: Subject) -> Totals | None
             name=key.key_alias or "", owner=key.user_id or "", team_id=key.team_id or "", **_of_row(key)
         )
     if subject.scope == "user":
-        user = (
-            await litellm_db.execute(
-                text(f'SELECT NULL AS metadata, models, {_LIMITS} FROM "LiteLLM_UserTable" WHERE user_id = :id'),
-                {"id": subject.user_id},
-            )
-        ).first()
-        return Totals(name=subject.user_id, **(_of_row(user) if user else {"spent": 0.0}))
+        nobody = Totals(name=subject.user_id, spent=0.0)
+        return (await people_totals(litellm_db, [subject.user_id])).get(subject.user_id, nobody)
     team = await _team(litellm_db, subject.team_id)
     if team is None:
         return None
