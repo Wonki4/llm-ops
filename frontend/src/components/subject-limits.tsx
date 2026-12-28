@@ -18,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEndRaise, useLimitsTable, useSaveLimits, useSaveRaise } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, changesOf, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -43,6 +43,26 @@ export function Cell({ name, className, children }: { name: string; className?: 
 
 export const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
 
+const FEW_NAMES = 3;
+
+/** Below a total: the models that it leaves out. Many are counted, and named once asked. */
+export function LeftOut({ models = [] }: { models?: string[] }) {
+  const t = useTranslations("subjectLimits");
+  const [all, setAll] = useState(false);
+  if (!models.length) return null;
+  const many = models.length > FEW_NAMES;
+  return (
+    <div className="text-xs font-normal text-muted-foreground">
+      {many && (
+        <button type="button" aria-expanded={all} className="text-primary hover:underline" onClick={() => setAll(!all)}>
+          {t("withoutMany", { count: models.length })}
+        </button>
+      )}
+      {(!many || all) && <p className="wrap-anywhere">{many ? models.join(", ") : t("without", { models: models.join(", ") })}</p>}
+    </div>
+  );
+}
+
 /** The access group a value comes from. */
 const From = ({ group }: { group: string | null }) => group && <p className="font-mono text-xs font-normal wrap-anywhere text-muted-foreground">{group}</p>;
 
@@ -66,6 +86,7 @@ function RowName({ row, table, editing }: { row: LimitRow; table: LimitsTable; e
     return (
       <>
         <p>{t("allModels")}</p>
+        <LeftOut models={row.without} />
         {isPerson(table) && (editing || row.litellm?.tpm || row.litellm?.rpm) && <Note>{t("countsTeamKeys")}</Note>}
       </>
     );
@@ -80,6 +101,11 @@ function RowName({ row, table, editing }: { row: LimitRow; table: LimitsTable; e
       {!row.usable && (
         <Badge variant="outline" className="ml-2 font-sans" title={t("notUsableHint")}>
           {t("notUsable")}
+        </Badge>
+      )}
+      {!editing && row.outside_total && (
+        <Badge variant="outline" className="ml-2 font-sans" title={t("outsideHint")}>
+          {t("outside")}
         </Badge>
       )}
     </p>
@@ -199,6 +225,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   const isGroup = table.scope === "group";
   const resetName = t(isGroup ? "resetGroup" : isPerson(table) ? "resetPerson" : table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
   const samePeriod = (draft.reset ? row.other_period : periodOf(draft.period)) === row.period;
+  const outside = draft.reset ? row.other_outside_total : draft.outside;
   const without = (value: number | null) => value?.toLocaleString() ?? "";
   // The group is named as long as its value stands there.
   const from = (cell: "budget" | "tpm" | "rpm", group: string | null) => <From group={draft.reset || draft[cell] !== without(row[cell]) ? null : group} />;
@@ -226,6 +253,13 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
             </Button>
           )}
           {isGroup && draft.reset && <Note>{t("resetGroupHint")}</Note>}
+          {canTakeOut(table, row) && (
+            <label className="flex w-fit items-center gap-1.5 py-0.5 text-xs break-keep has-disabled:text-muted-foreground">
+              <input type="checkbox" checked={outside} disabled={draft.reset} aria-label={`${name} ${t("takeOut")}`} onChange={(e) => change({ outside: e.target.checked })} />
+              {t("takeOut")}
+            </label>
+          )}
+          {outside && canTakeOut(table, row) && <Note>{t("outsideHint")}</Note>}
         </div>
       </TableCell>
       {hasSpend && (
@@ -434,7 +468,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
   const addable = table.rows.filter((x) => x.usable && x.model !== ALL_MODELS && !listed.some((y) => y.model === x.model));
   const asked = listed.length > MANY ? search.trim().toLowerCase() : "";
   const shown = listed.filter((x) => x.model.toLowerCase().includes(asked));
-  const inherited = table.rows.some((x) => (!x.own_budget && x.budget !== null) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
+  const inherited = table.rows.some((x) => (!x.own_budget && (x.budget !== null || x.outside_total)) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
 
   function cancel() {
     close();
@@ -506,6 +540,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
           </TableBody>
         </Table>
       </div>
+      {table.left_out.length > 0 && <Note>{t("keyTotalHint")}</Note>}
       {asked && !shown.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
       {edit && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -21,6 +21,8 @@ export interface AppliedRateLimit extends RateLimitSubject {
   rpm: number | null;
   tpm: number | null;
   source: "default" | "group" | "team" | "exception";
+  /** Of a rule over all models: those that it leaves out. */
+  without: string[];
 }
 
 /** null is unlimited, undefined is not a limit. */

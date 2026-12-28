@@ -29,6 +29,11 @@ export interface LimitRow {
   rpm_from: string | null;
   other_tpm: number | null;
   other_rpm: number | null;
+  /** Whether the total of all models leaves the model out. The mark comes with the budget, from the same place. */
+  outside_total: boolean;
+  other_outside_total: boolean;
+  /** Only of the total: the models that it leaves out. */
+  without?: string[];
   /** More than the budget until its period ends. Only people have one. */
   raise: { budget: number; until: string } | null;
   /** What LiteLLM applies besides: TPM and RPM, and a budget for all models. null for defaults and groups. */
@@ -63,6 +68,8 @@ export interface LimitsTable {
   editable: boolean;
   /** A raise for a time of the budget over all models. */
   boost: { budget: number; expires_at: string } | null;
+  /** Of a personal key: what the total of its owner leaves out. One set for the key itself leaves out nothing. */
+  left_out: string[];
   rows: LimitRow[];
 }
 
@@ -150,6 +157,7 @@ export interface LimitChange {
   period?: string;
   tpm?: number | null;
   rpm?: number | null;
+  outside_total?: boolean;
   reset?: true;
 }
 
@@ -158,6 +166,8 @@ export interface RowDraft {
   period: PeriodDraft;
   tpm: string;
   rpm: string;
+  /** Leave the model out of the total. */
+  outside: boolean;
   /** Give up the subject's own values. */
   reset: boolean;
 }
@@ -176,6 +186,7 @@ const startOf = (row: LimitRow): RowDraft => ({
   period: draftOf(row.budget === null ? MONTH : row.period),
   tpm: asText(row.tpm),
   rpm: asText(row.rpm),
+  outside: row.outside_total,
   reset: false,
 });
 
@@ -218,6 +229,7 @@ export function changesOf({ rows, values }: Edit): LimitChange[] {
     const change = {
       ...((budget !== row.budget || period !== row.period) && { budget, ...(period && { period }) }),
       ...((tpm !== row.tpm || rpm !== row.rpm) && { tpm, rpm }),
+      ...(values[row.model].outside !== row.outside_total && { outside_total: values[row.model].outside }),
     };
     return Object.keys(change).length ? [{ model: row.model, ...change }] : [];
   });
@@ -227,9 +239,12 @@ export function litellmBudget(row: LimitRow): LitellmBudget | null {
   return row.model === ALL_MODELS ? (row.litellm as LitellmBudget | null) : null;
 }
 
+/** Only personal keys have a total that can leave a model out. */
+export const canTakeOut = ({ scope }: Pick<LimitsTable, "scope">, { model }: LimitRow) => model !== ALL_MODELS && (scope === "user" || scope === "group");
+
 /** All models together, and each model something is set for. An own "no limit" is, as it keeps the default from applying. */
 export function listedRows(rows: LimitRow[]): LimitRow[] {
-  return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
+  return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || row.outside_total || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
 }
 
 /** TPM or RPM to send along with a budget. Null leaves it as it is: sent again, a common value would become the member's own. */

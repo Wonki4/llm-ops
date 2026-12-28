@@ -8,13 +8,13 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, canTakeOut, changedRate, changesOf, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
   budget: null, own_budget: false, other_budget: null, period: more?.budget == null ? null : "1mo", other_period: null,
   tpm: null, rpm: null, own_rate: false, other_tpm: null, other_rpm: null,
-  litellm: null, raise: null, ...more,
+  litellm: null, raise: null, outside_total: false, other_outside_total: false, ...more,
 });
 const rows = [
   row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, other_period: "1d", litellm: { budget: 50, spent: 45, period: "1mo", state: "same", restarts: ["1d", "6h"] } }),
@@ -244,4 +244,26 @@ test("the values of a subject are changed on its own page", () => {
   assert.equal(own("team_user", { team_id: "x", user_id: "HONG" }), "/admin/teams/x?tab=budget");
   assert.equal(own("key", { key_hash: "k", key_owner: "a/b" }), "/admin/users/a%2Fb?tab=keys");
   assert.equal(own("key", { key_hash: "k" }), null, "the key of a system belongs to nobody's page");
+});
+
+const marked = [row("*", { budget: 50, without: ["B"] }), row("A", { budget: 20 }), row("B", { outside_total: true, budget_from: "vip" })];
+
+test("a model is taken out of the total, and only that is sent", () => {
+  const { values } = startEdit(marked);
+  assert.deepEqual(Object.values(values).map((x) => x.outside), [false, false, true]);
+  assert.deepEqual(changesOf(startEdit(marked)), []);
+  assert.deepEqual(changesOf(typing(marked, "A", { outside: true })), [{ model: "A", outside_total: true }]);
+  assert.deepEqual(changesOf(typing(marked, "B", { outside: false })), [{ model: "B", outside_total: false }]);
+  assert.deepEqual(changesOf(typing(marked, "A", { outside: true, budget: "", rpm: "5" })), [{ model: "A", budget: null, tpm: null, rpm: 5, outside_total: true }]);
+  assert.deepEqual(changesOf(typing(marked, "B", { outside: false, reset: true })), [{ model: "B", reset: true }]);
+});
+
+test("only models can be taken out, and only of the total of people", () => {
+  const of = (scope, model) => canTakeOut({ scope }, row(model));
+  assert.deepEqual(["user", "group", "team", "team_user", "key"].map((x) => of(x, "A")), [true, true, false, false, false]);
+  assert.equal(of("user", "*"), false);
+});
+
+test("a model outside the total has a row, also without any limit", () => {
+  assert.deepEqual(listedRows([...marked, row("C")]).map((x) => x.model), ["*", "A", "B"]);
 });

@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 
 import { usePeriodText } from "@/components/budget-period";
 import { AskForBudget } from "@/components/personal-budget-request";
+import { LeftOut } from "@/components/subject-limits";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe, useModels, useMyTeams } from "@/hooks/use-api";
@@ -26,10 +27,13 @@ const totalOf = (x?: { rpm_limit?: number | null; tpm_limit?: number | null }): 
 const NO_RATE: Rate = { rpm: null, tpm: null };
 
 /** TPM and RPM over all models of the user. LiteLLM counts team keys into its own, the gateway only personal keys. */
-export function useMyTotalRate(): { rate: Rate; withTeamKeys: boolean } {
+export function useMyTotalRate(): { rate: Rate; withTeamKeys: boolean; without: string[] } {
   const litellm = totalOf(useMe().data);
-  const rate = totalRate(rulesOfUser(useMyRateLimits().data ?? []), litellm);
-  return { rate, withTeamKeys: kindsSet([rate]).some((kind) => rate[kind] === litellm[kind]) };
+  const rules = rulesOfUser(useMyRateLimits().data ?? []);
+  const rate = totalRate(rules, litellm);
+  const withTeamKeys = kindsSet([rate]).some((kind) => rate[kind] === litellm[kind]);
+  // LiteLLM leaves out no model.
+  return { rate, withTeamKeys, without: withTeamKeys ? [] : (rules.find((x) => x.model === ALL_MODELS)?.without ?? []) };
 }
 
 /** Beside rows that have a value. Where no row has one, there is no column. */
@@ -229,7 +233,7 @@ function BudgetTable({ rows }: { rows: BudgetRow[] }) {
     <NumbersTable columns={[shared("model"), t("spent"), t("budget")]}>
       {[...total, ...rows.filter((x) => x.model !== ALL_MODELS && x.budget !== null)].map((x) => (
         <TableRow key={x.model} className={x.model === ALL_MODELS ? "font-bold" : undefined}>
-          {x.model === ALL_MODELS ? <TableCell className="break-keep whitespace-normal">{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
+          {x.model === ALL_MODELS ? <TableCell className="break-keep whitespace-normal">{t("allModels")}<LeftOut models={x.without} /></TableCell> : <ModelCell name={x.model} />}
           <TableCell className="break-keep whitespace-normal">
             <Spent row={x} t={t} />
           </TableCell>
@@ -248,7 +252,7 @@ function ModelCell({ name }: { name: string }) {
 }
 
 /** TPM and RPM over all models together, then per model. What is not limited is left out. */
-function RateParts({ total, totalHint, models, modelsHint }: { total: Rate; totalHint?: string; models: ({ model: string } & Rate)[]; modelsHint?: string }) {
+function RateParts({ total, totalHint, without, models, modelsHint }: { total: Rate; totalHint?: string; without?: string[]; models: ({ model: string } & Rate)[]; modelsHint?: string }) {
   const t = useTranslations("modelRateLimits");
   const ofTotal = kindsSet([total]);
   const ofModels = kindsSet(models);
@@ -263,6 +267,7 @@ function RateParts({ total, totalHint, models, modelsHint }: { total: Rate; tota
               ))}
             </TableRow>
           </NumbersTable>
+          <LeftOut models={without} />
         </Part>
       )}
       {ofModels.length > 0 && (
@@ -333,12 +338,12 @@ export function TeamLimits({
 /** The limits of the signed-in user. Where the parts do not count the same keys, each says what it counts. */
 export function MyRateLimits() {
   const t = useTranslations("modelRateLimits");
-  const { rate, withTeamKeys } = useMyTotalRate();
+  const { rate, withTeamKeys, without } = useMyTotalRate();
   const models = limitsOfUser(useMyRateLimits().data ?? []);
   if (!kindsSet([rate, ...models]).length) return null;
   return (
     <SubjectCard testId="rate-limits" title={t("limits")} hint={!withTeamKeys && t("mineHint")}>
-      <RateParts total={rate} totalHint={withTeamKeys ? t("allMineHint") : undefined} models={models} modelsHint={withTeamKeys ? t("mineHint") : undefined} />
+      <RateParts total={rate} totalHint={withTeamKeys ? t("allMineHint") : undefined} without={without} models={models} modelsHint={withTeamKeys ? t("mineHint") : undefined} />
     </SubjectCard>
   );
 }

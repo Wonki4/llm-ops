@@ -17,6 +17,8 @@ export interface BudgetRow {
   rule_id: string | null;
   /** The end of the period for which a person's budget is raised. */
   raised_until?: string | null;
+  /** Of the total: the models that it leaves out. */
+  without: string[];
 }
 
 /** A user's personal keys, a user's keys in a team, a key or a team. All models together come first. */
