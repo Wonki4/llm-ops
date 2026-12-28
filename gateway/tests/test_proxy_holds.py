@@ -143,6 +143,22 @@ async def test_a_free_model_is_no_way_around_a_budget(upstreams, redis, asked):
     assert set(codes) == {200, 429}
 
 
+async def test_a_second_try_with_more_input_is_no_way_around_a_budget(upstreams, redis, reserved):
+    again = {"model": "A", "messages": [{"role": "user", "content": "x" * 39_996}]}
+    await call(body=CHAT | {"max_tokens": 7, "fallbacks": [again]})
+    assert reserved[-1].held.amounts["user:HONG:*"] == (10_000 * 0.01 + 1000 * 0.1) * DOLLAR
+
+
+@pytest.mark.parametrize("size", [(4, 39_996), (39_996, 4)], ids=["large", "small"])
+async def test_an_input_only_a_fallback_has_does_not_make_the_next_one_cheap(upstreams, redis, reserved, size):
+    said, instead = ([{"role": "user", "content": "x" * n}] for n in size)
+    for _ in range(15):
+        body = CHAT | {"messages": said, "fallbacks": [{"model": "A", "messages": instead}]}
+        assert (await call(body=body)).status_code == 200
+    await call(body=CHAT | {"messages": [{"role": "user", "content": "x" * 399_996}]})
+    assert reserved[-1].held.amounts["user:HONG:*"] >= 100_000 * 0.01 * DOLLAR
+
+
 async def test_tiny_answers_are_no_way_around_a_budget(upstreams, redis):
     upstreams.backend.budgets = [budget("user", 1000 * DOLLAR)]
     upstreams.answer = answered(payload={"choices": [], "usage": USAGE | {"completion_tokens": 1}})
@@ -428,6 +444,16 @@ async def test_an_answer_that_talks_about_the_end_goes_on(upstreams, redis):
     await heard(redis)
     await metering.finish()
     assert int(await redis.get(SPENT)) == ON_A
+
+
+async def test_a_client_that_leaves_pays_for_the_largest_input_there_was(upstreams, redis):
+    """Nobody says which one was answered, as the end never came."""
+    _, upstreams.answer = streaming(HELLO, 60)
+    fallback = {"model": "A", "messages": [{"role": "user", "content": "x" * 39_996}]}
+    await leave((b"data:", 1), body=STREAM | {"fallbacks": [fallback]})
+    await metering.finish()
+    await spend.close()
+    assert int(await redis.get(SPENT)) >= 10_000 * 0.01 * DOLLAR
 
 
 async def test_a_client_that_leaves_while_it_is_paid_pays_once(upstreams, redis, monkeypatch):

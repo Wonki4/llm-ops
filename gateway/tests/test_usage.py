@@ -126,20 +126,57 @@ def test_a_called_model_may_be_called_instead_of_another_as_well():
     assert called_models([], {"model": "A", "fallbacks": ["B"]}) == (["A", "B"], 1, ())
 
 
+LONG = [{"content": "x" * 2000}]
+
+
 @pytest.mark.parametrize(
     "more",
     [
-        {"fallbacks": ["B", {"model": "B", "messages": [{"content": "x" * 2000}]}]},
-        {"context_window_fallbacks": [{"A": [{"model": "B", "messages": [{"content": "x" * 2000}]}]}]},
-        {"router_settings_override": {"fallbacks": [{"model": "B", "input": "x" * 2000}]}},
+        {"fallbacks": ["B", {"model": "B", "messages": LONG}]},
+        {"fallbacks": [{"messages": LONG}]},  # the same model once more
+        {"context_window_fallbacks": [{"A": [{"model": "B", "messages": LONG}]}]},
+        {"router_settings_override": {"fallbacks": [{"model": "B", "messages": LONG}]}},
+        {"fallbacks": [{"model": "C", "fallbacks": [{"model": "B", "messages": LONG}]}]},
+        {"extra_body": {"messages": LONG}},
+        {"fallbacks": [{"model": "B", "extra_body": {"messages": LONG}}]},
     ],
 )
-def test_a_fallback_may_bring_a_larger_input_of_its_own(more):
-    """What is counted when an answer never says stays the input of the request itself."""
+def test_the_input_is_the_largest_a_request_may_send(more):
+    """LiteLLM lays these over the request before it calls a model."""
     asked = {"model": "A", "messages": [{"content": "x" * 400}]}
     plain, likely = expected("chat/completions", asked), expected("chat/completions", asked | more)
-    assert (plain.instead, plain.input) == (100, 100)
-    assert (likely.instead, likely.input, likely.reserved) == (500, 100, plain.reserved)
+    assert (plain.input, likely.input) == (100, 500)
+    assert likely.reserved == plain.reserved + 400
+
+
+def test_what_is_laid_over_a_request_adds_up():
+    first, second = {"model": "B", "messages": LONG}, {"model": "C", "tools": "x" * 400}
+    asked = {"model": "A", "messages": [{"content": "x" * 400}], "system": "x" * 40, "fallbacks": [first, second]}
+    assert expected("chat/completions", asked).input == 500 + 100 + 10
+    assert expected("chat/completions", asked | {"fallbacks": [{"model": "B", "messages": []}]}).input == 100 + 10
+
+
+def test_files_only_a_fallback_has_count_as_well():
+    picture = {"type": "image_url", "image_url": {"url": "https://x/y.png"}}
+    asked = {"model": "A", "messages": [{"content": "x" * 400}]}
+    likely = expected("chat/completions", asked | {"fallbacks": [{"messages": [{"content": [picture, picture]}]}]})
+    assert (likely.text, likely.files) == (100, 2)
+
+
+@pytest.mark.parametrize("field", ["input", "prompt", "extra_body"])
+def test_what_a_fallback_sends_names_no_models(field):
+    assert called_models([], {"model": "A", "fallbacks": [{field: ["B", {"model": "C"}]}]}) == (["A"], 1, ())
+
+
+@pytest.mark.parametrize("name", ["x", "input", "extra_body"])
+def test_nested_fallbacks_are_measured_in_no_time(name):
+    nested = ["B"]
+    for _ in range(5000):
+        nested = [{name: nested, "input": "x" * 40}]
+    began = time.perf_counter()
+    called_models([], {"model": "A", "fallbacks": nested})
+    expected("chat/completions", {"model": "A", "messages": LONG, "fallbacks": nested})
+    assert time.perf_counter() - began < 0.5
 
 
 @pytest.mark.parametrize(

@@ -28,9 +28,9 @@ def rules(prices=None, by_deployment_id=None, by_target=None):
     return Rules({}, {}, frozenset("AB"), by_deployment_id, by_target or {}, prices, {}, {}, True, 0.0)
 
 
-def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), instead=0, who=WHO):
+def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), who=WHO):
     named = Called(list(names), len(names) if called is None else called, also)
-    return calls_of(of or rules(), KEY, who, named, Expected(text, files, 0, most, instead))
+    return calls_of(of or rules(), KEY, who, named, Expected(text, files, 0, most))
 
 
 def answer(of, names, deployment, *tokens):
@@ -70,11 +70,6 @@ def test_every_call_may_end_at_the_same_fallback():
     assert found[0] == (("A",), True, 2)
     assert (found[1][1:], found[2:]) == ((True, 1), [(("B",), False, 3), (("A",), False, 1)])
     assert [c.is_called for c in calls("A", "A", also=("A",))] == [True], "nothing else is called"
-
-
-def test_a_fallback_with_an_input_of_its_own_is_taken_for_that():
-    assert [c.input for c in calls("A", "B", called=1, instead=5000)] == [1000, 5000]
-    assert [c.input for c in calls("A", "B", called=1, instead=10)] == [1000, 1000]
 
 
 def test_other_names_for_a_model_share_what_is_known_of_it():
@@ -121,6 +116,15 @@ def test_so_does_a_cheaper_deployment():
     assert lesson.paid == pytest.approx(500), "half the price of the dearest input"
     # The other one has two thirds of the dearest output, and a new answer weighs one fifth.
     assert taught((1000, 60, 0, 0)).output == pytest.approx(40 / 5)
+
+
+def test_an_answer_to_much_less_than_was_sent_says_nothing_about_the_input():
+    """The guess is for the largest input of a request, and a fallback may have answered a small one."""
+    lesson = taught((499, 60, 0, 0))
+    assert (lesson.paid, lesson.guessed) == (0, 0)
+    assert lesson.output > 0
+    assert calls("A")[0].share == 1
+    assert [taught(x).guessed for x in ((500, 60, 0, 0), (0, 60, 500, 0), (0, 60, 0, 500))] == [1000] * 3
 
 
 def test_an_answer_of_another_named_model_teaches_about_that_one():

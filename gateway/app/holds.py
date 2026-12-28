@@ -141,7 +141,7 @@ def calls_of(rules: Rules, key_hash: str, who: str, called: Called, likely: Expe
                 who=who,
                 times=times,
                 is_called=is_called,
-                input=likely.input if is_called else max(likely.input, likely.instead),
+                input=likely.input,
                 most=-1 if likely.most is None else likely.most,
                 price=(rates[0], rates[1]),
                 share=seen.share,
@@ -159,7 +159,9 @@ def lesson_of(calls: Sequence[Call], cost: Cost) -> Lesson | None:
     full_input, full_output = call.price
     tokens, rates = cost.tokens, cost.price
     paid = guessed = 0.0
-    if full_input:
+    # An answer that read much less than was guessed is to another input: the guess is for the largest one.
+    read = tokens.input + tokens.cache_read + tokens.cache_write
+    if full_input and read * 2 >= call.input:
         money = tokens.input * rates[0] + tokens.cache_read * rates[2] + tokens.cache_write * rates[3]
         paid, guessed = _within(money / full_input), _within(call.input)
     output = _within(tokens.output * rates[1] / full_output if full_output else tokens.output)

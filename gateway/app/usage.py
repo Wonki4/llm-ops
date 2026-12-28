@@ -32,6 +32,7 @@ _OUTPUT_LIMITS = {
 }
 _WITHOUT_OUTPUT = frozenset(("embeddings", "rerank", "moderations"))
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
+_LAID_OVER = frozenset((*_INPUT_FIELDS, "extra_body"))
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
 # An image, a sound or a file has one of these fields, or one of these types where Anthropic's formats hold it.
@@ -53,8 +54,8 @@ def _names(value: Any) -> list[str]:
     return [name for v in values if isinstance(v, str) for part in v.split(",") if (name := part.strip())]
 
 
-def _fallbacks(payload: dict) -> Iterator[tuple[str, dict]]:
-    """What may be called instead: a model, and what the request says for that one alone."""
+def _fallbacks(payload: dict) -> Iterator[tuple[str | None, dict]]:
+    """What may be called instead: a model, and what LiteLLM lays over the request then. None is the same model."""
     override = payload.get("router_settings_override")
     todo = [s.get(f) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
     while todo:
@@ -69,7 +70,8 @@ def _fallbacks(payload: dict) -> Iterator[tuple[str, dict]]:
                 yield item["model"], item
                 todo += [item.get(f) for f in _FALLBACK_FIELDS]
             elif isinstance(item, dict):
-                todo += item.values()
+                yield None, item
+                todo += [v for k, v in item.items() if k not in _LAID_OVER]
 
 
 class Called(NamedTuple):
@@ -118,7 +120,7 @@ def _is_data_url(field: str, value: Any) -> bool:
 
 
 def _content(value: Any) -> tuple[int, int]:
-    """Tokens of the text by its length, and how many images, sounds and files come with it."""
+    """How long the text is, and how many images, sounds and files come with it."""
     chars = numbers = files = 0
     todo = [value]
     while todo:
@@ -132,17 +134,31 @@ def _content(value: Any) -> tuple[int, int]:
             todo += item
         elif isinstance(item, int) and not isinstance(item, bool):
             numbers += 1  # input that is tokens already
-    return chars // _CHARS_PER_TOKEN + numbers, files
+    return chars + numbers * _CHARS_PER_TOKEN, files
+
+
+def _largest_input(payload: dict) -> tuple[int, int]:
+    """Tokens of text and files in the largest input a request may send.
+
+    LiteLLM lays fallbacks that are objects over the request, one after the other, and ``extra_body`` at the end.
+    """
+    laid = [payload, *(more for _, more in _fallbacks(payload))]
+    laid += [body for x in laid if isinstance(body := x.get("extra_body"), dict)]
+    text = files = 0
+    for field in _INPUT_FIELDS:
+        found = [_content(x[field]) for x in laid if field in x]
+        text += max((chars for chars, _ in found), default=0)
+        files += max((n for _, n in found), default=0)
+    return text // _CHARS_PER_TOKEN, files
 
 
 class Expected(NamedTuple):
-    """What a request looks like it will use."""
+    """What a request looks like it will use, with the largest input it may send."""
 
     text: int
     files: int
     output: int  # as much as it allows, up to 1,000
     most: int | None = None  # as much as it allows all its answers together, None when it does not say
-    instead: int = 0  # input of the largest call that may be made instead: one may bring its own
 
     @property
     def reserved(self) -> int:
@@ -152,23 +168,17 @@ class Expected(NamedTuple):
     @property
     def input(self) -> int:
         """Input to charge when the answer never says. Files count roughly, as their size tells nothing."""
-        return _input(self.text, self.files)
-
-
-def _input(text: int, files: int) -> int:
-    return text + files * _TOKENS_PER_FILE
+        return self.text + self.files * _TOKENS_PER_FILE
 
 
 def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
         return Expected(0, 0, 0, 0 if path in _WITHOUT_OUTPUT else None)
-    text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
-    own = [[more.get(f) for f in _INPUT_FIELDS] for _, more in _fallbacks(payload) if more]
-    instead = max([_input(text, files), *(_input(*_content(x)) for x in own)])
+    text, files = _largest_input(payload)
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
     output = min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0
-    return Expected(text, files, output, _most_output(path, payload), instead)
+    return Expected(text, files, output, _most_output(path, payload))
 
 
 def _most_output(path: str, payload: dict) -> int | None:
