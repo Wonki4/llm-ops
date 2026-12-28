@@ -93,11 +93,12 @@ async def finish(seconds: float = 3) -> None:
             meter.close()
 
 
-def _beside(work: Coroutine[Any, Any, None]) -> None:
-    """Do something that no request waits for."""
+def _beside(work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    """Do something that goes on when the request is cancelled."""
     task = asyncio.create_task(work)
     _background.add(task)
     task.add_done_callback(_background.discard)
+    return task
 
 
 class Meter:
@@ -168,12 +169,15 @@ class Meter:
         )
 
     async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
-        """Pass a stream on, and count it when it is over or the client has left."""
+        """Pass a stream on, and count it when it is over or the client has left.
+
+        The end only goes to the client when it is counted. Its next call could come before that otherwise.
+        """
         self._is_passed_on = True
         usage = StreamUsage(self._path, strip=self._strip_usage)
         chunks = response.aiter_bytes()
         reading: asyncio.Task | None = None
-        ended = False
+        counting: asyncio.Task | None = None
         try:
             while True:
                 if usage.answered and not usage.complete:
@@ -185,12 +189,18 @@ class Meter:
                     chunk = await anext(chunks, None)
                 if chunk is None:
                     break
-                yield usage.feed(chunk)
-            ended = True
+                passed_on = usage.feed(chunk)
+                if usage.over and counting is None:
+                    counting = _beside(self._count(response, usage, ended=True))
+                    await asyncio.wait([counting])
+                yield passed_on
+            if counting is None:
+                counting = _beside(self._count(response, usage, ended=True))
+                await asyncio.wait([counting])
             yield usage.flush()
         finally:
             # Beside the response: nothing can be awaited here after the client hung up.
-            _beside(self._stream_ended(response, chunks, reading, usage, ended, close))
+            _beside(self._stream_ended(response, chunks, reading, usage, counting, close))
 
     def response_ended(self, close: Callable[[], Awaitable[None]]) -> None:
         """To be told when the response to a stream is over. A client may have left before anybody read of it."""
@@ -204,14 +214,15 @@ class Meter:
         chunks: AsyncIterator[bytes],
         reading: asyncio.Task | None,
         usage: StreamUsage,
-        ended: bool,
+        counting: asyncio.Task | None,
         close: Callable[[], Awaitable[None]],
     ) -> None:
+        """See to it that a stream is counted, also when its client has left, and close it."""
         try:
-            if not response.is_success:
-                await self._correct([0] * len(self._per_call), 0)
+            if counting is not None:
+                await counting
                 return
-            if usage.answered and not usage.complete and not ended:
+            if response.is_success and usage.answered and not usage.complete:
                 try:
                     async with asyncio.timeout(_READ_ON):
                         while not usage.complete:
@@ -222,20 +233,27 @@ class Meter:
                             usage.feed(chunk)
                 except (TimeoutError, httpx.HTTPError):
                     pass  # it is estimated
-            tokens = tokens_of(self._path, usage.counts)
-            if not usage.complete:
-                if not (tokens.input or tokens.cache_read or tokens.cache_write):
-                    tokens = tokens._replace(input=self._expected.input)
-                tokens = tokens._replace(output=max(tokens.output, usage.pieces))
-            # What broke off before it said its usage keeps the tokens held for it.
-            if ended or usage.complete:
-                total = usage.tokens or 0
-                await self._correct([total] * len(self._per_call), total)
-            deployment = response.headers.get(DEPLOYMENT_HEADER, "")
-            await self._charge([(self._models, tokens)], deployment, is_said=usage.complete)
+            await self._count(response, usage, ended=False)
         finally:
             self.close()
             await close()
+
+    async def _count(self, response: httpx.Response, usage: StreamUsage, *, ended: bool) -> None:
+        """Count a stream by what it said so far."""
+        if not response.is_success:
+            await self._correct([0] * len(self._per_call), 0)
+            return
+        tokens = tokens_of(self._path, usage.counts)
+        if not usage.complete:
+            if not (tokens.input or tokens.cache_read or tokens.cache_write):
+                tokens = tokens._replace(input=self._expected.input)
+            tokens = tokens._replace(output=max(tokens.output, usage.pieces))
+        work = [self._charge([(self._models, tokens)], response.headers.get(DEPLOYMENT_HEADER, ""), usage.complete)]
+        # What broke off before it said its usage keeps the tokens held for it.
+        if ended or usage.complete:
+            total = usage.tokens or 0
+            work.append(self._correct([total] * len(self._per_call), total))
+        await asyncio.gather(*work)
 
     async def _correct(self, tokens: list[int], total: int) -> None:
         """Replace the tokens held against the limits by those that were used, by each call and by all together."""
@@ -247,7 +265,7 @@ class Meter:
                 used[limit] = total if limit.model == ALL_MODELS else used.get(limit, 0) + count
         await rate_limit.settle(self._reservation, used)
 
-    async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str, *, is_said: bool) -> None:
+    async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str, is_said: bool) -> None:
         """Put what each answer cost, in the periods it ended in, in the place of what was held for them.
 
         ``answers`` say who may have given them. With ``is_said`` the tokens are what they said, and not estimated.

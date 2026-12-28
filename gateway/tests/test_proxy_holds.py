@@ -8,7 +8,7 @@ import httpx
 import pytest
 from limit_state import CHAT, DONE, FOREVER, HELLO, LAST, MONTH, USAGE, budget, call, events, leave, rule, streaming
 
-from app import holds, limit_rules, metering, rate_limit, spend
+from app import holds, limit_rules, metering, rate_limit, shards, spend
 from app.limit_rules import hash_key
 from app.main import app
 from app.shards import name, part_of
@@ -329,6 +329,110 @@ async def test_a_call_that_does_not_end_is_let_go_when_the_gateway_stops(upstrea
     assert "did not end" in caplog.text
     answer.may_end.set()
     await waiting
+    assert int(await redis.get(SPENT)) == ON_A
+    assert await held(redis) == {}
+
+
+# ─── Paid before a client knows that it is over ───────────────
+
+START = {"type": "message_start", "message": {"usage": {"input_tokens": 11, "output_tokens": 1}}}
+WORD = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}}
+STOPPED = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}}
+COMPLETED = {"type": "response.completed", "response": {"usage": {"input_tokens": 11, "output_tokens": 7}}}
+LAST_WORDS = {
+    "chat": ("/v1/chat/completions", (HELLO, DONE, LAST, "[DONE]"), b"[DONE]"),
+    "chat without usage": ("/v1/chat/completions", (HELLO, DONE, "[DONE]"), b"[DONE]"),
+    "chat without a mark": ("/v1/chat/completions", (HELLO, DONE, LAST), None),
+    "messages": ("/v1/messages", (START, WORD, STOPPED, {"type": "message_stop"}), b"message_stop"),
+    "responses": ("/v1/responses", (WORD, COMPLETED), b"response.completed"),
+    "responses cut short": ("/v1/responses", (COMPLETED | {"type": "response.incomplete"},), b"response.incomplete"),
+}
+
+
+async def heard(redis, path="/v1/chat/completions"):
+    """All pieces a client gets, each with whether it is the last and what was recorded as spent by then."""
+    pieces, asked = [], False
+
+    async def receive():
+        nonlocal asked
+        if asked:
+            await asyncio.sleep(60)
+        asked = True
+        return {"type": "http.request", "body": json.dumps(STREAM).encode(), "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            spent = int(await redis.get(SPENT) or 0)
+            pieces.append((message.get("body", b""), not message.get("more_body", False), spent))
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "http_version": "1.1", "method": "POST", "scheme": "http"}
+    scope |= {"path": path, "raw_path": path.encode(), "query_string": b""}
+    await app(scope | {"headers": [(b"authorization", b"Bearer sk-hong")]}, receive, send)
+    return pieces
+
+
+@pytest.mark.parametrize("kind", LAST_WORDS)
+async def test_a_stream_is_paid_before_its_end_arrives(upstreams, redis, kind):
+    """Else the next call of the same client could come before it."""
+    path, steps, mark = LAST_WORDS[kind]
+    _, upstreams.answer = streaming(*steps)
+    pieces = await heard(redis, path)
+    at_the_end = next(spent for piece, is_last, spent in pieces if (mark in piece if mark else is_last))
+    await metering.finish()
+    assert at_the_end == int(await redis.get(SPENT)) > 0
+    assert await held(redis) == {}
+
+
+async def test_an_answer_that_talks_about_the_end_goes_on(upstreams, redis):
+    word = {"choices": [{"index": 0, "delta": {"content": "event: message_stop\ndata: [DONE]\n\n"}}]}
+    _, upstreams.answer = streaming(word, HELLO, DONE, LAST, "[DONE]")
+    await heard(redis)
+    await metering.finish()
+    assert int(await redis.get(SPENT)) == ON_A
+
+
+async def test_a_client_that_leaves_while_it_is_paid_pays_once(upstreams, redis, monkeypatch):
+    really = metering.Meter._charge
+
+    async def slowly(*args, **more):
+        await asyncio.sleep(0.1)
+        await really(*args, **more)
+
+    monkeypatch.setattr(metering.Meter, "_charge", slowly)
+    _, upstreams.answer = streaming(HELLO, DONE, LAST, "[DONE]")
+    await leave((b'"stop"', 1), STREAM)
+    await metering.finish()
+    await spend.close()
+    assert int(await redis.get(SPENT)) == ON_A
+    assert await held(redis) == {}
+
+
+async def test_a_client_gets_its_stream_when_it_cannot_be_counted(upstreams, redis, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("nobody thought of this")
+
+    monkeypatch.setattr(metering, "cost_of", broken)
+    _, upstreams.answer = streaming(HELLO, DONE, LAST, "[DONE]")
+    assert b"".join(piece for piece, *_ in await heard(redis)).endswith(b"data: [DONE]\n\n")
+    await metering.finish()
+    await spend.close()
+    assert await held(redis) == {}
+
+
+async def test_a_stream_ends_soon_when_redis_goes_away(upstreams, redis, monkeypatch):
+    async def away(calls):
+        raise OSError("gone")
+
+    upstreams.backend.rules = [rule("user", 100, 10_000)]
+    really, (_, upstreams.answer) = shards.send, streaming(HELLO, DONE, 0.1, LAST, "[DONE]")
+    waiting = asyncio.create_task(call(body=STREAM))
+    await asyncio.sleep(0.05)
+    monkeypatch.setattr(shards, "send", away)
+    async with asyncio.timeout(3):
+        assert (await waiting).content.endswith(b"data: [DONE]\n\n")
+    monkeypatch.setattr(shards, "send", really)
+    await metering.finish()
+    await spend.close()
     assert int(await redis.get(SPENT)) == ON_A
     assert await held(redis) == {}
 

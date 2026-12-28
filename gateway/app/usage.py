@@ -224,6 +224,12 @@ def tokens_per_call(path: str, payload: Any, calls: int) -> list[int]:
 
 _EVENT_END = re.compile(rb"\r?\n\r?\n")
 _FINISHED = re.compile(rb'"finish_reason"\s*:\s*"')
+# After these a client knows that the answer is over. No text of an answer looks like them: JSON keeps it in one line.
+_LAST_EVENT = re.compile(
+    rb"^(?:data: ?\[DONE\]"
+    rb'|(?:event: ?|data: ?\{"type": ?")(?:message_stop|response\.(?:completed|incomplete|failed))\b)',
+    re.MULTILINE,
+)
 
 
 class StreamUsage:
@@ -241,6 +247,7 @@ class StreamUsage:
         self.counts: dict[str, int] = {}  # what it said so far
         self.complete = False  # it said what the whole answer used
         self.answered = False  # a chat answer is over. Only its usage is still to come
+        self.over = False  # the last event was there
         self.pieces = 0  # events with a part of the answer, about one token each
 
     @property
@@ -271,6 +278,8 @@ class StreamUsage:
         self.pieces += b'delta"' in event or b'"text"' in event
         if b'"finish_reason"' in event and _FINISHED.search(event):
             self.answered = True
+        if _LAST_EVENT.search(event):
+            self.over = True
         if b'"usage"' not in event:
             return False
         data = b"\n".join(line[5:] for line in event.splitlines() if line.startswith(b"data:"))
