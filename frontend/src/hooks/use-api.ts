@@ -1257,6 +1257,13 @@ export function usePreviewAccessGroupUsers() {
   });
 }
 
+/** What taking them out would do, without doing it. */
+export function usePreviewRemoval() {
+  return useMutation({
+    mutationFn: ({ group, user_ids }: { group: string; user_ids: string[] }) => removeUsers(group, user_ids, true),
+  });
+}
+
 /** Which of these people are in the group already. */
 export function useMembersAmong(group: string, userIds: string[]) {
   return useQuery({
@@ -1288,13 +1295,14 @@ export function useAddAccessGroupUsers() {
   );
 }
 
+const removeUsers = (group: string, user_ids: string[], dry_run = false) =>
+  apiFetch<{ results: AccessGroupRevokeResult[] }>(`${accessGroupPath(group)}/users/remove`, {
+    method: "POST",
+    body: JSON.stringify({ user_ids, dry_run }),
+  }).then((r) => r.results);
+
 export function useRemoveAccessGroupUsers() {
-  return useAccessGroupMutation(({ group, user_ids }: { group: string; user_ids: string[] }) =>
-    apiFetch<{ results: AccessGroupRevokeResult[] }>(`${accessGroupPath(group)}/users/remove`, {
-      method: "POST",
-      body: JSON.stringify({ user_ids }),
-    }).then((r) => r.results),
-  );
+  return useAccessGroupMutation(({ group, user_ids }: { group: string; user_ids: string[] }) => removeUsers(group, user_ids));
 }
 
 /** Only the limits per model. TPM and RPM over all models are set with the key's budgets. */

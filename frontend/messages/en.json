@@ -3059,7 +3059,19 @@
     "defaultNote": "Everyone gets this group, so it cannot be deleted. Choose another one in the <link>default assignment policy</link> first.",
     "deleteLimitsToo": "Its budgets and limits are deleted too.",
     "lostModels": "LiteLLM has no models of this group any more. Add models again or delete the group.",
-    "andMore": "and {count, number} more"
+    "andMore": "and {count, number} more",
+    "removeMany": "Remove many",
+    "removeManyTitle": "Remove many people from “{name}”",
+    "removeManyHint": "Paste the list of people to remove and press Check. You see who goes before anything changes.",
+    "removeManyList": "People to remove",
+    "removeManyCheck": "Check",
+    "removeManyGoing": "{count, plural, one {# person leaves} other {# people leave}} the group.",
+    "removeManyNobody": "Nobody on this list is in the group.",
+    "removeManyWithoutAccess": "{count, plural, one {# of them has} other {# of them have}} no access left and can no longer use personal keys.",
+    "removeManyNotMember": "Not in the group, nothing changes for {count, number}: {users}",
+    "removeManyButton": "Remove {count, number}",
+    "removedMany": "Removed {count, plural, one {# person} other {# people}} from the group",
+    "removeManyFailed": "Could not remove {count, plural, one {# person} other {# people}}. Only their IDs are left below."
   },
   "capacityBenchmark": {
     "objectives": "Per-request service objectives",

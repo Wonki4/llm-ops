@@ -3059,7 +3059,19 @@
     "defaultNote": "모두에게 주는 그룹이라 지울 수 없습니다. 지우려면 <link>기본 할당 정책</link>에서 다른 그룹을 먼저 고르세요.",
     "deleteLimitsToo": "예산과 한도도 함께 지워집니다.",
     "lostModels": "이 그룹의 모델이 LiteLLM에 남아 있지 않습니다. 모델을 다시 넣거나 그룹을 지울 수 있습니다.",
-    "andMore": "외 {count, number}명"
+    "andMore": "외 {count, number}명",
+    "removeMany": "여러 명 빼기",
+    "removeManyTitle": "“{name}”에서 여러 명 빼기",
+    "removeManyHint": "뺄 사람의 명단을 붙여 넣고 확인을 누르세요. 누가 빠지는지 먼저 보여 줍니다.",
+    "removeManyList": "뺄 사람의 명단",
+    "removeManyCheck": "확인",
+    "removeManyGoing": "{count, number}명이 그룹에서 빠집니다.",
+    "removeManyNobody": "이 명단에는 그룹에 있는 사람이 없습니다.",
+    "removeManyWithoutAccess": "{count, number}명은 남는 권한이 없어 개인 키를 쓸 수 없게 됩니다.",
+    "removeManyNotMember": "그룹에 없는 {count, number}명은 그대로 둡니다: {users}",
+    "removeManyButton": "{count, number}명 빼기",
+    "removedMany": "{count, number}명의 그룹 권한을 뺐습니다",
+    "removeManyFailed": "{count, number}명은 빼지 못했습니다. 그 사람들의 ID만 아래에 남겼습니다."
   },
   "capacityBenchmark": {
     "objectives": "요청별 응답 목표",

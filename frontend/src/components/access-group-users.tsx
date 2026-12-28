@@ -6,10 +6,10 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { Loader2, Search, UserPlus } from "lucide-react";
+import { Loader2, Search, UserMinus, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
-import { AddUsersDialog } from "@/components/access-group-dialogs";
+import { AddUsersDialog, RemoveUsersDialog } from "@/components/access-group-dialogs";
 import { Pager } from "@/components/subject-limits";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,7 +52,7 @@ function People<T extends AccessGroupPerson>({ asked, query, title, action, chil
     <section className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="mr-auto text-sm font-medium max-sm:w-full">{title}</h3>
-        <div className="relative w-56 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1">
+        <div className="relative w-56 max-sm:w-full">
           <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input type="search" value={asked.search} onChange={(e) => asked.setSearch(e.target.value)} placeholder={t("memberFilter")} aria-label={t("memberFilter")} className="h-8 pl-8" />
         </div>
@@ -89,6 +89,7 @@ export function AccessGroupUsers({ group }: { group: AccessGroup }) {
   const query = useAccessGroupMembers(group.name, asked.settled, asked.page);
   const remove = useRemoveAccessGroupUsers();
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   function removeUser(userId: string) {
     if (!window.confirm(t("removeConfirm", { user: userId, name: group.name }))) return;
@@ -108,10 +109,16 @@ export function AccessGroupUsers({ group }: { group: AccessGroup }) {
         query={query}
         title={t("usersSection", { count: group.user_count })}
         action={
-          <Button size="sm" onClick={() => setAdding(true)} data-testid="access-group-add-users">
-            <UserPlus className="size-3.5" />
-            {t("addUsers")}
-          </Button>
+          <>
+            <Button size="sm" onClick={() => setAdding(true)} data-testid="access-group-add-users">
+              <UserPlus className="size-3.5" />
+              {t("addUsers")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setRemoving(true)} disabled={!group.user_count} data-testid="access-group-remove-users">
+              <UserMinus className="size-3.5" />
+              {t("removeMany")}
+            </Button>
+          </>
         }
       >
         {(m) => (
@@ -138,6 +145,7 @@ export function AccessGroupUsers({ group }: { group: AccessGroup }) {
         )}
       </People>
       <AddUsersDialog open={adding} onOpenChange={setAdding} group={group.name} />
+      <RemoveUsersDialog open={removing} onOpenChange={setRemoving} group={group.name} />
     </>
   );
 }
