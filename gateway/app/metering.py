@@ -65,6 +65,8 @@ _DEPLOYMENT, _GROUP = "x-litellm-model-id", "x-litellm-model-group"
 # Each model costs up to three counters and three totals, and all together as many again.
 _MAX_MODELS = 16
 
+_MAX_NAMES = 3  # models that a refusal says one by one
+
 # Routes that name a model without calling it.
 _NOT_A_CALL = ("messages/count_tokens", "responses/input_tokens")
 
@@ -277,7 +279,8 @@ class Meter:
         rules, now = known(), time.time()
         costs = []
         if rules is not None and rules.takes_costs:  # otherwise the backend has never said what a model costs
-            costs = [cost_of(rules, self._path, names, by, tokens) for names, tokens in answers if any(tokens)]
+            outside = rules.left_out(self._owner)
+            costs = [cost_of(rules, self._path, names, by, tokens, outside) for names, tokens in answers if any(tokens)]
         lessons = [lesson_of(self._calls, cost) if is_said else None for cost in costs]
         if not self._held:  # what is usual is only asked for when there is a budget
             await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, now) for cost in costs))
@@ -337,7 +340,12 @@ def _too_deep(path: str) -> JSONResponse:
 
 
 def _what(rule: Limit | Budget) -> str:
-    return "all models" if rule.model == ALL_MODELS else f"model {rule.model}"
+    if rule.model != ALL_MODELS:
+        return f"model {rule.model}"
+    if not rule.without:
+        return "all models"
+    is_few = len(rule.without) <= _MAX_NAMES
+    return f"all models except {', '.join(rule.without) if is_few else f'{len(rule.without)} of them'}"
 
 
 def _refused(path: str, refusal: Refusal) -> JSONResponse:

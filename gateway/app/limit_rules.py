@@ -11,9 +11,10 @@ after that requests go through. The log says so.
 
 import asyncio
 import hashlib
+import json
 import logging
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Container, Iterator, Sequence
+from collections.abc import Callable, Collection, Container, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from math import inf
@@ -66,6 +67,7 @@ class Limit:
     rpm: int | None
     tpm: int | None
     part: int  # where Redis has the counter
+    without: tuple[str, ...] = ()  # the models that a limit over all models leaves out
 
 
 class Owner(NamedTuple):
@@ -93,6 +95,14 @@ class Window(NamedTuple):
     starts_again: str  # a date, or a moment where that is not midnight
 
 
+class Amount(NamedTuple):
+    """The money of a budget, as the backend sends it."""
+
+    nanos: int | None
+    cycle: str
+    outside: bool  # its model does not count in the totals of the person
+
+
 @dataclass(frozen=True)
 class Budget:
     scope: str
@@ -102,6 +112,14 @@ class Budget:
     who: tuple[str, str, str]  # the subject as team, user and key
     window: Window  # the period it is in
     part: int  # where Redis has the total
+    without: tuple[str, ...] = ()  # the models that a budget over all models leaves out
+
+    @property
+    def counts(self) -> str:
+        """What its total is of: a model, "*", or '*["glm-vision"]' for all models without some."""
+        if not self.without:
+            return self.model
+        return self.model + json.dumps(self.without, ensure_ascii=False, separators=(",", ":"))
 
 
 def hash_key(key: str) -> str:
@@ -124,13 +142,20 @@ async def rules_for(key: str, name: str) -> list[Limit]:
     owner = await _owner_of(key_hash)
     if owner is None:
         return []
-    limits, part = [], part_for(key_hash, owner)
+    limits, part, left_out = [], part_for(key_hash, owner), rules.left_out(owner)
     for model in models:
-        of_model = rules.of_model[model]
+        of_model, budgets = rules.of_model[model], rules.budgets.get(model, {})
         for scope, subject, candidates in rules.subjects(key_hash, owner):
-            rpm, tpm = _largest_rate([of_model[whose] for whose in next(_that_have(candidates, of_model), [])])
+            if not (found := next(_that_have(candidates, of_model), None)):
+                continue
+            without = _without(model, found, left_out)
+            if without and rules.only_reaches([name], without):
+                continue
+            # The groups that take the model out of the total come first here as well, as with the budgets.
+            first = [whose for whose in found if whose in budgets and budgets[whose].outside]
+            rpm, tpm = _largest_rate([of_model[whose] for whose in first or found])
             if rpm is not None or tpm is not None:
-                limits.append(Limit(scope, subject, model, rpm, tpm, part))
+                limits.append(Limit(scope, subject, model, rpm, tpm, part, without))
     return limits
 
 
@@ -142,7 +167,8 @@ async def budgets_for(key: str, names: Sequence[str]) -> list[Budget]:
     models = _with_rules(names, rules, rules.budgets)
     if not models or (owner := await owner_of(key)) is None:
         return []
-    return rules.budgets_of(hash_key(key), owner, models, time())
+    budgets = rules.budgets_of(hash_key(key), owner, models, time())
+    return [b for b in budgets if not (b.without and rules.only_reaches(names, b.without))]
 
 
 def _that_have(candidates: Candidates, of_model: Container[Whose]) -> Iterator[list[Whose]]:
@@ -152,10 +178,14 @@ def _that_have(candidates: Candidates, of_model: Container[Whose]) -> Iterator[l
             yield found
 
 
+def _without(model: str, found: list[Whose], left_out: tuple[str, ...]) -> tuple[str, ...]:
+    """What the rule leaves out that is ``found`` for the model. One over all models that was set for a single key
+    is about everything the key does."""
+    return left_out if model == ALL_MODELS and not found[0][3] else ()
+
+
 def _largest_rate(rates: Sequence[Rate]) -> Rate:
     """RPM and TPM each for itself. None is no limit, so it is the largest."""
-    if not rates:
-        return None, None
     rpms, tpms = zip(*rates, strict=True)
     return None if None in rpms else max(rpms), None if None in tpms else max(tpms)
 
@@ -226,7 +256,7 @@ async def ask_backend(
 class Rules:
     # Limits and budgets by model, then by whose they are.
     of_model: dict[str, dict[Whose, Rate]]
-    budgets: dict[str, dict[Whose, tuple[int | None, str]]]  # money and cycle
+    budgets: dict[str, dict[Whose, Amount]]
     # What LiteLLM serves, by each of the names it takes for it.
     models: frozenset[str]
     by_deployment_id: dict[str, str]
@@ -235,7 +265,7 @@ class Rules:
     prices: dict[str, tuple[float, ...]]
     windows: dict[str, list[Window]]  # by cycle: this one and the next ones
     groups: frozenset[str]  # the access groups that have rules
-    places: dict[str, dict[str, int]]  # by model: which of these groups has the largest budget, from 0
+    places: dict[str, dict[str, int]]  # by model: which of these groups has the budget that comes first, from 0
     input_rules: dict[str, InputRule]  # by the model that is called
     takes_costs: bool  # a backend older than this gateway does not
     read_at: float
@@ -275,17 +305,48 @@ class Rules:
     def budgets_of(self, key_hash: str, owner: Owner | None, models: Sequence[str], now: float) -> list[Budget]:
         """The budgets of these models that hold whoever has the key. Without an owner those of the key alone."""
         subjects = list(self.subjects(key_hash, owner or Owner("", "")))
-        budgets, part = [], part_for(key_hash, owner)
+        budgets, part, left_out = [], part_for(key_hash, owner), self.left_out(owner)
         for model in models:
-            of_model, places = self.budgets.get(model, {}), self.places.get(model, {})
+            of_model = self.budgets.get(model, {})
             for scope, subject, candidates in subjects:
                 if not (found := next(_that_have(candidates, of_model), None)):
                     continue
-                # Several are groups. The backend says which is the largest, whatever their periods.
-                nanos, cycle = of_model[min(found, key=lambda whose: places.get(whose[1], inf))]
+                nanos, cycle, _ = self._first(model, found)
                 if nanos is not None and (window := self.window(cycle, now)):
-                    budgets.append(Budget(scope, subject, model, nanos, candidates[0][0][1:], window, part))
+                    without = _without(model, found, left_out)
+                    budgets.append(Budget(scope, subject, model, nanos, candidates[0][0][1:], window, part, without))
         return budgets
+
+    def _first(self, model: str, found: list[Whose]) -> Amount:
+        """Several are groups. The backend says which comes first, whatever their periods."""
+        places = self.places.get(model, {})
+        return self.budgets[model][min(found, key=lambda whose: places.get(whose[1], inf))]
+
+    @cached_property
+    def _outside(self) -> dict[Whose, list[str]]:
+        """The models that a budget takes out of the total, by whose budget it is."""
+        found = defaultdict(list)
+        for model, of_model in self.budgets.items():
+            for whose, amount in of_model.items():
+                if amount.outside:
+                    found[whose].append(model)
+        return dict(found)
+
+    def left_out(self, owner: Owner | None) -> tuple[str, ...]:
+        """The models that do not count in the totals of a person. For each the budget that applies says so.
+
+        In a team nothing is left out: LiteLLM holds its totals as well, and cannot do that.
+        """
+        if not self._outside or owner is None or not owner.user or owner.team:
+            return ()
+        _, _, candidates = next(self.subjects("", owner))
+        perhaps = {model for step in candidates for whose in step for model in self._outside.get(whose, ())}
+        applied = {model: next(_that_have(candidates, self.budgets[model])) for model in perhaps}
+        return tuple(sorted(model for model, found in applied.items() if self._first(model, found).outside))
+
+    def only_reaches(self, names: Sequence[str], models: Collection[str]) -> bool:
+        """Whether a call to these names cannot end at any other model, as far as LiteLLM's names tell."""
+        return all(len(name) <= _MAX_NAME and all(m in models for m in self.meant_by(name)) for name in names)
 
     def meant_by(self, name: str) -> list[str]:
         """The models a request may mean by ``name``, most likely first.
@@ -353,7 +414,7 @@ async def _read_rules() -> None:
             of_model[r["model"]][r["scope"], r["team_id"], r["user_id"], r["key_hash"]] = (r["rpm"], r["tpm"])
         for b in answer.get("budgets", []):  # a backend older than this gateway sends none
             of_whom = b["scope"], b["team_id"], b["user_id"], b["key_hash"]
-            budgets[b["model"]][of_whom] = b["nanos"], intern(b["cycle"])
+            budgets[b["model"]][of_whom] = Amount(b["nanos"], intern(b["cycle"]), b.get("outside_total", False))
         if (names := answer["names"]) is not None:
             known = frozenset(names["models"]), names["by_deployment_id"], names["by_target"]
         elif _rules:  # a backend that has just started and cannot reach LiteLLM
