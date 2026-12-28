@@ -15,6 +15,7 @@ import { buildAccessGroupIndex } from "@/lib/access-groups";
 import { expandPersonalScope, grantState } from "@/lib/personal-access";
 import { ModelLiveLatency } from "@/components/model-live-latency";
 import { ModelIcon } from "@/components/model-icon";
+import { WhoAnswers } from "@/components/model-input-rules";
 import { ModalityValue } from "@/components/model-modality";
 import { ModelStatusBadge } from "@/components/model-status-badge";
 import type { ModelStatus } from "@/types";
@@ -281,6 +282,7 @@ function ModelDetailPage() {
           </div>
         )}
         <PersonalUsableChip modelName={summary.model_name} />
+        {summary.input_rule && <WhoAnswers rule={summary.input_rule} />}
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">

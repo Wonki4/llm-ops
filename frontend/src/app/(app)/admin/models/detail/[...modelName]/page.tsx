@@ -14,10 +14,11 @@ import { ModelCapacity } from "@/components/model-capacity";
 import { ModelCatalogEditor } from "@/components/model-catalog-editor";
 import { ModelConnectionList } from "@/components/model-connection-list";
 import { ModelCostScheduleSection } from "@/components/model-cost-schedule-section";
+import { ModelInputRules } from "@/components/model-input-rules";
 import { formatModelPrice } from "@/lib/model-pricing";
 import { accessGroupsOf } from "@/lib/access-groups";
 
-const tabs = ["connections", "catalog", "pricing", "assignments", "capacity"];
+const tabs = ["connections", "catalog", "pricing", "assignments", "capacity", "inputs"];
 function Pricing({name}: {name:string}) {
   const t = useTranslations("portalModels");
   const query = useModelConnections(name);
@@ -57,6 +58,7 @@ function Detail() {
     {tab === "pricing" && <Pricing name={name} />}
     {tab === "assignments" && <ModelAssignments name={name} groups={accessGroupsOf(model)} />}
     {tab === "capacity" && <ModelCapacity key={name} modelName={name} />}
+    {tab === "inputs" && <ModelInputRules key={name} modelName={name} />}
   </div>;
 }
 export default function Page() {return <AdminPage><Suspense><Detail /></Suspense></AdminPage>;}

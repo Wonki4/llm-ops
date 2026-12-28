@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { appendLatencySample, latencyKey, retiredLatencySamples, type LatencyMetric, type LatencySample, type LatencyTarget } from "@/lib/model-latency";
+import type { Steps } from "@/lib/input-rules";
 import type { PdRole } from "@/lib/pd-serving";
 import { scopeQuery, type ScopedItem, type ServingScope } from "@/lib/serving-scope";
 import { apiFetch } from "@/lib/api";
@@ -947,6 +948,8 @@ export interface ModelSummary {
   }>;
   performance: ModelSummaryBenchmark | null;
   accuracy: ModelSummaryBenchmark | null;
+  /** Which model answers by what the input is. null: always this one. */
+  input_rule: Steps | null;
 }
 
 export function useModelSummary(modelName: string | null) {
