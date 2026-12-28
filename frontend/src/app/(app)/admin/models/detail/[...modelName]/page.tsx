@@ -43,7 +43,8 @@ function Detail() {
   const query = useModels(); const model = query.data?.find(m => m.model_name === name);
   if (query.isPending) return <p aria-busy="true">{t("loading")}</p>;
   if (query.isError) return <p role="alert">{query.error.message}</p>;
-  if (!model) return <p>{t("notFound")}</p>;
+  // A rule stays when its model is gone, and the pages of the models it calls lead here.
+  if (!model) return <div className="space-y-6"><p>{t("notFound")}</p>{tab === "inputs" && <ModelInputRules key={name} modelName={name} />}</div>;
   const base = `/admin/models/detail/${modelName.map(encodeURIComponent).join("/")}`;
   return <div className="space-y-6"><Link className="text-sm underline" href="/admin/models">← {t("title")}</Link>
     <div><h1 className="text-2xl font-bold">{model.catalog?.display_name || name}</h1><p className="font-mono text-sm text-muted-foreground">{name}</p></div>

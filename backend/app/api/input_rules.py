@@ -34,6 +34,10 @@ class Steps(BaseModel):
     media: list[Step] | None = None
 
 
+class Saved(Steps):
+    seen: str | None = None  # ``updated_at`` of the rule that was changed, None where there was none. Left out: any
+
+
 async def _served(litellm: LiteLLMClient) -> list[dict] | None:
     try:
         return await litellm.get_model_info()
@@ -47,7 +51,7 @@ async def _checked(model: str, body: Steps, litellm: LiteLLMClient) -> tuple[dic
     served = await _served(litellm)
     if served is None:
         raise HTTPException(502, "LiteLLM did not say which models it has. Try again later")
-    rule = body.model_dump()
+    rule = body.model_dump(include={"text", "media"})
     if wrong := what_is_wrong(model, **rule, known=models_of(served)):
         raise HTTPException(400, wrong)
     return rule, served
@@ -98,15 +102,24 @@ async def check(
 @router.put("")
 async def save(
     model: Called,
-    body: Steps,
+    body: Saved,
     admin: CustomUser = Depends(require_super_user),
     db: AsyncSession = Depends(get_db),
     litellm_db: AsyncSession = Depends(get_litellm_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     rule, served = await _checked(model, body, litellm)
+    if "seen" in body.model_fields_set:
+        now = await rule_of(db, model)
+        if body.seen != (now and now.updated_at.isoformat()):
+            raise HTTPException(
+                409,
+                f"{now.updated_by or 'Somebody'} has saved another rule meanwhile. Look at it before you save yours"
+                if now
+                else "Somebody has removed this rule meanwhile",
+            )
     values = {"text_steps": rule["text"], "media_steps": rule["media"], "updated_by": admin.user_id}
-    values["updated_at"] = func.now()
+    values["updated_at"] = func.clock_timestamp()
     await db.execute(
         insert(Rule).values(model=model, **values).on_conflict_do_update(index_elements=[Rule.model], set_=values)
     )

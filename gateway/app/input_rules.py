@@ -50,7 +50,7 @@ def _as_json(value: Any) -> str:
 
 def _measure(*values: Any) -> tuple[float, int]:
     """Tokens of text, and how many images and files there are."""
-    texts, numbers, files = [], 0, 0
+    texts, called_with, numbers, files = [], [], 0, 0
     todo = list(values)
     while todo:
         item = todo.pop()
@@ -66,19 +66,20 @@ def _measure(*values: Any) -> tuple[float, int]:
             else:
                 for name, value in item.items():
                     if name == "input" and isinstance(value, dict):  # what a tool was called with
-                        texts.append(_as_json(value))
+                        called_with.append(value)
                     elif name not in _NO_TEXT:
                         todo.append(value)
         elif isinstance(item, int) and not isinstance(item, bool):
             numbers += 1  # input that is tokens already
-    text = "".join(texts)
+    # As one: writing each on its own takes thirty times as long, and nobody else is served meanwhile.
+    text = "".join([*texts, _as_json(called_with)] if called_with else texts)
     ascii_only = len(text.encode("ascii", "ignore"))
     return ascii_only / _ASCII_PER_TOKEN + (len(text) - ascii_only) / _OTHERS_PER_TOKEN + numbers, files
 
 
 def measure(payload: dict) -> tuple[int, int]:
     """About how many tokens the input has, and how many images, sounds and files are in it."""
-    tools = [_as_json(tool) for f in ("tools", "functions") if isinstance(payload.get(f), list) for tool in payload[f]]
+    tools = [_as_json(payload[field]) for field in ("tools", "functions") if isinstance(payload.get(field), list)]
     tokens, files = _measure(*(payload.get(field) for field in ("messages", "input", "system", "instructions")), tools)
     prompt = payload.get("prompt")
     if isinstance(prompt, list) and prompt and not isinstance(prompt[0], int):

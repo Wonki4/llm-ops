@@ -133,6 +133,13 @@ async def test_a_name_that_no_header_can_have_is_said_in_another_way(upstreams):
     assert models_sent(upstreams) == [odd]
 
 
+async def test_a_name_that_a_header_can_have_is_said_as_it_is(upstreams):
+    plain = "org/glm-4.6+fp8 (long), v2: \"beta\"; a=b"
+    upstreams.backend.names["models"].append(plain)
+    upstreams.backend.input_rules["A"]["text"][1][1] = plain
+    assert (await call(body=asking(1001))).headers["x-gateway-model"] == plain
+
+
 async def test_only_paths_with_rules_ask_the_backend_for_them(upstreams):
     """Without Redis nothing else needs the backend."""
     assert not settings.redis_url
@@ -177,6 +184,17 @@ async def test_nothing_else_goes_to_the_next_model(upstreams, status, message):
     upstreams.answer = lambda request: error(status, message)
     assert (await call(body=asking())).status_code == status
     assert models_sent(upstreams) == ["A"]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_who_may_not_use_the_next_model_hears_that_the_input_is_too_long(upstreams, status):
+    """As without a rule. Tools shorten a conversation when they read it."""
+    say = {"A": error(400, TOO_LONG + "A"), "B": error(status, "key not allowed to access model B")}
+    upstreams.answer = lambda request: say[json.loads(request.content)["model"]]
+    answer = await call(body=asking())
+    assert (answer.status_code, answer.json()["error"]["message"]) == (400, TOO_LONG + "A")
+    assert answer.headers["x-gateway-model"] == "A"
+    assert models_sent(upstreams) == ["A", "B"]
 
 
 async def test_a_model_without_a_rule_is_called_once(small):

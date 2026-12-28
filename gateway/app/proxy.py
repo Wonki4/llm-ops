@@ -29,6 +29,7 @@ _TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
 
 # Says which model was called, where a rule for the input chose it.
 _MODEL_HEADER = "x-gateway-model"
+_PLAIN = "".join(map(chr, range(0x20, 0x7F))).replace("%", "")  # what a header can carry as it is
 
 # LiteLLM's name for the refusal of a model server that takes no input this long.
 _TOO_LONG = b"ContextWindowExceededError"
@@ -237,11 +238,17 @@ async def proxy_inference(request: Request, path: str) -> Response:
     if choice is None:
         return await _send(request, target_url, fwd_headers, body)
     fwd_headers.pop("content-length", None)  # another name has another length
+    too_long = None
     for model in choice.models:
         response = await _send(request, target_url, dict(fwd_headers), choice.body(model))
+        if too_long and response.status_code in (401, 403):
+            # They may not use this one. What they can act on is what the model before it said.
+            model, response = too_long
+            break
         if not _is_too_long(response):
             break
-    response.headers[_MODEL_HEADER] = quote(model, safe="/:@")
+        too_long = model, response
+    response.headers[_MODEL_HEADER] = quote(model, safe=_PLAIN)
     return response
 
 

@@ -7,9 +7,10 @@ export type Step = { up_to: number | null; model: string };
 export type Steps = { text: Step[]; media: Step[] | null };
 
 export type Caution = { model: string } & (
-  | { kind: "teams"; count: number }
+  | { kind: "teams" | "people"; count: number }
   | { kind: "groups"; groups: string[] }
   | { kind: "over_limit"; up_to: number; max_input: number }
+  | { kind: "too_small"; above: number; max_input: number }
   | { kind: "mode"; mode: string; called_mode: string }
   | { kind: "not_for_images" | "images_lost" | "no_tools" | "gone" | "unused" }
 );

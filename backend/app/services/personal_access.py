@@ -141,6 +141,12 @@ def teams_with(model: str, groups: dict[str, list[str]], number: int = 0) -> tup
     return condition, {entries: [model, ALL_PROXY_MODELS, *via], name: model, every: ALL_PROXY_MODELS}
 
 
+def people_with(model: str, groups: dict[str, list[str]], number: int = 0) -> tuple[str, dict]:
+    """The same for a row ``t`` of LiteLLM's users: who may use ``model`` with their personal keys."""
+    via = [group for group, names in groups.items() if model in names]
+    return f"t.models && CAST(:entries_{number} AS TEXT[])", {f"entries_{number}": [model, ALL_PROXY_MODELS, *via]}
+
+
 def access_groups_from_model_info(rows: list[dict]) -> dict[str, list[str]]:
     """``{group: [model_name, ...]}`` from LiteLLM ``/model/info`` rows."""
     out: dict[str, list[str]] = {}

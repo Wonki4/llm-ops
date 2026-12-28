@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from sqlalchemy import event, text
 
@@ -10,6 +11,7 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_catalog import CustomModelCatalog
 from app.db.models.custom_user import GlobalRole
 from app.main import app
+from app.services.input_rules import in_effect
 from tests.conftest import person, sign_in
 
 URL = "/api/admin/input-rules"
@@ -118,6 +120,27 @@ async def test_nothing_is_saved_while_litellm_does_not_say_what_it_has(client, d
     assert (await client.delete(URL, params=OF_GLM)).json()["rule"] is None  # a rule can always be removed
 
 
+async def test_a_rule_that_somebody_else_saved_is_not_lost(client, litellm):
+    other = {"text": [step(5, "glm-long"), step(None, "glm")], "media": None}
+
+    async def save(rule, **seen):
+        return await client.put(URL, params=OF_GLM, json=rule | seen)
+
+    first = (await save(RULE, seen=None)).json()["rule"]
+    refused = await save(other, seen=None)  # opened before there was a rule
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "ADMIN has saved another rule meanwhile. Look at it before you save yours"
+    second = await save(other, seen=first["updated_at"])
+    assert second.status_code == 200
+    assert (await save(RULE, seen=first["updated_at"])).status_code == 409
+    assert (await client.get(URL, params=OF_GLM)).json()["rule"]["text"] == other["text"]
+
+    await client.delete(URL, params=OF_GLM)
+    gone = await save(RULE, seen=second.json()["rule"]["updated_at"])
+    assert (gone.status_code, gone.json()["detail"]) == (409, "Somebody has removed this rule meanwhile")
+    assert (await save(RULE)).status_code == 200  # who does not say what they saw
+
+
 async def test_the_page_says_which_rules_call_the_model(client, litellm):
     await client.put(URL, params=OF_GLM, json=RULE)
     of_vision = {"text": [step(5, "glm-long"), step(None, "glm-vision")]}
@@ -161,9 +184,36 @@ async def test_users_see_who_answers(client, db, litellm, monkeypatch):
     db.add_all(CustomModelCatalog(model_name=name, display_name=name, visible=True) for name in ("glm", "glm-long"))
     await client.put(URL, params=OF_GLM, json=RULE)
     sign_in(person("HONG"), db)
-    seen = {name: (await client.get(f"/api/models/{name}/summary")).json() for name in ("glm", "glm-long")}
-    assert seen["glm"]["input_rule"] == RULE
-    assert seen["glm-long"]["input_rule"] is None
+    inventory = AsyncMock(return_value=[served(name) for name in ("glm", "glm-long", "glm-vision")])
+    monkeypatch.setattr(models_catalog, "read_latency_inventory", inventory)
+
+    async def seen(name):
+        return (await client.get(f"/api/models/{name}/summary")).json()["input_rule"]
+
+    assert (await seen("glm"), await seen("glm-long")) == (RULE, None)
+    inventory.return_value = [served("glm"), served("glm-long")]
+    assert await seen("glm") == {"text": RULE["text"], "media": [step(None, "glm")]}
+    inventory.side_effect = httpx.ConnectError("no route")
+    assert await seen("glm") == RULE
+
+
+@pytest.mark.parametrize(
+    ("served", "text", "media"),
+    [
+        ("glm long vision", [(10, "glm"), (20, "long"), (None, "glm")], [(None, "vision")]),
+        # The gateway goes on to the next row, and to the called model where there is none.
+        ("glm long", [(10, "glm"), (20, "long"), (None, "glm")], [(None, "glm")]),
+        ("glm vision", [(None, "glm")], [(None, "vision")]),
+        ("long vision", None, None),
+        ("glm", None, None),
+    ],
+)
+def test_users_read_what_the_gateway_does(served, text, media):
+    def steps(rows):
+        return rows and [step(*row) for row in rows]
+
+    rule = steps([(10, "glm"), (20, "long"), (None, "glm")]), steps([(None, "vision")])
+    assert in_effect("glm", *rule, set(served.split())) == (text and {"text": steps(text), "media": steps(media)})
 
 
 # ─── What to mind ─────────────────────────────────────────────
@@ -182,9 +232,8 @@ def of_kind(found, kind):
 async def test_nothing_to_mind_where_the_models_do_not_differ(client, db, litellm):
     await db.execute(text('DELETE FROM "LiteLLM_TeamTable"'))
     alike = {"mode": "chat", "supports_vision": True, "supports_function_calling": True, "access_groups": ["g"]}
-    litellm.get_model_info.return_value = [
-        served(name, max_input_tokens=24000, **alike) for name in ("glm", "glm-long", "glm-vision")
-    ]
+    sizes = {"glm": 24000, "glm-long": 24001, "glm-vision": 24000}
+    litellm.get_model_info.return_value = [served(name, max_input_tokens=n, **alike) for name, n in sizes.items()]
     assert await cautions(client) == []
 
 
@@ -221,6 +270,25 @@ async def test_teams_that_lose_long_requests_are_counted(client, db, litellm):
     assert [len(teams["glm"] - teams[model]) for model in ("glm-long", "glm-vision")] == [3, 5]
 
 
+async def test_people_that_lose_long_requests_are_counted(client, db, litellm):
+    """Those with models of their own, for their personal keys."""
+    litellm.get_model_info.return_value = [
+        served("glm", access_groups=["small", "both"]),
+        served("glm-long", access_groups=["both"]),
+        served("glm-vision"),
+    ]
+    await db.execute(
+        text("""INSERT INTO "LiteLLM_UserTable" (user_id, models) VALUES
+            ('NEVER', '{}'), ('NULL', NULL), ('NONE', '{no-default-models}'), ('ALL', '{all-proxy-models}'),
+            ('NAME', '{glm}'), ('GROUP', '{small}'), ('BOTH', '{both}'), ('NAMES', '{glm,glm-long}'),
+            ('OTHER', '{glm-long}'), ('MORE', '{small,all-proxy-models}')
+        """)
+    )
+    # Without the long one: NAME, GROUP. Without the one for images also BOTH and NAMES.
+    want = [{"model": "glm-long", "count": 2}, {"model": "glm-vision", "count": 4}]
+    assert of_kind(await cautions(client), "people") == want
+
+
 async def test_the_teams_of_all_models_are_counted_at_once(client, db, litellm):
     litellm.get_model_info.return_value = [served(f"m{i}") for i in range(9)] + [served("glm")]
     rule = {"text": [step(i + 1, f"m{i}") for i in range(4)] + [step(None, "m4")]}
@@ -254,6 +322,23 @@ async def test_a_row_longer_than_its_model_takes(client, litellm):
     more = {"text": RULE["text"], "media": [step(6, "glm-vision"), step(None, "glm-long")]}
     found = of_kind(await cautions(client, more), "over_limit")
     assert found[1:] == [{"model": "glm-vision", "up_to": 6, "max_input": 5}]
+
+
+async def test_the_same_is_said_once(client, litellm):
+    litellm.get_model_info.return_value = [served("glm", max_input_tokens=9), served("glm-long"), served("glm-vision")]
+    both = {"text": [step(10, "glm"), step(None, "glm-long")], "media": [step(10, "glm"), step(None, "glm-vision")]}
+    assert of_kind(await cautions(client, both), "over_limit") == [{"model": "glm", "up_to": 10, "max_input": 9}]
+
+
+@pytest.mark.parametrize(("most", "told"), [(8000, True), (24000, True), (24001, False), (None, False)])
+async def test_a_last_row_whose_model_takes_less_than_the_row_before(client, litellm, most, told):
+    litellm.get_model_info.return_value = [
+        served("glm"),
+        served("glm-long", max_input_tokens=most),
+        served("glm-vision", max_input_tokens=1),  # no row before it
+    ]
+    want = [{"model": "glm-long", "above": 24000, "max_input": most}] if told else []
+    assert of_kind(await cautions(client), "too_small") == want
 
 
 async def test_models_that_are_not_said_to_take_images(client, litellm):

@@ -38,9 +38,10 @@ function CautionText({ caution, called }: { caution: Caution; called: string }) 
   const { kind, model } = caution;
   switch (kind) {
     case "teams":
+    case "people":
       return (
         <>
-          {t("caution.teams", { called, model, count: caution.count })}{" "}
+          {t(`caution.${kind}`, { called, model, count: caution.count })}{" "}
           <Link className="underline" href={modelPath(model, "assignments")} aria-label={t("openAssignmentsOf", { model })}>
             {t("openAssignments")}
           </Link>
@@ -50,6 +51,8 @@ function CautionText({ caution, called }: { caution: Caution; called: string }) 
       return t("caution.groups", { model, groups: caution.groups.join(", "), count: caution.groups.length });
     case "over_limit":
       return t("caution.over_limit", { model, upTo: caution.up_to.toLocaleString(), most: caution.max_input.toLocaleString() });
+    case "too_small":
+      return t("caution.too_small", { model, above: caution.above.toLocaleString(), most: caution.max_input.toLocaleString() });
     case "mode":
       return t("caution.mode", { called, model, mode: caution.mode, calledMode: caution.called_mode });
     default:
@@ -158,7 +161,14 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
   const [told, setTold] = useState<{ draft: Draft; cautions: Caution[] } | null>(null);
 
   const { rule } = found;
+  const known = !!found.models?.includes(model);
   const draft = typed ?? draftOf(model, rule);
+  // The rule that this draft began with. Somebody else may save another one meanwhile.
+  const [seen, setSeen] = useState(rule?.updated_at ?? null);
+  const change = (draft: Draft) => {
+    if (!typed) setSeen(rule?.updated_at ?? null);
+    setTyped(draft);
+  };
   const problems = tried ? problemsOf(draft, found.models) : {};
   const cautions = told && told.draft === typed ? told.cautions : null;
   const busy = check.isPending || save.isPending;
@@ -175,7 +185,7 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
     setTold(null);
   };
   const store = (steps: Steps | null) =>
-    save.mutate(steps, {
+    save.mutate(steps && { ...steps, seen }, {
       onSuccess: () => {
         close();
         toast.success(t(steps ? "saved" : "removed"));
@@ -194,7 +204,7 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
     check.mutate(steps, {
       onSuccess: ({ cautions }) => {
         if (!cautions.length) return store(steps);
-        setTyped(draft);
+        change(draft);
         setTold({ draft, cautions });
       },
       onError: failed,
@@ -209,16 +219,16 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
           <option key={name} value={name} />
         ))}
       </datalist>
-      <Rows {...lists} list="text" rows={draft.text} change={(text) => setTyped({ ...draft, text })} />
+      <Rows {...lists} list="text" rows={draft.text} change={(text) => change({ ...draft, text })} />
       <div className="space-y-3">
         <div className="space-y-1">
           <label className="flex items-center gap-2 text-sm font-medium">
-            <input type="checkbox" checked={!!draft.media} disabled={busy} onChange={(e) => setTyped({ ...draft, media: e.target.checked ? [{ upTo: "", model: "" }] : null })} />
+            <input type="checkbox" checked={!!draft.media} disabled={busy} onChange={(e) => change({ ...draft, media: e.target.checked ? [{ upTo: "", model: "" }] : null })} />
             {t("mediaApart")}
           </label>
           {!draft.media && <Note>{t("mediaSame")}</Note>}
         </div>
-        {draft.media && <Rows {...lists} list="media" rows={draft.media} change={(media) => setTyped({ ...draft, media })} />}
+        {draft.media && <Rows {...lists} list="media" rows={draft.media} change={(media) => change({ ...draft, media })} />}
       </div>
       <div className="space-y-0.5">
         <Note>{t("lengthHint")}</Note>
@@ -229,7 +239,7 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
       <div ref={end} className="space-y-5">
         {cautions ? <Cautions title={t("mindBefore")} cautions={cautions} called={model} /> : !typed && <Cautions title={t("mind")} cautions={found.cautions} called={model} />}
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" disabled={busy || !found.models || isSaved(draft, rule)}>
+          <Button type="submit" disabled={busy || !known || isSaved(draft, rule)}>
             {busy && <Loader2 className="size-3.5 animate-spin" />}
             {t(cautions ? "saveAnyway" : "save")}
           </Button>
@@ -262,12 +272,13 @@ export function ModelInputRules({ modelName }: { modelName: string }) {
   const { data: found, error } = useInputRules(modelName);
   const [typed, setTyped] = useState<Draft | null>(null);
   const editing = !!found?.rule || !!typed;
+  const known = !!found?.models?.includes(modelName);
 
   return (
     <div className="space-y-5">
       <div className="space-y-1">
         <h2 className="font-semibold">{t("title")}</h2>
-        {found && <p className="text-sm break-keep wrap-anywhere text-muted-foreground">{t(editing ? "intro" : "none", { model: modelName })}</p>}
+        {found && <p className="text-sm break-keep wrap-anywhere text-muted-foreground">{t(editing ? "intro" : known || !found.models ? "none" : "problem.unknownModel", { model: modelName })}</p>}
         {found && found.called_by.length > 0 && (
           <p className="text-sm break-keep wrap-anywhere">
             {t("calledBy")}{" "}
@@ -291,7 +302,7 @@ export function ModelInputRules({ modelName }: { modelName: string }) {
       {!found && !error && <p aria-busy="true" className="text-sm text-muted-foreground">{t("loading")}</p>}
       {found && editing && <RuleForm model={modelName} found={found} typed={typed} setTyped={setTyped} />}
       {found && !editing && (
-        <Button type="button" disabled={!found.models} onClick={() => setTyped(draftOf(modelName, null))}>
+        <Button type="button" disabled={!known} onClick={() => setTyped(draftOf(modelName, null))}>
           {t("create")}
         </Button>
       )}

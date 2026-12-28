@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import limit_rules
+from app import input_rules, limit_rules
 from app.config import settings
 from app.input_rules import choose, measure
 
@@ -64,7 +64,7 @@ def test_of_several_prompts_the_longest_counts():
 def test_tools_are_measured_as_the_model_gets_them(field):
     """Their names and brackets go to the model as well."""
     tool = {"name": "f", "parameters": {"type": "object", "properties": {"a" * 400: {"type": "string"}}}}
-    assert abs(tokens({field: [tool] * 3}) - 3 * len(json.dumps(tool)) / 4) <= 1
+    assert abs(tokens({field: [tool] * 3}) - 3 * len(json.dumps(tool)) / 4) <= 2
     assert tokens({field: "nonsense"}) < 5
 
 
@@ -210,6 +210,23 @@ async def test_what_goes_on_from_an_earlier_answer_stays_as_it_is(rules, field):
     """Nobody here knows how long that was, or which model gave it."""
     assert await chosen(of_length(1500, **{field: "resp_1"}), "responses") is None
     assert await chosen(of_length(1500, **{field: None}), "responses") is not None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"tools": [{}] * 5000},
+        {"functions": [{}] * 5000},
+        said(*[{"type": "tool_use", "id": "1", "name": "f", "input": {}}] * 5000),
+    ],
+)
+def test_many_small_tools_do_not_hold_up_the_others(monkeypatch, payload):
+    """Writing each as JSON on its own takes thirty times as long: two seconds for 3 MB, and anybody can send that."""
+    asked = []
+    dumps = json.dumps
+    monkeypatch.setattr(input_rules.json, "dumps", lambda *a, **k: asked.append(1) or dumps(*a, **k))
+    assert tokens(payload) >= 2500
+    assert len(asked) <= 3
 
 
 async def test_a_model_in_the_query_or_a_form_stays_as_it_is(rules):

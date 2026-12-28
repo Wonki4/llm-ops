@@ -18,11 +18,11 @@ export function useCheckInputRule(model: string) {
   });
 }
 
-/** null removes the rule. */
+/** null removes the rule. `seen` is when the rule that was changed was saved: another one is not written over. */
 export function useSaveInputRule(model: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (steps: Steps | null) =>
+    mutationFn: (steps: (Steps & { seen: string | null }) | null) =>
       apiFetch<InputRules>(url(model), steps ? { method: "PUT", body: JSON.stringify(steps) } : { method: "DELETE" }),
     onSuccess: (now) => {
       qc.setQueryData([KEY, model], now);
@@ -30,5 +30,6 @@ export function useSaveInputRule(model: string) {
       qc.invalidateQueries({ queryKey: [KEY] });
       qc.invalidateQueries({ queryKey: ["model-summary", model] });
     },
+    onError: () => qc.invalidateQueries({ queryKey: [KEY, model] }),
   });
 }
