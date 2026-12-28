@@ -192,7 +192,16 @@ async def test_with_a_new_group_all_are_remembered(client, litellm, db):
     await save_default(db, "legacy", "ADMIN")
     await value(db, "zeta")
     await client.post(URL, json={"name": "alpha", "model_names": ["qwen"]})
-    assert await kept_groups(db) == KeptGroups(("alpha", "legacy", "reasoning", "zeta"), "legacy")
+    assert await kept_groups(db) == KeptGroups(("legacy", "reasoning", "zeta", "alpha"), "legacy")
+
+
+async def test_a_group_that_comes_or_goes_leaves_the_others_in_their_order(client, litellm, db):
+    """A gateway or backend from before the largest value counted still goes by it."""
+    await save_names(db, ["reasoning", "empty", "legacy"], "ADMIN")
+    await client.post(URL, json={"name": "alpha", "model_names": ["qwen"]})
+    assert (await kept_groups(db)).names == ("reasoning", "empty", "legacy", "alpha")
+    await client.delete(f"{URL}/reasoning")
+    assert (await kept_groups(db)).names == ("empty", "legacy", "alpha")
 
 
 async def test_a_group_litellm_lost_gets_models_again_and_is_not_made_twice(client, litellm, db):

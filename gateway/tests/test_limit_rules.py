@@ -170,10 +170,16 @@ async def test_a_group_does_not_reach_a_team_of_its_name(backend):
 
 
 async def test_a_backend_from_before_the_largest_counted(backend):
-    """It does not say which budget is the largest. Someone in one group has the budget of it all the same."""
-    backend.budgets = [budget("user", 10), budget("group", 50, team_id="developers")]
-    backend.owners = {KEY: ["HONG", "", ["glm-5", "developers"]]}
-    assert [b.nanos for b in await budgets_for("sk-hong", ["A"])] == [50]
+    """It does not say which budget is the largest, but the order an admin gave the groups. That goes on counting."""
+    backend.budgets = [
+        budget("user", 10),
+        budget("group", 20, team_id="everyone"),
+        budget("group", 50, team_id="developers"),
+        budget("group", 7, "B", team_id="everyone"),
+    ]
+    backend.groups = ["developers", "everyone"]
+    backend.owners = {KEY: ["HONG", "", ["glm-5", "everyone", "developers"]]}
+    assert {b.model: b.nanos for b in await budgets_for("sk-hong", ["A", "B"])} == {"A": 50, "B": 7}
 
 
 async def test_other_subjects_do_not_apply(backend):

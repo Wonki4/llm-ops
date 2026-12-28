@@ -14,7 +14,7 @@ from app.db.models.custom_model_rate_limit import CustomModelRateLimit
 from app.db.models.custom_user import GlobalRole
 from app.jobs.apply_cost_schedule import schedule_tz
 from app.main import app
-from app.services.access_group_settings import save_default
+from app.services.access_group_settings import save_default, save_names
 from app.services.budget_periods import today
 from tests.conftest import KEY1, KEY2, KEY3, person, sign_in
 
@@ -222,10 +222,20 @@ async def test_the_gateway_gets_the_groups_with_the_largest_budget_first(gateway
         db.add(CustomModelBudget(model=model, scope="group", team_id=group, nanos=nanos, period=period))
     db.add(CustomModelBudget(model="A", scope="team", team_id="team-x", nanos=1000))
     await db.commit()
-    await save_default(db, "everyone", "ADMIN")
     answer = (await gateway.get("/api/external/rate-limits")).json()
     assert answer["budget_groups"] == {"A": ["b", "a", "everyone"], "B": ["a", "b"]}
-    assert answer["groups"] == ["a", "b", "everyone", "only-rpm"], "for a gateway from before the largest counted"
+
+
+async def test_a_gateway_from_before_gets_the_order_the_groups_had(gateway, db):
+    """Nobody has another budget because the backend is new and the gateway is not yet."""
+    sign_in(person("nobody"), db)
+    app.dependency_overrides[get_litellm_client] = lambda: AsyncMock(get_model_info=AsyncMock(return_value=[]))
+    for group in ("a", "b", "everyone", "vip"):
+        await put(db, scope="group", team_id=group, rpm=1)
+    await save_names(db, ["vip", "without-values", "everyone", "b"], "ADMIN")
+    await save_default(db, "everyone", "ADMIN")
+    answer = (await gateway.get("/api/external/rate-limits")).json()
+    assert answer["groups"] == ["vip", "b", "a", "everyone"]
 
 
 @pytest.mark.parametrize("key_hashes", [["sk-a-raw-key"], [KEY1] * 1001])

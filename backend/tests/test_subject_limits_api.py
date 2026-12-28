@@ -281,11 +281,15 @@ async def test_the_list_of_everyone_shows_what_applies_over_all_models(portal, d
     await limit(db, Subject("key", key_hash=KEY1), "*", tpm=9)
     await budget(db, Subject("key", key_hash=KEY2), "glm-5", 2)
     await budget(db, Subject("user", user_id="HONG"), "glm-5", 2)
+    await db.execute(text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{vip,dev}')"""))
+    await budget(db, Subject("group", "vip"), "*", 30)
+    await limit(db, Subject("group", "vip"), "*", tpm=300, rpm=4)
+    await limit(db, Subject("group", "dev"), "*", tpm=5, rpm=9)
     fields = ("budget", "period", "own_budget", "tpm", "rpm", "own_rate")
     found = (await listed(portal, OWN))["items"]
     names = [(i["scope"], i["team_id"] or i["key_alias"] or "", i["user_id"]) for i in found]
     assert dict(zip(names, [tuple(i[f] for f in fields) for i in found], strict=True)) == {
-        ("user", "", "HONG"): (None, None, False, None, None, False),
+        ("user", "", "HONG"): (30, "1mo", False, 300, 9, False),
         ("team", "team-x", ""): (500, "7d", True, 70000, None, False),
         ("team", "team-y", ""): (900, None, True, 70000, None, False),
         ("team_user", "team-x", "HONG"): (50, "1mo", False, None, 3, True),

@@ -23,6 +23,14 @@ class KeptGroups(NamedTuple):
     names: tuple[str, ...]  # LiteLLM forgets a group with its last model, the people in it do not
     default: str | None  # the group everybody gets
 
+    def in_order(self, names: Iterable[str]) -> list[str]:
+        """As the groups counted when an admin gave them an order: first the kept ones, and last the default one.
+
+        Only gateways from before the largest value counted go by it. With the last of them it can go.
+        """
+        place = {name: i for i, name in enumerate(self.names)}
+        return sorted(set(names), key=lambda name: (name == self.default, place.get(name, len(place)), name))
+
 
 def _names(value: str | None) -> tuple[str, ...]:
     try:

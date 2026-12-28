@@ -370,7 +370,8 @@ async def _read_rules() -> None:
         }
         rules = *answer["rules"], *answer.get("budgets", [])
         groups = frozenset(intern(r["team_id"]) for r in rules if r["scope"] == "group")
-        ranked = answer.get("budget_groups", {})  # a backend older than this gateway sends none
+        if (ranked := answer.get("budget_groups")) is None:  # an older backend, where an order of the groups counts
+            ranked = dict.fromkeys(budgets, answer.get("groups", []))
         places = {model: {name: place for place, name in enumerate(names)} for model, names in ranked.items()}
         input_rules = {  # a backend older than this gateway sends none
             model: InputRule(*(steps and tuple((up_to, m) for up_to, m in steps) for steps in (r["text"], r["media"])))

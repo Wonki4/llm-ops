@@ -48,6 +48,7 @@ class PlayedBackend:
         self.input_rules: dict[str, dict] | None = {}  # None is a backend from before them
         # By model: the groups with a budget, the largest first. None is a backend from before that.
         self.budget_groups: dict[str, list[str]] | None = None
+        self.groups: list[str] = []  # all of them in one order, for a gateway from before that
         self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model, or with the window first
         self.asked_totals: list[list[tuple[str, ...]]] = []
         self.asked_windows: list[set[str]] = []
@@ -75,7 +76,7 @@ class PlayedBackend:
             return httpx.Response(500)
         if (request.method, request.url.path) == ("GET", "/api/external/rate-limits"):
             self.asked_rules += 1
-            answer = {"rules": self.rules, "names": self.names}
+            answer = {"rules": self.rules, "names": self.names, "groups": self.groups}
             if self.input_rules is not None:
                 answer["input_rules"] = self.input_rules
             if self.budget_groups is not None:

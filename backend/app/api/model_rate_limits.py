@@ -21,7 +21,7 @@ from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.access_group_settings import GROUP, granted_to
+from app.services.access_group_settings import GROUP, granted_to, kept_groups
 from app.services.budget_periods import Window, cycle, window, windows
 from app.services.group_values import by_size
 from app.services.input_rules import rules_for_gateway as input_rules
@@ -145,7 +145,7 @@ async def _raised_people(db: AsyncSession, litellm_db: AsyncSession, budgets: _B
     """What people have more of until their period ends, as values of their own.
 
     What applies to them without it may be a group's. LiteLLM's database is asked for their groups only where that
-    can be, and the gateways get their rules without it too. Then a raise waits where a group may have more.
+    can be, and the gateways get their rules without it too. Then a raise waits where a group has more a day.
     """
     raises, of_groups = await raises_of(db, now), defaultdict(dict)
     for (model, subject), amount in budgets.items():
@@ -165,7 +165,7 @@ async def _raised_people(db: AsyncSession, litellm_db: AsyncSession, budgets: _B
         person, groups = people[user_id], of_groups.get(model, {})
         line = [budgets.get((model, person))]
         if user_id in asked:
-            if granted is None and any(g.nanos is None or g.nanos > more.nanos for g in groups.values()):
+            if granted is None and by_size({"": more, **groups})[0]:
                 continue
             theirs = (granted or {}).get(user_id, ())
             line += [groups[name] for name in by_size(groups) if name in theirs]
@@ -204,6 +204,7 @@ async def rules_for_gateway(db: AsyncSession, litellm_db: AsyncSession, litellm:
     for (model, subject), amount in budgets.items():
         if subject.scope == GROUP:
             of_groups[model][subject.team_id] = amount
+    with_values = {rule.team_id for rule in rules if rule.scope == GROUP}.union(*of_groups.values())
     cycles = {cycle(b.period, b.since): (b.period, b.since) for b in budgets.values()}
     return {
         "rules": [dict(r._mapping) for r in rules],
@@ -213,7 +214,7 @@ async def rules_for_gateway(db: AsyncSession, litellm_db: AsyncSession, litellm:
         ],
         "budget_groups": {model: by_size(found) for model, found in of_groups.items()},  # the largest first
         # A gateway from before that takes the first group with a value, in this order.
-        "groups": sorted({r.team_id for r in rules if r.scope == GROUP}.union(*of_groups.values())),
+        "groups": (await kept_groups(db)).in_order(with_values),
         "input_rules": await input_rules(db),
         "names": asdict(served.names) if served else None,
         "prices": prices if served else None,

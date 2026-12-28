@@ -270,7 +270,6 @@ async def create_access_group(
     litellm: LiteLLMClient = Depends(get_litellm_client),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """A new group comes behind the others, and before the one everybody gets."""
     catalog = await _catalog(litellm)
     name, others = body.name.strip(), await _all_groups(db, catalog)
     if name in others:
@@ -287,7 +286,7 @@ async def create_access_group(
     except httpx.HTTPStatusError as e:
         raise _litellm_error(e)
     await forget_group_for_later(db, name)
-    await save_names(db, sorted([*others, name]), admin.user_id)
+    await save_names(db, [*(await kept_groups(db)).names, *others, name], admin.user_id)
     await db.commit()
     return {"name": name, "model_names": models}
 
@@ -365,7 +364,7 @@ async def delete_access_group(
     if assigned_teams:
         raise HTTPException(409, "Remove this group's team assignments before deleting it")
     if group in catalog.groups:
-        await save_names(db, await _all_groups(db, catalog), admin.user_id)
+        await save_names(db, [*(await kept_groups(db)).names, *await _all_groups(db, catalog)], admin.user_id)
         await db.commit()
         try:
             await litellm.delete_access_group(group)

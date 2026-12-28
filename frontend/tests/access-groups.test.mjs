@@ -33,3 +33,7 @@ test("a team's unified access groups add models, and an empty group adds none", 
   assert.deepEqual(callable([], { models: ["bge-m3"], unified_access_groups: [group()] }), ["bge-m3"]);
   assert.deepEqual(callable([], { models: ["bge-m3"], unified_access_groups: [group("all-proxy-models")] }), all);
 });
+
+test("a grant the portal cannot resolve hides nothing", () => {
+  assert.deepEqual(callable(["openai/*"], { models: [] }), all);
+});
