@@ -6,7 +6,7 @@ import time
 
 import httpx
 import pytest
-from limit_state import CHAT, FOREVER, HELLO, LAST, MONTH, USAGE, budget, call, events, rule
+from limit_state import CHAT, DONE, FOREVER, HELLO, LAST, MONTH, USAGE, budget, call, events, leave, rule, streaming
 
 from app import limit_rules, metering, spend
 from app.limit_rules import hash_key
@@ -15,7 +15,6 @@ from app.shards import name, part_of
 
 DOLLAR = 10**9
 KEY = hash_key("sk-hong")
-DONE = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
 STREAM = CHAT | {"stream": True}
 # Dollars per token of input, output, cache read and cache write.
 PRICES = {"a1": [0.01, 0.1, 0.001, 0.02], "b1": [0.02, 0.2, 0.002, 0.04]}
@@ -369,63 +368,6 @@ async def test_a_key_nobody_knows_yet_is_recorded_without_an_owner(upstreams, re
 # ─── Streams ──────────────────────────────────────────────────
 
 
-class Stream(httpx.AsyncByteStream):
-    """Events, and seconds to wait between them."""
-
-    def __init__(self, *steps):
-        self.steps = steps
-        self.closed = False
-
-    async def __aiter__(self):
-        for step in self.steps:
-            if isinstance(step, float):
-                await asyncio.sleep(step)
-            elif isinstance(step, Exception):
-                raise step
-            else:
-                yield events(step)
-
-    async def aclose(self):
-        self.closed = True
-
-
-def streaming(*steps):
-    stream = Stream(*steps)
-    headers = {"content-type": "text/event-stream", "x-litellm-model-id": "a1"}
-    return stream, lambda request: httpx.Response(200, stream=stream, headers=headers)
-
-
-async def leave(until, body=STREAM, path="/v1/chat/completions", stuck=False):
-    """Call, and hang up once ``until`` arrived so often. Returns what came, and how long the end took.
-
-    ``stuck``: the client stops reading before it goes, so the gateway is sending and not reading.
-    """
-    what, times = until
-    asked, gone, came, left_at = False, asyncio.Event(), b"", 0.0
-
-    async def receive():
-        nonlocal asked
-        if not asked:
-            asked = True
-            return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
-        await gone.wait()
-        return {"type": "http.disconnect"}
-
-    async def send(message):
-        nonlocal came, left_at
-        came += message.get("body", b"")
-        if came.count(what) >= times:
-            left_at = left_at or time.perf_counter()
-            gone.set()
-            if stuck:
-                await asyncio.sleep(60)
-
-    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "http_version": "1.1", "method": "POST"}
-    scope |= {"scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b""}
-    await app(scope | {"headers": [(b"authorization", b"Bearer sk-hong")]}, receive, send)
-    return came, time.perf_counter() - left_at
-
-
 async def test_a_stream_counts_without_the_client_noticing(upstreams, redis):
     stream, upstreams.answer = streaming(HELLO, DONE, LAST, "[DONE]")
     assert (await call(body=STREAM)).content == events(HELLO, DONE, "[DONE]")
@@ -511,7 +453,7 @@ async def test_a_stream_that_is_cut_off_when_the_gateway_stops_is_counted(upstre
     async with app.router.lifespan_context(app):
         never = asyncio.create_task(leave((b"never", 1)))
         for _ in range(200):
-            if upstreams.sent and never in asyncio.all_tasks() and metering._streams:
+            if upstreams.sent and never in asyncio.all_tasks() and metering._open:
                 break
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)

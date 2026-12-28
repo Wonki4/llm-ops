@@ -308,14 +308,15 @@ async def test_what_was_learned_during_an_outage_adds_up_to_the_same(redis, redi
 
 
 async def test_a_stopping_gateway_waits_for_what_comes_while_it_sends(redis, redis_fails):
-    await redis.hset(HELD, ON_A, 20)
-    redis_fails(1)
-    first = spend.charge(KEY, HONG, cost(5), AT + 7)
+    of_kim = name(part_of("KIM"), f"held:{SLOT}")
+    await redis.hset(of_kim, "user:KIM:A", 20)
+    redis_fails(2)
+    spend.charge(KEY, HONG, cost(5), AT + 7)
     closing = asyncio.create_task(spend.close())
-    await first
-    spend.charge(hash_key("sk-late"), HONG, None, AT + 7, Held(SLOT, {ON_A: 20}))
+    await asyncio.sleep(0.01)
+    spend.charge(hash_key("sk-kim"), Owner("KIM", ""), None, AT + 7, Held(SLOT, {"user:KIM:A": 20}))
     await closing
-    assert await redis.keys("*}held:*") == []
+    assert not await redis.exists(of_kim)
 
 
 # ─── Loading totals ───────────────────────────────────────────

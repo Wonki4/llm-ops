@@ -71,6 +71,8 @@ def reserved(path, payload):
         ("completions", {"max_tokens": 1, "best_of": 20}, None),
         ("chat/completions", {"max_tokens": 1, "additional_drop_params": ["max_tokens"]}, None),
         ("chat/completions", {"max_tokens": 1, "nobody_knows": 1}, None),
+        ("messages", {"max_tokens": 1, "max_completion_tokens": 32_000}, None),
+        ("responses", {"max_output_tokens": 1, "max_tokens": 32_000}, None),
         ("chat/completions", {"max_tokens": 9, "model": "A", "messages": [], "stream": True, "temperature": 0}, 9),
         ("responses", {"max_output_tokens": 700}, 700),
         ("messages", {"max_tokens": 32_000}, 32_000),
