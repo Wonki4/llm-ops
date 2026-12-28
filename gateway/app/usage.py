@@ -10,14 +10,25 @@ from app.cost import MOST_TOKENS, tokens_of
 # LiteLLM takes models to fall back to from the request as well.
 _FALLBACK_FIELDS = ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
 
+# What leaves the limit on the output as it is. LiteLLM and the model servers know more fields, and some of
+# them drop the limit or say another one: "additional_drop_params", "extra_body", "best_of" and so on.
+_HARMLESS_FIELDS = frozenset(
+    """
+    model messages system tools tool_choice functions function_call parallel_tool_calls input instructions prompt
+    max_tokens max_completion_tokens max_output_tokens n stream stream_options stop stop_sequences suffix echo
+    temperature top_p top_k min_p seed frequency_penalty presence_penalty repetition_penalty logit_bias logprobs
+    top_logprobs response_format output_format output_config text reasoning reasoning_effort thinking verbosity
+    chat_template_kwargs modalities audio user metadata store service_tier prompt_cache_key safety_identifier
+    previous_response_id include truncation context_management betas anthropic_version
+    """.split()
+).union(_FALLBACK_FIELDS)
+
 _OUTPUT_LIMITS = {
     "chat/completions": ("max_completion_tokens", "max_tokens"),
     "completions": ("max_tokens",),
     "messages": ("max_tokens",),
     "responses": ("max_output_tokens",),
 }
-# Where a request may allow more output than its limit says. So may a fallback that is not just a name.
-_MAY_SAY_MORE = ("extra_body", "best_of", "router_settings_override")
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
@@ -155,7 +166,7 @@ def _most_output(path: str, payload: dict) -> int | None:
     if not said or not all(type(x) is int and x > 0 for x in (*said, each)):
         return None
     instead = [x for f in _FALLBACK_FIELDS if isinstance(payload.get(f), list) for x in payload[f]]
-    if any(payload.get(f) for f in _MAY_SAY_MORE) or any(isinstance(x, dict) for x in instead):
+    if not payload.keys() <= _HARMLESS_FIELDS or any(isinstance(x, dict) for x in instead):
         return None
     prompts = payload.get("prompt") if path == "completions" else None
     if isinstance(prompts, list) and prompts and not isinstance(prompts[0], int):  # numbers are the tokens of one

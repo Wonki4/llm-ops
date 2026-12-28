@@ -6,6 +6,9 @@ count it must arrive, and only once: for each part of ``app.shards`` a gateway s
 batch at a time, sends it again until Redis answers, and Redis passes over a number it has seen.
 What answers cost in the meantime adds up here, per key and model and not per call.
 
+The same batch lets go of the money ``app.rate_limit`` held for a call, so the next call sees either that or
+the cost and never both or none. It also takes what the answer taught about the next ones (``app.holds``).
+
 A total starts with what the portal knows, and the portal learns some costs later. So the
 gateways go through all totals again and again and raise those the portal knows more about.
 """
@@ -14,6 +17,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import Counter
 from itertools import islice
 from time import monotonic
 from uuid import uuid4
@@ -23,6 +27,7 @@ from redis.exceptions import RedisError
 from app import limit_rules, shards
 from app.batch import Batch
 from app.cost import Cost
+from app.holds import Held, Lesson, held_key, usual_keys
 from app.limit_rules import ALL_MODELS, Budget, Owner, part_for
 from app.rate_limit import total_key, total_of
 from app.shards import ANY_PART, PARTS, Lane, Script
@@ -43,16 +48,18 @@ _QUARTER = 900  # seconds. In every time zone a day starts with one, so the port
 
 LIST = "spend"  # each part has one
 
-# KEYS: the last number of this gateway, the list, then the totals of each cost.
-# ARGV: the number of this batch, then per cost how many totals, the field in the list, and
-# money, requests and the four kinds of tokens.
+# KEYS: the last number of this gateway, the list, where money is held, without the slot, what is usual,
+# today's and yesterday's, then the totals of each cost.
+# ARGV: the number of this batch, how many costs and how much held money there is. Then per cost how many
+# totals, the field in the list, and money, requests and the four kinds of tokens. Then the slot, the
+# name and the money of all that is let go. The rest are lessons, as ``holds.Lesson`` has them.
 # A total that is missing stays missing: starting it at this cost would forget the rest of the period.
 _CHARGE = """
 local number = tonumber(ARGV[1])
 if tonumber(redis.call('GET', KEYS[1]) or 0) >= number then return 0 end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', 86400)
-local k = 3
-for a = 2, #ARGV, 8 do
+local k, a = 6, 4
+for _ = 1, tonumber(ARGV[2]) do
   local totals, sums = tonumber(ARGV[a]), {}
   local before = redis.call('HGET', KEYS[2], ARGV[a + 1]) or '0 0 0 0 0 0'
   for x in string.gmatch(before, '%d+') do sums[#sums + 1] = tonumber(x) end
@@ -61,8 +68,26 @@ for a = 2, #ARGV, 8 do
   for i, x in ipairs(totals > 0 and redis.call('MGET', unpack(KEYS, k, k + totals - 1)) or {}) do
     if x then redis.call('INCRBY', KEYS[k + i - 1], ARGV[a + 2]) end
   end
-  k = k + totals
+  k, a = k + totals, a + 8
 end
+for _ = 1, tonumber(ARGV[3]) do
+  local held = KEYS[3] .. ARGV[a]
+  if redis.call('HINCRBY', held, ARGV[a + 1], '-' .. ARGV[a + 2]) <= 0 then redis.call('HDEL', held, ARGV[a + 1]) end
+  a = a + 3
+end
+if a > #ARGV then return 1 end
+for i = a, #ARGV, 6 do
+  local known = redis.call('HGET', KEYS[4], ARGV[i])
+  if not known then
+    known = redis.call('HGET', KEYS[5], ARGV[i])
+    if known then redis.call('HDEL', KEYS[5], ARGV[i]) end
+  end
+  local keep, paid, guessed, output = ARGV[i + 1], 0, 0, ARGV[i + 5]
+  if known then paid, guessed, output = string.match(known, '(%d+) (%d+) (%d+)') end
+  paid, guessed, output = paid * keep + ARGV[i + 2], guessed * keep + ARGV[i + 3], output * keep + ARGV[i + 4]
+  redis.call('HSET', KEYS[4], ARGV[i], string.format('%.0f %.0f %.0f', paid, guessed, output))
+end
+redis.call('EXPIRE', KEYS[4], 172800)
 return 1
 """
 
@@ -96,14 +121,21 @@ end
 
 
 class _Unsent:
-    """What one key spent on one deployment since the last batch."""
+    """What one key spent on one deployment since the last batch, or its calls that cost nothing, and what
+    these calls let go of."""
 
-    __slots__ = ("totals", "numbers", "waiting")
+    __slots__ = ("totals", "numbers", "held", "lessons", "waiting")
 
-    def __init__(self, totals: list[str]):
-        self.totals = totals
+    def __init__(self, totals: list[str] | None):
+        self.totals = totals  # None when nothing was spent
         self.numbers = [0] * 6
+        self.held: Counter[tuple[int, str]] = Counter()  # by slot and name
+        self.lessons: dict[str, Lesson] = {}  # by what they are about
         self.waiting: list[asyncio.Future] = []
+
+    def learn(self, lesson: Lesson) -> None:
+        before = self.lessons.get(lesson.usual)
+        self.lessons[lesson.usual] = before.then(lesson) if before else lesson
 
     def release(self) -> None:
         for answer in self.waiting:
@@ -119,7 +151,7 @@ class _Outbox:
 
     def __init__(self, part: int):
         self.part = part
-        self.unsent: dict[str, _Unsent] = {}  # by field in the list
+        self.unsent: dict[str, _Unsent] = {}  # by field in the list, or by key
         self.sending: asyncio.Task | None = None
         self.number = 0
         self.is_away = False
@@ -129,24 +161,26 @@ _gateway = ""
 _outboxes: list[_Outbox] = []  # by part
 
 
-def charge(key_hash: str, owner: Owner | None, cost: Cost, now: float) -> asyncio.Future[None]:
-    """Add what an answer cost that ended ``now``.
+def charge(
+    key_hash: str,
+    owner: Owner | None,
+    cost: Cost | None,
+    now: float,
+    held: Held | None = None,
+    lesson: Lesson | None = None,
+) -> asyncio.Future[None]:
+    """Add what an answer cost that ended ``now``, and let go of what was held for it. Without a cost only that.
 
     The answer comes when the next call will be held against it, or when Redis is away. A budget another
     gateway knows and this one does not yet gets its share from the portal, like all that arrives late.
     """
-    model = cost.model.encode("utf-8", "ignore").decode()  # JSON may hold what Redis cannot take
-    user, team = (owner.user, owner.team) if owner else (None, None)
-    quarter = int(now // _QUARTER * _QUARTER)
-    field = json.dumps([quarter, key_hash, user, team, model, cost.deployment], separators=(",", ":"))
     box = _outboxes[part_for(key_hash, owner)]
-    if (unsent := box.unsent.get(field)) is None:
-        rules = limit_rules.known()
-        # The totals of a key are with its owner. Without one the portal finds out whose it is, and tells.
-        budgets = rules.budgets_of(key_hash, owner, (model, ALL_MODELS), now) if rules and owner else []
-        unsent = box.unsent[field] = _Unsent([total_of(b) for b in budgets])
-    for i, number in enumerate((cost.nanos, 1, *cost.tokens)):
-        unsent.numbers[i] += number
+    unsent = _spent_on(box, key_hash, owner, cost, now) if cost else box.unsent.setdefault(key_hash, _Unsent(None))
+    if held:
+        for whose, nanos in held.amounts.items():
+            unsent.held[held.slot, whose] += nanos
+    if lesson:
+        unsent.learn(lesson)
     answer = asyncio.get_running_loop().create_future()
     if box.is_away:
         answer.set_result(None)
@@ -157,18 +191,48 @@ def charge(key_hash: str, owner: Owner | None, cost: Cost, now: float) -> asynci
     return answer
 
 
+def _spent_on(box: _Outbox, key_hash: str, owner: Owner | None, cost: Cost, now: float) -> _Unsent:
+    model = cost.model.encode("utf-8", "ignore").decode()  # JSON may hold what Redis cannot take
+    user, team = (owner.user, owner.team) if owner else (None, None)
+    quarter = int(now // _QUARTER * _QUARTER)
+    field = json.dumps([quarter, key_hash, user, team, model, cost.deployment], separators=(",", ":"))
+    if (unsent := box.unsent.get(field)) is None:
+        rules = limit_rules.known()
+        # The totals of a key are with its owner. Without one the portal finds out whose it is, and tells.
+        budgets = rules.budgets_of(key_hash, owner, (model, ALL_MODELS), now) if rules and owner else []
+        unsent = box.unsent[field] = _Unsent([total_of(b) for b in budgets])
+    for i, number in enumerate((cost.nanos, 1, *cost.tokens)):
+        unsent.numbers[i] += number
+    return unsent
+
+
 async def _send_all(box: _Outbox) -> None:
     try:
         while box.unsent:
             batch = {field: box.unsent.pop(field) for field in list(islice(box.unsent, _COSTS_AT_ONCE))}
             box.number += 1
-            keys, args = [f"charged:{_gateway}", LIST], [box.number]
-            for field, unsent in batch.items():
-                keys += unsent.totals
-                args += [len(unsent.totals), field, *unsent.numbers]
-            await _deliver(box, Script(box.part, _CHARGE, keys, args), list(batch.values()))
+            await _deliver(box, _script_of(box, batch), list(batch.values()))
     finally:
         box.sending = None
+
+
+def _script_of(box: _Outbox, batch: dict[str, _Unsent]) -> Script:
+    costs = {field: x for field, x in batch.items() if x.totals is not None}
+    together = _Unsent(None)  # many of a team let go of the same sums
+    for unsent in batch.values():
+        together.held.update(unsent.held)
+        for lesson in unsent.lessons.values():
+            together.learn(lesson)
+    keys = [f"charged:{_gateway}", LIST, held_key(""), *usual_keys(time.time())]
+    args = [box.number, len(costs), len(together.held)]
+    for field, unsent in costs.items():
+        keys += unsent.totals
+        args += [len(unsent.totals), field, *unsent.numbers]
+    for (slot, whose), nanos in together.held.items():
+        args += [slot, whose, nanos]
+    for lesson in together.lessons.values():
+        args += lesson
+    return Script(box.part, _CHARGE, keys, args)
 
 
 async def _deliver(box: _Outbox, script: Script, batch: list[_Unsent]) -> None:
@@ -192,13 +256,17 @@ async def _deliver(box: _Outbox, script: Script, batch: list[_Unsent]) -> None:
 
 async def close(seconds: float = 5) -> None:
     """Send what is left before the gateway stops."""
-    tasks = [box.sending for box in _outboxes if box.sending]
-    if not tasks:
-        return
-    _, unfinished = await asyncio.wait(tasks, timeout=seconds)
-    if unfinished:
+
+    def sending() -> list[asyncio.Task]:
+        return [box.sending for box in _outboxes if box.sending]
+
+    try:
+        async with asyncio.timeout(seconds):
+            while tasks := sending():  # more may come while these are on their way
+                await asyncio.wait(tasks)
+    except TimeoutError:
         logger.error("Redis did not come back. What was spent since is lost")
-        for task in unfinished:
+        for task in sending():
             task.cancel()
 
 

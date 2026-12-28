@@ -9,8 +9,9 @@ from limit_state import FOREVER, MONTH, PlayedBackend
 from limit_state import budget as rule
 from redis.exceptions import TimeoutError as RedisTimeout
 
-from app import limit_rules, rate_limit, shards, spend
+from app import holds, limit_rules, rate_limit, shards, spend
 from app.cost import Cost, Tokens
+from app.holds import Held, Lesson
 from app.limit_rules import Budget, Owner, Window, hash_key, rules_for
 from app.shards import PARTS, name, part_of
 
@@ -216,6 +217,105 @@ async def test_a_stopping_gateway_does_not_wait_forever(redis, redis_fails, capl
     await spend.close(0.1)
     assert time.perf_counter() - began < 1
     assert "lost" in caplog.text
+
+
+# ─── Letting go of held money ─────────────────────────────────
+
+ON_A, ON_ALL = "user:HONG:A", "user:HONG:*"
+SLOT = AT // 600
+HELD = name(part_of("HONG"), f"held:{SLOT}")
+TODAY, YESTERDAY = (name(part_of("HONG"), key) for key in holds.usual_keys(time.time()))
+
+
+def taught(paid=100, guessed=200, output=60, start=1000, whose="k:A"):
+    return Lesson(whose, 0.8, paid, guessed, output, start)
+
+
+async def test_the_cost_takes_the_place_of_what_was_held(redis):
+    await redis.set(total(), 100)
+    await redis.hset(HELD, mapping={ON_A: 30, ON_ALL: 50, "user:KIM:A": 7})
+    await spend.charge(KEY, HONG, cost(5), AT + 7, Held(SLOT, {ON_A: 20, ON_ALL: 50}))
+    assert await redis.get(total()) == "105"
+    assert await redis.hgetall(HELD) == {ON_A: "10", "user:KIM:A": "7"}, "nothing stays behind of what is all let go"
+
+
+async def test_a_call_without_a_cost_lets_go_too(redis):
+    await redis.set(total(), 100)
+    await redis.hset(HELD, ON_A, 20)
+    await spend.charge(KEY, HONG, None, AT + 7, Held(SLOT, {ON_A: 20}))
+    assert await redis.get(total()) == "100"
+    assert await redis.keys("*}held:*") == await redis.keys("*}spend") == []
+
+
+async def test_calls_that_end_together_let_go_together(redis):
+    earlier = name(part_of("HONG"), f"held:{SLOT - 1}")
+    await redis.hset(HELD, ON_A, 1000)
+    await redis.hset(earlier, ON_A, 1000)
+    ends = [
+        spend.charge(KEY, HONG, cost(5) if i % 2 else None, AT + 7, Held(SLOT - i % 5 // 4, {ON_A: 3}))
+        for i in range(100)
+    ]
+    await asyncio.gather(*ends)
+    assert (await redis.hget(HELD, ON_A), await redis.hget(earlier, ON_A)) == (str(1000 - 240), str(1000 - 60))
+
+
+async def test_an_answer_that_got_lost_does_not_let_go_twice(redis, redis_fails):
+    await redis.hset(HELD, ON_A, 100)
+    redis_fails(2, after=True)
+    await spend.charge(KEY, HONG, cost(5), AT + 7, Held(SLOT, {ON_A: 20}), taught())
+    await spend.close()
+    assert await redis.hget(HELD, ON_A) == "80"
+    assert await redis.hget(TODAY, "k:A") == "100 200 860"
+
+
+async def test_what_nobody_holds_any_more_leaves_no_credit(redis):
+    """Redis was emptied in between, or the money was let go because the call took so long."""
+    await spend.charge(KEY, HONG, cost(5), AT + 7, Held(SLOT, {ON_A: 20}))
+    assert await redis.keys("*}held:*") == []
+
+
+async def test_answers_say_what_is_usual(redis):
+    held = Held(SLOT, {ON_A: 1})
+    await spend.charge(KEY, HONG, cost(5), AT + 7, held, taught())
+    assert await redis.hgetall(TODAY) == {"k:A": "100 200 860"}
+    await spend.charge(KEY, HONG, cost(5), AT + 7, held, taught(output=20, start=5))
+    assert await redis.hgetall(TODAY) == {"k:A": "180 360 708"}
+    assert 86400 < await redis.ttl(TODAY) <= 2 * 86400
+
+
+async def test_what_was_usual_yesterday_goes_on(redis):
+    await redis.hset(YESTERDAY, mapping={"k:A": "1000 2000 100", "k:B": "1 2 3"})
+    await spend.charge(KEY, HONG, cost(5), AT + 7, Held(SLOT, {ON_A: 1}), taught(output=20))
+    assert await redis.hgetall(TODAY) == {"k:A": "900 1800 100"}
+    assert await redis.hgetall(YESTERDAY) == {"k:B": "1 2 3"}, "it is kept once"
+
+
+async def test_what_was_learned_during_an_outage_adds_up_to_the_same(redis, redis_fails):
+    await redis.hset(TODAY, "k:A", "1000 2000 100")
+    await redis.hset(HELD, mapping={ON_A: 100, ON_ALL: 100})
+    redis_fails(10**6)
+    for i in range(1000):
+        spend.charge(KEY, HONG, cost(1), AT + 7, Held(SLOT, {ON_A: 0, ON_ALL: 0}), taught(output=60 + i % 2))
+    for _ in range(20):
+        spend.charge(KEY, HONG, None, AT + 7, Held(SLOT, {ON_A: 1, ON_ALL: 2}))
+    await asyncio.sleep(0.05)
+    waiting = [unsent for box in spend._outboxes for unsent in box.unsent.values()]
+    assert len(waiting) <= 3 and all(len(x.lessons) <= 1 and len(x.held) <= 2 for x in waiting)
+    redis_fails(0)
+    await spend.close()
+    assert await redis.hget(TODAY, "k:A") == "500 1000 303"
+    assert await redis.hgetall(HELD) == {ON_A: "80", ON_ALL: "60"}
+
+
+async def test_a_stopping_gateway_waits_for_what_comes_while_it_sends(redis, redis_fails):
+    await redis.hset(HELD, ON_A, 20)
+    redis_fails(1)
+    first = spend.charge(KEY, HONG, cost(5), AT + 7)
+    closing = asyncio.create_task(spend.close())
+    await first
+    spend.charge(hash_key("sk-late"), HONG, None, AT + 7, Held(SLOT, {ON_A: 20}))
+    await closing
+    assert await redis.keys("*}held:*") == []
 
 
 # ─── Loading totals ───────────────────────────────────────────
