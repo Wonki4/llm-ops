@@ -86,7 +86,8 @@ async def test_someone_asks_and_sees_it(portal):
     item = answer.json()
     assert item.pop("id") and item.pop("created_at")
     assert item == {
-        "user_id": "A", "budget": 20, "once": True, "ends_at": "2027-01-01T00:00:00+09:00", "message": WHY,
+        "user_id": "A", "budget": 20, "period": "1mo", "once": True, "ends_at": "2027-01-01T00:00:00+09:00",
+        "message": WHY,
         "status": "pending", "approved": None, "reviewed_by": None, "reviewed_at": None, "comment": None,
     }  # fmt: skip
     assert [r["budget"] for r in (await mine(portal))["requests"]] == [20]
@@ -271,6 +272,24 @@ async def test_when_things_changed_meanwhile(portal, litellm):  # noqa: F811
     assert (await review(portal, once, "reject")).status_code == 200
 
 
+async def test_a_request_is_for_the_period_it_was_sent_in(portal, litellm):  # noqa: F811
+    """$20 a month must not become $20 a day."""
+    once, for_good = await sent(portal), await sent(portal, who=B, once=False)
+    await portal.db.execute(text("UPDATE custom_model_budget SET nanos = 1000000000, period = '1d'"))
+    changed = (
+        "The period of the budget was changed from 1mo to 1d after this was asked for. "
+        "Reject it, so that the person can ask again."
+    )
+    for waiting in (once, for_good):
+        for answer in ({}, {"budget": 3}, {"budget": 3, "once": True}):
+            assert detail(await review(portal, waiting, **answer)) == (409, changed)
+    assert await budgets(portal.db) == {("user", "", "", "*"): 1}
+    assert await told(portal.db, litellm) == []
+    assert [i["period"] for i in (await listed(portal))["items"]] == ["1mo", "1mo"]
+    assert (await review(portal, once, "reject")).status_code == 200
+    assert (await review(portal, await sent(portal, amount=2))).status_code == 200
+
+
 async def test_nothing_is_half_saved(portal, litellm, monkeypatch):  # noqa: F811
     waiting = await sent(portal, once=False)
     litellm.get_model_info.side_effect = TimeoutError
@@ -334,11 +353,23 @@ async def test_the_list_shows_who_waits_longest_first(portal, clock):  # noqa: F
     assert (await portal.get(PATH, params={"status": "lost"})).status_code == 422
 
 
+async def test_a_search_that_finds_everybody(portal):
+    """PostgreSQL takes 32,767 values at most, and there are more people than that with the same email domain."""
+    await portal.db.execute(
+        text(
+            "INSERT INTO custom_users SELECT 'P' || n, 'p' || n || '@example.com', NULL, NULL "
+            "FROM generate_series(1, 33000) n"
+        )
+    )
+    waiting = await sent(portal)
+    assert [i["id"] for i in (await listed(portal, search="example.com"))["items"]] == [waiting]
+
+
 async def test_what_an_administrator_needs_to_decide(portal):
     await budget(portal.db, group("dev"), "*", 15)
     waiting = await sent(portal)
     item = (await listed(portal))["items"][0]
-    assert item["now"]["spent"] == 10
+    assert (item["now"]["spent"], item["has_page"]) == (10, True)
     assert (item["now"]["budget"], item["now"]["source"], item["now"]["group"]) == (15, "group", "dev")
     assert item["blocked_by"] is None
     await budget(portal.db, EVERYONE, "glm-5", 4)
@@ -369,7 +400,8 @@ async def test_someone_known_under_another_id_in_litellm(portal, litellm):  # no
     who = person("9001")
     who.litellm_user_id = "C"
     waiting = await sent(portal, who=who)
-    assert [(i["user_id"], i["name"]) for i in (await listed(portal))["items"]] == [("C", "박민수")]
+    items = (await listed(portal))["items"]
+    assert [(i["user_id"], i["name"], i["has_page"]) for i in items] == [("C", "박민수", False)]
     await review(portal, waiting)
     assert await told(portal.db, litellm, user="C") == [(20, "1mo")]
     assert (await mine(portal, who))["requests"][0]["status"] == "approved"

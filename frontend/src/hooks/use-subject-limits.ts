@@ -11,9 +11,11 @@ const KEY = "subject-limits";
 /** For what changes budgets or limits elsewhere. */
 export const LIMITS = { queryKey: [KEY] };
 
-/** The budgets and limits of one subject. The path names it, and whoever may read it. */
-export function useLimitsTable(path: string) {
-  return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<LimitsTable>(path) });
+/** The budgets and limits of one subject. The path names it, and whoever may read it.
+ *
+ *  `fresh` asks for them again even when they were read a moment ago. `isFetchedAfterMount` says when they are there. */
+export function useLimitsTable(path: string, fresh = false) {
+  return useQuery({ queryKey: [KEY, path], queryFn: () => apiFetch<LimitsTable>(path), ...(fresh && { refetchOnMount: "always" as const }) });
 }
 
 /** The members of a team with values of their own. */

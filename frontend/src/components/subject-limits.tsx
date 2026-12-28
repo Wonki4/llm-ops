@@ -560,8 +560,9 @@ interface Props {
 
 export function SubjectLimits({ bare, ...props }: Props) {
   const t = useTranslations("subjectLimits");
-  const query = useLimitsTable(props.path);
-  const content = query.data ? (
+  // A form keeps what it starts from. It must not start from what was read earlier.
+  const query = useLimitsTable(props.path, props.startEditing);
+  const content = query.data && (!props.startEditing || query.isFetchedAfterMount) ? (
     <LimitsForm key={props.path} table={query.data} {...props} />
   ) : (
     <div className="space-y-2">

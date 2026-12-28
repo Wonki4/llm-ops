@@ -27,6 +27,7 @@ def upgrade():
         sa.Column("id", UUID(as_uuid=True), primary_key=True),
         sa.Column("user_id", sa.String(256), nullable=False),
         sa.Column("nanos", sa.BigInteger(), nullable=False),
+        sa.Column("period", sa.String(8), nullable=False),
         sa.Column("once", sa.Boolean(), nullable=False),
         sa.Column("ends_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("message", sa.Text(), nullable=False),

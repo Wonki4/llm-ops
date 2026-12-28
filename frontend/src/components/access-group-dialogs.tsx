@@ -415,20 +415,22 @@ export function RemoveUsersDialog({
   group: string;
 }) {
   const t = useTranslations("accessGroups");
+  // Whoever closes it meanwhile would not learn who could not be removed.
+  const [removing, setRemoving] = useState(false);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(open) => !removing && onOpenChange(open)}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("removeManyTitle", { name: group })}</DialogTitle>
           <DialogDescription className="break-keep">{t("removeManyHint")}</DialogDescription>
         </DialogHeader>
-        <RemoveUsersForm group={group} onDone={() => onOpenChange(false)} />
+        <RemoveUsersForm group={group} onRemoving={setRemoving} onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function RemoveUsersForm({ group, onDone }: { group: string; onDone: () => void }) {
+function RemoveUsersForm({ group, onRemoving, onDone }: { group: string; onRemoving: (yes: boolean) => void; onDone: () => void }) {
   const t = useTranslations("accessGroups");
   const tc = useTranslations("common");
   const few = useFew();
@@ -450,7 +452,9 @@ function RemoveUsersForm({ group, onDone }: { group: string; onDone: () => void 
 
   function save() {
     if (!found) return;
+    onRemoving(true);
     remove.mutate({ group, user_ids: found.going }, {
+      onSettled: () => onRemoving(false),
       onSuccess: (rows) => {
         const done = removalOf(rows);
         if (done.going.length) toast.success(t("removedMany", { count: done.going.length }));

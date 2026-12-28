@@ -49,6 +49,7 @@ class CustomPersonalBudgetRequest(CustomBase):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[str] = mapped_column(String(256), nullable=False)
     nanos: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    period: Mapped[str] = mapped_column(String(8), nullable=False)  # of the budget at that time: the amount is for it
     once: Mapped[bool] = mapped_column(Boolean, nullable=False)  # for the period it was sent in, or for good
     # The end of that period. Whoever waits longer than that needs no answer: the budget started again.
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

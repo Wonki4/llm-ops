@@ -128,6 +128,10 @@ export function Origin({ of }: { of: PersonBudget }) {
   return of.source === "own" ? t("own") : of.source === "default" ? tl("isDefault") : <span className="text-muted-foreground">-</span>;
 }
 
+type Someone = Pick<PersonRow, "user_id" | "name" | "has_page">;
+
+const pageOf = ({ user_id }: Someone) => `/admin/users/${encodeURIComponent(user_id)}?tab=personal`;
+
 function Person({ person, onEdit }: { person: PersonRow; onEdit: () => void }) {
   const t = useTranslations("peopleLimits");
   const tl = useTranslations("subjectLimits");
@@ -136,9 +140,13 @@ function Person({ person, onEdit }: { person: PersonRow; onEdit: () => void }) {
   return (
     <TableRow data-testid="person-limits" className="max-sm:relative max-sm:block max-sm:py-2">
       <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1 max-sm:pr-20">
-        <Link href={`/admin/users/${encodeURIComponent(person.user_id)}?tab=personal`} className="font-medium break-all hover:underline">
-          {name}
-        </Link>
+        {person.has_page ? (
+          <Link href={pageOf(person)} className="font-medium break-all hover:underline">
+            {name}
+          </Link>
+        ) : (
+          <span className="font-medium break-all">{name}</span>
+        )}
         {person.name && <span className="block text-xs text-muted-foreground">{person.user_id}</span>}
         {!person.access && (
           <Badge variant="outline" title={t("noAccessHint")}>
@@ -193,20 +201,31 @@ export function SearchPeople({ value, onSearch }: { value: string; onSearch: (te
   );
 }
 
+/** Under the title of a dialog about someone: their id, and the way to their page. */
+export function WhoIsIt({ person }: { person: Someone }) {
+  const t = useTranslations("peopleLimits");
+  return (
+    <>
+      {person.name && person.user_id}
+      {person.name && person.has_page && " · "}
+      {person.has_page && (
+        <Link href={pageOf(person)} className="underline">
+          {t("details")}
+        </Link>
+      )}
+    </>
+  );
+}
+
 function PersonDialog({ person, onClose }: { person: PersonRow; onClose: () => void }) {
   const t = useTranslations("subjectLimits");
-  const tp = useTranslations("peopleLimits");
-  const page = `/admin/users/${encodeURIComponent(person.user_id)}?tab=personal`;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle className="break-all">{person.name || person.user_id}</DialogTitle>
           <DialogDescription>
-            {person.name && `${person.user_id} · `}
-            <Link href={page} className="underline">
-              {tp("details")}
-            </Link>
+            <WhoIsIt person={person} />
           </DialogDescription>
         </DialogHeader>
         <SubjectLimits bare startEditing path={`/api/admin/limits/users/${encodeURIComponent(person.user_id)}`} title={t("ofPerson")} hint={t("personHint")} onCancel={onClose} onSaved={onClose} />

@@ -6,12 +6,11 @@
 import { useEffect, useId, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
-import { useDay } from "@/components/budget-period";
-import { BudgetOf, Origin, SearchPeople } from "@/components/people-limits";
+import { useDay, usePeriodText } from "@/components/budget-period";
+import { BudgetOf, Origin, SearchPeople, WhoIsIt } from "@/components/people-limits";
 import { AmountInput, RequestStatusBadge, TEXTAREA, Wanted } from "@/components/personal-budget-request";
 import { Cell, Note, OnceOrForGood, Pager } from "@/components/subject-limits";
 import { Button } from "@/components/ui/button";
@@ -25,7 +24,7 @@ import { usePortalSettings, useUpdatePortalSettings } from "@/hooks/use-api";
 import { useAnswerMany, useAnswerRequest, useEarlierRequests, usePersonalRequests, type Answer } from "@/hooks/use-personal-budget-requests";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import { parseMoney } from "@/lib/model-budgets";
-import { amountOf, leastOf, requestsAsked, STATUSES, withRequestsAsked, type AskedRequest, type PersonalRequest, type RequestsAsked } from "@/lib/personal-budget-requests";
+import { amountOf, changedPeriod, leastOf, requestsAsked, STATUSES, withRequestsAsked, type AskedRequest, type PersonalRequest, type RequestsAsked } from "@/lib/personal-budget-requests";
 import { cn } from "@/lib/utils";
 
 const PAGE = 20;
@@ -39,13 +38,16 @@ function Now({ request }: { request: AskedRequest }) {
   return <BudgetOf of={now} share={now.budget ? now.spent / now.budget : null} />;
 }
 
-/** Other budgets keep the person blocked, whatever is answered here. */
-function BlockedBy({ request }: { request: AskedRequest }) {
+/** Why approving does not help: the budget is for another period by now, or other budgets keep the person blocked. */
+function InTheWay({ request }: { request: AskedRequest }) {
   const t = useTranslations("personalRequests");
-  if (!request.blocked_by) return null;
-  const { models, old } = request.blocked_by;
+  const text = usePeriodText();
+  const { models, old } = request.blocked_by ?? { models: [], old: false };
+  const period = changedPeriod(request);
+  if (!period && !models.length && !old) return null;
   return (
     <div className="space-y-1 rounded-md border border-amber-600/40 bg-amber-50 p-3 text-sm break-keep text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+      {period && <p>{t("changedPeriod", { before: text.period(request.period), after: text.period(period) })}</p>}
       {models.length > 0 && <p>{t("blockedByModels", { models: models.join(", ") })}</p>}
       {old && <p>{t("blockedByOld")}</p>}
     </div>
@@ -117,7 +119,7 @@ function AnswerForm({ request, onClose }: { request: AskedRequest; onClose: () =
         <Button type="button" variant="destructive" disabled={answer.isPending} onClick={() => answer.mutate({ answer: "reject", ...more })}>
           {t("reject")}
         </Button>
-        <Button type="submit" disabled={typed.amount === null || answer.isPending}>
+        <Button type="submit" disabled={typed.amount === null || answer.isPending || changedPeriod(request) !== null}>
           {answer.isPending && <Loader2 className="size-4 animate-spin" />}
           {t("approve")}
         </Button>
@@ -174,10 +176,7 @@ function RequestDialog({ request, onClose }: { request: AskedRequest; onClose: (
         <DialogHeader>
           <DialogTitle className="break-all">{nameOf(request)}</DialogTitle>
           <DialogDescription>
-            {request.name && `${request.user_id} · `}
-            <Link href={`/admin/users/${encodeURIComponent(request.user_id)}?tab=personal`} className="underline">
-              {tp("details")}
-            </Link>
+            <WhoIsIt person={request} />
           </DialogDescription>
         </DialogHeader>
         <dl className={FACTS}>
@@ -205,7 +204,7 @@ function RequestDialog({ request, onClose }: { request: AskedRequest; onClose: (
         </dl>
         {request.status === "pending" ? (
           <>
-            <BlockedBy request={request} />
+            <InTheWay request={request} />
             <AnswerForm request={request} onClose={onClose} />
           </>
         ) : (

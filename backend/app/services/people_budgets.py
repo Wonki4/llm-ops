@@ -19,7 +19,7 @@ from app.services.budget_periods import MONTH, Window, known_period, window
 from app.services.group_members import people_called
 from app.services.litellm_totals import Totals, people_totals
 from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, people_over, spent_in
-from app.services.own_limits import names_of, subjects_with_own
+from app.services.own_limits import known_people, subjects_with_own
 from app.services.personal_access import NO_DEFAULT_MODELS, grant_entries, has_grant
 from app.services.personal_raises import Raise, raises_of
 from app.services.subject_limits import Found, rules_of, total_rate, window_of
@@ -121,7 +121,7 @@ async def people_rows(
     budgets = await rules_of(db, Budget, people.values(), groups=groups)
     rates = await rules_of(db, RateLimit, people.values(), groups=groups)
     raises = await raises_of(db, at, people)
-    names, month = await names_of(db, people), window(MONTH, None, at)
+    known, month = await known_people(db, people), window(MONTH, None, at)
     asked = {(person, month) for person in people.values()}
     asked |= {(p, window_of(found.own or found.other, at)) for p in people.values() for found in budgets[p].values()}
     spent = await spent_in(db, asked)
@@ -155,7 +155,8 @@ async def people_rows(
             row["source"] = "litellm"
         rows[user_id] = row | {
             "user_id": user_id,
-            "name": names.get(user_id),
+            "name": known[user_id].name if user_id in known else None,
+            "has_page": user_id in known and known[user_id].has_page,
             "access": has_grant(now.models),
             "own": any(found.own for of_kind in (budgets, rates) for found in of_kind[person].values()),
             "model": first.model if first else ALL_MODELS,

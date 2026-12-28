@@ -318,6 +318,12 @@ async def test_the_list_and_its_filters(portal):
     assert (await portal.get(PEOPLE, params={"state": "rich"})).status_code == 422
 
 
+async def test_who_has_a_page_in_the_portal(portal):
+    """Only A does. B and D never signed in, and the portal knows C under another id."""
+    items = (await portal.get(PEOPLE)).json()["items"]
+    assert [(i["user_id"], i["has_page"]) for i in items] == [("A", True), ("B", False), ("C", False), ("D", False)]
+
+
 async def test_the_search_knows_ids_names_and_addresses(portal):
     for state in ({}, {"state": "near"}):
         assert await names(portal, search=" 길동 ", **state) == ["A"]
@@ -344,7 +350,7 @@ async def test_a_row_of_the_list(portal):
     total |= {"raised_until": None}
     assert item == {
         "user_id": "A", "name": "홍길동", "access": True, "own": False, "tpm": None, "rpm": None, "share": 0.8,
-        "model": "*", "total": total, "also_used_up": None, **total,
+        "model": "*", "total": total, "also_used_up": None, "has_page": True, **total,
     }  # fmt: skip
 
 

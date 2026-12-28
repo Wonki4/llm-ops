@@ -35,16 +35,25 @@ async def subjects_with_own(db: AsyncSession, *where: Callable) -> dict[Subject,
     return {Subject(*row[:4]): Own(*row[4:]) for row in await db.execute(select(*names, *own).group_by(*names))}
 
 
-async def names_of(db: AsyncSession, user_ids: Iterable[str]) -> dict[str, str | None]:
-    """The name of each person, by their id in LiteLLM."""
+class Known(NamedTuple):
+    name: str | None
+    has_page: bool  # the page of a user is found by the id in the portal, which may be another one
+
+
+async def known_people(db: AsyncSession, user_ids: Iterable[str]) -> dict[str, Known]:
+    """What the portal knows of each person, by their id in LiteLLM. Nothing of those who never signed in."""
     rows = await db.execute(
         text(
-            "SELECT coalesce(litellm_user_id, user_id) AS id, display_name FROM custom_users "
+            "SELECT coalesce(litellm_user_id, user_id) AS id, user_id, display_name FROM custom_users "
             "WHERE coalesce(litellm_user_id, user_id) = ANY(:ids)"
         ),
         {"ids": list(user_ids)},
     )
-    return {row.id: row.display_name for row in rows}
+    return {row.id: Known(row.display_name, row.user_id == row.id) for row in rows}
+
+
+async def names_of(db: AsyncSession, user_ids: Iterable[str]) -> dict[str, str | None]:
+    return {user_id: known.name for user_id, known in (await known_people(db, user_ids)).items()}
 
 
 def _matches(search: str, *names: str | None) -> bool:

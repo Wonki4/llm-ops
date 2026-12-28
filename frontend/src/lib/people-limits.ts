@@ -21,6 +21,8 @@ export interface PersonBudget {
 export interface PersonRow extends PersonBudget {
   user_id: string;
   name: string | null;
+  /** Whether the portal has a page about them. Not of those who never signed in. */
+  has_page: boolean;
   /** Whether they may use personal keys at all. */
   access: boolean;
   /** Whether any value is their own. */

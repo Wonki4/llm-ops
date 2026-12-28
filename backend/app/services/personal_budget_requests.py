@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, and_, case, func, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import ColumnElement, String, and_, any_, case, func, literal, or_, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.litellm import LiteLLMClient
@@ -19,7 +19,7 @@ from app.db.models.custom_personal_budget import CustomPersonalBudgetRequest as 
 from app.jobs.apply_cost_schedule import schedule_tz
 from app.services.group_members import people_called
 from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars
-from app.services.own_limits import names_of
+from app.services.own_limits import known_people
 from app.services.people_budgets import people_rows
 from app.services.personal_raises import raises_of
 from app.services.subject_limits import Change, applied_budget, raise_budgets, save_rows, window_of
@@ -75,6 +75,7 @@ def _shown(request: Request, at: datetime) -> dict:
         "id": str(request.id),
         "user_id": request.user_id,
         "budget": dollars(request.nanos),
+        "period": request.period,
         "once": request.once,
         "ends_at": request.ends_at and request.ends_at.astimezone(schedule_tz()).isoformat(),
         "message": request.message,
@@ -112,7 +113,8 @@ async def ask(
         raise HTTPException(status_code=422, detail=detail)
     over = Request.user_id == user_id, _has(EXPIRED, at), Request.status == PENDING
     await db.execute(update(Request).where(*over).values(status=EXPIRED))
-    values = {"nanos": nanos, "once": once, "ends_at": of_time.end if once else None, "message": message}
+    ends_at = of_time.end if once else None
+    values = {"nanos": nanos, "period": applied.period, "once": once, "ends_at": ends_at, "message": message}
     # The index lets one wait, also when the button is pressed twice at once.
     new = await db.scalar(
         insert(Request)
@@ -165,17 +167,19 @@ async def page_of(
     where = [] if status is None else [_has(status, at)]
     if search:
         found = func.strpos(func.lower(Request.user_id), search.lower()) > 0
-        where.append(or_(found, Request.user_id.in_(await people_called(db, search))))
+        called = literal(await people_called(db, search), ARRAY(String))  # one value, however many they are
+        where.append(or_(found, Request.user_id == any_(called)))
     order = waits.desc(), case((waits, Request.created_at)), Request.created_at.desc(), Request.id
     in_page = select(Request).where(*where).order_by(*order).limit(page_size).offset((page - 1) * page_size)
     requests = list(await db.scalars(in_page))
     count = select(func.count()).select_from(Request)
     items = [_shown(request, at) for request in requests]
-    names = await names_of(db, {item["user_id"] for item in items})
+    known = await known_people(db, {item["user_id"] for item in items})
     people = await people_rows(db, litellm_db, {item["user_id"] for item in items if item["status"] == PENDING}, at)
     for item in items:
         row = people.get(item["user_id"]) if item["status"] == PENDING else None
-        item["name"] = names.get(item["user_id"])
+        person = known.get(item["user_id"])
+        item["name"], item["has_page"] = person or (None, False)
         item["now"] = row and row["total"]
         item["blocked_by"] = row and row["also_used_up"]
     return {
@@ -219,6 +223,10 @@ async def approve(
     applied = await applied_budget(db, litellm_db, user_id)
     if applied is None or applied.nanos is None:
         raise HTTPException(status_code=409, detail="There is no budget to raise for all models")
+    if applied.period != request.period:
+        changed = f"The period of the budget was changed from {request.period} to {applied.period}"
+        detail = f"{changed} after this was asked for. Reject it, so that the person can ask again."
+        raise HTTPException(status_code=409, detail=detail)
     raised = (await raises_of(db, at, [user_id])).get((user_id, ALL_MODELS))
     lasting = raised.nanos if raised and raised.lifts(applied.nanos, window_of(applied, at)) else 0
     has, nanos = max(applied.nanos, lasting if once else 0), int(amount * DOLLAR)
