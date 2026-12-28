@@ -1,6 +1,7 @@
 """Which model answers by what the input is: how long it is, and whether images or files come with it."""
 
 import json
+import threading
 
 import pytest
 
@@ -227,6 +228,34 @@ def test_many_small_tools_do_not_hold_up_the_others(monkeypatch, payload):
     monkeypatch.setattr(input_rules.json, "dumps", lambda *a, **k: asked.append(1) or dumps(*a, **k))
     assert tokens(payload) >= 2500
     assert len(asked) <= 3
+
+
+@pytest.mark.parametrize(
+    ("prompts", "expected"),
+    [
+        (["a" * 40] * 5000, 10),
+        ([""] * 5000, 0),
+        ([[1, 2, 3]] * 5000, 3),
+        ([[]] * 5000, 0),
+        ([{"input": {}}] * 5000, 0),  # no prompt at all
+        ([None, 5, "a" * 40], 10),
+    ],
+)
+def test_many_prompts_do_not_hold_up_the_others(monkeypatch, prompts, expected):
+    asked = []
+    measured = input_rules._measure
+    monkeypatch.setattr(input_rules, "_measure", lambda *values: asked.append(1) or measured(*values))
+    assert tokens({"prompt": prompts}) == expected
+    assert len(asked) <= 3
+
+
+@pytest.mark.parametrize(("size", "aside"), [(1000, False), (2**20, True)])
+async def test_a_large_request_is_measured_aside(rules, monkeypatch, size, aside):
+    """Made of a million empty messages it takes a third of a second, in which nobody else would be served."""
+    threads = []
+    monkeypatch.setattr(input_rules, "measure", lambda payload: threads.append(threading.current_thread()) or (5, 0))
+    assert (await chosen({"model": "glm", "messages": [{}], "x": "a" * size})).models[0] == "glm"
+    assert [thread is not threading.main_thread() for thread in threads] == [aside]
 
 
 async def test_a_model_in_the_query_or_a_form_stays_as_it_is(rules):

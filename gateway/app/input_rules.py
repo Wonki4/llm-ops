@@ -5,6 +5,7 @@ long an input is can only be guessed here. When the model says that it is too lo
 the model of the next row.
 """
 
+import asyncio
 import json
 from collections.abc import Mapping
 from typing import Any, NamedTuple
@@ -33,6 +34,9 @@ _NO_TEXT = frozenset(("data", "file_data", "encrypted_content", "signature"))  #
 _ASCII_PER_TOKEN = 4
 _OTHERS_PER_TOKEN = 1.1
 _TOKENS_PER_FILE = 1000
+
+# Measuring takes up to 0.1 s for 1 MB that is made for it. Larger requests do not hold up the others.
+_LARGE = 2**18
 
 
 def _is_media(part: dict) -> bool:
@@ -82,10 +86,12 @@ def measure(payload: dict) -> tuple[int, int]:
     tools = [_as_json(payload[field]) for field in ("tools", "functions") if isinstance(payload.get(field), list)]
     tokens, files = _measure(*(payload.get(field) for field in ("messages", "input", "system", "instructions")), tools)
     prompt = payload.get("prompt")
-    if isinstance(prompt, list) and prompt and not isinstance(prompt[0], int):
-        tokens += max(_measure(one)[0] for one in prompt)  # each is an input of its own
-    else:
-        tokens += _measure(prompt)[0]
+    if isinstance(prompt, list):
+        # Each is an input of its own. Only the longest is looked at, so that a million of them take no time.
+        prompts = [prompt] if prompt and isinstance(prompt[0], int) else prompt
+        tokens += max((len(one) for one in prompts if isinstance(one, list)), default=0)
+        prompt = max((one for one in prompts if isinstance(one, str)), key=len, default="")
+    tokens += _measure(prompt)[0]
     return round(tokens) + files * _TOKENS_PER_FILE, files
 
 
@@ -119,7 +125,7 @@ async def choose(path: str, in_query: bool, headers: Mapping[str, str], body: by
         if found is None or any(payload.get(field) for field in _GOES_ON):
             return None
         called, rule = found
-        tokens, files = measure(payload)
+        tokens, files = await asyncio.to_thread(measure, payload) if len(body) > _LARGE else measure(payload)
     except RecursionError:
         return None
     steps = rule.media if files and rule.media else rule.text
