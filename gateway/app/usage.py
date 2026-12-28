@@ -55,23 +55,26 @@ def _names(value: Any) -> list[str]:
 
 
 def _fallbacks(payload: dict) -> Iterator[tuple[str | None, dict]]:
-    """What may be called instead: a model, and what LiteLLM lays over the request then. None is the same model."""
+    """What may be called instead: a model, and the input LiteLLM lays over the request then. None is the same model.
+
+    An object is such a call, or lists what to call instead of the model that is its first key: {"A": ["B"]}. Which
+    one it is depends on what failed, so it is read as both. Other keys never are a model to LiteLLM.
+    """
     override = payload.get("router_settings_override")
-    todo = [s.get(f) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
-    while todo:
-        # LiteLLM iterates over these, which gives the keys of an object.
-        value = todo.pop(0)
+    nothing: frozenset[str] = frozenset()
+    todo = [(s.get(f), nothing) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
+    for value, within in todo:  # grows on the way
         if not isinstance(value, list | dict):
             continue
-        for item in value:
+        for item in value:  # LiteLLM does the same, which gives the keys of an object
             if isinstance(item, str):
                 yield item, {}
-            elif isinstance(item, dict) and isinstance(item.get("model"), str):
-                yield item["model"], item
-                todo += [item.get(f) for f in _FALLBACK_FIELDS]
-            elif isinstance(item, dict):
-                yield None, item
-                todo += [v for k, v in item.items() if k not in _LAID_OVER]
+            elif isinstance(item, dict) and item:
+                model, first = item.get("model"), next(iter(item))
+                # What is within an input was measured with that, and once is enough however deep it goes.
+                yield model if isinstance(model, str) else None, {f: item[f] for f in _LAID_OVER - within if f in item}
+                todo += [(item[f], within) for f in _FALLBACK_FIELDS if f in item and f != first]
+                todo.append((item[first], within | {first} if first in _INPUT_FIELDS else within))
 
 
 class Called(NamedTuple):

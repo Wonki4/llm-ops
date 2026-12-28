@@ -163,16 +163,53 @@ def test_files_only_a_fallback_has_count_as_well():
     assert (likely.text, likely.files) == (100, 2)
 
 
-@pytest.mark.parametrize("field", ["input", "prompt", "extra_body"])
-def test_what_a_fallback_sends_names_no_models(field):
-    assert called_models([], {"model": "A", "fallbacks": [{field: ["B", {"model": "C"}]}]}) == (["A"], 1, ())
+@pytest.mark.parametrize(
+    ("model", "fallbacks", "named"),
+    [
+        ("A", [{"A": ["C"], "model": "B"}], ["A", "B", "C"]),
+        ("A", ["X", {"A": [{"model": "C"}], "model": "B"}], ["A", "X", "B", "C"]),
+        ("input", [{"input": ["B"]}], ["input", "B"]),
+        ("messages", [{"messages": [{"messages": ["C"], "model": "B"}]}], ["messages", "B", "C"]),
+    ],
+)
+def test_the_first_name_in_an_object_may_be_the_model_that_failed(model, fallbacks, named):
+    """LiteLLM looks at nothing else to tell for which model the object lists others."""
+    for field in ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks"):
+        assert called_models([], {"model": model, field: fallbacks}).models == named
+        # The name it looks for may be said elsewhere.
+        said = {"model": "Z", "litellm_metadata": {"model_group": model}, field: fallbacks}
+        assert called_models([], said).models == ["Z", *named[1:]]
 
 
-@pytest.mark.parametrize("name", ["x", "input", "extra_body"])
-def test_nested_fallbacks_are_measured_in_no_time(name):
-    nested = ["B"]
-    for _ in range(5000):
-        nested = [{name: nested, "input": "x" * 40}]
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"input": ["C", {"model": "C"}]},
+        {"messages": [{"role": "user", "content": ["C", {"type": "text", "model": "C"}]}]},
+        {"tags": ["C"], "extra_body": {"C": 1}},
+    ],
+)
+def test_what_a_fallback_sends_names_no_models(more):
+    assert called_models([], {"model": "A", "fallbacks": [{"model": "B"} | more]}) == (["A", "B"], 1, ())
+
+
+def test_an_input_below_the_model_that_failed_counts():
+    said = {"model": "input", "messages": LONG[:0], "fallbacks": [{"input": [{"model": "B", "messages": LONG}]}]}
+    assert expected("chat/completions", said).input >= 500
+
+
+def test_many_fallbacks_are_read_in_no_time():
+    began = time.perf_counter()
+    called = called_models([], {"model": "A", "fallbacks": [{"model": "B"}] * 100_000})
+    assert called.models == ["A", "B"]
+    assert time.perf_counter() - began < 1
+
+
+@pytest.mark.parametrize("names", ["x", "input", "extra_body", "input messages prompt tools"])
+def test_nested_fallbacks_are_measured_in_no_time(names):
+    nested, names = ["B"], names.split()
+    for i in range(5000):
+        nested = [{names[i % len(names)]: nested, "query": "x" * 40}]
     began = time.perf_counter()
     called_models([], {"model": "A", "fallbacks": nested})
     expected("chat/completions", {"model": "A", "messages": LONG, "fallbacks": nested})
