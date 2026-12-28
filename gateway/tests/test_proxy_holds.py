@@ -97,7 +97,7 @@ async def is_known(redis, numbers="1000 1000 7", model="A"):
 @pytest.mark.parametrize("stream", [False, True])
 async def test_a_hundred_calls_at_once_stay_within_the_budget(upstreams, redis, stream):
     upstreams.backend.budgets = [budget("user", 10 * DOLLAR)]
-    await is_known(redis)
+    await is_known(redis, "11000 11000 7")
 
     async def slowly():
         await asyncio.sleep(0.3)
@@ -109,13 +109,14 @@ async def test_a_hundred_calls_at_once_stay_within_the_budget(upstreams, redis, 
 
     headers = SSE if stream else {"x-litellm-model-id": "a1"}
     upstreams.answer = lambda request: httpx.Response(200, headers=headers, stream=Slow())
-    answers = await asyncio.gather(*(call(body=CHAT | {"stream": stream}) for _ in range(100)))
+    body = CHAT | {"messages": [{"role": "user", "content": "x" * 40}], "stream": stream}  # 11 tokens
+    answers = await asyncio.gather(*(call(body=body) for _ in range(100)))
     await metering.finish()
     await spend.close()
     codes = [a.json()["error"]["code"] for a in answers if a.status_code != 200]
     assert set(codes) == {"budget_in_use"}
-    assert 100 - len(codes) == 15, "each holds 0.71 of the 10 dollars"
-    assert int(await redis.get(SPENT)) == 15 * ON_A
+    assert 100 - len(codes) == 13, "0.81 dollars each: only the last one goes over 10"
+    assert int(await redis.get(SPENT)) == 13 * ON_A
     assert await held(redis) == {}
 
 
@@ -302,6 +303,7 @@ async def test_a_client_that_is_gone_before_the_first_byte_lets_go(upstreams, re
     await metering.finish()
     await spend.close()
     assert reserved[-1].held and await held(redis) == {}
+    assert int(await redis.get(SPENT)) == 10_000_000, "the input was read all the same"
     assert stream.closed
 
 
@@ -392,17 +394,34 @@ async def test_an_answer_that_talks_about_the_end_goes_on(upstreams, redis):
 
 
 async def test_a_client_that_leaves_while_it_is_paid_pays_once(upstreams, redis, monkeypatch):
-    really = metering.Meter._charge
+    really, paying, times = metering.Meter._charge, asyncio.Event(), []
 
     async def slowly(*args, **more):
+        times.append(len(metering._background))
+        paying.set()
         await asyncio.sleep(0.1)
         await really(*args, **more)
 
+    async def receive():
+        if not upstreams.sent:
+            return {"type": "http.request", "body": json.dumps(STREAM).encode(), "more_body": False}
+        await paying.wait()
+        return {"type": "http.disconnect"}
+
+    came = []
+
+    async def send(message):
+        came.append(message.get("body", b""))
+
     monkeypatch.setattr(metering.Meter, "_charge", slowly)
     _, upstreams.answer = streaming(HELLO, DONE, LAST, "[DONE]")
-    await leave((b'"stop"', 1), STREAM)
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "http_version": "1.1", "method": "POST", "scheme": "http"}
+    scope |= {"path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions", "query_string": b""}
+    await app(scope | {"headers": [(b"authorization", b"Bearer sk-hong")]}, receive, send)
+    assert b"[DONE]" not in b"".join(came), "it left before the end"
     await metering.finish()
     await spend.close()
+    assert len(times) == 1
     assert int(await redis.get(SPENT)) == ON_A
     assert await held(redis) == {}
 
@@ -453,6 +472,16 @@ async def test_what_the_key_paid_so_far_says_what_the_next_call_holds(upstreams,
     assert amounts[0] == pytest.approx(75_000 * 0.01 + 1000 * 0.1), "nothing is known yet"
     assert amounts[-1] == pytest.approx(real, rel=0.03)
     assert int((await usual(redis)).split()[2]) == pytest.approx(500, abs=5)
+
+
+@pytest.mark.parametrize("path", ["/v1/responses/compact", "/v1/images/generations", "/v1/audio/transcriptions"])
+async def test_the_output_is_held_wherever_it_may_cost_something(upstreams, redis, reserved, path):
+    await is_known(redis, "1000 1000 700")
+    body = {"model": "A", "input": "hi", "prompt": "hi"}
+    more = {"data": {"model": "A"}, "files": {"file": b"RIFF"}} if "audio" in path else {"json": body}
+    assert (await call(path, **more)).status_code == 200
+    assert reserved[-1].held.amounts["user:HONG:A"] >= 70 * DOLLAR
+    assert await held(redis) == {}
 
 
 async def test_a_comma_list_is_held_and_let_go_for_each_model(upstreams, redis, reserved):

@@ -202,11 +202,11 @@ class Meter:
             # Beside the response: nothing can be awaited here after the client hung up.
             _beside(self._stream_ended(response, chunks, reading, usage, counting, close))
 
-    def response_ended(self, close: Callable[[], Awaitable[None]]) -> None:
+    def response_ended(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> None:
         """To be told when the response to a stream is over. A client may have left before anybody read of it."""
         if not self._is_passed_on:
-            self.close()
-            _beside(close())
+            usage = StreamUsage(self._path, strip=self._strip_usage)
+            _beside(self._stream_ended(response, response.aiter_bytes(), None, usage, None, close))
 
     async def _stream_ended(
         self,

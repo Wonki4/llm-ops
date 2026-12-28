@@ -30,6 +30,7 @@ _OUTPUT_LIMITS = {
     "messages": ("max_tokens",),
     "responses": ("max_output_tokens",),
 }
+_WITHOUT_OUTPUT = frozenset(("embeddings", "rerank", "moderations"))
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
@@ -152,16 +153,18 @@ class Expected(NamedTuple):
 
 def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
-        return Expected(0, 0, 0, None if path in _OUTPUT_LIMITS else 0)
+        return Expected(0, 0, 0, 0 if path in _WITHOUT_OUTPUT else None)
     text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
     output = min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0
-    return Expected(text, files, output, _most_output(path, payload) if fields else 0)
+    return Expected(text, files, output, _most_output(path, payload))
 
 
 def _most_output(path: str, payload: dict) -> int | None:
     """The output a request allows, of all its answers together. None when it does not say, or not clearly."""
+    if path not in _OUTPUT_LIMITS:  # images and transcripts are sold by tokens of output too
+        return 0 if path in _WITHOUT_OUTPUT else None
     said = [payload[f] for f in _OUTPUT_LIMITS[path] if payload.get(f) is not None]
     each = 1 if payload.get("n") is None else payload["n"]
     if not said or not all(type(x) is int and x > 0 for x in (*said, each)):

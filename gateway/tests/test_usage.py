@@ -77,6 +77,13 @@ def reserved(path, payload):
         ("responses", {"max_output_tokens": 700}, 700),
         ("messages", {"max_tokens": 32_000}, 32_000),
         ("embeddings", {"input": "hi"}, 0),
+        ("rerank", {"query": "hi", "documents": ["a"]}, 0),
+        ("moderations", {"input": "hi"}, 0),
+        ("embeddings", None, 0),
+        ("responses/compact", {"input": "hi"}, None),
+        ("images/generations", {"prompt": "hi", "n": 1}, None),
+        ("audio/transcriptions", None, None),
+        ("nobody/knows", {"max_tokens": 1}, None),
     ],
 )
 def test_the_output_a_request_allows(path, asked, most):

@@ -135,7 +135,7 @@ class _Metered(StreamingResponse):
 
     def __init__(self, meter: metering.Meter, upstream: httpx.Response, close: Callable[[], Awaitable[None]], **more):
         super().__init__(content=meter.relay(upstream, close), **more)
-        self._ended = partial(meter.response_ended, close)
+        self._ended = partial(meter.response_ended, upstream, close)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
