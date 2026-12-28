@@ -198,6 +198,7 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
         if scope == GROUP:
             of_groups[model][group] = rule
     places = {model: {name: i for i, name in enumerate(by_size(found))} for model, found in of_groups.items()}
+    windows = {rule.id: window_of(rule, at) for rule in rules.values()}  # once each, not once for every person
     raises = await raises_of(db, at)
     people: dict[str, Totals] = {}
     groups: dict[str, list[str]] = {}  # of those with personal access
@@ -209,22 +210,25 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
             if has_grant(people[user_id].models):
                 groups[user_id] = grant_entries(people[user_id].models)
 
-    def applied(user_id: str, model: str) -> Budget | None:
+    def applied(user_id: str, model: str) -> tuple[Budget | None, Window | None]:
+        """The rule that counts for someone with access, and the time it is about."""
         if user_id not in groups:
-            return None
-        if own := rules.get(("user", "", user_id, model)):
-            return own
-        place = places.get(model, {})
-        if theirs := [name for name in groups[user_id] if name in place]:
-            return of_groups[model][min(theirs, key=place.__getitem__)]
-        return rules.get(("user", "", "", model))
+            return None, None
+        rule = rules.get(("user", "", user_id, model))
+        if rule is None:
+            place = places.get(model, {})
+            if theirs := [name for name in groups[user_id] if name in place]:
+                rule = of_groups[model][min(theirs, key=place.__getitem__)]
+            else:
+                rule = rules.get(("user", "", "", model))
+        return rule, rule and windows[rule.id]
 
     least: dict[Window, dict[str, int]] = defaultdict(dict)
     own: dict[Window, dict[tuple[str, str], int]] = defaultdict(dict)
     for (_, _, user_id, model), rule in rules.items():
         if not rule.nanos:
             continue
-        of_time, enough = window_of(rule, at), int(rule.nanos * NEAR)
+        of_time, enough = windows[rule.id], int(rule.nanos * NEAR)
         if user_id:
             own[of_time][user_id, model] = enough
         else:
@@ -232,8 +236,8 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
     # Who has more for this period may have a budget of nothing without it, which nobody is asked for above.
     await look_up({user_id for user_id, _ in raises})
     for (user_id, model), more in raises.items():
-        rule = applied(user_id, model)
-        if rule and more.lifts(rule.nanos, of_time := window_of(rule, at)):
+        rule, of_time = applied(user_id, model)
+        if rule and more.lifts(rule.nanos, of_time):
             own[of_time][user_id, model] = int(more.nanos * NEAR)
     spent = {
         (*who, of_time): nanos
@@ -243,14 +247,14 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
     await look_up({*await _near_an_old_budget(litellm_db, at), *(user_id for user_id, *_ in spent)})
     held: dict[str, list[Held]] = defaultdict(list)
     for (user_id, model, of_time), nanos in spent.items():
-        rule = applied(user_id, model)
-        if window_of(rule, at) == of_time and (one := _held(model, rule, nanos, of_time, raises.get((user_id, model)))):
+        rule, its_time = applied(user_id, model)
+        if its_time == of_time and (one := _held(model, rule, nanos, of_time, raises.get((user_id, model)))):
             held[user_id].append(one)
     found = []
     for user_id in groups:
-        total = applied(user_id, ALL_MODELS)
         # What is spent is among the others. This one says whether nothing is allowed at all.
-        total = _held(ALL_MODELS, total, 0, window_of(total, at), raises.get((user_id, ALL_MODELS)))
+        rule, of_time = applied(user_id, ALL_MODELS)
+        total = _held(ALL_MODELS, rule, 0, of_time, raises.get((user_id, ALL_MODELS)))
         first = _shown(total, held[user_id], _old(people[user_id], at))
         if first and (first.share or 0) >= NEAR:
             found.append(Crowded(user_id, first.share, people[user_id].models))
