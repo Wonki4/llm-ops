@@ -25,6 +25,7 @@ from app.db.models.custom_model_status_history import CustomModelStatusHistory
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.services.cluster_prometheus import latency_config_revision
+from app.services.input_rules import rule_of
 from app.services.latency_cache import cached_latency
 from app.services.latency_inventory import inventory_source, read_latency_inventory
 from app.services.model_live_latency import model_live_latency
@@ -557,7 +558,12 @@ async def model_summary(
                 "tool": r.tool, "result": r.result, "params": r.params,
                 "finished_at": r.finished_at.isoformat() if r.finished_at else None,
             }
-    return {"model_name": model_name, "catalog": catalog_fields, **data["runtime"], **metrics}
+    # Not from the shared cache: it says who answers from now on.
+    rule = await rule_of(db, model_name)
+    return {
+        "model_name": model_name, "catalog": catalog_fields, **data["runtime"], **metrics,
+        "input_rule": rule and {"text": rule.text_steps, "media": rule.media_steps},
+    }
 
 
 async def _summary_snapshot(db, litellm, model_name, now):

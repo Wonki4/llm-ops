@@ -21,6 +21,7 @@ from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
 from app.services.access_group_settings import GROUP, group_order, groups_of
 from app.services.budget_periods import Window, cycle, windows
+from app.services.input_rules import rules_for_gateway as input_rules
 from app.services.model_budgets import ALL_MODELS, Subject, raises
 from app.services.model_prices import current_prices
 from app.services.model_rate_limits import (
@@ -141,8 +142,8 @@ def _for_two_days(period: str, since: date | None, now: datetime) -> list[Window
 
 
 async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
-    """Every limit and budget, the groups that have some in the order they count, the names a call may use for a
-    model, and what is needed to count money.
+    """Every limit and budget, the groups that have some in the order they count, which model answers what input,
+    the names a call may use for a model, and what is needed to count money.
 
     Names and prices are None as long as LiteLLM never answered. The gateway then keeps those it has.
     """
@@ -166,6 +167,7 @@ async def rules_for_gateway(db: AsyncSession, litellm: LiteLLMClient) -> dict:
             for (model, subject), b in budgets.items()
         ],
         "groups": (await group_order(db)).sort(groups),
+        "input_rules": await input_rules(db),
         "names": asdict(served.names) if served else None,
         "prices": prices if served else None,
         "windows": {
