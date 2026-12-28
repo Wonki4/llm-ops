@@ -954,7 +954,6 @@
       "benchmark": "Performance benchmark",
       "cluster": "Cluster / deployment",
       "scraped": "Last scrape",
-      "shared": "Shared deployment",
       "unknownCluster": "Unknown cluster",
       "loading": "Loading live metrics…",
       "queryError": "Could not load live metrics. The next refresh will retry.",
@@ -986,16 +985,7 @@
       "historyLoading": "Loading earlier samples…",
       "emptyHistory": "No samples in this period",
       "historyError": "Could not load the earlier samples. Live values update independently.",
-      "partialHistory": "Could not load part of this trend.",
-      "sources": "Collection details",
-      "coverage": "Each point combines the replicas in the deployment and pool at that time. Gaps indicate missing membership or measurements.",
-      "historyScope": {
-        "deployment_owner": "Kubernetes controller ownership",
-        "deployment_target": "Prometheus deployment label",
-        "observed_pods": "Includes only Pods identified by the portal",
-        "current_pods": "Current Pods only · limited history before replacement",
-        "unavailable": "Historical Pod membership unavailable"
-      }
+      "partialHistory": "Could not load part of this trend."
     },
     "defaultTitle": "Model Details",
     "sections": {

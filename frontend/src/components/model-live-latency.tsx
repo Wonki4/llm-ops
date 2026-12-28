@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ChevronDown } from "lucide-react";
 
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -244,19 +243,6 @@ export function ModelLiveLatency({ modelName }: { modelName: string }) {
             step={(history.data?.step_seconds ?? 30) * 1000} loading={history.isPending} liveError={live.isError}
             times={times} active={active} inspect={inspect} pin={select} reset={() => select("latest")} />)}
         </div>
-        <details className="group text-xs text-muted-foreground">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 py-1 font-medium text-foreground">
-            <ChevronDown aria-hidden="true" className="size-3.5 transition-transform group-open:rotate-180" />{t("sources")}
-          </summary>
-          <p className="my-1.5">{t("coverage")}</p>
-          <ul className="space-y-1">{series.map((s, i) => <li key={s.key} className="flex flex-wrap items-center gap-x-2">
-            <LineKey index={i} /><span className="break-all">{[s.target.cluster_name, s.target.namespace, s.target.deployment_name,
-              s.target.engine, s.target.pool].filter(Boolean).join(" / ")}</span>
-            {s.target.shared && <span>{t("shared")}</span>}
-            {s.history?.scope_source && t.has(`historyScope.${s.history.scope_source}`) && <span>{t(`historyScope.${s.history.scope_source}`)}</span>}
-            {s.live?.last_scraped_at && <time dateTime={s.live.last_scraped_at}>{formatStamp(s.live.last_scraped_at)}</time>}
-          </li>)}</ul>
-        </details>
       </> : live.isPending ? <p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>
         : !live.isError && <p className="text-sm text-muted-foreground">{t("noDeployment")}</p>}
       {!!series.length && !!live.data?.unmapped_count && <p className="text-xs text-muted-foreground">
