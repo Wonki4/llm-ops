@@ -73,7 +73,8 @@ def is_enabled() -> bool:
 # requests and tokens per limit, -1 for no limit. Then the money of each budget, and under which name
 # it is held for each. Then the calls: the names of what is usual for each, and per call the money of
 # its input at the full price, that of a token of output, the most tokens of output or -1, the share
-# and the output to begin with, and a 1 for every budget that holds it or else a 0.
+# to begin with, the least output to expect, how often it is made, and for every budget a 1 when that
+# holds it, a 2 when it may take the place of any call the budget holds, or else a 0.
 # Returns {1, minute, slot, money held for each budget...}, {0, limit, dimension, seconds left},
 # {2, missing totals...}, {3, budget that is used up} or {4, budget that is in use}.
 # A counter is of no use after its minute. The few seconds more are for a clock that is set back.
@@ -118,23 +119,33 @@ for i = 1, limits do
   if tonumber(ARGV[a + 2]) >= 0 then redis.call('HINCRBY', key, 't', ARGV[a + 4]) end
   if new[i] then redis.call('EXPIRE', key, left + 5) end
 end
-local answer, count = {{1, minute, slot}}, (#ARGV - calls + 1) / 7
+local answer, count = {{1, minute, slot}}, (#ARGV - calls + 1) / 8
 for i = 1, budgets do answer[3 + i] = 0 end
 if budgets == 0 or count == 0 then return answer end
 local usual = redis.call('HMGET', KEYS[limits + 2], unpack(ARGV, calls, calls + count - 1))
+local amounts, instead = {{}}, {{}}
 for i = 1, count do
-  local a = calls + count + (i - 1) * 6
+  local a = calls + count + (i - 1) * 7
   local most, share, output = tonumber(ARGV[a + 2]), ARGV[a + 3], tonumber(ARGV[a + 4])
   local known = usual[i] or redis.call('HGET', KEYS[limits + 3], ARGV[calls + i - 1])
   if known then
     local paid, guessed, tokens = string.match(known, '(%d+) (%d+) (%d+)')
     share = math.min((paid + {holds.WEIGHT} * share) / (guessed + {holds.WEIGHT}), {holds.MOST_SHARE})
-    output = tonumber(tokens)
+    output = math.max(output, tonumber(tokens))
   end
   if most >= 0 and most < output then output = most end
-  local amount = math.min(math.floor(ARGV[a] * share + ARGV[a + 1] * output + 0.5), {_MOST_MONEY})
+  amounts[i] = math.min(math.floor(ARGV[a] * share + ARGV[a + 1] * output + 0.5), {_MOST_MONEY})
   for k = 1, budgets do
-    if string.byte(ARGV[a + 5], k) == 49 then answer[3 + k] = answer[3 + k] + amount end
+    if string.byte(ARGV[a + 6], k) == 50 then instead[k] = math.max(instead[k] or 0, amounts[i]) end
+  end
+end
+for i = 1, count do
+  local a = calls + count + (i - 1) * 7
+  for k = 1, budgets do
+    if string.byte(ARGV[a + 6], k) == 49 then
+      local amount = math.max(amounts[i], instead[k] or 0) * ARGV[a + 5]
+      answer[3 + k] = answer[3 + k] + math.min(amount, {_MOST_MONEY})
+    end
   end
 end
 for i = 1, budgets do
@@ -231,15 +242,18 @@ async def acquire(
 
 
 def _of_calls(calls: Sequence[Call], budgets: Sequence[Budget]) -> list:
-    """What the script has to know of the calls. One that costs nothing needs nothing held."""
-    calls = [c for c in calls if any(c.price)]
+    """What the script has to know of the calls. One that costs nothing needs nothing held, unless it may end at
+    a model that is not free."""
+    paid = [c for c in calls if any(c.price)]
+    if all(c.is_called for c in paid):
+        calls = paid
     args: list = [c.usual for c in calls]
     for c in calls:
-        full_input, full_output = (min(rate * c.times * _NANO, _MOST_MONEY) for rate in c.price)
-        # All models together pay for the calls that are made, and not for those made only instead of them.
-        held_by = [c.is_called if b.model == ALL_MODELS else b.model in c.models for b in budgets]
-        args += [min(c.input * full_input, _MOST_MONEY), full_output, c.most, c.share, c.start]
-        args.append("".join("1" if yes else "0" for yes in held_by))
+        full_input, full_output = (min(rate * _NANO, _MOST_MONEY) for rate in c.price)
+        args += [min(c.input * full_input, _MOST_MONEY), full_output, c.most, c.share, c.start, c.times]
+        # All models together pay for the calls that are made, each at the dearest model it may end at.
+        for_all = "1" if c.is_called else "2"
+        args.append("".join(for_all if b.model == ALL_MODELS else "01"[b.model in c.models] for b in budgets))
     return args
 
 

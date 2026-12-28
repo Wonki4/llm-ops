@@ -7,10 +7,11 @@ key remembers in Redis, by model, what it paid for its input against what the ga
 how long its answers are. ``app.rate_limit`` works out the money from that and holds it, and
 ``app.spend`` lets go of it in the same step in which it adds the real cost.
 
-A key without a past starts with what this gateway has seen of the model, whoever called it.
+A key without a past starts with what this gateway has seen of the model, whoever called it. The past of a key
+only makes its answers longer than that, never shorter: anybody can have a few tiny ones before many long ones.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from math import inf
@@ -27,6 +28,8 @@ WEIGHT = 1000  # tokens a first guess counts for. "hi" is guessed as 1 token and
 KEEP = 0.8  # of what was known, with each new answer
 _KEEP_OF_ALL = 0.999  # of what is known of a model, where many answers come together
 _OUTPUT = 1000  # tokens, before anything is known
+_PEOPLE = 100  # the last ones a model had answers for
+_NOBODY = 10  # people who count as having had _OUTPUT tokens, so that one alone does not say how long answers are
 _MOST = 10**12  # tokens. More than any answer, and small enough to stay a whole number in Redis
 
 SLOT = 600  # seconds. Held money is let go after one to two of them when nobody does it, as after a crash
@@ -34,17 +37,21 @@ _DAY = 86400
 
 
 class Call(NamedTuple):
-    """A model a request names, and what is needed to say what that may cost."""
+    """A model a request names, and what is needed to say what that may cost.
+
+    One that is called and may be called instead of another as well is there twice.
+    """
 
     models: tuple[str, ...]  # which it may be
     usual: str  # where Redis has what is usual for the key
-    times: int
-    is_called: bool  # and not only instead of another one
+    who: str
+    times: int  # at most
+    is_called: bool  # and not instead of another one
     input: int  # tokens, as guessed
     most: int  # the output it allows in tokens, -1 when it does not say
     price: tuple[float, float]  # dollars per token of input and output, of the dearest deployment
     share: float  # what a new key pays for its input against the guess
-    start: float  # and how long its answers are, in tokens
+    start: float  # and how long its answers are at least, in tokens
 
 
 @dataclass(frozen=True)
@@ -79,10 +86,11 @@ class Lesson(NamedTuple):
 class _Seen:
     """The answers of a model to everybody, the last thousand above all."""
 
-    __slots__ = ("paid", "guessed", "output", "answers")
+    __slots__ = ("paid", "guessed", "output", "answers", "people", "together")
 
     def __init__(self):
-        self.paid = self.guessed = self.output = self.answers = 0.0
+        self.paid = self.guessed = self.output = self.answers = self.together = 0.0
+        self.people: OrderedDict[str, float] = OrderedDict()  # how long the answers of each are
 
     @property
     def share(self) -> float:
@@ -90,24 +98,38 @@ class _Seen:
 
     @property
     def start(self) -> float:
-        return (self.output + _OUTPUT) / (self.answers + 1)
+        return max((self.output + _OUTPUT) / (self.answers + 1), self.of_people)
 
-    def add(self, paid: float, guessed: float, output: float) -> None:
+    @property
+    def of_people(self) -> float:
+        """The same with one voice for each person, however many answers they had."""
+        return (self.together + _NOBODY * _OUTPUT) / (len(self.people) + _NOBODY)
+
+    def add(self, who: str, paid: float, guessed: float, output: float) -> None:
         self.paid = self.paid * _KEEP_OF_ALL + paid
         self.guessed = self.guessed * _KEEP_OF_ALL + guessed
         self.output = self.output * _KEEP_OF_ALL + output
         self.answers = self.answers * _KEEP_OF_ALL + 1
+        before = self.people.pop(who, None)
+        now = output if before is None else before * KEEP + output * (1 - KEEP)
+        self.people[who] = now
+        self.together += now - (before or 0)
+        if len(self.people) > _PEOPLE:
+            self.together -= self.people.popitem(last=False)[1]
 
 
 _seen: defaultdict[str, _Seen] = defaultdict(_Seen)  # by model
 
 
-def calls_of(rules: Rules, key_hash: str, called: Called, likely: Expected) -> list[Call]:
-    """Every model a request names, once."""
+def calls_of(rules: Rules, key_hash: str, who: str, called: Called, likely: Expected) -> list[Call]:
+    """Every model a request names, with how often it is called at most."""
     found = []
-    named = Counter(called.models)
-    first = set(called.models[: called.calls])
-    for name, times in named.items():
+    made = Counter(called.models[: called.calls])
+    # All calls may end at the same model, those that are made there in the first place aside.
+    instead = {name: called.calls - made[name] for name in (*called.models[called.calls :], *called.also)}
+    named = [(name, times, True) for name, times in made.items()]
+    named += [(name, times, False) for name, times in instead.items() if times]
+    for name, times, is_called in named:
         models = tuple(rules.meant_by(name))
         place = models[0] if models[0] in rules.models else OTHERS
         seen = _seen[place]
@@ -116,9 +138,10 @@ def calls_of(rules: Rules, key_hash: str, called: Called, likely: Expected) -> l
             Call(
                 models=models,
                 usual=f"{key_hash}:{place}",
+                who=who,
                 times=times,
-                is_called=name in first,
-                input=likely.input,
+                is_called=is_called,
+                input=likely.input if is_called else max(likely.input, likely.instead),
                 most=-1 if likely.most is None else likely.most,
                 price=(rates[0], rates[1]),
                 share=seen.share,
@@ -140,7 +163,7 @@ def lesson_of(calls: Sequence[Call], cost: Cost) -> Lesson | None:
         money = tokens.input * rates[0] + tokens.cache_read * rates[2] + tokens.cache_write * rates[3]
         paid, guessed = _within(money / full_input), _within(call.input)
     output = _within(tokens.output * rates[1] / full_output if full_output else tokens.output)
-    _seen[call.usual.partition(":")[2]].add(paid, guessed, output)
+    _seen[call.usual.partition(":")[2]].add(call.who, paid, guessed, output)
     return Lesson(call.usual, KEEP, paid, guessed, output * (1 - KEEP), call.start)
 
 

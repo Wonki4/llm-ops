@@ -53,7 +53,8 @@ def _names(value: Any) -> list[str]:
     return [name for v in values if isinstance(v, str) for part in v.split(",") if (name := part.strip())]
 
 
-def _fallbacks(payload: dict) -> Iterator[str]:
+def _fallbacks(payload: dict) -> Iterator[tuple[str, dict]]:
+    """What may be called instead: a model, and what the request says for that one alone."""
     override = payload.get("router_settings_override")
     todo = [s.get(f) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
     while todo:
@@ -63,9 +64,9 @@ def _fallbacks(payload: dict) -> Iterator[str]:
             continue
         for item in value:
             if isinstance(item, str):
-                yield item
+                yield item, {}
             elif isinstance(item, dict) and isinstance(item.get("model"), str):
-                yield item["model"]
+                yield item["model"], item
                 todo += [item.get(f) for f in _FALLBACK_FIELDS]
             elif isinstance(item, dict):
                 todo += item.values()
@@ -74,6 +75,7 @@ def _fallbacks(payload: dict) -> Iterator[str]:
 class Called(NamedTuple):
     models: list[str]  # every one the request may call: first those it does, in their order
     calls: int  # how many calls it is. Models beyond that are only called instead of others.
+    also: tuple[str, ...] = ()  # those it does call that may be called instead of others as well
 
 
 def called_models(outside: list[str], payload: Any) -> Called | None:
@@ -89,8 +91,9 @@ def called_models(outside: list[str], payload: Any) -> Called | None:
             return None
         models = models or names
     already = set(models)
-    fallbacks = dict.fromkeys(n for f in _fallbacks(body) for n in _names(f))
-    return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)))
+    fallbacks = dict.fromkeys(n for f, _ in _fallbacks(body) for n in _names(f))
+    also = tuple(n for n in fallbacks if n in already)
+    return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)), also)
 
 
 def poses_as_a_server(payload: Any) -> bool:
@@ -139,6 +142,7 @@ class Expected(NamedTuple):
     files: int
     output: int  # as much as it allows, up to 1,000
     most: int | None = None  # as much as it allows all its answers together, None when it does not say
+    instead: int = 0  # input of the largest call that may be made instead: one may bring its own
 
     @property
     def reserved(self) -> int:
@@ -148,17 +152,23 @@ class Expected(NamedTuple):
     @property
     def input(self) -> int:
         """Input to charge when the answer never says. Files count roughly, as their size tells nothing."""
-        return self.text + self.files * _TOKENS_PER_FILE
+        return _input(self.text, self.files)
+
+
+def _input(text: int, files: int) -> int:
+    return text + files * _TOKENS_PER_FILE
 
 
 def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
         return Expected(0, 0, 0, 0 if path in _WITHOUT_OUTPUT else None)
     text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
+    own = [[more.get(f) for f in _INPUT_FIELDS] for _, more in _fallbacks(payload) if more]
+    instead = max([_input(text, files), *(_input(*_content(x)) for x in own)])
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
     output = min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0
-    return Expected(text, files, output, _most_output(path, payload))
+    return Expected(text, files, output, _most_output(path, payload), instead)
 
 
 def _most_output(path: str, payload: dict) -> int | None:

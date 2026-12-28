@@ -10,7 +10,7 @@ from app.holds import OTHERS, Lesson, calls_of, lesson_of
 from app.limit_rules import Rules
 from app.usage import Called, Expected
 
-CHAT, KEY = "chat/completions", "k1"
+CHAT, KEY, WHO = "chat/completions", "k1", "HONG"
 # Dollars per token of input, output, cache read and cache write.
 DEAR, CHEAP = (4e-6, 20e-6, 0.4e-6, 5e-6), (2e-6, 30e-6, 0.2e-6, 2e-6)
 
@@ -28,9 +28,9 @@ def rules(prices=None, by_deployment_id=None, by_target=None):
     return Rules({}, {}, frozenset("AB"), by_deployment_id, by_target or {}, prices, {}, {}, True, 0.0)
 
 
-def calls(*names, of=None, called=None, text=1000, files=0, most=None):
-    named = Called(list(names), len(names) if called is None else called)
-    return calls_of(of or rules(), KEY, named, Expected(text, files, 0, most))
+def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), instead=0, who=WHO):
+    named = Called(list(names), len(names) if called is None else called, also)
+    return calls_of(of or rules(), KEY, who, named, Expected(text, files, 0, most, instead))
 
 
 def answer(of, names, deployment, *tokens):
@@ -64,6 +64,19 @@ def test_a_fallback_is_no_call_of_its_own():
     assert [(c.models, c.is_called) for c in calls("A", "B", called=1)] == [(("A",), True), (("B",), False)]
 
 
+def test_every_call_may_end_at_the_same_fallback():
+    """Each of them, but not one that is made there in the first place."""
+    found = [(c.models, c.is_called, c.times) for c in calls("A", "A", "x", "B", called=3, also=("A",))]
+    assert found[0] == (("A",), True, 2)
+    assert (found[1][1:], found[2:]) == ((True, 1), [(("B",), False, 3), (("A",), False, 1)])
+    assert [c.is_called for c in calls("A", "A", also=("A",))] == [True], "nothing else is called"
+
+
+def test_a_fallback_with_an_input_of_its_own_is_taken_for_that():
+    assert [c.input for c in calls("A", "B", called=1, instead=5000)] == [1000, 5000]
+    assert [c.input for c in calls("A", "B", called=1, instead=10)] == [1000, 1000]
+
+
 def test_other_names_for_a_model_share_what_is_known_of_it():
     assert [(c.models, c.usual) for c in calls("a1", "A")] == [(("A",), "k1:A"), (("A",), "k1:A")]
 
@@ -92,9 +105,9 @@ def test_a_price_that_is_none_holds_nothing(price):
 # ─── What answers teach ───────────────────────────────────────
 
 
-def taught(tokens, text=1000, deployment="a1", names=("A",), of=None):
+def taught(tokens, text=1000, deployment="a1", names=("A",), of=None, who=WHO):
     of = of or rules()
-    return lesson_of(calls(*names, of=of, text=text), answer(of, list(names), deployment, *tokens))
+    return lesson_of(calls(*names, of=of, text=text, who=who), answer(of, list(names), deployment, *tokens))
 
 
 def test_input_from_the_cache_makes_the_next_call_cheaper():
@@ -138,12 +151,33 @@ def test_lessons_joined_give_what_they_give_one_after_the_other():
 
 def test_a_new_key_starts_with_what_others_use_on_the_model():
     assert (calls("A")[0].share, calls("A")[0].start) == (1, 1000)
-    for _ in range(50):
-        taught((2400, 300, 0, 0))
+    for n in range(100):
+        taught((2400, 300, 0, 0), who=f"U{n}")
     [call] = calls("A")
     assert call.share == pytest.approx(2.4, rel=0.05)
-    assert call.start == pytest.approx(200, rel=0.1), "300 tokens of a deployment with two thirds of the dearest price"
+    # 300 tokens of a deployment with two thirds of the dearest price, and what is said of ten people before anybody is.
+    assert call.start == pytest.approx((100 * 200 + 10 * 1000) / 110)
     assert (calls("B")[0].share, calls("B")[0].start) == (1, 1000)
+
+
+def test_one_person_does_not_make_the_answers_of_a_model_short():
+    """Or somebody could have many tiny ones first, and then as many long ones at once as they like."""
+    for _ in range(500):
+        taught((1000, 1, 0, 0))
+    assert 900 < calls("A")[0].start < 1000
+
+
+def test_long_answers_count_whoever_had_them():
+    for _ in range(100):
+        taught((1000, 9000, 0, 0))
+    assert calls("A")[0].start == pytest.approx(6000, rel=0.02)
+
+
+def test_the_people_of_a_model_are_the_last_hundred():
+    for n in range(300):
+        taught((1000, 9000 if n < 200 else 300, 0, 0), who=f"U{n}")
+    assert len(holds._seen["A"].people) == 100
+    assert holds._seen["A"].of_people == pytest.approx((100 * 200 + 10 * 1000) / 110)
 
 
 def test_one_tiny_answer_does_not_say_what_large_ones_cost():

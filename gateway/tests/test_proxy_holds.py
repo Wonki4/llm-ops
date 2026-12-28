@@ -109,7 +109,7 @@ async def test_a_hundred_calls_at_once_stay_within_the_budget(upstreams, redis, 
 
     headers = SSE if stream else {"x-litellm-model-id": "a1"}
     upstreams.answer = lambda request: httpx.Response(200, headers=headers, stream=Slow())
-    body = CHAT | {"messages": [{"role": "user", "content": "x" * 40}], "stream": stream}  # 11 tokens
+    body = CHAT | {"messages": [{"role": "user", "content": "x" * 40}], "stream": stream, "max_tokens": 7}  # 11 tokens
     answers = await asyncio.gather(*(call(body=body) for _ in range(100)))
     await metering.finish()
     await spend.close()
@@ -118,6 +118,43 @@ async def test_a_hundred_calls_at_once_stay_within_the_budget(upstreams, redis, 
     assert 100 - len(codes) == 13, "0.81 dollars each: only the last one goes over 10"
     assert int(await redis.get(SPENT)) == 13 * ON_A
     assert await held(redis) == {}
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"model": "F", "fallbacks": ["B"]},
+        {"model": "F", "fallbacks": [{"model": "B", "messages": [{"role": "user", "content": "x" * 40}]}]},
+        {"model": "F,F", "context_window_fallbacks": [{"F": ["B"]}]},
+    ],
+)
+async def test_a_free_model_is_no_way_around_a_budget(upstreams, redis, asked):
+    """LiteLLM calls B when F fails, and whoever asks can see to that."""
+    upstreams.backend.budgets = [budget("user", 10 * DOLLAR, "*")]
+    answer = Waiting()
+    upstreams.answer = lambda request: httpx.Response(200, headers={"x-litellm-model-id": "b1"}, stream=answer)
+    calls = [asyncio.create_task(call(body=CHAT | {"max_tokens": 7} | asked)) for _ in range(40)]
+    await asyncio.sleep(0.5)
+    answer.may_end.set()
+    codes = [r.status_code for r in await asyncio.gather(*calls)]
+    each = 1.42 if "content" not in str(asked) else 1.62
+    each *= asked["model"].count("F")
+    assert codes.count(200) <= 10 / each + 1
+    assert set(codes) == {200, 429}
+
+
+async def test_tiny_answers_are_no_way_around_a_budget(upstreams, redis):
+    upstreams.backend.budgets = [budget("user", 1000 * DOLLAR)]
+    upstreams.answer = answered(payload={"choices": [], "usage": USAGE | {"completion_tokens": 1}})
+    for _ in range(15):
+        assert (await call(body=CHAT | {"max_tokens": 1000})).status_code == 200
+    answer = Waiting(USAGE | {"completion_tokens": 1000})
+    upstreams.answer = answer.answer
+    calls = [asyncio.create_task(call(body=CHAT | {"max_tokens": 1000})) for _ in range(40)]
+    await asyncio.sleep(0.5)
+    answer.may_end.set()
+    passed = [r.status_code for r in await asyncio.gather(*calls)].count(200)
+    assert passed <= 12, "a hundred dollars each, and 91 are held at least"
 
 
 async def test_the_refusal_says_when_to_try_again(upstreams, redis):
@@ -462,16 +499,24 @@ async def test_a_stream_ends_soon_when_redis_goes_away(upstreams, redis, monkeyp
 async def test_what_the_key_paid_so_far_says_what_the_next_call_holds(upstreams, redis, reserved):
     """300,000 characters are guessed as 75,000 tokens. Nine of ten come from the cache."""
     body = CHAT | {"messages": [{"role": "user", "content": "x" * 299_996}], "max_tokens": 32_000}
-    usage = {"prompt_tokens": 75_000, "completion_tokens": 500, "prompt_tokens_details": {"cached_tokens": 67_500}}
+    usage = {"prompt_tokens": 75_000, "completion_tokens": 2000, "prompt_tokens_details": {"cached_tokens": 67_500}}
     upstreams.answer = answered(payload={"choices": [], "usage": usage})
     upstreams.backend.budgets = [budget("user", 10**6 * DOLLAR)]
     for _ in range(30):
         assert (await call(body=body)).status_code == 200
     amounts = [x.held.amounts["user:HONG:A"] / DOLLAR for x in reserved if isinstance(x, rate_limit.Reservation)]
-    real = 7_500 * 0.01 + 67_500 * 0.001 + 500 * 0.1
+    real = 7_500 * 0.01 + 67_500 * 0.001 + 2000 * 0.1
     assert amounts[0] == pytest.approx(75_000 * 0.01 + 1000 * 0.1), "nothing is known yet"
     assert amounts[-1] == pytest.approx(real, rel=0.03)
-    assert int((await usual(redis)).split()[2]) == pytest.approx(500, abs=5)
+    assert int((await usual(redis)).split()[2]) == pytest.approx(2000, abs=5)
+
+
+async def test_all_keys_of_a_person_have_one_voice_in_what_is_usual_for_a_model(upstreams, redis):
+    upstreams.backend.owners = {hash_key("sk-team"): ["HONG", "team-x"], hash_key("sk-lone"): ["", "team-x"]}
+    for key in ("sk-hong", "sk-more", "sk-team", "sk-lone"):
+        assert (await call(headers={"Authorization": f"Bearer {key}"})).status_code == 200
+    await metering.finish()
+    assert set(holds._seen["A"].people) == {"HONG", "team-x"}
 
 
 @pytest.mark.parametrize("path", ["/v1/responses/compact", "/v1/images/generations", "/v1/audio/transcriptions"])

@@ -120,6 +120,28 @@ def test_every_model_a_request_may_call_is_found(in_query, payload, models):
     assert called_models(in_query, payload).models == models
 
 
+def test_a_called_model_may_be_called_instead_of_another_as_well():
+    asked = {"model": "A,F,F", "fallbacks": ["B", "A", {"model": "A"}]}
+    assert called_models([], asked) == (["A", "F", "F", "B"], 3, ("A",))
+    assert called_models([], {"model": "A", "fallbacks": ["B"]}) == (["A", "B"], 1, ())
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"fallbacks": ["B", {"model": "B", "messages": [{"content": "x" * 2000}]}]},
+        {"context_window_fallbacks": [{"A": [{"model": "B", "messages": [{"content": "x" * 2000}]}]}]},
+        {"router_settings_override": {"fallbacks": [{"model": "B", "input": "x" * 2000}]}},
+    ],
+)
+def test_a_fallback_may_bring_a_larger_input_of_its_own(more):
+    """What is counted when an answer never says stays the input of the request itself."""
+    asked = {"model": "A", "messages": [{"content": "x" * 400}]}
+    plain, likely = expected("chat/completions", asked), expected("chat/completions", asked | more)
+    assert (plain.instead, plain.input) == (100, 100)
+    assert (likely.instead, likely.input, likely.reserved) == (500, 100, plain.reserved)
+
+
 @pytest.mark.parametrize(
     ("outside", "model"), [(["B"], "A"), (["A,A"], "A"), (["B,A"], "A,B"), (["A", "B"], "B"), (["A", "B"], None)]
 )
