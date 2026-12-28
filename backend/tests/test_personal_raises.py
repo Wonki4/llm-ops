@@ -177,6 +177,33 @@ async def test_a_raise_is_for_the_period_it_was_given_in(portal, db, litellm, cl
     assert await told(db, litellm) == [(20, "1mo")]
 
 
+async def test_a_raise_for_a_month_is_not_for_its_last_day(portal, db, litellm, clock):  # noqa: F811
+    """A day, a week and a month can end at the same moment."""
+    await budget(db, EVERYONE, "*", 10)
+    assert (await lift(portal, ("*", 300))).status_code == 200
+    await budget(db, group("vip"), "*", 4, "1d")
+    clock.now = datetime(2026, 12, 31, 6, tzinfo=UTC)
+    assert await told(db, litellm) == []
+    assert row(await portal.get(USER))["raise"] is None
+    assert (await people_rows(db, db, ["A"]))["A"]["total"]["budget"] == 4
+    sign_in(person("A"), db)
+    mine = (await portal.get("/api/me/model-budgets")).json()["subjects"][0]["models"][0]
+    assert (mine["budget"], mine["raised_until"]) == (4, None)
+
+
+async def test_a_raise_waits_while_nobody_knows_whether_a_group_has_more_a_day(portal, db, litellm):  # noqa: F811
+    gone = AsyncMock()
+    gone.execute.side_effect = OperationalError("", {}, Exception("LiteLLM's database is away"))
+    await budget(db, EVERYONE, "*", 20)
+    await lift(portal, ("*", 50))
+    for dollars, period, goes_on in ((1, "1d", True), (5, "1d", False), (60, "90d", True)):
+        await db.execute(text("DELETE FROM custom_model_budget WHERE scope = 'group'"))
+        await budget(db, group("vip"), "*", dollars, period)
+        answer = await rules_for_gateway(db, gone, litellm)
+        theirs = [b["nanos"] / DOLLAR for b in answer["budgets"] if b["user_id"] == "A"]
+        assert theirs == [50] * goes_on, (dollars, period)
+
+
 # ─── Setting and ending one ───────────────────────────────────
 
 

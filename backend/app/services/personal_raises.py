@@ -18,14 +18,17 @@ from app.services.budget_periods import Window
 
 class Raise(NamedTuple):
     nanos: int
+    period: str  # of the budget it was given for
     ends_at: datetime
 
     def lifts(self, nanos: int | None, of_time: Window) -> bool:
         """Whether it counts instead of a budget. Nobody gets a budget through it, and a larger one stays.
 
-        It is for one period. When the budget is for another one by now, the amount says nothing about it.
+        It is for one period. When the budget is for another one by now, the amount says nothing about it,
+        also on the last day of a month, which ends together with the month.
         """
-        return nanos is not None and nanos < self.nanos and of_time.end == self.ends_at
+        is_same_time = (of_time.period, of_time.end) == (self.period, self.ends_at)
+        return is_same_time and nanos is not None and nanos < self.nanos
 
 
 async def raises_of(
@@ -33,8 +36,8 @@ async def raises_of(
 ) -> dict[tuple[str, str], Raise]:
     """Those that are not over yet, by person and model."""
     where = [Row.ends_at > at] if user_ids is None else [Row.ends_at > at, Row.user_id.in_(list(user_ids))]
-    rows = await db.execute(select(Row.user_id, Row.model, Row.nanos, Row.ends_at).where(*where))
-    return {(user_id, model): Raise(nanos, ends_at) for user_id, model, nanos, ends_at in rows}
+    rows = await db.execute(select(Row.user_id, Row.model, Row.nanos, Row.period, Row.ends_at).where(*where))
+    return {(user_id, model): Raise(*what) for user_id, model, *what in rows}
 
 
 async def put_raise(db: AsyncSession, user_id: str, model: str, new: Raise, by: str) -> None:

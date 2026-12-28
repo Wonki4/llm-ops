@@ -517,7 +517,7 @@ async def raise_budgets(
         applied, name = found.own or found.other, "all models" if model == ALL_MODELS else model
         if applied is None or applied.nanos is None:
             raise HTTPException(status_code=409, detail=f"There is no budget to raise for {name}")
-        raises[model] = Raise(int(amount * DOLLAR), window_of(applied, at).end)
+        raises[model] = Raise(int(amount * DOLLAR), applied.period, window_of(applied, at).end)
         if raises[model].nanos <= applied.nanos:
             detail = f"The budget for {name} is ${dollars(applied.nanos):,.2f} already. A raise must be more."
             raise HTTPException(status_code=422, detail=detail)

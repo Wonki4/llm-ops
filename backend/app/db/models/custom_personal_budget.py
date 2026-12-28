@@ -17,13 +17,14 @@ PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED = "pending", "approved", "reject
 
 
 class CustomPersonalBudgetRaise(CustomBase):
-    """An amount that counts instead of a smaller one that applies, in the period that ends at ``ends_at`` only."""
+    """An amount that counts instead of a smaller one that applies, in the ``period`` that ends at ``ends_at`` only."""
 
     __tablename__ = "custom_personal_budget_raise"
 
     user_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     model: Mapped[str] = mapped_column(String(256), primary_key=True)  # * for all models together
     nanos: Mapped[int] = mapped_column(BigInteger, nullable=False)  # nano-dollars
+    period: Mapped[str] = mapped_column(String(8), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

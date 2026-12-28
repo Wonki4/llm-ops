@@ -18,6 +18,7 @@ def upgrade():
         sa.Column("user_id", sa.String(256), primary_key=True),
         sa.Column("model", sa.String(256), primary_key=True),
         sa.Column("nanos", sa.BigInteger(), nullable=False),
+        sa.Column("period", sa.String(8), nullable=False),
         sa.Column("ends_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_by", sa.String(256), nullable=True),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
