@@ -16,6 +16,8 @@ _OUTPUT_LIMITS = {
     "messages": ("max_tokens",),
     "responses": ("max_output_tokens",),
 }
+# Where a request may allow more output than its limit says. So may a fallback that is not just a name.
+_MAY_SAY_MORE = ("extra_body", "best_of", "router_settings_override")
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
@@ -142,20 +144,24 @@ def expected(path: str, payload: Any) -> Expected:
     text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
-    if not fields:
-        return Expected(text, files, 0, 0)
-    # Of two different ones some model servers take this, some that. And they never take less than one token.
-    most = min(max(*asked, 1) * _answers(path, payload), MOST_TOKENS) if asked else None
-    return Expected(text, files, min([*asked, _MAX_RESERVED_OUTPUT]), most)
+    output = min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0
+    return Expected(text, files, output, _most_output(path, payload) if fields else 0)
 
 
-def _answers(path: str, payload: dict) -> int:
-    """How many answers a request asks for. Its limit is for each of them."""
-    n, prompts = payload.get("n"), payload.get("prompt")
-    each = n if isinstance(n, int) and n > 0 else 1
-    if path != "completions" or not isinstance(prompts, list) or not prompts or isinstance(prompts[0], int):
-        return each  # numbers are the tokens of a single prompt
-    return each * len(prompts)
+def _most_output(path: str, payload: dict) -> int | None:
+    """The output a request allows, of all its answers together. None when it does not say, or not clearly."""
+    said = [payload[f] for f in _OUTPUT_LIMITS[path] if payload.get(f) is not None]
+    each = 1 if payload.get("n") is None else payload["n"]
+    if not said or not all(type(x) is int and x > 0 for x in (*said, each)):
+        return None
+    instead = [x for f in _FALLBACK_FIELDS if isinstance(payload.get(f), list) for x in payload[f]]
+    if any(payload.get(f) for f in _MAY_SAY_MORE) or any(isinstance(x, dict) for x in instead):
+        return None
+    prompts = payload.get("prompt") if path == "completions" else None
+    if isinstance(prompts, list) and prompts and not isinstance(prompts[0], int):  # numbers are the tokens of one
+        each *= len(prompts)
+    # Of two different limits some model servers take this one, some that.
+    return min(max(said) * each, MOST_TOKENS)
 
 
 def with_stream_usage(path: str, payload: Any) -> dict | None:

@@ -1,16 +1,20 @@
 """Counting requests and tokens per model against a real Redis."""
 
 import asyncio
+import time
+from collections import Counter
+from dataclasses import replace
 
 import pytest
 from limit_state import forget
 from redis.asyncio import Redis
 from redis.exceptions import TryAgainError
 
-from app import rate_limit, shards
+from app import holds, rate_limit, shards
 from app.config import settings
+from app.holds import Call
 from app.limit_rules import Budget, Limit, Window
-from app.rate_limit import Missing, Refusal, Reservation, Spent
+from app.rate_limit import InUse, Missing, Refusal, Reservation, Spent
 
 PART = 7
 
@@ -290,3 +294,191 @@ async def test_a_day_and_a_month_are_counted_apart(redis):
     assert isinstance(await rate_limit.acquire({}, [day, month]), Reservation)
     await spent(redis, 5, day)
     assert await rate_limit.acquire({}, [day, month]) == Spent(day)
+
+
+# ─── Money of calls in progress ───────────────────────────────
+
+
+def calling(model="A", *, input=100, most=-1, times=1, is_called=True, price=(1e-9, 2e-9), share=1.0, start=100.0):
+    """100 nano-dollars for the input and 200 for the output, unless told otherwise."""
+    return Call((model,), f"k:{model}", times, is_called, input, most, price, share, start)
+
+
+async def held(redis, slot="*") -> dict[str, int]:
+    """What is held, whenever that was, by whose it is."""
+    found = Counter()
+    for key in await redis.keys(f"*}}held:{slot}"):
+        found.update({field: int(n) for field, n in (await redis.hgetall(key)).items()})
+    return dict(found)
+
+
+async def usual(redis, day, numbers, field="k:A"):
+    """What the key had, ``day`` days ago."""
+    await redis.hset(shards.name(PART, holds.usual_keys(time.time() - day * 86400)[0]), field, numbers)
+
+
+async def test_calls_at_once_stop_when_what_they_may_cost_reaches_the_budget(redis):
+    one = budget(1000)
+    await spent(redis, 0, one)
+    answers = await asyncio.gather(*(rate_limit.acquire({}, [one], [calling()]) for _ in range(20)))
+    passed = [x for x in answers if isinstance(x, Reservation)]
+    assert len(passed) == 4, "0, 300, 600 and 900 are below 1000"
+    assert [x for x in answers if x != InUse(one)] == passed
+    assert await held(redis) == {"user:HONG:A": 1200}
+    assert all(x.held.amounts == {"user:HONG:A": 300} for x in passed)
+    assert {str(x.held.slot) for x in passed} == {k.rsplit(":", 1)[1] for k in await redis.keys("*}held:*")}
+
+
+async def test_what_was_spent_counts_too(redis):
+    one = budget(1000)
+    await spent(redis, 700, one)
+    assert isinstance(await rate_limit.acquire({}, [one], [calling()]), Reservation)
+    assert await rate_limit.acquire({}, [one], [calling()]) == InUse(one)
+
+
+async def test_a_call_may_cost_more_than_what_is_left(redis):
+    """Otherwise the last of the money could never be used, and large calls would not pass a small budget at all."""
+    one = budget(1000)
+    await spent(redis, 999, one)
+    assert isinstance(await rate_limit.acquire({}, [one], [calling(input=10**6)]), Reservation)
+
+
+async def test_a_refused_call_holds_nothing(redis):
+    one, other, once = budget(1000), budget(100, model="*"), limit("user", "HONG", rpm=1)
+    await spent(redis, 0, one, other)
+    assert isinstance(await rate_limit.acquire({once: (1, 0)}, [one], [calling()]), Reservation)
+    before = await held(redis)
+    assert isinstance(await rate_limit.acquire({once: (1, 0)}, [one], [calling()]), Refusal)
+    await spent(redis, 100, other)
+    assert await rate_limit.acquire({}, [one, other], [calling()]) == Spent(other)
+    assert await rate_limit.acquire({}, [one, budget(50, subject="KIM")], [calling()]) == Missing(
+        [budget(50, subject="KIM")]
+    )
+    assert await held(redis) == before
+
+
+async def test_a_budget_that_is_used_up_is_named_before_one_in_use(redis):
+    busy, over = budget(100), budget(500, model="*")
+    await spent(redis, 0, busy, over)
+    await rate_limit.acquire({}, [busy], [calling()])
+    await spent(redis, 500, over)
+    assert await rate_limit.acquire({}, [busy, over], [calling()]) == Spent(over)
+
+
+async def test_a_call_refused_for_a_moment_uses_no_rpm(redis):
+    one, once = budget(100), limit("user", "HONG", rpm=5)
+    await spent(redis, 0, one)
+    for _ in range(3):
+        await rate_limit.acquire({once: (1, 0)}, [one], [calling()])
+    assert (await redis.hgetall((await redis.keys("*}limit:*"))[0])) == {"r": "1"}
+
+
+@pytest.mark.parametrize(
+    ("days_ago", "numbers", "more", "amount"),
+    [
+        (0, "9000 9000 50", {}, 100 + 100),
+        # (paid + 1000 x share to start with) / (guessed + 1000) of the input
+        (0, "800 9000 50", {}, 18 + 100),
+        (1, "800 9000 50", {}, 18 + 100),
+        (2, "800 9000 50", {}, 300),
+        (0, "800 9000 50", {"share": 3.0}, 38 + 100),
+        (0, "999999 0 50", {}, 1000 + 100),  # never more than ten times the guess
+        (0, "0 0 0", {}, 100),
+        (0, "9000 9000 5000", {"most": 60}, 100 + 120),
+        (0, "9000 9000 20", {"most": 60}, 100 + 40),
+        (0, "9000 9000 20", {"most": 0}, 100),
+        (0, "9000 9000 20", {"times": 3}, 3 * 140),
+    ],
+)
+async def test_what_is_usual_for_the_key_says_how_much_is_held(redis, days_ago, numbers, more, amount):
+    one = budget(10**6)
+    await spent(redis, 0, one)
+    await usual(redis, days_ago, numbers)
+    await rate_limit.acquire({}, [one], [calling(**more)])
+    assert await held(redis) == {"user:HONG:A": amount}
+
+
+async def test_todays_numbers_come_before_yesterdays(redis):
+    one = budget(10**6)
+    await spent(redis, 0, one)
+    await usual(redis, 1, "9000 9000 5000")
+    await usual(redis, 0, "9000 9000 50")
+    await rate_limit.acquire({}, [one], [calling()])
+    assert await held(redis) == {"user:HONG:A": 200}
+
+
+async def test_every_budget_holds_what_can_be_spent_of_it(redis):
+    """A and B are called, and C only if they fail. C is no part of the total of all models then."""
+    budgets = [budget(10**6, model=m) for m in ("A", "B", "C", "*")]
+    await spent(redis, 0, *budgets)
+    calls = [calling("A", times=2), calling("B", input=1000), calling("C", input=5000, is_called=False)]
+    answer = await rate_limit.acquire({}, budgets, calls)
+    amounts = {"user:HONG:A": 600, "user:HONG:B": 1200, "user:HONG:C": 5200, "user:HONG:*": 1800}
+    assert await held(redis) == amounts == answer.held.amounts
+
+
+async def test_a_name_for_two_models_is_held_for_both(redis):
+    budgets = [budget(10**6, model=m) for m in ("A", "B", "*")]
+    await spent(redis, 0, *budgets)
+    await rate_limit.acquire({}, budgets, [calling()._replace(models=("A", "B"))])
+    assert await held(redis) == {"user:HONG:A": 300, "user:HONG:B": 300, "user:HONG:*": 300}
+
+
+async def test_a_free_model_holds_nothing_and_a_dear_one_beside_it_does(redis):
+    budgets = [budget(10**6, model=m) for m in ("A", "B", "*")]
+    await spent(redis, 0, *budgets)
+    free = calling(price=(0.0, 0.0))
+    answer = await rate_limit.acquire({}, budgets, [free])
+    assert isinstance(answer, Reservation) and answer.held is None and await held(redis) == {}
+    await rate_limit.acquire({}, budgets, [free, calling("B")])
+    assert await held(redis) == {"user:HONG:B": 300, "user:HONG:*": 300}
+
+
+async def test_a_call_that_passes_without_a_total_is_held_all_the_same(redis):
+    one = budget(500)
+    assert isinstance(await rate_limit.acquire({}, [one], [calling()], skip_missing=True), Reservation)
+    assert isinstance(await rate_limit.acquire({}, [one], [calling()], skip_missing=True), Reservation)
+    await spent(redis, 0, one)
+    assert await rate_limit.acquire({}, [one], [calling()]) == InUse(one)
+
+
+async def test_held_money_is_let_go_after_ten_to_twenty_minutes(redis):
+    one = budget(1000)
+    await spent(redis, 0, one)
+    slot = (await redis.time())[0] // 600
+    for ago, passes in ((2, True), (1, False)):
+        await redis.hset(shards.name(PART, f"held:{slot - ago}"), "user:HONG:A", 1000)
+        assert isinstance(await rate_limit.acquire({}, [one], [calling()]), Reservation) == passes
+    assert 2 * 86400 < await redis.ttl(shards.name(PART, f"held:{slot}")) <= 3 * 86400
+
+
+async def test_a_call_that_began_before_midnight_is_held_against_the_new_day(redis):
+    yesterday = budget(1000, window=TODAY._replace(id="1d@2026-12-22T00"))
+    today = budget(1000, window=TODAY)
+    await spent(redis, 0, yesterday, today)
+    for _ in range(4):
+        await rate_limit.acquire({}, [yesterday], [calling()])
+    assert await rate_limit.acquire({}, [today], [calling()]) == InUse(today)
+
+
+async def test_absurd_prices_do_not_break_the_count(redis):
+    """A script that fails lets its call through, and nothing is counted."""
+    budgets = [budget(10**18), budget(10**18, model="*")]
+    await spent(redis, 0, *budgets)
+    for dollars in (1e-300, 1e6, 1e300):
+        answer = await rate_limit.acquire({}, budgets, [calling(price=(dollars, dollars), input=10**9)])
+        assert isinstance(answer, Reservation), dollars
+
+
+async def test_without_a_budget_nothing_is_held(redis):
+    await rate_limit.acquire({limit("user", "HONG", 5): (1, 0)}, [], [calling()])
+    assert len(await redis.keys("*")) == 1
+
+
+async def test_everybody_holds_their_own_at_the_same_time(redis):
+    everybody = [replace(budget(1000, subject=f"user-{i}"), part=i % shards.PARTS) for i in range(200)]
+    for one in everybody:
+        await redis.set(shards.name(one.part, rate_limit.total_of(one)), 0)
+    answers = await asyncio.gather(*(rate_limit.acquire({}, [x], [calling()]) for x in everybody for _ in range(10)))
+    assert sum(isinstance(x, Reservation) for x in answers) == 800
+    assert sum(isinstance(x, InUse) for x in answers) == 1200
