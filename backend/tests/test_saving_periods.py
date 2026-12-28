@@ -437,7 +437,7 @@ async def test_the_end_of_a_raise_brings_back_a_daily_budget(portal, db, litellm
     like_litellm(litellm, db)
     await save(db, litellm, HONG, {"model": "*", "budget": 5, "period": "1d"})
     await start_raise(portal, 9)
-    told = (await rules_for_gateway(db, litellm))["budgets"]
+    told = (await rules_for_gateway(db, db, litellm))["budgets"]
     assert [(b["nanos"] / DOLLAR, b["cycle"]) for b in told] == [(9, "1d")]
     await end_by_hand(portal)
     assert (await budget_row(db, "copy-HONG"))[:2] == (5, "1d")

@@ -359,10 +359,11 @@ async def token_auth(
 async def rate_limits(
     _key: str = Depends(verify_external_api_key),
     db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     """All limits and budgets per model. The inference gateway keeps them and asks again twice a minute."""
-    return await rules_for_gateway(db, litellm)
+    return await rules_for_gateway(db, litellm_db, litellm)
 
 
 KeyHash = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]  # SHA-256 of the key, as LiteLLM stores it

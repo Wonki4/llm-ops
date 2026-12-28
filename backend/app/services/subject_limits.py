@@ -47,6 +47,7 @@ from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spe
 from app.services.model_prices import has_price
 from app.services.model_rate_limits import Served, served_models
 from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_model_info, expand_grant
+from app.services.personal_raises import Raise, drop_raises, put_raise, raises_of
 
 logger = logging.getLogger(__name__)
 
@@ -325,6 +326,7 @@ async def _table(
     budgets = (await rules_of(db, Budget, [subject], groups=groups))[subject]
     rates = (await rules_of(db, RateLimit, [subject], groups=groups))[subject]
     boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
+    raises = await raises_of(db, at, [subject.user_id]) if subject.scope == "user" and subject.user_id else {}
     nothing = Found()
     total = budgets.get(ALL_MODELS, nothing)
     if for_many:
@@ -343,6 +345,13 @@ async def _table(
         nanos = sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)
         return dollars(nanos) if counted else None
 
+    def raised(model: str, of_model: dict) -> dict | None:
+        rules, more = budgets.get(model, nothing), raises.get((subject.user_id, model))
+        applied = rules.own or rules.other
+        if not (more and applied and more.lifts(applied.nanos, of_model["window"])):
+            return None
+        return {"budget": dollars(more.nanos), "until": of_model["window"].shown()["end"]}
+
     usable = await _usable(litellm_db, subject, now, served)
     still = {model for found in (budgets, rates) for model, rules in found.items() if rules.own}
     still |= {*spent.get((subject, month), {}), *now.model_tpm, *now.model_rpm}
@@ -355,6 +364,7 @@ async def _table(
             "spent": spent_on(ALL_MODELS, total["window"]),
             **total_rate(now, rates.get(ALL_MODELS, nothing)),
             **total,
+            "raise": raised(ALL_MODELS, total),
         }
     ]
     for model in [*sorted(usable), *sorted(still - usable - {ALL_MODELS})]:
@@ -368,6 +378,7 @@ async def _table(
                 "spent": spent_on(model, of_model["window"]),
                 **_rate_of(rates.get(model, nothing)),
                 **of_model,
+                "raise": raised(model, of_model),
                 "litellm": old if any(v is not None for v in old.values()) else None,
             }
         )
@@ -412,8 +423,13 @@ async def save_rows(
     changes: Iterable[Change],
     by: str,
     email: str | None = None,
+    *,
+    keeps_raise: bool = False,
 ) -> None:
-    """All rows are saved or none. The totals go to LiteLLM as well, before anything counts here."""
+    """All rows are saved or none. The totals go to LiteLLM as well, before anything counts here.
+
+    A new budget of a person ends what was more for a period only, unless that is to go on: ``keeps_raise``.
+    """
     at, now = datetime.now(UTC), await _now(litellm_db, subject)
     if now is None:
         raise HTTPException(status_code=404, detail="Not found in LiteLLM")
@@ -453,6 +469,8 @@ async def save_rows(
             if model == ALL_MODELS and is_each_member:
                 await _keep_members_rates(db, litellm_db, subject, by)
             await _put(db, RateLimit, subject, model, {"tpm": change.tpm, "rpm": change.rpm} | stamp)
+    if subject.scope == "user" and subject.user_id and not keeps_raise:
+        await drop_raises(db, subject.user_id, [c.model for c in changes.values() if c.reset or c.has_budget])
     if total and in_litellm(subject):
         try:
             await write_totals(
@@ -471,6 +489,27 @@ async def save_rows(
             await db.rollback()
             raise HTTPException(status_code=502, detail=_reason(error)) from error
     await db.commit()
+
+
+async def raise_budgets(
+    db: AsyncSession, litellm_db: AsyncSession, user_id: str, amounts: Mapping[str, Decimal], by: str
+) -> None:
+    """More for one person on each of these models, until the period of the budget ends. The caller commits."""
+    person, at = Subject("user", user_id=user_id), datetime.now(UTC)
+    groups = await groups_of(db, litellm_db, [user_id])
+    budgets = (await rules_of(db, Budget, [person], groups=groups))[person]
+    raises = {}
+    for model, amount in amounts.items():
+        found = budgets.get(model, Found())
+        applied, name = found.own or found.other, "all models" if model == ALL_MODELS else model
+        if applied is None or applied.nanos is None:
+            raise HTTPException(status_code=409, detail=f"There is no budget to raise for {name}")
+        raises[model] = Raise(int(amount * DOLLAR), window_of(applied, at).end)
+        if raises[model].nanos <= applied.nanos:
+            detail = f"The budget for {name} is ${dollars(applied.nanos):,.2f} already. A raise must be more."
+            raise HTTPException(status_code=422, detail=detail)
+    for model, new in raises.items():
+        await put_raise(db, user_id, model, new, by)
 
 
 async def _in_other_groups(db: AsyncSession, subject: Subject) -> tuple[set[str], set[str]]:

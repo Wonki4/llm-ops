@@ -21,6 +21,7 @@ from app.services.litellm_totals import Totals, people_totals
 from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, people_over, spent_in
 from app.services.own_limits import names_of, subjects_with_own
 from app.services.personal_access import NO_DEFAULT_MODELS, grant_entries, has_grant
+from app.services.personal_raises import Raise, raises_of
 from app.services.subject_limits import Found, rules_of, total_rate, window_of
 
 NEAR = 0.8  # of a budget
@@ -43,6 +44,7 @@ class Held(NamedTuple):
     nanos: int
     period: str | None
     window: Window | None
+    is_raised: bool = False  # until the window ends
 
     @property
     def share(self) -> float | None:
@@ -60,6 +62,15 @@ def _source(rule: Budget | RateLimit) -> tuple[str, str | None]:
     if rule.scope == GROUP:
         return "group", rule.team_id
     return ("own" if rule.user_id else "default"), None
+
+
+def _held(model: str, rule: Budget | None, spent: int, of_time: Window, more: Raise | None) -> Held | None:
+    """A rule with what is spent of it. None where nothing is held against the spend."""
+    if rule is None or rule.nanos is None:
+        return None
+    is_raised = more is not None and more.lifts(rule.nanos, of_time)
+    nanos = more.nanos if is_raised else rule.nanos
+    return Held(model, *_source(rule), spent, nanos, rule.period, of_time, is_raised)
 
 
 def _old(now: Totals, at: datetime) -> Held | None:
@@ -87,7 +98,7 @@ def _budget(held: Held | None, spent: int, month: Window) -> dict:
     """For the screens. Without a budget it is what was spent this month."""
     if held is None:
         shown = {"spent": dollars(spent), "budget": None, "period": None, "window": month.shown()}
-        return shown | {"source": None, "group": None}
+        return shown | {"source": None, "group": None, "raised_until": None}
     return {
         "spent": dollars(held.spent),
         "budget": dollars(held.nanos),
@@ -95,6 +106,7 @@ def _budget(held: Held | None, spent: int, month: Window) -> dict:
         "window": held.window and held.window.shown(),
         "source": held.source,
         "group": held.group,
+        "raised_until": held.window.shown()["end"] if held.is_raised else None,
     }
 
 
@@ -108,6 +120,7 @@ async def people_rows(
     groups = {user_id: order.sort(grant_entries(now.models)) for user_id, now in totals.items()}
     budgets = await rules_of(db, Budget, people.values(), groups=groups)
     rates = await rules_of(db, RateLimit, people.values(), groups=groups)
+    raises = await raises_of(db, at, people)
     names, month = await names_of(db, people), window(MONTH, None, at)
     asked = {(person, month) for person in people.values()}
     asked |= {(p, window_of(found.own or found.other, at)) for p in people.values() for found in budgets[p].values()}
@@ -115,12 +128,10 @@ async def people_rows(
 
     def held(person: Subject, model: str, found: Found) -> Held | None:
         rule = found.own or found.other
-        if rule is None or rule.nanos is None:
-            return None
         of_time = window_of(rule, at)
         by_model = spent[person, of_time]
         nanos = sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)
-        return Held(model, *_source(rule), nanos, rule.nanos, rule.period, of_time)
+        return _held(model, rule, nanos, of_time, raises.get((person.user_id, model)))
 
     rows = {}
     for user_id, person in people.items():
@@ -181,6 +192,20 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
         (rule.scope, rule.team_id, rule.user_id, rule.model): rule
         for rule in await db.scalars(select(Budget).where(Budget.scope.in_(["user", GROUP])))
     }
+    raises, order = await raises_of(db, at), await group_order(db)
+    people: dict[str, Totals] = {}
+    lines: dict[str, list[tuple[str, str, str]]] = {}  # of those with personal access
+
+    async def look_up(user_ids: set[str]) -> None:
+        new = user_ids - people.keys()
+        people.update(await people_totals(litellm_db, new) if new else {})
+        for user_id in new & people.keys():
+            if has_grant(people[user_id].models):
+                lines[user_id] = _line(user_id, order.sort(grant_entries(people[user_id].models)))
+
+    def applied(user_id: str, model: str) -> Budget | None:
+        return next((rule for who in lines.get(user_id, ()) if (rule := rules.get((*who, model)))), None)
+
     least: dict[Window, dict[str, int]] = defaultdict(dict)
     own: dict[Window, dict[tuple[str, str], int]] = defaultdict(dict)
     for (_, _, user_id, model), rule in rules.items():
@@ -191,29 +216,29 @@ async def crowded(db: AsyncSession, litellm_db: AsyncSession, at: datetime | Non
             own[of_time][user_id, model] = enough
         else:
             least[of_time][model] = min(least[of_time].get(model, enough), enough)
+    # Who has more for this period may have a budget of nothing without it, which nobody is asked for above.
+    await look_up({user_id for user_id, _ in raises})
+    for (user_id, model), more in raises.items():
+        rule = applied(user_id, model)
+        if rule and more.lifts(rule.nanos, of_time := window_of(rule, at)):
+            own[of_time][user_id, model] = int(more.nanos * NEAR)
     spent = {
         (*who, of_time): nanos
         for of_time in least.keys() | own.keys()
         for who, nanos in (await people_over(db, of_time, least[of_time], own[of_time])).items()
     }
-    near_an_old_one = await _near_an_old_budget(litellm_db, at)
-    people = await people_totals(litellm_db, {*near_an_old_one, *(user_id for user_id, *_ in spent)})
-    order = await group_order(db)
-    lines = {u: _line(u, order.sort(grant_entries(now.models))) for u, now in people.items() if has_grant(now.models)}
-
-    def applied(user_id: str, model: str) -> Budget | None:
-        return next((rule for who in lines[user_id] if (rule := rules.get((*who, model)))), None)
-
+    await look_up({*await _near_an_old_budget(litellm_db, at), *(user_id for user_id, *_ in spent)})
     held: dict[str, list[Held]] = defaultdict(list)
     for (user_id, model, of_time), nanos in spent.items():
-        rule = applied(user_id, model) if user_id in lines else None
-        if rule and rule.nanos and window_of(rule, at) == of_time:
-            held[user_id].append(Held(model, *_source(rule), nanos, rule.nanos, rule.period, of_time))
+        rule = applied(user_id, model)
+        if window_of(rule, at) == of_time and (one := _held(model, rule, nanos, of_time, raises.get((user_id, model)))):
+            held[user_id].append(one)
     found = []
     for user_id in lines:
         total = applied(user_id, ALL_MODELS)
-        is_stopped = total is not None and total.nanos == 0
-        first = None if is_stopped else _shown(None, held[user_id], _old(people[user_id], at))
+        # What is spent is among the others. This one says whether nothing is allowed at all.
+        total = _held(ALL_MODELS, total, 0, window_of(total, at), raises.get((user_id, ALL_MODELS)))
+        first = _shown(total, held[user_id], _old(people[user_id], at))
         if first and (first.share or 0) >= NEAR:
             found.append(Crowded(user_id, first.share, people[user_id].models))
     return sorted(found, key=lambda c: (-c.share, c.user_id))

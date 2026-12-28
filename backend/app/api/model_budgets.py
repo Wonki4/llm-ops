@@ -21,6 +21,7 @@ from app.services.access_group_settings import groups_of
 from app.services.budget_periods import MONTH, window
 from app.services.model_budgets import ALL_MODELS, Subject, dollars, raises, spent_in
 from app.services.model_rate_limits import Caller, pick, source_of, team_names
+from app.services.personal_raises import raises_of
 from app.services.subject_limits import period_of, window_of
 
 router = APIRouter(tags=["model-budgets"])
@@ -42,7 +43,10 @@ class _Shown:
 async def _with_spend(
     db: AsyncSession, rules: Iterable[Budget], shown: list[_Shown], raised: dict[Subject, int] | None = None
 ) -> dict:
-    """What a page shows, each budget with the spend of its own period. Subjects without any budget are left out."""
+    """What a page shows, each budget with the spend of its own period. Subjects without any budget are left out.
+
+    ``raised`` are team members, without a word that it is for a time only.
+    """
     by_model = defaultdict(list)
     for rule in rules:
         by_model[rule.model].append(rule)
@@ -56,6 +60,8 @@ async def _with_spend(
     asked = {(one.subject, month) for one, _ in applied}
     asked |= {(one.subject, window_of(rule, at)) for one, budgets in applied for rule in budgets.values()}
     spent = await spent_in(db, asked)
+    people = [one.subject.user_id for one, _ in applied if one.subject.scope == "user"]
+    more = await raises_of(db, at, people) if people else {}
     subjects = []
     for one, budgets in applied:
         amounts = {model: rule.nanos for model, rule in budgets.items()}
@@ -69,11 +75,15 @@ async def _with_spend(
             rule = budgets.get(model)
             of_time = window_of(rule, at)
             by_model = spent[one.subject, of_time]
+            until, lifted = None, more.get((one.subject.user_id, model)) if one.subject.scope == "user" else None
+            if lifted and lifted.lifts(amounts.get(model), of_time):
+                amounts[model], until = lifted.nanos, of_time.shown()["end"]
             rows.append(
                 {
                     "model": model,
                     "spent": dollars(sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)),
                     "budget": dollars(amounts.get(model)),
+                    "raised_until": until,
                     "period": period_of(rule),
                     "window": of_time.shown(),
                     "source": source_of(rule) if rule else None,

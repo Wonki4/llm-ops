@@ -340,10 +340,11 @@ async def test_the_list_comes_in_pages(portal):
 async def test_a_row_of_the_list(portal):
     item = (await portal.get(PEOPLE, params={"search": "길동"})).json()["items"][0]
     window = {"period": "1mo", "start": "2026-12-01", "end": "2027-01-01"}
+    total = {"spent": 8, "budget": 10, "period": "1mo", "window": window, "source": "default", "group": None}
+    total |= {"raised_until": None}
     assert item == {
         "user_id": "A", "name": "홍길동", "access": True, "own": False, "tpm": None, "rpm": None, "share": 0.8,
-        "model": "*", "spent": 8, "budget": 10, "period": "1mo", "window": window, "source": "default", "group": None,
-        "total": {"spent": 8, "budget": 10, "period": "1mo", "window": window, "source": "default", "group": None},
+        "model": "*", "total": total, **total,
     }  # fmt: skip
 
 

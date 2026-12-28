@@ -4,10 +4,11 @@ A team's admins set the values of its members. Everything else is for super user
 always comes from the path, never from what is sent.
 """
 
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,11 +18,13 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser, GlobalRole
 from app.db.session import get_db, get_litellm_db
 from app.services.access_group_settings import GROUP, groups_kept_here
+from app.services.litellm_totals import NO_BUDGET
 from app.services.model_budgets import Subject
 from app.services.own_limits import list_members, list_own
 from app.services.people_budgets import count_people, list_people
 from app.services.personal_access import access_groups_from_model_info
-from app.services.subject_limits import Change, models_served, read_table, save_rows
+from app.services.personal_raises import drop_raises
+from app.services.subject_limits import Change, models_served, raise_budgets, read_table, save_rows
 
 router = APIRouter(tags=["subject-limits"])
 
@@ -31,6 +34,22 @@ KeyHash = Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")]
 
 class Changes(BaseModel):
     rows: list[Change] = Field(min_length=1, max_length=1000)
+
+
+class _Raised(BaseModel):
+    model: str = Field(min_length=1, max_length=256)
+    budget: Decimal = Field(gt=0, lt=NO_BUDGET, decimal_places=2)
+
+
+class Raises(BaseModel):
+    rows: list[_Raised] = Field(min_length=1, max_length=1000)
+
+    @field_validator("rows")
+    @classmethod
+    def _once_each(cls, rows: list[_Raised]) -> list[_Raised]:
+        if len({row.model for row in rows}) < len(rows):
+            raise ValueError("the same model is given twice")
+        return rows
 
 
 class _Tables:
@@ -159,6 +178,27 @@ async def read_person(user_id: str, tables: OfAdmin) -> dict:
 async def save_person(user_id: str, body: Changes, tables: OfAdmin) -> dict:
     subject, email = await tables.person(user_id)
     return await tables.save(subject, body, email)
+
+
+@router.put("/api/admin/limits/users/{user_id}/raise")
+async def raise_person(user_id: str, body: Raises, tables: OfAdmin) -> dict:
+    """More until the period of the budget ends. What applies to the person stays, and counts again after that."""
+    person, _ = await tables.person(user_id)
+    amounts = {row.model: row.budget for row in body.rows}
+    await raise_budgets(tables.db, tables.litellm_db, person.user_id, amounts, by=tables.user.user_id)
+    await tables.db.commit()
+    return await tables.read(person)
+
+
+@router.delete("/api/admin/limits/users/{user_id}/raise")
+async def end_raise_of_person(
+    user_id: str, tables: OfAdmin, model: str | None = Query(None, min_length=1, max_length=256)
+) -> dict:
+    """End what is raised on one model, or everything."""
+    person, _ = await tables.person(user_id)
+    await drop_raises(tables.db, person.user_id, None if model is None else [model])
+    await tables.db.commit()
+    return await tables.read(person)
 
 
 @router.get("/api/admin/limits/keys/{key_hash}")

@@ -109,11 +109,16 @@ async def forget_group(db: AsyncSession, group: str) -> None:
         )
 
 
-async def groups_of(db: AsyncSession, litellm_db: AsyncSession, user_ids: Iterable[str]) -> dict[str, tuple[str, ...]]:
-    """The groups of each person, the first one first. Single models they were given are among them and do no harm."""
+async def granted_to(litellm_db: AsyncSession, user_ids: Iterable[str]) -> dict[str, list[str]]:
+    """The groups and single models each person was given, in no order."""
     rows = await litellm_db.execute(
         text('SELECT user_id, models FROM "LiteLLM_UserTable" WHERE user_id = ANY(:ids)'), {"ids": list(user_ids)}
     )
-    granted = {row.user_id: grant_entries(row.models) for row in rows}
+    return {row.user_id: grant_entries(row.models) for row in rows}
+
+
+async def groups_of(db: AsyncSession, litellm_db: AsyncSession, user_ids: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """The groups of each person, the first one first. Single models they were given are among them and do no harm."""
+    granted = await granted_to(litellm_db, user_ids)
     order = await group_order(db) if any(granted.values()) else GroupOrder((), None)
     return {user_id: tuple(order.sort(granted.get(user_id, ()))) for user_id in user_ids}
