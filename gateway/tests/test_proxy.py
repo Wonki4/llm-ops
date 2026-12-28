@@ -13,6 +13,18 @@ class TestEnsureSkCredential:
     def test_lowercase_bearer_scheme_preserved(self):
         assert _ensure_sk_credential("bearer mykey") == "bearer sk-mykey"
 
+    def test_the_scheme_may_be_written_in_any_case(self):
+        # LiteLLM knows only "Bearer" and "bearer".
+        assert _ensure_sk_credential("BEARER mykey") == "Bearer sk-mykey"
+        assert _ensure_sk_credential("BEARER sk-mykey") == "Bearer sk-mykey"
+
+    def test_a_key_in_an_aws_signature_gets_sk(self):
+        # LangChain sends it so for Bedrock. LiteLLM reads the key and does not check the signature.
+        rest = "/20260101/r/s/aws4_request, SignedHeaders=h, Signature=s"
+        for before in ("AWS4-HMAC-SHA256 Credential=", "AWS4-HMAC-SHA256 Credential=Bearer "):
+            assert _ensure_sk_credential(f"{before}mykey{rest}") == f"{before}sk-mykey{rest}"
+            assert _ensure_sk_credential(f"{before}sk-mykey{rest}") == f"{before}sk-mykey{rest}"
+
     def test_bare_key_without_prefix_gets_sk(self):
         # Anthropic / Azure / Google send the raw key with no scheme.
         assert _ensure_sk_credential("mykey") == "sk-mykey"
@@ -48,6 +60,11 @@ class TestForwardHeaders:
     def test_google_x_goog_api_key_normalised(self):
         out = _forward_headers({"x-goog-api-key": "mykey"})
         assert out["x-goog-api-key"] == "sk-mykey"
+
+    def test_azure_api_management_key_prefixed(self):
+        assert _forward_headers({"ocp-apim-subscription-key": "mykey"}) == {"ocp-apim-subscription-key": "sk-mykey"}
+        # It may be the key of the API management itself, so a trusted system beside it is still looked up.
+        assert not _has_credential({"ocp-apim-subscription-key": "mykey"})
 
     def test_hop_by_hop_dropped(self):
         out = _forward_headers({"host": "example.com", "connection": "keep-alive"})

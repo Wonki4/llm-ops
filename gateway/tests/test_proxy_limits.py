@@ -207,6 +207,9 @@ async def test_an_unreachable_redis_does_not_block(upstreams, redis, monkeypatch
         ({"ocp-apim-subscription-key": "sk-6", "x-goog-api-key": "5"}, "sk-5", "x-goog-api-key"),
         ({"ocp-apim-subscription-key": "sk-6"}, "sk-6", "ocp-apim-subscription-key"),
         ({"Authorization": "Bearer 7"}, "sk-7", "authorization"),
+        ({"Authorization": "BEARER 7"}, "sk-7", "authorization"),
+        ({"ocp-apim-subscription-key": "6"}, "sk-6", "ocp-apim-subscription-key"),
+        ({"Authorization": "AWS4-HMAC-SHA256 Credential=8/20260101/r/s, Signature=x"}, "sk-8", "authorization"),
         (
             {"Authorization": "AWS4-HMAC-SHA256 Credential=sk-8/20260101/r/s/aws4_request, Signature=x"},
             "sk-8",
