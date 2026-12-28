@@ -32,7 +32,6 @@ _OUTPUT_LIMITS = {
 }
 _WITHOUT_OUTPUT = frozenset(("embeddings", "rerank", "moderations"))
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
-_LAID_OVER = frozenset((*_INPUT_FIELDS, "extra_body"))
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
 # An image, a sound or a file has one of these fields, or one of these types where Anthropic's formats hold it.
@@ -54,27 +53,31 @@ def _names(value: Any) -> list[str]:
     return [name for v in values if isinstance(v, str) for part in v.split(",") if (name := part.strip())]
 
 
-def _fallbacks(payload: dict) -> Iterator[tuple[str | None, dict]]:
-    """What may be called instead: a model, and the input LiteLLM lays over the request then. None is the same model.
+def _fallbacks(payload: dict) -> Iterator[tuple[str | None, dict, frozenset[str]]]:
+    """What may be called instead: a model, and the object LiteLLM lays over the request then. None is the same model.
 
-    An object is such a call, or lists what to call instead of the model that is its first key: {"A": ["B"]}. Which
-    one it is depends on what failed, so it is read as both. Other keys never are a model to LiteLLM.
+    An object in a field for fallbacks is such a call, or lists what to call instead of the model that is its first
+    key: {"A": ["B"]}. Which one it is depends on what failed, so it is read as both. In such a list are only calls.
+
+    Also tells which fields for input it is in itself. What it has in these is measured with them already, and once
+    has to be enough, however deep it goes.
     """
     override = payload.get("router_settings_override")
     nothing: frozenset[str] = frozenset()
-    todo = [(s.get(f), nothing) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
-    for value, within in todo:  # grows on the way
+    todo = [(s.get(f), True, nothing) for s in (payload, override) if isinstance(s, dict) for f in _FALLBACK_FIELDS]
+    for value, may_list, within in todo:  # grows on the way
         if not isinstance(value, list | dict):
             continue
         for item in value:  # LiteLLM does the same, which gives the keys of an object
             if isinstance(item, str):
-                yield item, {}
+                yield item, {}, nothing
             elif isinstance(item, dict) and item:
                 model, first = item.get("model"), next(iter(item))
-                # What is within an input was measured with that, and once is enough however deep it goes.
-                yield model if isinstance(model, str) else None, {f: item[f] for f in _LAID_OVER - within if f in item}
-                todo += [(item[f], within) for f in _FALLBACK_FIELDS if f in item and f != first]
-                todo.append((item[first], within | {first} if first in _INPUT_FIELDS else within))
+                yield model if isinstance(model, str) else None, item, within
+                todo += [(item[f], True, within) for f in _FALLBACK_FIELDS if f in item]
+                if may_list and first not in _FALLBACK_FIELDS:
+                    inside = within | {first} if first in _INPUT_FIELDS else within
+                    todo.append((item[first], False, nothing if first in _BINARY_FIELDS else inside))
 
 
 class Called(NamedTuple):
@@ -96,7 +99,7 @@ def called_models(outside: list[str], payload: Any) -> Called | None:
             return None
         models = models or names
     already = set(models)
-    fallbacks = dict.fromkeys(n for f, _ in _fallbacks(body) for n in _names(f))
+    fallbacks = dict.fromkeys(n for f, _, _ in _fallbacks(body) for n in _names(f))
     also = tuple(n for n in fallbacks if n in already)
     return Called(models + [n for n in fallbacks if n not in already], max(1, len(models)), also)
 
@@ -107,12 +110,17 @@ def poses_as_a_server(payload: Any) -> bool:
     LiteLLM passes it on from the body, from ``extra_body`` and from a fallback. What people write is not looked at.
     """
     todo = [payload]
+    if isinstance(payload, dict):  # a fallback may be below a model that is called like a field for input
+        todo += [item for _, item, _ in _fallbacks(payload)]
+    seen = set()
     while todo:
         item = todo.pop()
         if isinstance(item, dict):
             if item.get(_BETWEEN_SERVERS) is not None:
                 return True
-            todo += [v for k, v in item.items() if k not in _INPUT_FIELDS]
+            if id(item) not in seen:
+                seen.add(id(item))
+                todo += [v for k, v in item.items() if k not in _INPUT_FIELDS]
         elif isinstance(item, list):
             todo += item
     return False
@@ -145,11 +153,11 @@ def _largest_input(payload: dict) -> tuple[int, int]:
 
     LiteLLM lays fallbacks that are objects over the request, one after the other, and ``extra_body`` at the end.
     """
-    laid = [payload, *(more for _, more in _fallbacks(payload))]
-    laid += [body for x in laid if isinstance(body := x.get("extra_body"), dict)]
+    laid = [(payload, frozenset()), *((item, within) for _, item, within in _fallbacks(payload))]
+    laid += [(body, within) for x, within in laid if isinstance(body := x.get("extra_body"), dict)]
     text = files = 0
     for field in _INPUT_FIELDS:
-        found = [_content(x[field]) for x in laid if field in x]
+        found = [_content(x[field]) for x, within in laid if field in x and field not in within]
         text += max((chars for chars, _ in found), default=0)
         files += max((n for _, n in found), default=0)
     return text // _CHARS_PER_TOKEN, files

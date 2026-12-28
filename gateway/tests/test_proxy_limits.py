@@ -264,6 +264,8 @@ FORGED = {"kv_transfer_params": {"do_remote_prefill": True, "remote_prefill_cach
         ("/v1/chat/completions", {"fallbacks": [{"model": "B"} | FORGED]}),
         ("/v1/chat/completions", {"fallbacks": [{"model": "B", "extra_body": FORGED}]}),
         ("/v1/chat/completions", {"extra_body": {"extra_body": FORGED}}),
+        ("/v1/chat/completions", {"model": "input", "fallbacks": [{"input": [{"model": "B"} | FORGED]}]}),
+        ("/v1/chat/completions", {"fallbacks": [{"messages": [{"model": "B", "extra_body": FORGED}]}]}),
     ],
 )
 async def test_nobody_says_for_the_model_server_what_it_had_in_its_cache(upstreams, redis, path, more):
@@ -283,6 +285,7 @@ async def test_nobody_says_for_the_model_server_what_it_had_in_its_cache(upstrea
         # An agent that works on the code of a model server.
         {"messages": [{"role": "assistant", "content": [{"type": "tool_use", "name": "f", "input": FORGED}]}]},
         {"tools": [{"name": "f", "input_schema": {"type": "object", "properties": FORGED}}]},
+        {"fallbacks": [{"model": "B", "messages": [{"role": "user", "content": [FORGED]}]}]},
     ],
 )
 async def test_talking_about_what_a_model_server_had_in_its_cache_is_fine(upstreams, redis, more):

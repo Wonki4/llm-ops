@@ -5,7 +5,14 @@ import time
 
 import pytest
 
-from app.usage import StreamUsage, called_models, expected, tokens_per_call, with_stream_usage
+from app.usage import (
+    StreamUsage,
+    called_models,
+    expected,
+    poses_as_a_server,
+    tokens_per_call,
+    with_stream_usage,
+)
 
 DATA = "data:image/png;base64," + "A" * 40_000
 CHAT_PATH, MESSAGES_PATH = "chat/completions", "messages"
@@ -169,7 +176,8 @@ def test_files_only_a_fallback_has_count_as_well():
         ("A", [{"A": ["C"], "model": "B"}], ["A", "B", "C"]),
         ("A", ["X", {"A": [{"model": "C"}], "model": "B"}], ["A", "X", "B", "C"]),
         ("input", [{"input": ["B"]}], ["input", "B"]),
-        ("messages", [{"messages": [{"messages": ["C"], "model": "B"}]}], ["messages", "B", "C"]),
+        ("messages", [{"messages": [{"model": "B", "fallbacks": [{"messages": ["C"]}]}]}], ["messages", "B", "C"]),
+        ("A", [{"A": [{"C": ["D"], "model": "B"}]}], ["A", "B"]),  # only right below a field for fallbacks
     ],
 )
 def test_the_first_name_in_an_object_may_be_the_model_that_failed(model, fallbacks, named):
@@ -193,9 +201,13 @@ def test_what_a_fallback_sends_names_no_models(more):
     assert called_models([], {"model": "A", "fallbacks": [{"model": "B"} | more]}) == (["A", "B"], 1, ())
 
 
-def test_an_input_below_the_model_that_failed_counts():
-    said = {"model": "input", "messages": LONG[:0], "fallbacks": [{"input": [{"model": "B", "messages": LONG}]}]}
-    assert expected("chat/completions", said).input >= 500
+@pytest.mark.parametrize("name", ["input", "messages", "data", "file_data"])
+def test_an_input_below_the_model_that_failed_counts(name):
+    """Where images are is no way to hide one: they are not measured themselves."""
+    first = {"model": "input", "messages": LONG[:0], "fallbacks": [{name: [{"model": "B", "input": LONG}]}]}
+    second = first | {"fallbacks": [{"input": [{"model": "C"} | first]}]}
+    assert expected("chat/completions", first).input >= 500
+    assert expected("chat/completions", second).input >= 500
 
 
 def test_many_fallbacks_are_read_in_no_time():
@@ -205,14 +217,16 @@ def test_many_fallbacks_are_read_in_no_time():
     assert time.perf_counter() - began < 1
 
 
-@pytest.mark.parametrize("names", ["x", "input", "extra_body", "input messages prompt tools"])
+@pytest.mark.parametrize("names", ["x", "input", "fallbacks", "input messages prompt tools", "input data"])
 def test_nested_fallbacks_are_measured_in_no_time(names):
     nested, names = ["B"], names.split()
     for i in range(5000):
-        nested = [{names[i % len(names)]: nested, "query": "x" * 40}]
+        nested = [{names[i % len(names)]: [{"fallbacks": nested}], "query": "x" * 40}]
     began = time.perf_counter()
-    called_models([], {"model": "A", "fallbacks": nested})
-    expected("chat/completions", {"model": "A", "messages": LONG, "fallbacks": nested})
+    asked = {"model": "A", "messages": LONG, "fallbacks": nested}
+    assert called_models([], asked).models == ["A", "B"]
+    assert expected("chat/completions", asked).input > 500
+    assert not poses_as_a_server(asked)
     assert time.perf_counter() - began < 0.5
 
 
@@ -235,7 +249,7 @@ def test_thousands_of_names_are_read_in_no_time():
 def test_deeply_nested_fallbacks_do_not_break_the_reader():
     nested = ["B"]
     for _ in range(5000):
-        nested = [{"x": nested}]
+        nested = [{"x": [{"fallbacks": nested}]}]
     assert called_models([], {"model": "A", "fallbacks": nested}).models == ["A", "B"]
 
 
