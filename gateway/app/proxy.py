@@ -6,12 +6,13 @@ relayed in real time.
 """
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import partial
 
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
-from starlette.types import Send
+from starlette.types import Receive, Scope, Send
 
 from app import metering, rate_limit, sso
 from app.config import settings
@@ -77,7 +78,7 @@ def _ensure_sk_credential(value: str) -> str:
     """
     for scheme in ("Bearer ", "bearer "):
         if value.startswith(scheme):
-            return f"{scheme}{_ensure_sk(value[len(scheme):])}"
+            return f"{scheme}{_ensure_sk(value[len(scheme) :])}"
     if value.startswith("Basic ") or value.startswith("AWS4-HMAC-SHA256"):
         return value
     return _ensure_sk(value)
@@ -126,11 +127,21 @@ def _response_headers(headers: httpx.Headers) -> dict[str, str]:
 
 
 class _Metered(StreamingResponse):
-    """Ends its generator together with the response.
+    """Ends its generator together with the response, and tells the meter.
 
     A client that leaves while something is sent to it would otherwise keep the generator, and with
     it the connection to LiteLLM and the count, until Python clears it away.
     """
+
+    def __init__(self, meter: metering.Meter, upstream: httpx.Response, close: Callable[[], Awaitable[None]], **more):
+        super().__init__(content=meter.relay(upstream, close), **more)
+        self._ended = partial(meter.response_ended, upstream, close)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._ended()
 
     async def stream_response(self, send: Send) -> None:
         try:
@@ -207,6 +218,21 @@ async def proxy_inference(request: Request, path: str) -> Response:
             return admitted
         meter, body = admitted
 
+    if meter is None:
+        return await _forward(request, target_url, fwd_headers, body, None)
+    response = None
+    try:
+        response = await _forward(request, target_url, fwd_headers, body, meter)
+        return response
+    finally:
+        # However it ended, also in a way nobody thought of. Only a stream goes on, and closes the meter itself.
+        if not isinstance(response, _Metered):
+            meter.close()
+
+
+async def _forward(
+    request: Request, target_url: str, fwd_headers: dict[str, str], body: bytes, meter: metering.Meter | None
+) -> Response:
     # ── Upstream request (always stream so we can inspect headers) ─
     client = httpx.AsyncClient(timeout=_TIMEOUT, verify=settings.ssl_context)
     try:
@@ -260,13 +286,8 @@ async def proxy_inference(request: Request, path: str) -> Response:
             finally:
                 await _close()
 
-        response = _Metered if meter else StreamingResponse
-        return response(
-            content=meter.relay(upstream, _close) if meter else _relay(),
-            status_code=upstream.status_code,
-            headers=resp_headers,
-            media_type="text/event-stream",
-        )
+        answer = {"status_code": upstream.status_code, "headers": resp_headers, "media_type": "text/event-stream"}
+        return _Metered(meter, upstream, _close, **answer) if meter else StreamingResponse(_relay(), **answer)
 
     # ── Regular (non-streaming) response ─────────────────────────
     try:

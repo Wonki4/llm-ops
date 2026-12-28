@@ -1,8 +1,9 @@
 """Applies the rate limits and budgets to one request on its way to LiteLLM.
 
 ``admit`` finds the key and every model the request may call, exactly as LiteLLM will,
-and counts it. The returned ``Meter`` corrects the reserved tokens afterwards, and adds
-what the answer cost.
+and counts it. The returned ``Meter`` corrects the reserved tokens afterwards, and puts what
+the answer cost in the place of the money held for it. However a request ends, ``Meter.close``
+lets go of what is still held then.
 """
 
 import asyncio
@@ -10,7 +11,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from typing import Any
 
 import httpx
@@ -19,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from app import rate_limit, spend
 from app.cost import Tokens, cost_of, tokens_of
+from app.holds import Call, Held, calls_of, lesson_of
 from app.limit_rules import (
     ALL_MODELS,
     Budget,
@@ -31,8 +33,9 @@ from app.limit_rules import (
     owner_of,
     rules_for,
 )
-from app.rate_limit import Missing, Refusal, Reservation, Spent
+from app.rate_limit import InUse, Missing, Refusal, Reservation, Spent
 from app.usage import (
+    Called,
     Expected,
     StreamUsage,
     called_models,
@@ -67,27 +70,40 @@ _PER = {"user": "user (personal keys)", "team_user": "team member", "key": "key"
 
 _READ_ON = 2.0  # seconds a finished stream has to say its usage after the client left
 
-_streams = 0  # that are being passed on
+_IN_USE_FOR = 5  # seconds to wait for calls under way to end, as a client is told
+
+_open: set["Meter"] = set()  # of the requests that have not ended
 _background: set[asyncio.Task] = set()
 
 
 async def finish(seconds: float = 3) -> None:
     """Let the last responses be counted before the gateway stops.
 
-    The server has just cut off the streams that were still running, and they do not know it yet.
+    The server has just cut off all that was still running, and that does not know it yet.
     """
     try:
         async with asyncio.timeout(seconds):
-            while _streams:
+            while _open:
                 await asyncio.sleep(0.01)
             if _background:
                 await asyncio.wait(_background)
     except TimeoutError:
         logger.error("Some responses did not end. What they cost is lost")
+        for meter in list(_open):
+            meter.close()
+
+
+def _beside(work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    """Do something that goes on when the request is cancelled."""
+    task = asyncio.create_task(work)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
 
 
 class Meter:
-    """What one admitted request used: corrects the tokens held for it, and adds what it cost."""
+    """What one admitted request used: corrects the tokens held for it, and puts what it cost in the place of the
+    money. To be closed however the request ends."""
 
     def __init__(
         self,
@@ -96,6 +112,7 @@ class Meter:
         owner: Owner | None,
         models: list[str],
         per_call: Sequence[list[Limit]],
+        calls: Sequence[Call],
         expected: Expected,
         reservation: Reservation | None,
         strip_usage: bool,
@@ -105,9 +122,24 @@ class Meter:
         self._owner = owner
         self._models = models  # one per call, like the limits
         self._per_call = per_call
+        self._calls = calls
         self._expected = expected
         self._reservation = reservation
+        self._held = reservation.held if reservation else None
         self._strip_usage = strip_usage
+        self._is_passed_on = False
+        _open.add(self)
+
+    def close(self) -> None:
+        """Let go of the money that is still held. Nobody waits for it, so this works while a task is cancelled."""
+        _open.discard(self)
+        if self._held:
+            spend.charge(self._key_hash, self._owner, None, time.time(), self._let_go())
+
+    def _let_go(self) -> Held | None:
+        """What was held, for the first who asks."""
+        held, self._held = self._held, None
+        return held
 
     async def settle(self, content: bytes | None = None, deployment: str = "") -> None:
         """Count a whole response. Without content the request failed: it used nothing and costs nothing.
@@ -122,7 +154,8 @@ class Meter:
                 pass
         if isinstance(payload, dict) and payload.get("status") in ("queued", "in_progress"):
             # Runs on in the background, and what it uses is never seen here.
-            await self._charge([(self._models, Tokens(self._expected.input, self._expected.output, 0, 0))], deployment)
+            tokens = Tokens(self._expected.input, self._expected.output, 0, 0)
+            await self._charge([(self._models, tokens)], deployment, is_said=False)
             return
         used = [tokens_of(self._path, usage) for usage in usage_per_answer(payload)]
         # LiteLLM answers a comma list with a list, in the order of the names.
@@ -132,17 +165,19 @@ class Meter:
         [total] = tokens_per_call(self._path, payload, 1)
         await asyncio.gather(
             self._correct(tokens_per_call(self._path, payload, len(self._per_call)), total),
-            self._charge(answers, deployment),
+            self._charge(answers, deployment, is_said=True),
         )
 
     async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
-        """Pass a stream on, and count it when it is over or the client has left."""
-        global _streams
+        """Pass a stream on, and count it when it is over or the client has left.
+
+        The end only goes to the client when it is counted. Its next call could come before that otherwise.
+        """
+        self._is_passed_on = True
         usage = StreamUsage(self._path, strip=self._strip_usage)
         chunks = response.aiter_bytes()
         reading: asyncio.Task | None = None
-        ended = False
-        _streams += 1
+        counting: asyncio.Task | None = None
         try:
             while True:
                 if usage.answered and not usage.complete:
@@ -154,15 +189,24 @@ class Meter:
                     chunk = await anext(chunks, None)
                 if chunk is None:
                     break
-                yield usage.feed(chunk)
-            ended = True
+                passed_on = usage.feed(chunk)
+                if usage.over and counting is None:
+                    counting = _beside(self._count(response, usage, ended=True))
+                    await asyncio.wait([counting])
+                yield passed_on
+            if counting is None:
+                counting = _beside(self._count(response, usage, ended=True))
+                await asyncio.wait([counting])
             yield usage.flush()
         finally:
             # Beside the response: nothing can be awaited here after the client hung up.
-            task = asyncio.create_task(self._stream_ended(response, chunks, reading, usage, ended, close))
-            _background.add(task)
-            task.add_done_callback(_background.discard)
-            _streams -= 1
+            _beside(self._stream_ended(response, chunks, reading, usage, counting, close))
+
+    def response_ended(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> None:
+        """To be told when the response to a stream is over. A client may have left before anybody read of it."""
+        if not self._is_passed_on:
+            usage = StreamUsage(self._path, strip=self._strip_usage)
+            _beside(self._stream_ended(response, response.aiter_bytes(), None, usage, None, close))
 
     async def _stream_ended(
         self,
@@ -170,14 +214,15 @@ class Meter:
         chunks: AsyncIterator[bytes],
         reading: asyncio.Task | None,
         usage: StreamUsage,
-        ended: bool,
+        counting: asyncio.Task | None,
         close: Callable[[], Awaitable[None]],
     ) -> None:
+        """See to it that a stream is counted, also when its client has left, and close it."""
         try:
-            if not response.is_success:
-                await self._correct([0] * len(self._per_call), 0)
+            if counting is not None:
+                await counting
                 return
-            if usage.answered and not usage.complete and not ended:
+            if response.is_success and usage.answered and not usage.complete:
                 try:
                     async with asyncio.timeout(_READ_ON):
                         while not usage.complete:
@@ -188,18 +233,27 @@ class Meter:
                             usage.feed(chunk)
                 except (TimeoutError, httpx.HTTPError):
                     pass  # it is estimated
-            tokens = tokens_of(self._path, usage.counts)
-            if not usage.complete:
-                if not (tokens.input or tokens.cache_read or tokens.cache_write):
-                    tokens = tokens._replace(input=self._expected.input)
-                tokens = tokens._replace(output=max(tokens.output, usage.pieces))
-            # What broke off before it said its usage keeps the tokens held for it.
-            if ended or usage.complete:
-                total = usage.tokens or 0
-                await self._correct([total] * len(self._per_call), total)
-            await self._charge([(self._models, tokens)], response.headers.get(DEPLOYMENT_HEADER, ""))
+            await self._count(response, usage, ended=False)
         finally:
+            self.close()
             await close()
+
+    async def _count(self, response: httpx.Response, usage: StreamUsage, *, ended: bool) -> None:
+        """Count a stream by what it said so far."""
+        if not response.is_success:
+            await self._correct([0] * len(self._per_call), 0)
+            return
+        tokens = tokens_of(self._path, usage.counts)
+        if not usage.complete:
+            if not (tokens.input or tokens.cache_read or tokens.cache_write):
+                tokens = tokens._replace(input=self._expected.input)
+            tokens = tokens._replace(output=max(tokens.output, usage.pieces))
+        work = [self._charge([(self._models, tokens)], response.headers.get(DEPLOYMENT_HEADER, ""), usage.complete)]
+        # What broke off before it said its usage keeps the tokens held for it.
+        if ended or usage.complete:
+            total = usage.tokens or 0
+            work.append(self._correct([total] * len(self._per_call), total))
+        await asyncio.gather(*work)
 
     async def _correct(self, tokens: list[int], total: int) -> None:
         """Replace the tokens held against the limits by those that were used, by each call and by all together."""
@@ -211,13 +265,23 @@ class Meter:
                 used[limit] = total if limit.model == ALL_MODELS else used.get(limit, 0) + count
         await rate_limit.settle(self._reservation, used)
 
-    async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str) -> None:
-        """Add what each answer cost to the periods it ended in. ``answers`` say who may have given them."""
+    async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str, is_said: bool) -> None:
+        """Put what each answer cost, in the periods it ended in, in the place of what was held for them.
+
+        ``answers`` say who may have given them. With ``is_said`` the tokens are what they said, and not estimated.
+        """
         rules, now = known(), time.time()
-        if rules is None or not rules.takes_costs:
-            return  # the backend has never said what a model costs
-        costs = [cost_of(rules, self._path, names, deployment, tokens) for names, tokens in answers if any(tokens)]
-        await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, now) for cost in costs))
+        costs = []
+        if rules is not None and rules.takes_costs:  # otherwise the backend has never said what a model costs
+            costs = [cost_of(rules, self._path, names, deployment, tokens) for names, tokens in answers if any(tokens)]
+        lessons = [lesson_of(self._calls, cost) if is_said else None for cost in costs]
+        if not self._held:  # what is usual is only asked for when there is a budget
+            await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, now) for cost in costs))
+            return
+        *others, last = zip(costs, lessons, strict=True) if costs else [(None, None)]
+        added = [spend.charge(self._key_hash, self._owner, cost, now, None, lesson) for cost, lesson in others]
+        added.append(spend.charge(self._key_hash, self._owner, last[0], now, self._let_go(), last[1]))
+        await asyncio.gather(*added)
 
 
 async def _next(chunks: AsyncIterator[bytes]) -> bytes | None:
@@ -301,25 +365,34 @@ def _when(starts_again: str) -> str:
     return f"at {moment[:5]} on {day} (UTC{moment[8:]})" if moment else f"on {day}"
 
 
-def _spent(path: str, spent: Spent) -> JSONResponse:
-    budget = spent.budget
-    per = f"per {_period(budget.window.id)} per {_PER[budget.scope]}"
+def _money(budget: Budget) -> str:
+    return f"${budget.nanos / 10**9:,.2f} per {_period(budget.window.id)} per {_PER[budget.scope]}"
+
+
+def _spent(path: str, budget: Budget) -> JSONResponse:
     message = (
-        f"Budget reached for {_what(budget)}: ${budget.nanos / 10**9:,.2f} {per}. "
-        f"It starts again {_when(budget.window.starts_again)}."
+        f"Budget reached for {_what(budget)}: {_money(budget)}. It starts again {_when(budget.window.starts_again)}."
     )
     # OpenAI's and Anthropic's libraries try a 429 again unless this says that it is of no use.
     headers = {"x-should-retry": "false"}
     return _error(path, 429, "rate_limit_error", "budget_exceeded", message, headers)
 
 
-async def _acquire(
-    key: str, models: list[str], calls: int, reserved: int
-) -> tuple[Owner | None, list[list[Limit]], Reservation | Refusal | Spent | None]:
-    """Hold a request against all that applies to its key. Also returns whose that is, and the limits of each model.
+def _in_use(path: str, budget: Budget) -> JSONResponse:
+    message = (
+        f"Budget almost reached for {_what(budget)}: calls in progress hold what is left of {_money(budget)}. "
+        f"Try again in {_IN_USE_FOR} seconds."
+    )
+    headers = {"Retry-After": str(_IN_USE_FOR)}
+    return _error(path, 429, "rate_limit_error", "budget_in_use", message, headers)
 
-    ``calls`` is how many calls it is. All models together count that, and not every model it names.
-    """
+
+async def _acquire(
+    key: str, called: Called, likely: Expected
+) -> tuple[Owner | None, list[list[Limit]], list[Call], Reservation | Refusal | Spent | InUse | None]:
+    """Hold a request against all that applies to its key. Also returns whose that is, the limits of each model it
+    names, and what these may cost."""
+    models, calls = called  # all models together count the calls, and not every model that is named
     names = list(dict.fromkeys(models))
     # One after the other: only the first has something to wait for, and that only for a new key.
     limits_of = {name: await rules_for(key, name) for name in names}
@@ -331,12 +404,14 @@ async def _acquire(
         for limit in limits:
             requests, _ = claims.get(limit, (0, 0))
             requests = calls if limit.model == ALL_MODELS else requests + 1
-            claims[limit] = (requests, requests * reserved)
-    answer = await rate_limit.acquire(claims, budgets)
+            claims[limit] = (requests, requests * likely.reserved)
+    rules = known()
+    may_cost = calls_of(rules, hash_key(key), called, likely) if rules else []
+    answer = await rate_limit.acquire(claims, budgets, may_cost)
     if isinstance(answer, Missing):
         await spend.load(answer.budgets)
-        answer = await rate_limit.acquire(claims, budgets, skip_missing=True)
-    return owner, per_call, answer
+        answer = await rate_limit.acquire(claims, budgets, may_cost, skip_missing=True)
+    return owner, per_call, may_cost, answer
 
 
 async def admit(
@@ -363,7 +438,7 @@ async def admit(
     if called is None:
         message = "The query, the form and the body of a request must not name different models"
         return _error(path, 400, "invalid_request_error", "ambiguous_model", message)
-    models, calls = called
+    models = called.models
     if len(set(models)) > _MAX_MODELS:
         message = f"A request can name at most {_MAX_MODELS} models"
         return _error(path, 400, "invalid_request_error", "too_many_models", message)
@@ -381,15 +456,17 @@ async def admit(
         return _too_deep(path)
 
     while True:
-        owner, per_call, answer = await _acquire(key, models, calls, likely.reserved)
-        if not isinstance(answer, Refusal | Spent) or not await owner_changed(key, owner):
+        owner, per_call, may_cost, answer = await _acquire(key, called, likely)
+        if not isinstance(answer, Refusal | Spent | InUse) or not await owner_changed(key, owner):
             break
     if isinstance(answer, Refusal):
         return _refused(path, answer)
     if isinstance(answer, Spent):
-        return _spent(path, answer)
+        return _spent(path, answer.budget)
+    if isinstance(answer, InUse):
+        return _in_use(path, answer.budget)
     if asking is not None:
         headers.pop("content-length", None)
         headers["content-type"] = "application/json"  # it may have been a form
-    meter = Meter(path, hash_key(key), owner, models, per_call, likely, answer, strip_usage=asking is not None)
-    return meter, rewritten
+    strip = asking is not None
+    return Meter(path, hash_key(key), owner, models, per_call, may_cost, likely, answer, strip_usage=strip), rewritten

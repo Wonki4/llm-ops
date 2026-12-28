@@ -1,10 +1,12 @@
 """What the tests of the limits and budgets share: a played backend, and starting without anything remembered."""
 
+import asyncio
 import json
+import time
 
 import httpx
 
-from app import limit_rules, rate_limit, shards, spend
+from app import holds, limit_rules, rate_limit, shards, spend
 from app.main import app
 
 RealAsyncClient = httpx.AsyncClient
@@ -104,6 +106,7 @@ def forget() -> None:
     limit_rules.forget()
     rate_limit.forget()
     spend.forget()
+    holds.forget()
 
 
 class Upstreams:
@@ -133,8 +136,66 @@ async def call(path="/v1/chat/completions", body=CHAT, headers=None, **more):
 # ─── Streams ──────────────────────────────────────────────────
 
 HELLO = {"choices": [{"index": 0, "delta": {"content": "hi"}}]}
+DONE = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
 LAST = {"choices": [{"index": 0, "delta": {}}], "usage": USAGE}
 
 
 def events(*payloads):
     return "".join(f"data: {p if isinstance(p, str) else json.dumps(p)}\n\n" for p in payloads).encode()
+
+
+class Stream(httpx.AsyncByteStream):
+    """Events, and seconds to wait between them."""
+
+    def __init__(self, *steps):
+        self.steps = steps
+        self.closed = False
+
+    async def __aiter__(self):
+        for step in self.steps:
+            if isinstance(step, float):
+                await asyncio.sleep(step)
+            elif isinstance(step, Exception):
+                raise step
+            else:
+                yield events(step)
+
+    async def aclose(self):
+        self.closed = True
+
+
+def streaming(*steps):
+    stream = Stream(*steps)
+    headers = {"content-type": "text/event-stream", "x-litellm-model-id": "a1"}
+    return stream, lambda request: httpx.Response(200, stream=stream, headers=headers)
+
+
+async def leave(until, body=CHAT | {"stream": True}, path="/v1/chat/completions", stuck=False):
+    """Call, and hang up once ``until`` arrived so often. Returns what came, and how long the end took.
+
+    ``stuck``: the client stops reading before it goes, so the gateway is sending and not reading.
+    """
+    what, times = until
+    asked, gone, came, left_at = False, asyncio.Event(), b"", 0.0
+
+    async def receive():
+        nonlocal asked
+        if not asked:
+            asked = True
+            return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        nonlocal came, left_at
+        came += message.get("body", b"")
+        if came.count(what) >= times:
+            left_at = left_at or time.perf_counter()
+            gone.set()
+            if stuck:
+                await asyncio.sleep(60)
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "http_version": "1.1", "method": "POST"}
+    scope |= {"scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b""}
+    await app(scope | {"headers": [(b"authorization", b"Bearer sk-hong")]}, receive, send)
+    return came, time.perf_counter() - left_at

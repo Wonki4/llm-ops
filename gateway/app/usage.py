@@ -5,10 +5,24 @@ import re
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
-from app.cost import tokens_of
+from app.cost import MOST_TOKENS, tokens_of
 
 # LiteLLM takes models to fall back to from the request as well.
 _FALLBACK_FIELDS = ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
+
+# What leaves the limit on the output as it is, beside the limits of the route itself. LiteLLM and the model
+# servers know more fields, and some of them drop the limit or say another one: "additional_drop_params",
+# "extra_body", "best_of", the limits of other routes and so on.
+_HARMLESS_FIELDS = frozenset(
+    """
+    model messages system tools tool_choice functions function_call parallel_tool_calls input instructions prompt
+    n stream stream_options stop stop_sequences suffix echo
+    temperature top_p top_k min_p seed frequency_penalty presence_penalty repetition_penalty logit_bias logprobs
+    top_logprobs response_format output_format output_config text reasoning reasoning_effort thinking verbosity
+    chat_template_kwargs modalities audio user metadata store service_tier prompt_cache_key safety_identifier
+    previous_response_id include truncation context_management betas anthropic_version
+    """.split()
+).union(_FALLBACK_FIELDS)
 
 _OUTPUT_LIMITS = {
     "chat/completions": ("max_completion_tokens", "max_tokens"),
@@ -16,6 +30,7 @@ _OUTPUT_LIMITS = {
     "messages": ("max_tokens",),
     "responses": ("max_output_tokens",),
 }
+_WITHOUT_OUTPUT = frozenset(("embeddings", "rerank", "moderations"))
 _INPUT_FIELDS = ("messages", "system", "tools", "input", "instructions", "prompt", "query", "documents")
 _BINARY_FIELDS = ("data", "file_data", "encrypted_content")  # base64 of an image, a sound or a file
 _LINK_FIELDS = ("url", "image_url")  # may hold the same as a data URL
@@ -123,6 +138,7 @@ class Expected(NamedTuple):
     text: int
     files: int
     output: int  # as much as it allows, up to 1,000
+    most: int | None = None  # as much as it allows all its answers together, None when it does not say
 
     @property
     def reserved(self) -> int:
@@ -137,11 +153,30 @@ class Expected(NamedTuple):
 
 def expected(path: str, payload: Any) -> Expected:
     if not isinstance(payload, dict):
-        return Expected(0, 0, 0)
+        return Expected(0, 0, 0, 0 if path in _WITHOUT_OUTPUT else None)
     text, files = _content([payload.get(f) for f in _INPUT_FIELDS])
     fields = _OUTPUT_LIMITS.get(path, ())
     asked = [payload[f] for f in fields if isinstance(payload.get(f), int) and payload[f] >= 0]
-    return Expected(text, files, min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0)
+    output = min([*asked, _MAX_RESERVED_OUTPUT]) if fields else 0
+    return Expected(text, files, output, _most_output(path, payload))
+
+
+def _most_output(path: str, payload: dict) -> int | None:
+    """The output a request allows, of all its answers together. None when it does not say, or not clearly."""
+    if path not in _OUTPUT_LIMITS:  # images and transcripts are sold by tokens of output too
+        return 0 if path in _WITHOUT_OUTPUT else None
+    said = [payload[f] for f in _OUTPUT_LIMITS[path] if payload.get(f) is not None]
+    each = 1 if payload.get("n") is None else payload["n"]
+    if not said or not all(type(x) is int and x > 0 for x in (*said, each)):
+        return None
+    instead = [x for f in _FALLBACK_FIELDS if isinstance(payload.get(f), list) for x in payload[f]]
+    if not payload.keys() <= _HARMLESS_FIELDS.union(_OUTPUT_LIMITS[path]) or any(isinstance(x, dict) for x in instead):
+        return None
+    prompts = payload.get("prompt") if path == "completions" else None
+    if isinstance(prompts, list) and prompts and not isinstance(prompts[0], int):  # numbers are the tokens of one
+        each *= len(prompts)
+    # Of two different limits some model servers take this one, some that.
+    return min(max(said) * each, MOST_TOKENS)
 
 
 def with_stream_usage(path: str, payload: Any) -> dict | None:
@@ -192,6 +227,12 @@ def tokens_per_call(path: str, payload: Any, calls: int) -> list[int]:
 
 _EVENT_END = re.compile(rb"\r?\n\r?\n")
 _FINISHED = re.compile(rb'"finish_reason"\s*:\s*"')
+# After these a client knows that the answer is over. No text of an answer looks like them: JSON keeps it in one line.
+_LAST_EVENT = re.compile(
+    rb"^(?:data: ?\[DONE\]"
+    rb'|(?:event: ?|data: ?\{"type": ?")(?:message_stop|response\.(?:completed|incomplete|failed))\b)',
+    re.MULTILINE,
+)
 
 
 class StreamUsage:
@@ -209,6 +250,7 @@ class StreamUsage:
         self.counts: dict[str, int] = {}  # what it said so far
         self.complete = False  # it said what the whole answer used
         self.answered = False  # a chat answer is over. Only its usage is still to come
+        self.over = False  # the last event was there
         self.pieces = 0  # events with a part of the answer, about one token each
 
     @property
@@ -239,6 +281,8 @@ class StreamUsage:
         self.pieces += b'delta"' in event or b'"text"' in event
         if b'"finish_reason"' in event and _FINISHED.search(event):
             self.answered = True
+        if _LAST_EVENT.search(event):
+            self.over = True
         if b'"usage"' not in event:
             return False
         data = b"\n".join(line[5:] for line in event.splitlines() if line.startswith(b"data:"))

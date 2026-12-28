@@ -42,6 +42,54 @@ def reserved(path, payload):
     return expected(path, payload).reserved
 
 
+@pytest.mark.parametrize(
+    ("path", "asked", "most"),
+    [
+        ("chat/completions", {"max_tokens": 5000}, 5000),
+        ("chat/completions", {"max_tokens": 300, "max_completion_tokens": 5000}, 5000),
+        ("chat/completions", {"max_tokens": 5000, "max_completion_tokens": 300}, 5000),
+        ("chat/completions", {"max_tokens": 5000, "n": 3}, 15_000),
+        ("chat/completions", {"max_tokens": 5000, "n": None}, 5000),
+        ("chat/completions", {"max_tokens": 10**18, "n": 10**18}, 10**9),
+        ("chat/completions", {"n": 3}, None),
+        ("completions", {"max_tokens": 100, "prompt": "hi"}, 100),
+        ("completions", {"max_tokens": 100, "prompt": ["hi", "ho", "hey"], "n": 2}, 600),
+        ("completions", {"max_tokens": 100, "prompt": [[1, 2], [3]]}, 200),
+        ("completions", {"max_tokens": 100, "prompt": [1, 2, 3]}, 100),
+        ("completions", {"max_tokens": 100, "prompt": []}, 100),
+        ("chat/completions", {"max_tokens": None}, None),
+        # What the gateway cannot read, the model server may. And what is said elsewhere may count instead.
+        ("chat/completions", {"max_tokens": 5000, "n": "3"}, None),
+        ("chat/completions", {"max_tokens": 5000, "n": 3.0}, None),
+        ("chat/completions", {"max_tokens": 5000, "n": 0}, None),
+        ("chat/completions", {"max_tokens": 1, "max_completion_tokens": "32000"}, None),
+        ("chat/completions", {"max_tokens": -1}, None),
+        ("chat/completions", {"max_tokens": True}, None),
+        ("chat/completions", {"max_tokens": 1, "extra_body": {"max_tokens": 32_000}}, None),
+        ("chat/completions", {"max_tokens": 1, "fallbacks": [{"model": "B", "max_tokens": 32_000}]}, None),
+        ("chat/completions", {"max_tokens": 1, "fallbacks": ["B"]}, 1),
+        ("completions", {"max_tokens": 1, "best_of": 20}, None),
+        ("chat/completions", {"max_tokens": 1, "additional_drop_params": ["max_tokens"]}, None),
+        ("chat/completions", {"max_tokens": 1, "nobody_knows": 1}, None),
+        ("messages", {"max_tokens": 1, "max_completion_tokens": 32_000}, None),
+        ("responses", {"max_output_tokens": 1, "max_tokens": 32_000}, None),
+        ("chat/completions", {"max_tokens": 9, "model": "A", "messages": [], "stream": True, "temperature": 0}, 9),
+        ("responses", {"max_output_tokens": 700}, 700),
+        ("messages", {"max_tokens": 32_000}, 32_000),
+        ("embeddings", {"input": "hi"}, 0),
+        ("rerank", {"query": "hi", "documents": ["a"]}, 0),
+        ("moderations", {"input": "hi"}, 0),
+        ("embeddings", None, 0),
+        ("responses/compact", {"input": "hi"}, None),
+        ("images/generations", {"prompt": "hi", "n": 1}, None),
+        ("audio/transcriptions", None, None),
+        ("nobody/knows", {"max_tokens": 1}, None),
+    ],
+)
+def test_the_output_a_request_allows(path, asked, most):
+    assert expected(path, asked).most == most
+
+
 # ─── Which models a request calls ─────────────────────────────
 
 
@@ -304,7 +352,7 @@ def test_other_streams_pass_untouched(path, body, tokens, size):
     [
         ([HELLO], False),
         ([HELLO, STOP], True),
-        ([chat_chunk({"content": "it says \"finish_reason\": \"stop\""}, None)], False),
+        ([chat_chunk({"content": 'it says "finish_reason": "stop"'}, None)], False),
         ([HELLO, {"choices": [{"index": 0, "text": "", "finish_reason": "length"}]}], True),
     ],
 )
