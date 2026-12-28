@@ -213,6 +213,22 @@ async def test_the_old_way_to_set_a_total_does_not_bring_it_back(client, db):
     assert (await limits(db))["user", "", "HONG", "*"] == (40, 4)
 
 
+async def test_it_holds_somebody_whose_group_has_no_limit(client, db):
+    """LiteLLM does not get it then, so it must not be left out here either."""
+    await db.execute(text("INSERT INTO custom_users(user_id, email) VALUES ('HONG', 'h@example.com')"))
+    await limit(db, Subject("group", "vip"), "*")
+    api = AsyncMock()
+    api.get_model_info.return_value = [{"model_name": "A", "model_info": {"id": "a", "access_groups": ["vip"]}}]
+    sign_in(person("ADMIN", GlobalRole.SUPER_USER), db)
+    app.dependency_overrides[get_litellm_client] = lambda: api
+    body = {"access": "custom", "models": ["vip"], "tpm_limit": 40, "rpm_limit": None}
+    assert (await client.patch("/api/admin/users/HONG/personal-access", json=body)).status_code == 200
+    assert ("user", "", "HONG", "*") not in await limits(db), "LiteLLM holds it"
+    await only_in_gateway(db, db, by="ADMIN")
+    assert (await client.patch("/api/admin/users/HONG/personal-access", json=body)).status_code == 200
+    assert (await limits(db))["user", "", "HONG", "*"] == (40, None)
+
+
 # ─── The default that holds everybody ─────────────────────────
 
 
@@ -255,6 +271,23 @@ async def test_a_new_personal_key_gets_none_and_is_written_down(db, monkeypatch)
     await count_in_both(db, db, by="ADMIN")
     assert (await in_litellm(db))[made] == SET
     assert (await new_key(db, monkeypatch))[1] == SET
+
+
+async def test_a_key_is_written_down_before_litellm_has_it(db, monkeypatch):
+    """LiteLLM may have made one although its answer was an error or never came."""
+    await only_in_gateway(db, db, by="ADMIN")
+    before, made = set(await written_down(db)), []
+
+    async def generate(key, **_):
+        made.append(hashlib.sha256(key.encode()).hexdigest())
+        if len(made) == 1:
+            raise ConnectionError("no answer")
+        return {}
+
+    monkeypatch.setattr(portal_keys, "next_key_id", AsyncMock(side_effect=[1, 2]))
+    monkeypatch.setattr(portal_keys.asyncio, "sleep", AsyncMock())
+    await issue_portal_key(AsyncMock(generate_key=generate), db, user_id="HONG", team_id=None, metadata={})
+    assert len(made) == 2 and set(await written_down(db)) - before == set(made)
 
 
 # ─── Filling again ────────────────────────────────────────────

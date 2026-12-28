@@ -156,6 +156,8 @@ async def issue_portal_key(
         iat = int(time.time())
         sk_key = generate_sk_jwt(key_id, team_id, user_id, iat=iat)
         try:
+            if only_gateway:  # before LiteLLM has it: it may have made a key although its answer never came
+                await write_down(db, [hashlib.sha256(sk_key.encode()).hexdigest()], rate)
             result = await litellm.generate_key(
                 user_id=user_id,
                 team_id=team_id,
@@ -168,8 +170,6 @@ async def issue_portal_key(
                 rpm_limit=rpm_limit,
                 metadata={**metadata, "sk_key_id": key_id, "sk_iat": iat},
             )
-            if only_gateway:
-                await write_down(db, [hashlib.sha256(sk_key.encode()).hexdigest()], rate)
             return sk_key, result
         except HTTPStatusError as e:
             if e.response.status_code >= 500:

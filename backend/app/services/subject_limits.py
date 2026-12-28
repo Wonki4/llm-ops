@@ -787,6 +787,9 @@ async def follow_rate(
     What was not changed there stays as it applied here, and who is given just what already applies gets no value of
     their own. ``groups`` are those of a person. ``only_own`` is for a screen that says the default goes on: it
     changes the value the subject has of its own, and never makes one.
+
+    Where nothing applies here LiteLLM is left to hold it. That of a person it does not get when only the gateway
+    counts, so then it is always put down here.
     """
     names = ("tpm_limit", "rpm_limit")
     if not any(name in changed for name in names):
@@ -795,7 +798,7 @@ async def follow_rate(
     own, other = found.get(ALL_MODELS, Found())
     nothing = None, None
     behind = (other.tpm, other.rpm) if other else nothing
-    if own is None and (only_own or behind == nothing):
+    if own is None and (only_own or behind == nothing and not (subject.scope == "user" and await is_only_gateway(db))):
         return
     applied = (own.tpm, own.rpm) if own else behind
     pairs = zip(names, applied, strict=True)
