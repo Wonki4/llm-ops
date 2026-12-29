@@ -8,7 +8,7 @@ import { useTranslations } from "next-intl";
 
 import { usePeriodText } from "@/components/budget-period";
 import { AskForBudget } from "@/components/personal-budget-request";
-import { LeftOut } from "@/components/subject-limits";
+import { OutsideLine } from "@/components/subject-limits";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMe, useModels, useMyTeams } from "@/hooks/use-api";
@@ -16,8 +16,8 @@ import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { useMyRateLimits } from "@/hooks/use-model-rate-limits";
 import { buildAccessGroupIndex, mayCall } from "@/lib/access-groups";
 import { draftOf } from "@/lib/budget-periods";
-import { ALL_MODELS, hasBudget, isUsedUp, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
-import { kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, rulesInTeam, rulesOfKey, rulesOfUser, totalRate, type Rate } from "@/lib/model-rate-limits";
+import { ALL_MODELS, budgetRows, hasBudget, isUsedUp, money, oldBudget, type BudgetRow, type BudgetSubject } from "@/lib/model-budgets";
+import { apart, kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, rulesInTeam, rulesOfKey, rulesOfUser, totalRate, type Rate } from "@/lib/model-rate-limits";
 import { cn } from "@/lib/utils";
 import type { ApiKey, Team } from "@/types";
 
@@ -34,6 +34,15 @@ export function useMyTotalRate(): { rate: Rate; withTeamKeys: boolean; without: 
   const withTeamKeys = kindsSet([rate]).some((kind) => rate[kind] === litellm[kind]);
   // LiteLLM leaves out no model.
   return { rate, withTeamKeys, without: withTeamKeys ? [] : (rules.find((x) => x.model === ALL_MODELS)?.without ?? []) };
+}
+
+/** Whether the user's personal keys can call a model. Not before the models are known. */
+function useMayCall(): (model: string) => boolean {
+  const models = useModels().data;
+  const me = useMe().data;
+  const index = useMemo(() => buildAccessGroupIndex(models), [models]);
+  const byName = useMemo(() => new Map(models?.map((m) => [m.model_name, m])), [models]);
+  return (model) => !!models && !!me && mayCall(model, [], me.models && { models: me.models }, index, byName);
 }
 
 /** Beside rows that have a value. Where no row has one, there is no column. */
@@ -221,41 +230,61 @@ function NumbersTable({ columns, children }: { columns: string[]; children: Reac
   );
 }
 
-/** What was spent beside the budgets: over all models together, if there is such a row, then per model that has one. */
-function BudgetTable({ rows }: { rows: BudgetRow[] }) {
+/** What was spent beside the budgets: over all models together, if there is such a row, then per model that has one.
+ *  Below that what the total leaves out, also without a budget. */
+function BudgetTable({ rows, mayCall = () => true }: { rows: BudgetRow[]; mayCall?: (model: string) => boolean }) {
   const t = useTranslations("modelBudgets");
   const shared = useTranslations("modelRateLimits");
   const tp = useTranslations("budgetPeriods");
   const person = useTranslations("peopleLimits");
   const text = usePeriodText();
-  const total = rows.filter((x) => x.model === ALL_MODELS);
+  const [inTotal, outside] = budgetRows(rows, mayCall);
+  const columns = [shared("model"), t("spent"), t("budget")];
+  const show = (x: BudgetRow, nothing: React.ReactNode) => (
+    <TableRow key={x.model} className={x.model === ALL_MODELS ? "font-bold" : undefined}>
+      {x.model === ALL_MODELS ? <TableCell className="break-keep whitespace-normal">{t("allModels")}</TableCell> : <ModelCell name={x.model} />}
+      <TableCell className="break-keep whitespace-normal">
+        <Spent row={x} t={t} />
+      </TableCell>
+      <TableCell className="break-keep whitespace-normal">
+        {x.budget === null ? nothing : text.budget(x.budget, x.period)}
+        {x.period && <div className="text-xs font-normal text-muted-foreground">{x.raised_until ? person("onceUntil", { when: text.again(x.window) }) : tp("againAt", { when: text.again(x.window) })}</div>}
+      </TableCell>
+    </TableRow>
+  );
   return (
-    <NumbersTable columns={[shared("model"), t("spent"), t("budget")]}>
-      {[...total, ...rows.filter((x) => x.model !== ALL_MODELS && x.budget !== null)].map((x) => (
-        <TableRow key={x.model} className={x.model === ALL_MODELS ? "font-bold" : undefined}>
-          {x.model === ALL_MODELS ? <TableCell className="break-keep whitespace-normal">{t("allModels")}<LeftOut models={x.without} /></TableCell> : <ModelCell name={x.model} />}
-          <TableCell className="break-keep whitespace-normal">
-            <Spent row={x} t={t} />
-          </TableCell>
-          <TableCell className="break-keep whitespace-normal">
-            {x.budget === null ? NOTHING : text.budget(x.budget, x.period)}
-            {x.period && <div className="text-xs font-normal text-muted-foreground">{x.raised_until ? person("onceUntil", { when: text.again(x.window) }) : tp("againAt", { when: text.again(x.window) })}</div>}
-          </TableCell>
-        </TableRow>
-      ))}
+    <NumbersTable columns={columns}>
+      {inTotal.map((x) => show(x, NOTHING))}
+      {outside.length > 0 && <OutsideLine columns={columns.length} />}
+      {outside.map((x) => show(x, <NoLimit />))}
     </NumbersTable>
   );
+}
+
+/** Said only of what the total leaves out: nothing else in the table says that it has no limit. */
+function NoLimit() {
+  return <span className="text-muted-foreground">{useTranslations("subjectLimits")("noLimit")}</span>;
 }
 
 function ModelCell({ name }: { name: string }) {
   return <TableCell className="font-mono text-xs leading-5">{name}</TableCell>;
 }
 
-/** TPM and RPM over all models together, then per model. What is not limited is left out. */
-function RateParts({ total, totalHint, without, models, modelsHint }: { total: Rate; totalHint?: string; without?: string[]; models: ({ model: string } & Rate)[]; modelsHint?: string }) {
+/** TPM and RPM over all models together, then per model. What is not limited is left out, unless the total leaves it out. */
+function RateParts({ total, totalHint, without = [], models, modelsHint }: { total: Rate; totalHint?: string; without?: string[]; models: ({ model: string } & Rate)[]; modelsHint?: string }) {
   const t = useTranslations("modelRateLimits");
   const ofTotal = kindsSet([total]);
-  const ofModels = kindsSet(models);
+  const [beside, outside] = apart(models, ofTotal.length ? without : []);
+  const ofModels = kindsSet(outside.length ? [...models, total] : models);
+  const columns = [t("model"), ...ofModels.map((x) => x.toUpperCase())];
+  const show = (x: { model: string } & Rate, nothing: React.ReactNode) => (
+    <TableRow key={x.model}>
+      <ModelCell name={x.model} />
+      {ofModels.map((kind) => (
+        <TableCell key={kind}>{x[kind]?.toLocaleString() ?? nothing}</TableCell>
+      ))}
+    </TableRow>
+  );
   return (
     <>
       {ofTotal.length > 0 && (
@@ -267,20 +296,14 @@ function RateParts({ total, totalHint, without, models, modelsHint }: { total: R
               ))}
             </TableRow>
           </NumbersTable>
-          <LeftOut models={without} />
         </Part>
       )}
       {ofModels.length > 0 && (
         <Part title={t("ratesPerModel")} hint={modelsHint}>
-          <NumbersTable columns={[t("model"), ...ofModels.map((x) => x.toUpperCase())]}>
-            {models.map((x) => (
-              <TableRow key={x.model}>
-                <ModelCell name={x.model} />
-                {ofModels.map((kind) => (
-                  <TableCell key={kind}>{x[kind]?.toLocaleString() ?? NOTHING}</TableCell>
-                ))}
-              </TableRow>
-            ))}
+          <NumbersTable columns={columns}>
+            {beside.map((x) => show(x, NOTHING))}
+            {outside.length > 0 && <OutsideLine columns={columns.length} />}
+            {outside.map((x) => show(x, <NoLimit />))}
           </NumbersTable>
         </Part>
       )}
@@ -340,10 +363,11 @@ export function MyRateLimits() {
   const t = useTranslations("modelRateLimits");
   const { rate, withTeamKeys, without } = useMyTotalRate();
   const models = limitsOfUser(useMyRateLimits().data ?? []);
+  const callable = useMayCall();
   if (!kindsSet([rate, ...models]).length) return null;
   return (
     <SubjectCard testId="rate-limits" title={t("limits")} hint={!withTeamKeys && t("mineHint")}>
-      <RateParts total={rate} totalHint={withTeamKeys ? t("allMineHint") : undefined} without={without} models={models} modelsHint={withTeamKeys ? t("mineHint") : undefined} />
+      <RateParts total={rate} totalHint={withTeamKeys ? t("allMineHint") : undefined} without={without.filter(callable)} models={models} modelsHint={withTeamKeys ? t("mineHint") : undefined} />
     </SubjectCard>
   );
 }
@@ -352,6 +376,7 @@ export function MyRateLimits() {
 export function MyBudgets() {
   const t = useTranslations("modelBudgets");
   const query = useMyBudgets();
+  const callable = useMayCall();
   if (query.isError)
     return (
       <p role="alert" className="text-sm text-destructive">
@@ -363,7 +388,7 @@ export function MyBudgets() {
   const total = mine.models.find((x) => x.model === ALL_MODELS);
   return (
     <SubjectCard testId="my-budgets" title={t("title")} hint={`${t("mineHint")} ${t("late")}`}>
-      <BudgetTable rows={mine.models} />
+      <BudgetTable rows={mine.models} mayCall={callable} />
       {total && <AskForBudget total={total} />}
     </SubjectCard>
   );

@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, canTakeOut, changedRate, changesOf, leavesOut, limitsText, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, canTakeOut, changedRate, changesOf, leftOut, limitsText, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
@@ -266,14 +266,26 @@ test("only models can be taken out, and only of the total of people", () => {
 
 test("a model outside the total has a row, also without any limit", () => {
   assert.deepEqual(listedRows([...marked, row("C")]).map((x) => x.model), ["*", "A", "B"]);
+  // The total of a key leaves out what is marked for its owner, not for the key.
+  assert.deepEqual(listedRows([row("*", { without: ["B"] }), row("A"), row("B")]).map((x) => x.model), ["*", "B"]);
 });
 
-test("a table leaves models out as soon as one is ticked", () => {
-  assert.equal(leavesOut([row("*", { without: [] }), row("A")]), false);
-  assert.equal(leavesOut([row("*", { without: ["B"] }), row("A")]), true);
-  assert.equal(leavesOut([row("*"), row("A", { outside_total: true })]), true);
-  assert.equal(leavesOut([row("*"), row("A")], { A: { outside: true } }), true);
-  assert.equal(leavesOut([row("*", { without: ["A"] }), row("A", { outside_total: true })], { "*": { outside: false }, A: { outside: false } }), false);
+test("the models that the total leaves out stand apart, and change place as soon as that is chosen", () => {
+  const names = (rows, values) => leftOut(rows, values).map((x) => x.model);
+  assert.deepEqual(names(marked), ["B"]);
+  assert.deepEqual(names(marked, startEdit(marked).values), ["B"]);
+  assert.deepEqual(names(marked, typing(marked, "A", { outside: true }).values), ["A", "B"]);
+  assert.deepEqual(names(marked, typing(marked, "B", { outside: false }).values), []);
+  // What applies without the subject's own values decides once these are given up.
+  assert.deepEqual(names(marked, typing(marked, "B", { reset: true }).values), []);
+  const own = [row("*"), row("A", { other_outside_total: true })];
+  assert.deepEqual(names(own), []);
+  assert.deepEqual(names(own, typing(own, "A", { reset: true }).values), ["A"]);
+  // Nobody can choose it for a key.
+  const ofKey = [row("*", { without: ["B"] }), row("A"), row("B")];
+  assert.deepEqual(names(ofKey), ["B"]);
+  assert.deepEqual(names(ofKey, startEdit(ofKey).values), ["B"]);
+  assert.deepEqual(names([row("*", { without: [] }), row("A")]), []);
 });
 
 test("a rate is said without what has no limit", () => {

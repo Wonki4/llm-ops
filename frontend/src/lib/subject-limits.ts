@@ -244,14 +244,20 @@ export function litellmBudget(row: LimitRow): LitellmBudget | null {
 /** Only personal keys have a total that can leave a model out. */
 export const canTakeOut = ({ scope }: Pick<LimitsTable, "scope">, { model }: LimitRow) => model !== ALL_MODELS && (scope === "user" || scope === "group");
 
-/** All models together, and each model something is set for. An own "no limit" is, as it keeps the default from applying. */
+/** All models together, each model something is set for, and what the total leaves out. An own "no limit" is set, as it keeps the default from applying. */
 export function listedRows(rows: LimitRow[]): LimitRow[] {
-  return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || row.outside_total || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
+  const outside = leftOut(rows);
+  return rows.filter((row) => row.model === ALL_MODELS || row.own_budget || row.own_rate || outside.includes(row) || [row.budget, row.tpm, row.rpm, row.litellm].some((x) => x !== null));
 }
 
-/** Whether the total of all models leaves any out, by the table or by what is ticked while it is edited. */
-export function leavesOut([total, ...models]: LimitRow[], typed?: Record<string, { outside: boolean }>): boolean {
-  return typed ? Object.values(typed).some((row) => row.outside) : !!total.without?.length || models.some((row) => row.outside_total);
+/** The models that the total of all models leaves out, by the table or by what is chosen while it is edited. */
+export function leftOut([total, ...models]: LimitRow[], drafts?: Record<string, RowDraft>): LimitRow[] {
+  return models.filter((row) => {
+    const draft = drafts?.[row.model];
+    const marked = draft ? (draft.reset ? row.other_outside_total : draft.outside) : row.outside_total;
+    // The total of a key goes by the marks of its owner, which the rows of the key do not have.
+    return marked || (!row.outside_total && !!total.without?.includes(row.model));
+  });
 }
 
 /** A rate in words, without what has no limit. */

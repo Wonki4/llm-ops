@@ -19,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useEndRaise, useLimitsTable, useSaveLimits, useSaveRaise } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, leavesOut, limitsText, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, leftOut, limitsText, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -44,24 +44,23 @@ export function Cell({ name, className, children }: { name: string; className?: 
 
 export const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
 
-const FEW_NAMES = 3;
-
-/** Below a total: the models that it leaves out. Many are counted, and named once asked. */
-export function LeftOut({ models = [] }: { models?: string[] }) {
+/** The line above the models that the total leaves out. */
+export function OutsideLine({ columns, className }: { columns: number; className?: string }) {
   const t = useTranslations("subjectLimits");
-  const [all, setAll] = useState(false);
-  if (!models.length) return null;
-  const many = models.length > FEW_NAMES;
   return (
-    <div className="text-xs font-normal text-muted-foreground">
-      {many && (
-        <button type="button" aria-expanded={all} className="text-primary hover:underline" onClick={() => setAll(!all)}>
-          {t("withoutMany", { count: models.length })}
-        </button>
-      )}
-      {(!many || all) && <p className="wrap-anywhere">{many ? models.join(", ") : t("without", { models: models.join(", ") })}</p>}
-    </div>
+    <TableRow className={cn("bg-muted/60 hover:bg-muted/60", className)}>
+      <TableCell colSpan={columns} className={cn("break-keep whitespace-normal", className)}>
+        <span className="mr-2 font-medium">{t("outside")}</span>
+        <span className="inline-block text-xs text-muted-foreground">{t("outsideHint")}</span>
+      </TableCell>
+    </TableRow>
   );
+}
+
+/** The rows of a table: first what counts in the total. It is one list, so that a row keeps its inputs when it changes sides. */
+function inTwoParts(rows: LimitRow[], outside: LimitRow[], columns: number, show: (row: LimitRow) => React.ReactNode) {
+  const [inTotal, apart] = [rows.filter((row) => !outside.includes(row)), rows.filter((row) => outside.includes(row))];
+  return [...inTotal.map(show), apart.length > 0 && <OutsideLine key="*outside" columns={columns} className="max-sm:block" />, ...apart.map(show)];
 }
 
 /** The access group a value comes from. */
@@ -87,7 +86,6 @@ function RowName({ row, table, editing }: { row: LimitRow; table: LimitsTable; e
     return (
       <>
         <p>{t("allModels")}</p>
-        <LeftOut models={row.without} />
         {isPerson(table) && (editing || row.litellm?.tpm || row.litellm?.rpm) && <Note>{t("countsTeamKeys")}</Note>}
       </>
     );
@@ -102,11 +100,6 @@ function RowName({ row, table, editing }: { row: LimitRow; table: LimitsTable; e
       {!row.usable && (
         <Badge variant="outline" className="ml-2 font-sans" title={t("notUsableHint")}>
           {t("notUsable")}
-        </Badge>
-      )}
-      {!editing && row.outside_total && (
-        <Badge variant="outline" className="ml-2 font-sans" title={t("outsideHint")}>
-          {t("outside")}
         </Badge>
       )}
     </p>
@@ -226,7 +219,6 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   const isGroup = table.scope === "group";
   const resetName = t(isGroup ? "resetGroup" : isPerson(table) ? "resetPerson" : table.scope === "team_user" && table.user_id ? "resetToCommon" : "reset");
   const samePeriod = (draft.reset ? row.other_period : periodOf(draft.period)) === row.period;
-  const outside = draft.reset ? row.other_outside_total : draft.outside;
   const without = (value: number | null) => value?.toLocaleString() ?? "";
   // The group is named as long as its value stands there.
   const from = (cell: "budget" | "tpm" | "rpm", group: string | null) => <From group={draft.reset || draft[cell] !== without(row[cell]) ? null : group} />;
@@ -248,19 +240,17 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1 sm:pt-3.5">
         <div className="sm:min-w-28">
           <RowName row={row} table={table} editing />
+          {canTakeOut(table, row) && !draft.reset && (
+            <Button type="button" variant="outline" size="sm" className="mt-1 mr-1 h-6 px-2 text-xs font-normal" aria-label={`${name} ${t(draft.outside ? "putBack" : "takeOut")}`} onClick={() => change({ outside: !draft.outside })}>
+              {t(draft.outside ? "putBack" : "takeOut")}
+            </Button>
+          )}
           {!isDefault && !raised && canGiveUp(row) && (
             <Button type="button" variant="ghost" size="sm" className="-ml-2 h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
               {draft.reset ? tc("cancel") : resetName}
             </Button>
           )}
           {isGroup && draft.reset && <Note>{t("resetGroupHint")}</Note>}
-          {canTakeOut(table, row) && (
-            <label className="flex w-fit items-center gap-1.5 py-0.5 text-xs break-keep has-disabled:text-muted-foreground">
-              <input type="checkbox" checked={outside} disabled={draft.reset} aria-label={`${name} ${t("takeOut")}`} onChange={(e) => change({ outside: e.target.checked })} />
-              {t("takeOut")}
-            </label>
-          )}
-          {outside && canTakeOut(table, row) && <Note>{t("outsideHint")}</Note>}
         </div>
       </TableCell>
       {hasSpend && (
@@ -377,6 +367,7 @@ function RaiseForm({ table, path, title, choice, onSaved, onCancel }: { table: L
   const t = useTranslations("subjectLimits");
   const tc = useTranslations("common");
   const rows = raisableRows(table.rows);
+  const outside = leftOut(table.rows);
   const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(rows.flatMap((row) => (row.raise ? [[row.model, row.raise.budget.toLocaleString("en-US")]] : []))));
   const save = useSaveRaise(path, () => {
     toast.success(t("raiseSaved"));
@@ -405,7 +396,7 @@ function RaiseForm({ table, path, title, choice, onSaved, onCancel }: { table: L
             </TableRow>
           </TableHeader>
           <TableBody className="max-sm:block">
-            {rows.map((row) => (
+            {inTwoParts(rows, outside, columns.length, (row) => (
               <RaisedRow key={row.model} row={row} table={table} path={path} typed={typed[row.model] ?? ""} bad={bad.includes(row.model)} onType={(text) => setTyped((all) => ({ ...all, [row.model]: text }))} />
             ))}
           </TableBody>
@@ -462,15 +453,15 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
     done();
   });
 
-  const [total, ...listed] = edit?.rows ?? listedRows(table.rows);
+  const rows = edit?.rows ?? listedRows(table.rows);
+  const [total, ...listed] = rows;
+  const outside = leftOut(rows, edit?.values);
   const hasSpend = total.spent !== null;
   const bad = edit ? badCells(edit) : [];
   const changes = edit && !bad.length ? changesOf(edit) : [];
   const addable = table.rows.filter((x) => x.usable && x.model !== ALL_MODELS && !listed.some((y) => y.model === x.model));
   const asked = listed.length > MANY ? search.trim().toLowerCase() : "";
   const shown = listed.filter((x) => x.model.toLowerCase().includes(asked));
-  // What LiteLLM counts, it counts over all models, also those outside the total.
-  const isLeftOut = leavesOut(table.rows, edit?.values);
   const ofPerson = isPerson(table) ? limitsText(table.rows[0].litellm) : "";
   const inherited = table.rows.some((x) => (!x.own_budget && (x.budget !== null || x.outside_total)) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
 
@@ -526,7 +517,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
             </TableRow>
           </TableHeader>
           <TableBody className="max-sm:block">
-            {[total, ...shown].map((row) =>
+            {inTwoParts([total, ...shown], outside, columns.length, (row) =>
               edit ? (
                 <EditedRow
                   key={row.model}
@@ -545,8 +536,9 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
         </Table>
       </div>
       {table.left_out.length > 0 && <Note>{t("keyTotalHint")}</Note>}
-      {ofPerson && isLeftOut && <Note>{t("perPersonHint", { rate: ofPerson })}</Note>}
-      {table.per_key && isLeftOut && (
+      {/* What LiteLLM counts, it counts over all models, also those outside the total. */}
+      {ofPerson && outside.length > 0 && <Note>{t("perPersonHint", { rate: ofPerson })}</Note>}
+      {table.per_key && outside.length > 0 && (
         <Note>
           {t.rich("perKeyHint", {
             tpm: table.per_key.tpm.toLocaleString(),
