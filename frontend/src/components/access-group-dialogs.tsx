@@ -11,10 +11,12 @@ import {
   useCreateAccessGroup,
   useMembersAmong,
   usePreviewAccessGroupUsers,
+  usePreviewRemoval,
+  useRemoveAccessGroupUsers,
   useUpdateAccessGroup,
 } from "@/hooks/use-api";
 import type { AccessGroup, AccessGroupCatalogModel, AccessGroupGrantResult } from "@/types";
-import { normalizeUserId, splitPastedIds } from "@/lib/access-group-ids";
+import { normalizeUserId, removalOf, splitPastedIds } from "@/lib/access-group-ids";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -201,6 +203,12 @@ export function AddUsersDialog({
 
 const NAMED = 20;
 
+/** The first of many, and how many more there are. */
+function useFew() {
+  const t = useTranslations("accessGroups");
+  return (ids: (string | null)[]) => ids.slice(0, NAMED).join(", ") + (ids.length > NAMED ? ` ${t("andMore", { count: ids.length - NAMED })}` : "");
+}
+
 function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) {
   const t = useTranslations("accessGroups");
   const tc = useTranslations("common");
@@ -236,9 +244,7 @@ function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) 
   const among = useMembersAmong(group, [...results.map((u) => u.user_id), ...(typedIsUnknown ? [typedId] : [])]);
   const isMember = (userId: string) => !!among.data?.includes(userId);
   const typedIsNew = typedIsUnknown && !among.isFetching && !picked.has(typedId) && !isMember(typedId);
-  /** The first of many, and how many more there are. */
-  const few = (ids: (string | null)[]) =>
-    ids.slice(0, NAMED).join(", ") + (ids.length > NAMED ? ` ${t("andMore", { count: ids.length - NAMED })}` : "");
+  const few = useFew();
 
   function loadPaste() {
     const ids = splitPastedIds(pasteText);
@@ -392,6 +398,107 @@ function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) 
         <Button onClick={save} disabled={add.isPending || picked.size === 0} data-testid="access-group-add-save">
           {add.isPending && <Loader2 className="size-3.5 animate-spin" />}
           {t("addButton", { count: picked.size })}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+// ─── take many out ──────────────────────────────────────────────────────────
+
+/** Take a pasted list of people out of a group. What it does is shown before it is done. */
+export function RemoveUsersDialog({
+  open, onOpenChange, group,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  group: string;
+}) {
+  const t = useTranslations("accessGroups");
+  // Whoever closes it meanwhile would not learn who could not be removed.
+  const [removing, setRemoving] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={(open) => !removing && onOpenChange(open)}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("removeManyTitle", { name: group })}</DialogTitle>
+          <DialogDescription className="break-keep">{t("removeManyHint")}</DialogDescription>
+        </DialogHeader>
+        <RemoveUsersForm group={group} onRemoving={setRemoving} onDone={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RemoveUsersForm({ group, onRemoving, onDone }: { group: string; onRemoving: (yes: boolean) => void; onDone: () => void }) {
+  const t = useTranslations("accessGroups");
+  const tc = useTranslations("common");
+  const few = useFew();
+  const [text, setText] = useState("");
+  const [failed, setFailed] = useState(0);
+  const preview = usePreviewRemoval();
+  const remove = useRemoveAccessGroupUsers();
+  const busy = preview.isPending || remove.isPending;
+  const found = preview.data && removalOf(preview.data);
+  const error = preview.error ?? remove.error;
+
+  // What was found is only about the list as it was then.
+  function change(value: string) {
+    setText(value);
+    setFailed(0);
+    preview.reset();
+    remove.reset();
+  }
+
+  function save() {
+    if (!found) return;
+    onRemoving(true);
+    remove.mutate({ group, user_ids: found.going }, {
+      onSettled: () => onRemoving(false),
+      onSuccess: (rows) => {
+        const done = removalOf(rows);
+        if (done.going.length) toast.success(t("removedMany", { count: done.going.length }));
+        if (!done.failed.length) return onDone();
+        change(done.failed.join("\n"));
+        setFailed(done.failed.length);
+      },
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      {failed > 0 && <p role="alert" className="text-sm break-keep text-destructive">{t("removeManyFailed", { count: failed })}</p>}
+      <div className="space-y-2">
+        <textarea
+          value={text}
+          onChange={(e) => change(e.target.value)}
+          placeholder={t("pastePlaceholder")}
+          aria-label={t("removeManyList")}
+          rows={6}
+          disabled={busy}
+          autoFocus
+          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+          data-testid="access-group-remove-paste"
+        />
+        <Button size="sm" variant="outline" onClick={() => preview.mutate({ group, user_ids: splitPastedIds(text) })} disabled={busy || !splitPastedIds(text).length} data-testid="access-group-remove-check">
+          {preview.isPending && <Loader2 className="size-3.5 animate-spin" />}
+          {t("removeManyCheck")}
+        </Button>
+      </div>
+      {found && (
+        <div role="status" className="space-y-1 text-sm break-keep" data-testid="access-group-remove-summary">
+          <p className="font-medium">{found.going.length ? t("removeManyGoing", { count: found.going.length }) : t("removeManyNobody")}</p>
+          {found.withoutAccess > 0 && <p className="text-amber-700 dark:text-amber-400">{t("removeManyWithoutAccess", { count: found.withoutAccess })}</p>}
+          {found.notMember.length > 0 && <p className="break-words text-muted-foreground">{t("removeManyNotMember", { count: found.notMember.length, users: few(found.notMember) })}</p>}
+          {found.invalid.length > 0 && <p className="break-words text-destructive">{t("pasteInvalid", { inputs: few(found.invalid) })}</p>}
+        </div>
+      )}
+      {error && <p role="alert" className="text-sm text-destructive">{errorText(error, t("removeFailed"))}</p>}
+      <DialogFooter>
+        <Button variant="outline" onClick={onDone} disabled={remove.isPending}>{tc("cancel")}</Button>
+        <Button variant="destructive" onClick={save} disabled={busy || !found?.going.length} data-testid="access-group-remove-save">
+          {remove.isPending && <Loader2 className="size-3.5 animate-spin" />}
+          {found?.going.length ? t("removeManyButton", { count: found.going.length }) : t("remove")}
         </Button>
       </DialogFooter>
     </div>

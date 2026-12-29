@@ -24,8 +24,9 @@ from app.clients.litellm import LiteLLMClient
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
-from app.services.access_group_settings import GROUP, groups_of
+from app.services.access_group_settings import GROUP, granted_to
 from app.services.budget_periods import DAY, HOURS, MONTH, MOST_DAYS, WEEK, Window, counts_days, is_period, window
+from app.services.group_values import largest, parts
 from app.services.litellm_totals import (
     NO_BUDGET,
     NO_RATE,
@@ -43,15 +44,19 @@ from app.services.litellm_totals import (
     write_totals,
 )
 from app.services.member_budget_boost import active_boost
-from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, spent_in
+from app.services.model_budgets import ALL_MODELS, DOLLAR, Subject, dollars, in_total, spent_in
 from app.services.model_prices import has_price
 from app.services.model_rate_limits import Served, served_models
 from app.services.personal_access import ALL_PROXY_MODELS, access_groups_from_model_info, expand_grant
+from app.services.personal_raises import Raise, drop_raises, put_raise, raises_of
+from app.services.portal_keys import default_rate_limits, hold_only_gateway, is_only_gateway
 
 logger = logging.getLogger(__name__)
 
 _ALL_TEAM_MODELS = "all-team-models"
 _RAISED = "The total budget cannot be changed while it is raised for a time. Cancel the raise first."
+_NOT_OUTSIDE = "Only people and access groups can have models outside the total"
+_TOTAL_OUTSIDE = "The total of all models cannot be outside itself"
 
 
 class Change(BaseModel):
@@ -62,13 +67,14 @@ class Change(BaseModel):
     period: str | None = None  # of the budget. Not sent, it stays, and a new budget is for a month.
     tpm: int | None = Field(None, ge=1, lt=NO_RATE)
     rpm: int | None = Field(None, ge=1, lt=NO_RATE)
+    outside_total: bool | None = None  # whether the total of all models leaves the model out. None: as it is.
     reset: bool = False  # remove the subject's own values
 
     @model_validator(mode="after")
     def _says_something(self) -> "Change":
         if ("tpm" in self.model_fields_set) != ("rpm" in self.model_fields_set):
             raise ValueError("tpm and rpm are one limit, send both")
-        if self.reset == (self.has_budget or self.has_rate):
+        if self.reset == (self.has_budget or self.has_rate or self.outside_total is not None):
             raise ValueError("send either values or reset")
         if "period" in self.model_fields_set and not self.has_budget:
             raise ValueError("send a period with its budget")
@@ -95,14 +101,19 @@ class Found(NamedTuple):
     own: Any = None
     other: Any = None  # what applies without the own rule
 
+    @property
+    def applied(self) -> Any:
+        return self.own or self.other
 
-def _line(subject: Subject, groups: Iterable[str]) -> list[Subject]:
-    """The subject and those whose rules apply to it without its own, the closest first."""
-    line = [subject]
-    if subject.scope == "team_user" and subject.user_id:
-        line.append(Subject("team_user", subject.team_id))
-    if subject.scope == "user" and subject.user_id:
-        line += [Subject(GROUP, name) for name in groups]
+
+def outside_total(budgets: Mapping[str, Found]) -> frozenset[str]:
+    """The models a person's total leaves out, by the budget that applies to each."""
+    return frozenset(model for model, found in budgets.items() if found.applied and found.applied.outside_total)
+
+
+def _behind(subject: Subject) -> list[Subject]:
+    """Those whose rules apply to the subject without its own and without a group's, the closest first."""
+    line = [Subject("team_user", subject.team_id)] if subject.scope == "team_user" and subject.user_id else []
     if any(subject[1:]):
         # The values of a group are for each person in it.
         line.append(Subject("user" if subject.scope == GROUP else subject.scope))
@@ -118,23 +129,44 @@ async def rules_of(
 ) -> dict[Subject, dict[str, Found]]:
     """For each subject and model its own rule, and the one that applies without it.
 
-    ``groups`` are the access groups of the people among the subjects, by user, the first one first.
+    ``groups`` are the access groups of the people among the subjects, by user. The largest value of theirs applies.
     """
-    lines = {subject: _line(subject, (groups or {}).get(subject.user_id, ())) for subject in subjects}
+    subjects, in_groups = list(subjects), defaultdict(list)
+    for subject in subjects:
+        if subject.scope == "user" and subject.user_id:
+            in_groups[subject] = [Subject(GROUP, name) for name in (groups or {}).get(subject.user_id, ())]
     names = tuple_(table.scope, table.team_id, table.user_id, table.key_hash)
-    where = [names.in_({tuple(s) for line in lines.values() for s in line})]
+    asked = {tuple(s) for subject in subjects for s in (subject, *in_groups[subject], *_behind(subject))}
+    where = [names.in_(asked)]
     if model is not None:
         where.append(table.model == model)
     by_model: dict[str, dict[Subject, R]] = defaultdict(dict)
     for rule in await db.scalars(select(table).where(*where).execution_options(populate_existing=True)):
         by_model[rule.model][Subject(rule.scope, rule.team_id, rule.user_id, rule.key_hash)] = rule
+
+    outside = await groups_outside(db, model) if table is RateLimit and any(in_groups.values()) else {}
+
+    def other(subject: Subject, name: str) -> Any:
+        rules = by_model[name]
+        if of_groups := [rules[s] for s in in_groups[subject] if s in rules]:
+            return largest(of_groups, outside.get(name, ()))
+        return next((rules[s] for s in _behind(subject) if s in rules), None)
+
     return {
-        subject: {
-            name: Found(rules.get(subject), next((rules[s] for s in line[1:] if s in rules), None))
-            for name, rules in by_model.items()
-        }
-        for subject, line in lines.items()
+        subject: {name: Found(rules.get(subject), other(subject, name)) for name, rules in by_model.items()}
+        for subject in subjects
     }
+
+
+async def groups_outside(db: AsyncSession, model: str | None = None) -> dict[str, set[str]]:
+    """The access groups that take a model out of the total of the people in them, by model."""
+    where = [Budget.scope == GROUP, Budget.outside_total]
+    if model is not None:
+        where.append(Budget.model == model)
+    found = defaultdict(set)
+    for name, group in await db.execute(select(Budget.model, Budget.team_id).where(*where)):
+        found[name].add(group)
+    return found
 
 
 async def _put(db: AsyncSession, table: type[R], subject: Subject, model: str, values: dict) -> None:
@@ -207,13 +239,12 @@ def window_of(rule: Budget | None, at: datetime) -> Window:
     return window(rule.period, rule.since, at) if period_of(rule) else window(MONTH, None, at)
 
 
-def _group_of(found: Found) -> str | None:
-    """The access group whose value applies."""
-    return found.other.team_id if found.own is None and found.other and found.other.scope == GROUP else None
+def _group_of(rule: Budget | RateLimit) -> str | None:
+    return rule.team_id if rule.scope == GROUP else None
 
 
 def _budget_of(found: Found, at: datetime) -> dict:
-    applied = found.own or found.other
+    applied = found.applied
     return {
         "budget": applied and dollars(applied.nanos),
         "period": period_of(applied),
@@ -221,19 +252,23 @@ def _budget_of(found: Found, at: datetime) -> dict:
         "own_budget": found.own is not None,
         "other_budget": found.other and dollars(found.other.nanos),
         "other_period": period_of(found.other),
-        "budget_from": _group_of(found),
+        "outside_total": bool(applied and applied.outside_total),
+        "other_outside_total": bool(found.other and found.other.outside_total),
+        "budget_from": _group_of(found.other) if found.own is None and found.other else None,
     }
 
 
 def _rate_of(found: Found) -> dict:
-    applied = found.own or found.other
+    applied = found.applied
+    tpm_from, rpm_from = map(_group_of, parts(found.other)) if found.own is None and found.other else (None, None)
     return {
         "tpm": applied and applied.tpm,
         "rpm": applied and applied.rpm,
         "own_rate": found.own is not None,
         "other_tpm": found.other and found.other.tpm,
         "other_rpm": found.other and found.other.rpm,
-        "rate_from": _group_of(found),
+        "tpm_from": tpm_from,
+        "rpm_from": rpm_from,
     }
 
 
@@ -321,12 +356,19 @@ async def _table(
 ) -> dict:
     for_many = not in_litellm(subject)
     served = await models_served(litellm)
-    groups = await groups_of(db, litellm_db, [subject.user_id]) if subject.scope == "user" and subject.user_id else {}
+    groups = await granted_to(litellm_db, [subject.user_id]) if subject.scope == "user" and subject.user_id else {}
     budgets = (await rules_of(db, Budget, [subject], groups=groups))[subject]
     rates = (await rules_of(db, RateLimit, [subject], groups=groups))[subject]
     boost = await active_boost(db, subject.team_id, subject.user_id) if now.common else None
+    raises = await raises_of(db, at, [subject.user_id]) if subject.scope == "user" and subject.user_id else {}
     nothing = Found()
     total = budgets.get(ALL_MODELS, nothing)
+    without, of_owner = outside_total(budgets), frozenset()
+    if subject.scope == "key" and now.owner and not now.team_id:
+        of_owner = outside_total(await budgets_of_person(db, litellm_db, now.owner))
+        applied = total.applied or rates.get(ALL_MODELS, nothing).applied
+        if applied and not applied.key_hash:  # A total that was set for one key is about everything the key does.
+            without = of_owner
     if for_many:
         total = _budget_of(total, at) | {"litellm": None}
     else:
@@ -340,8 +382,15 @@ async def _table(
 
     def spent_on(model: str, of_time: Window) -> float | None:
         by_model = spent.get((subject, of_time), {})
-        nanos = sum(by_model.values()) if model == ALL_MODELS else by_model.get(model, 0)
+        nanos = in_total(by_model, without) if model == ALL_MODELS else by_model.get(model, 0)
         return dollars(nanos) if counted else None
+
+    def raised(model: str, of_model: dict) -> dict | None:
+        rules, more = budgets.get(model, nothing), raises.get((subject.user_id, model))
+        applied = rules.own or rules.other
+        if not (more and applied and more.lifts(applied.nanos, of_model["window"])):
+            return None
+        return {"budget": dollars(more.nanos), "until": of_model["window"].shown()["end"]}
 
     usable = await _usable(litellm_db, subject, now, served)
     still = {model for found in (budgets, rates) for model, rules in found.items() if rules.own}
@@ -353,8 +402,10 @@ async def _table(
             "usable": True,
             "priced": True,
             "spent": spent_on(ALL_MODELS, total["window"]),
+            "without": [],
             **total_rate(now, rates.get(ALL_MODELS, nothing)),
             **total,
+            "raise": raised(ALL_MODELS, total),
         }
     ]
     for model in [*sorted(usable), *sorted(still - usable - {ALL_MODELS})]:
@@ -368,13 +419,21 @@ async def _table(
                 "spent": spent_on(model, of_model["window"]),
                 **_rate_of(rates.get(model, nothing)),
                 **of_model,
+                "raise": raised(model, of_model),
                 "litellm": old if any(v is not None for v in old.values()) else None,
             }
         )
+    per_key = None
+    if subject.scope in ("user", GROUP) and not await is_only_gateway(db):
+        per_key = dict(zip(("tpm", "rpm"), await default_rate_limits(db, None), strict=True))
+    listed = {row["model"] for row in rows}
+    rows[0]["without"] = sorted(without & listed)  # what the default says of a model nobody here can call is no news
     return {
         **subject._asdict(),
         "name": now.name,
         "boost": shown_boost(boost),
+        "left_out": sorted(of_owner),  # by the total of the person whose key it is
+        "per_key": per_key,  # what LiteLLM holds every personal key to besides, over all models
         "rows": rows,
     }
 
@@ -392,10 +451,27 @@ def _next_window(period: str, before: Window, at: datetime, held: Window | None 
     return before if goes_on else window(period, None, at)
 
 
-def _stored(nanos: int | None, of_time: Window) -> dict:
+def _stored(nanos: int | None, of_time: Window, outside: bool = False) -> dict:
     """The columns of a rule. "No limit" has no period."""
     period = MONTH if nanos is None else of_time.period
-    return {"nanos": nanos, "period": period, "since": of_time.start.date() if counts_days(period) else None}
+    since = of_time.start.date() if counts_days(period) else None
+    return {"nanos": nanos, "period": period, "since": since, "outside_total": outside}
+
+
+def _whole(change: Change, row: dict) -> Change:
+    """What is saved with a budget that is, or was, outside the total: every value that is shown beside it.
+
+    What came from a group or the default becomes the row's own, and nothing that changes there later can stop
+    the model. Without the mark the values stay for the same reason: they are what the person looked at.
+    """
+    if change.reset or not (change.outside_total or row["outside_total"]):
+        return change
+    if not change.has_budget and change.outside_total is None:
+        return change  # only TPM and RPM, which are not what takes it out
+    shown = {} if change.has_rate else {"tpm": row["tpm"], "rpm": row["rpm"]}
+    if not change.has_budget:
+        shown["budget"] = None if row["budget"] is None else Decimal(str(row["budget"]))
+    return change.model_copy(update=shown)
 
 
 def _reason(error: Exception) -> str:
@@ -412,8 +488,13 @@ async def save_rows(
     changes: Iterable[Change],
     by: str,
     email: str | None = None,
+    *,
+    keeps_raise: bool = False,
 ) -> None:
-    """All rows are saved or none. The totals go to LiteLLM as well, before anything counts here."""
+    """All rows are saved or none. The totals go to LiteLLM as well, before anything counts here.
+
+    A new budget of a person ends what was more for a period only, unless that is to go on: ``keeps_raise``.
+    """
     at, now = datetime.now(UTC), await _now(litellm_db, subject)
     if now is None:
         raise HTTPException(status_code=404, detail="Not found in LiteLLM")
@@ -428,32 +509,50 @@ async def save_rows(
     total = changes.get(ALL_MODELS)
     if total and table["boost"] and (total.reset or total.has_budget):
         raise HTTPException(status_code=409, detail=_RAISED)
+    await _keep_everybody_held(db, subject, total)
+
+    for change in sent:
+        if change.outside_total is not None and (change.model == ALL_MODELS or subject.scope not in ("user", GROUP)):
+            detail = _TOTAL_OUTSIDE if change.model == ALL_MODELS else _NOT_OUTSIDE
+            raise HTTPException(status_code=422, detail=detail)
 
     stamp = {"updated_by": by}
     is_each_member = subject == Subject("team_user", subject.team_id) and in_litellm(subject)
     budgets_beside, rates_beside = await _in_other_groups(db, subject)
     windows: dict[str, Window] = {}
-    for model, change in changes.items():
+    for model, asked in changes.items():
         row = rows[model]
+        change = _whole(asked, row)
+        outside = row["outside_total"] if change.outside_total is None else change.outside_total
         held = now.window(at) if model == ALL_MODELS and keeps_budget(subject) else UNCHANGED
         windows[model] = _next_window(change.period or row["period"] or MONTH, row["window"], at, held)
         # "No limit" is only worth a rule where something else would apply without it.
-        budget_behind = row["other_budget"] is not None or model in budgets_beside
+        budget_behind = row["other_budget"] is not None or row["other_outside_total"] or model in budgets_beside
         rate_behind = (row["other_tpm"], row["other_rpm"]) != (None, None) or model in rates_beside
+        if outside and (change.has_budget or row["own_budget"]):
+            # Outside the total nothing else holds, so a value that comes later must not either.
+            budget_behind = rate_behind = True
         if change.reset or (change.has_budget and change.budget is None and not budget_behind):
             await _drop(db, Budget, subject, model)
         elif change.has_budget:
             nanos = None if change.budget is None else int(change.budget * DOLLAR)
             if model == ALL_MODELS and is_each_member:
                 await _keep_members_budgets(db, litellm_db, subject, by, at)
-            await _put(db, Budget, subject, model, _stored(nanos, windows[model]) | stamp)
+            await _put(db, Budget, subject, model, _stored(nanos, windows[model], outside) | stamp)
         if change.reset or (change.has_rate and (change.tpm, change.rpm) == (None, None) and not rate_behind):
             await _drop(db, RateLimit, subject, model)
         elif change.has_rate:
             if model == ALL_MODELS and is_each_member:
                 await _keep_members_rates(db, litellm_db, subject, by)
             await _put(db, RateLimit, subject, model, {"tpm": change.tpm, "rpm": change.rpm} | stamp)
+    if subject.scope == "user" and subject.user_id and not keeps_raise:
+        await drop_raises(db, subject.user_id, [c.model for c in changes.values() if c.reset or c.has_budget])
     if total and in_litellm(subject):
+        given = _for_litellm(subject, total, rows[ALL_MODELS])
+        if subject.scope == "user" and await is_only_gateway(db):
+            # What LiteLLM still has would hold the person beside the new one.
+            unchanged = now.rate == (None, None) or not (total.reset or total.has_rate)
+            given = {"rate": UNCHANGED if unchanged else (None, None)}
         try:
             await write_totals(
                 litellm,
@@ -464,13 +563,42 @@ async def save_rows(
                 window=windows[ALL_MODELS],
                 raised=await _only_raised(db, subject) if is_each_member else (),
                 own_rates=await _with_own_rates(db, subject) if is_each_member else (),
-                **_for_litellm(subject, total, rows[ALL_MODELS]),
+                **given,
             )
         except httpx.HTTPError as error:
             logger.warning("LiteLLM did not take the total of %s", subject, exc_info=True)
             await db.rollback()
             raise HTTPException(status_code=502, detail=_reason(error)) from error
     await db.commit()
+
+
+async def budgets_of_person(db: AsyncSession, litellm_db: AsyncSession, user_id: str) -> dict[str, Found]:
+    person, groups = Subject("user", user_id=user_id), await granted_to(litellm_db, [user_id])
+    return (await rules_of(db, Budget, [person], groups=groups))[person]
+
+
+async def applied_budget(db: AsyncSession, litellm_db: AsyncSession, user_id: str) -> Budget | None:
+    """The rule over all models that counts for a person, without what is raised for a period."""
+    found = (await budgets_of_person(db, litellm_db, user_id)).get(ALL_MODELS, Found())
+    return found.own or found.other
+
+
+async def raise_budgets(
+    db: AsyncSession, litellm_db: AsyncSession, user_id: str, amounts: Mapping[str, Decimal], by: str
+) -> None:
+    """More for one person on each of these models, until the period of the budget ends. The caller commits."""
+    at, budgets, raises = datetime.now(UTC), await budgets_of_person(db, litellm_db, user_id), {}
+    for model, amount in amounts.items():
+        found = budgets.get(model, Found())
+        applied, name = found.own or found.other, "all models" if model == ALL_MODELS else model
+        if applied is None or applied.nanos is None:
+            raise HTTPException(status_code=409, detail=f"There is no budget to raise for {name}")
+        raises[model] = Raise(int(amount * DOLLAR), applied.period, window_of(applied, at).end)
+        if raises[model].nanos <= applied.nanos:
+            detail = f"The budget for {name} is ${dollars(applied.nanos):,.2f} already. A raise must be more."
+            raise HTTPException(status_code=422, detail=detail)
+    for model, new in raises.items():
+        await put_raise(db, user_id, model, new, by)
 
 
 async def _in_other_groups(db: AsyncSession, subject: Subject) -> tuple[set[str], set[str]]:
@@ -539,6 +667,19 @@ async def _keep_members_rates(db: AsyncSession, litellm_db: AsyncSession, each: 
         if now.own_rate:
             tpm, rpm = now.rate
             await _put(db, RateLimit, member, ALL_MODELS, {"tpm": tpm, "rpm": rpm, "updated_by": by})
+
+
+_BOTH_NEEDED = (
+    "Only the gateway counts TPM and RPM of personal keys, so everybody needs both. "
+    "Let LiteLLM count them again before you take one away."
+)
+
+
+async def _keep_everybody_held(db: AsyncSession, subject: Subject, total: Change | None) -> None:
+    """Without TPM and RPM in LiteLLM the default is what holds those who have no others."""
+    takes_away = total and (total.reset or (total.has_rate and None in (total.tpm, total.rpm)))
+    if takes_away and subject == Subject("user") and await hold_only_gateway(db):
+        raise HTTPException(status_code=409, detail=_BOTH_NEEDED)
 
 
 def _for_litellm(subject: Subject, total: Change, row: dict) -> dict:
@@ -644,8 +785,11 @@ async def follow_rate(
     """The same for TPM and RPM over all models. ``changed`` is what LiteLLM was given, whatever else is in it.
 
     What was not changed there stays as it applied here, and who is given just what already applies gets no value of
-    their own. ``groups`` are those of a person, the first one first. ``only_own`` is for a screen that says the
-    default goes on: it changes the value the subject has of its own, and never makes one.
+    their own. ``groups`` are those of a person. ``only_own`` is for a screen that says the default goes on: it
+    changes the value the subject has of its own, and never makes one.
+
+    Where nothing applies here LiteLLM is left to hold it. That of a person it does not get when only the gateway
+    counts, so then it is always put down here.
     """
     names = ("tpm_limit", "rpm_limit")
     if not any(name in changed for name in names):
@@ -654,7 +798,7 @@ async def follow_rate(
     own, other = found.get(ALL_MODELS, Found())
     nothing = None, None
     behind = (other.tpm, other.rpm) if other else nothing
-    if own is None and (only_own or behind == nothing):
+    if own is None and (only_own or behind == nothing and not (subject.scope == "user" and await is_only_gateway(db))):
         return
     applied = (own.tpm, own.rpm) if own else behind
     pairs = zip(names, applied, strict=True)

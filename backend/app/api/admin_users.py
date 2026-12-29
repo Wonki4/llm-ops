@@ -13,7 +13,6 @@ from app.auth.deps import require_super_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.access_group_settings import group_order
 from app.services.litellm_totals import NO_BUDGET, limit_or_none, write_user_row
 from app.services.model_budgets import Subject
 from app.services.personal_access import (
@@ -22,6 +21,7 @@ from app.services.personal_access import (
     models_for,
     validate_selection,
 )
+from app.services.portal_keys import is_only_gateway
 from app.services.subject_limits import follow_rate
 from app.services.team_membership import remove_member_from_team
 
@@ -315,9 +315,12 @@ async def update_personal_access(
 
     limit_fields = ("max_budget", "budget_duration", "tpm_limit", "rpm_limit")
     limits = {name: getattr(body, name) for name in limit_fields if name in body.model_fields_set}
-    groups = (await group_order(db)).sort(models)  # those they are in from now on
-    await follow_rate(db, Subject("user", user_id=user_id), admin.user_id, limits, groups=groups)
-    await write_user_row(litellm, litellm_db, user_id, portal_user["email"], {"models": models, **limits})
+    # The groups are those they are in from now on.
+    await follow_rate(db, Subject("user", user_id=user_id), admin.user_id, limits, groups=models)
+    to_litellm = {"models": models, **limits}
+    if await is_only_gateway(db):
+        to_litellm |= dict.fromkeys({"tpm_limit", "rpm_limit"} & limits.keys())
+    await write_user_row(litellm, litellm_db, user_id, portal_user["email"], to_litellm)
 
     deleted = 0
     if body.access == "none" and body.delete_personal_keys:

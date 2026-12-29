@@ -4,7 +4,11 @@ import { Suspense, useMemo, useState } from "react";
 import { usePageTab } from "@/components/page-tabs";
 import { Inbox, Search, X, ArrowLeft, ArrowRight } from "lucide-react";
 
+import { RequestStatusBadge } from "@/components/personal-budget-request";
 import { useJoinRequests } from "@/hooks/use-api";
+import { useMyPersonalRequests } from "@/hooks/use-personal-budget-requests";
+import { money } from "@/lib/model-budgets";
+import type { PersonalRequest } from "@/lib/personal-budget-requests";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,23 +27,42 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { JoinRequestStatus, RequestType, TeamJoinRequest } from "@/types";
+import type { RequestType, TeamJoinRequest } from "@/types";
 import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 
-function StatusBadge({ status }: { status: JoinRequestStatus }) {
-  const t = useTranslations("requests");
-  const styles: Record<JoinRequestStatus, string> = {
-    pending: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-    approved: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-    rejected: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  };
-  const STATUS_LABELS: Record<JoinRequestStatus, string> = {
-    pending: t("statusPending"),
-    approved: t("statusApproved"),
-    rejected: t("statusRejected"),
-  };
-  return <Badge className={styles[status]}>{STATUS_LABELS[status]}</Badge>;
+/** Requests to teams, and those for the personal budget, which stand under "Personal" in place of a team. */
+type MyRequest = Omit<TeamJoinRequest, "status"> & { status: PersonalRequest["status"]; personal?: PersonalRequest };
+
+function useAllMyRequests() {
+  const t = useTranslations("personalRequests");
+  const team = useJoinRequests(undefined, undefined, true);
+  const personal = useMyPersonalRequests();
+  const label = t("personal");
+  const data = useMemo((): MyRequest[] | undefined => {
+    if (!team.data && !personal.data) return undefined;
+    const own = (personal.data?.requests ?? []).map(
+      (x): MyRequest => ({
+        id: x.id,
+        requester_id: x.user_id,
+        team_id: "",
+        team_alias: label,
+        request_type: "budget",
+        requested_budget: x.budget,
+        requested_duration_days: null,
+        message: x.message,
+        status: x.status,
+        reviewed_by: x.reviewed_by,
+        review_comment: x.comment,
+        created_at: x.created_at,
+        updated_at: x.reviewed_at ?? x.created_at,
+        personal: x,
+      }),
+    );
+    const time = (x: MyRequest) => parseServerDate(x.created_at).getTime();
+    return [...(team.data ?? []), ...own].sort((a, b) => time(b) - time(a));
+  }, [team.data, personal.data, label]);
+  return { data, isLoading: team.isLoading || personal.isLoading, isError: team.isError || personal.isError };
 }
 
 function TypeBadge({ type }: { type: RequestType }) {
@@ -65,14 +88,15 @@ function formatDate(dateStr: string, localeTag: string) {
 
 function MyRequestsPage() {
   const localeTag = useLocaleTag();
-  const { data: requests, isLoading, isError } = useJoinRequests(undefined, undefined, true);
+  const { data: requests, isLoading, isError } = useAllMyRequests();
   const [statusTab, setStatusTab] = usePageTab(["all","pending","approved","rejected"],"all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [detailRequest, setDetailRequest] = useState<TeamJoinRequest | null>(null);
+  const [detailRequest, setDetailRequest] = useState<MyRequest | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const t = useTranslations("requests");
-  const tc = useTranslations("common");
+  const tp = useTranslations("personalRequests");
+  const tl = useTranslations("subjectLimits");
 
   const filteredRequests = useMemo(() => {
     if (!requests) return [];
@@ -182,6 +206,7 @@ function MyRequestsPage() {
                           {(req.request_type ?? "join") === "budget" ? (
                             <span className="font-medium text-purple-700 dark:text-purple-400">
                               ${req.requested_budget?.toFixed(2)}
+                              {req.personal && ` · ${tl(req.personal.once ? "once" : "forGood")}`}
                               {req.message && ` - ${req.message}`}
                             </span>
                           ) : (
@@ -190,7 +215,7 @@ function MyRequestsPage() {
                         </button>
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={req.status} />
+                        <RequestStatusBadge status={req.status} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {formatDate(req.created_at, localeTag)}
@@ -267,7 +292,7 @@ function MyRequestsPage() {
                 <span className="text-muted-foreground">{t("colTeam")}</span>
                 <span className="font-medium">{detailRequest.team_alias || detailRequest.team_id}</span>
                 <span className="text-muted-foreground">{t("colStatus")}</span>
-                <span><StatusBadge status={detailRequest.status} /></span>
+                <span><RequestStatusBadge status={detailRequest.status} /></span>
                 <span className="text-muted-foreground">{t("colRequestedAt")}</span>
                 <span>{formatDate(detailRequest.created_at, localeTag)}</span>
                 {(detailRequest.request_type ?? "join") === "budget" && (
@@ -278,10 +303,20 @@ function MyRequestsPage() {
                     </span>
                     <span className="text-muted-foreground">{t("budgetDuration")}</span>
                     <span className="font-medium">
-                      {detailRequest.requested_duration_days
-                        ? t("budgetDurationDays", { days: detailRequest.requested_duration_days })
-                        : t("budgetDurationPermanent")}
+                      {detailRequest.personal
+                        ? tl(detailRequest.personal.once ? "once" : "forGood")
+                        : detailRequest.requested_duration_days
+                          ? t("budgetDurationDays", { days: detailRequest.requested_duration_days })
+                          : t("budgetDurationPermanent")}
                     </span>
+                    {detailRequest.personal?.approved && (
+                      <>
+                        <span className="text-muted-foreground">{tp("given")}</span>
+                        <span className="font-medium">
+                          {money(detailRequest.personal.approved.budget)} · {tl(detailRequest.personal.approved.once ? "once" : "forGood")}
+                        </span>
+                      </>
+                    )}
                   </>
                 )}
                 {detailRequest.status !== "pending" && detailRequest.reviewed_by && (

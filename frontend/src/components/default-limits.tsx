@@ -1,13 +1,17 @@
 "use client";
 
-// The budgets and limits of everyone without values of their own, and who has them.
+// The budgets and limits of everyone without values of their own, who has them, and those of each person.
 
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { usePeriodText } from "@/components/budget-period";
 import { usePageTab } from "@/components/page-tabs";
+import { PeopleCounts, PeopleLimits } from "@/components/people-limits";
+import { PersonalKeyRates } from "@/components/personal-key-rates";
+import { PersonalRequestSettings } from "@/components/personal-budget-requests-admin";
 import { Pager, SubjectLimits } from "@/components/subject-limits";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +21,7 @@ import { useAccessGroups } from "@/hooks/use-api";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useOwnSubjects } from "@/hooks/use-subject-limits";
 import type { RateLimitScope } from "@/lib/model-rate-limits";
+import { money } from "@/lib/model-budgets";
 import { settingsOf, type OwnSubject } from "@/lib/subject-limits";
 
 const SCOPES: RateLimitScope[] = ["user", "team", "team_user", "key"];
@@ -32,23 +37,34 @@ function useNames(item: OwnSubject): [name: string, more: string | null] {
   return [item.key_alias || `${item.key_hash.slice(0, 12)}…`, item.key_owner];
 }
 
-const LINE = "flex items-center gap-3 px-3 py-2.5";
+const LINE = "flex flex-wrap items-center gap-3 px-3 py-2.5";
 
 function OwnLine({ item }: { item: OwnSubject }) {
   const t = useTranslations("subjectLimits");
+  const text = usePeriodText();
   const [name, more] = useNames(item);
   const href = settingsOf(item);
+  const values = [
+    { label: t("budget"), value: item.budget === null ? t("noLimit") : item.period ? text.budget(item.budget, item.period) : money(item.budget), own: item.own_budget },
+    { label: "TPM", value: item.tpm?.toLocaleString() ?? t("noLimit"), own: item.own_rate },
+    { label: "RPM", value: item.rpm?.toLocaleString() ?? t("noLimit"), own: item.own_rate },
+  ];
   const line = (
     <>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 space-y-0.5 max-sm:basis-2/3">
         <span className="block font-medium break-all">{name}</span>
         {more && <span className="block text-xs break-all text-muted-foreground">{more}</span>}
-      </span>
-      <span className="flex shrink-0 flex-wrap justify-end gap-1">
-        {item.total && <Badge variant="outline">{t("ownTotal")}</Badge>}
         {item.models > 0 && <Badge variant="outline">{t("ownModels", { count: item.models })}</Badge>}
       </span>
-      {href && <ChevronRight className="size-4 shrink-0 text-muted-foreground" />}
+      <dl className="grid shrink-0 grid-cols-3 gap-x-6 text-right max-sm:order-last max-sm:w-full max-sm:text-left">
+        {values.map(({ label, value, own }) => (
+          <div key={label} className="sm:w-28">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className={own ? "tabular-nums" : "text-muted-foreground tabular-nums"}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {href ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" /> : <span className="w-4 max-sm:hidden" />}
     </>
   );
   return href ? (
@@ -60,11 +76,11 @@ function OwnLine({ item }: { item: OwnSubject }) {
   );
 }
 
-/** The access groups with values, the one that counts first for someone in several on top. */
+/** The access groups with values. */
 function GroupsWithValues() {
   const t = useTranslations("subjectLimits");
   const query = useAccessGroups();
-  const groups = query.data?.groups.map((group, i) => ({ ...group, place: i + 1 })).filter((group) => group.has_limits);
+  const groups = query.data?.groups.filter((group) => group.has_limits);
   return (
     <Card>
       <CardContent className="space-y-3">
@@ -79,10 +95,9 @@ function GroupsWithValues() {
         )}
         {groups && groups.length > 0 && (
           <ul className="divide-y rounded-lg border text-sm">
-            {groups.map(({ name, place, user_count }) => (
+            {groups.map(({ name, user_count }) => (
               <li key={name}>
                 <Link href={`/admin/access-groups?group=${encodeURIComponent(name)}&tab=limits`} className={`${LINE} hover:bg-muted/50`}>
-                  <span className="text-xs text-muted-foreground tabular-nums">{place}</span>
                   <span className="min-w-0 flex-1 font-mono break-all">{name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{t("people", { count: user_count })}</span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
@@ -113,7 +128,9 @@ function OwnSubjects({ scope }: { scope: RateLimitScope }) {
       <CardContent className="space-y-3">
         <div className="space-y-1">
           <h3 className="text-base leading-6 font-semibold">{t(`own_${scope}`)}</h3>
-          <p className="text-sm break-keep text-muted-foreground">{t("ownHint")}</p>
+          <p className="text-sm break-keep text-muted-foreground">
+            {t("ownHint")} {t("grayIsOther")}
+          </p>
         </div>
         {(total > PAGE || settled) && (
           <Input
@@ -142,7 +159,7 @@ function OwnSubjects({ scope }: { scope: RateLimitScope }) {
             ))}
           </ul>
         )}
-        {query.data && !items.length && <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t(settled ? "noOwnFound" : scope === "user" ? "noOwnPerson" : "noOwn")}</p>}
+        {query.data && !items.length && <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t(settled ? "noOwnFound" : "noOwn")}</p>}
         <Pager page={page} size={PAGE} total={total} onPage={setPage} />
       </CardContent>
     </Card>
@@ -163,9 +180,12 @@ export function DefaultLimits() {
       </TabsList>
       {SCOPES.map((x) => (
         <TabsContent key={x} value={x} className="space-y-6">
+          {x === "user" && <PeopleCounts />}
           <SubjectLimits path={`/api/admin/limits/defaults/${x}`} title={t(`default_${x}`)} hint={`${t(`defaultHint_${x}`)} ${t("besideOld")}`} />
+          {x === "user" && <PersonalKeyRates />}
           {x === "user" && <GroupsWithValues />}
-          <OwnSubjects scope={x} />
+          {x === "user" && <PersonalRequestSettings />}
+          {x === "user" ? <PeopleLimits /> : <OwnSubjects scope={x} />}
         </TabsContent>
       ))}
     </Tabs>

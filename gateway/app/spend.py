@@ -18,6 +18,8 @@ import json
 import logging
 import time
 from collections import Counter
+from collections.abc import Iterator
+from dataclasses import replace
 from itertools import islice
 from time import monotonic
 from uuid import uuid4
@@ -200,10 +202,19 @@ def _spent_on(box: _Outbox, key_hash: str, owner: Owner | None, cost: Cost, now:
         rules = limit_rules.known()
         # The totals of a key are with its owner. Without one the portal finds out whose it is, and tells.
         budgets = rules.budgets_of(key_hash, owner, (model, ALL_MODELS), now) if rules and owner else []
-        unsent = box.unsent[field] = _Unsent([total_of(b) for b in budgets])
+        unsent = box.unsent[field] = _Unsent([total for b in budgets for total in _totals_for(b, model)])
     for i, number in enumerate((cost.nanos, 1, *cost.tokens)):
         unsent.numbers[i] += number
     return unsent
+
+
+def _totals_for(budget: Budget, model: str) -> Iterator[str]:
+    """The totals that a cost of the model goes to. That of all models goes on beside one that leaves some out: it
+    counts again as soon as they come back, and has to be right then."""
+    if model not in budget.without:
+        yield total_of(budget)
+    if budget.without:
+        yield total_of(replace(budget, without=()))
 
 
 async def _send_all(box: _Outbox) -> None:
@@ -291,7 +302,7 @@ async def load(budgets: list[Budget]) -> None:
             if is_new:
                 _loading[key] = _new_totals.ask((b.part, key, 0, b.window.ends_at))
             else:
-                asked = _named(b.window.id, b.scope, b.model, *b.who)
+                asked = _named(b.window.id, b.scope, b.counts, *b.who)
                 _loading[key] = _totals.ask((b.part, key, asked, b.window.ends_at))
             _loading[key].add_done_callback(lambda _, key=key: _loading.pop(key, None))
         if is_new or not _ask_again_at:
@@ -305,7 +316,8 @@ async def _start_as_told(asked: list[tuple[int, str, dict, float]]) -> list[None
     nanos = await _ask_portal([total for _, _, total, _ in asked])
     _ask_again_at = monotonic() + _ASK_AGAIN if nanos is None else 0.0
     if nanos is not None:
-        await _start([(part, key, spent, end) for spent, (part, key, _, end) in zip(nanos, asked, strict=True)])
+        known = [(part, key, spent, end) for spent, (part, key, _, end) in zip(nanos, asked, strict=True)]
+        await _start([total for total in known if total[2] is not None])
     return [None] * len(asked)
 
 
@@ -327,14 +339,17 @@ def _named(window: str, scope: str, model: str, team: str = "", user: str = "", 
     return {"window": window, "scope": scope, "model": model, "team_id": team, "user_id": user, "key_hash": key}
 
 
-async def _ask_portal(totals: list[dict[str, str]]) -> list[int] | None:
-    """What was spent, as far as it is written down. None when the backend cannot say."""
+async def _ask_portal(totals: list[dict[str, str]]) -> list[int | None] | None:
+    """What was spent, as far as it is written down. None when the backend cannot say.
 
-    def read(answer: dict) -> list[int]:
-        nanos = [int(n) for n in answer["nanos"]]
-        if len(nanos) != len(totals):
-            raise ValueError("not as many totals as asked")
-        return nanos
+    One from before models could be left out of a total takes the name of such a total for a model, of which it knows
+    nothing. Its 0 is no answer.
+    """
+
+    def read(answer: dict) -> list[int | None]:
+        knows = answer.get("knows_left_out", False)
+        asked = zip(answer["nanos"], totals, strict=True)
+        return [int(n) if knows or not total["model"].startswith(f"{ALL_MODELS}[") else None for n, total in asked]
 
     # Apart, because a backend that cannot add up may still know the rules and whose a key is.
     return await limit_rules.ask_backend("POST", "spend-totals", read, json={"totals": totals}, apart=True)
@@ -377,6 +392,8 @@ async def catch_up() -> None:
         if nanos is not None:  # otherwise the next round makes up for it
             scripts = {}
             for (part, key), spent in zip(some, nanos, strict=True):
+                if spent is None:
+                    continue
                 script = scripts.setdefault(part, Script(part, _RAISE, [], []))
                 script.keys.append(key)
                 script.args.append(spent)

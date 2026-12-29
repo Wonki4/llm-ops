@@ -15,6 +15,10 @@ export interface BudgetRow {
   window: Window;
   source: "default" | "team" | "exception" | null;
   rule_id: string | null;
+  /** The end of the period for which a person's budget is raised. */
+  raised_until?: string | null;
+  /** Of the total: the models that it leaves out. */
+  without: string[];
 }
 
 /** A user's personal keys, a user's keys in a team, a key or a team. All models together come first. */
@@ -51,6 +55,15 @@ export function money(value: number): string {
 /** Whether the gateway blocks because of this budget. */
 export function isUsedUp({ spent, budget }: Pick<BudgetRow, "spent" | "budget">): boolean {
   return budget !== null && spent !== null && spent >= budget;
+}
+
+/** What a page lists: the total with the budgets in it, then what the total leaves out. A model that the user
+ *  cannot call is only named there if something was spent on it. */
+export function budgetRows(rows: BudgetRow[], mayCall: (model: string) => boolean): [BudgetRow[], BudgetRow[]] {
+  const total = rows.filter((x) => x.model === ALL_MODELS);
+  const models = rows.filter((x) => x.model !== ALL_MODELS);
+  const isOutside = (x: BudgetRow) => total.some((all) => all.without.includes(x.model));
+  return [[...total, ...models.filter((x) => x.budget !== null && !isOutside(x))], models.filter((x) => isOutside(x) && (!!x.spent || mayCall(x.model)))];
 }
 
 /** Whether anything is limited. A subject can also have nothing but "unlimited" exceptions. */

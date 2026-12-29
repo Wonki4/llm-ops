@@ -266,6 +266,48 @@ async def test_everyone_with_values_of_their_own(portal, db):
     assert [i["scope"] for i in (await listed(portal, OWN, page=2, page_size=4))["items"]] == ["key"]
 
 
+async def test_the_list_of_everyone_shows_what_applies_over_all_models(portal, db):
+    sign_in(ADMIN, db)
+    await common(db, budget=50, tpm=1000, rpm=10)
+    in_litellm = """UPDATE "LiteLLM_TeamTable" SET max_budget = 900, tpm_limit = 5 WHERE team_id = 'team-y'"""
+    await db.execute(text(in_litellm))
+    await budget(db, Subject("key"), "*", 7, "1d")
+    await limit(db, Subject("team"), "*", tpm=70000)
+    await budget(db, Subject("team", "team-x"), "*", 500, "7d")
+    await limit(db, Subject("team", "team-y"), "glm-5", tpm=1)
+    await budget(db, Subject("team_user", "team-x", "KIM"), "glm-5", 5)
+    await limit(db, Subject("team_user", "team-x", "HONG"), "*", rpm=3)
+    await raise_for_a_time(db, 150)
+    await limit(db, Subject("key", key_hash=KEY1), "*", tpm=9)
+    await budget(db, Subject("key", key_hash=KEY2), "glm-5", 2)
+    await budget(db, Subject("user", user_id="HONG"), "glm-5", 2)
+    await db.execute(text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{vip,dev}')"""))
+    await budget(db, Subject("group", "vip"), "*", 30)
+    await limit(db, Subject("group", "vip"), "*", tpm=300, rpm=4)
+    await limit(db, Subject("group", "dev"), "*", tpm=5, rpm=9)
+    fields = ("budget", "period", "own_budget", "tpm", "rpm", "own_rate")
+    found = (await listed(portal, OWN))["items"]
+    names = [(i["scope"], i["team_id"] or i["key_alias"] or "", i["user_id"]) for i in found]
+    assert dict(zip(names, [tuple(i[f] for f in fields) for i in found], strict=True)) == {
+        ("user", "", "HONG"): (30, "1mo", False, 300, 9, False),
+        ("team", "team-x", ""): (500, "7d", True, 70000, None, False),
+        ("team", "team-y", ""): (900, None, True, 70000, None, False),
+        ("team_user", "team-x", "HONG"): (50, "1mo", False, None, 3, True),
+        ("team_user", "team-x", "KIM"): (50, "1mo", False, 1000, 10, False),
+        ("key", "hong-1", ""): (7, "1d", False, 9, None, True),
+        ("key", "hong-2", ""): (7, "1d", False, None, None, False),
+    }
+    for item in found:
+        paths = {
+            "user": f"/api/admin/limits/users/{item['user_id']}",
+            "team": f"/api/teams/{item['team_id']}/limits/team",
+            "team_user": f"/api/teams/{item['team_id']}/limits/members/{item['user_id']}",
+            "key": f"/api/admin/limits/keys/{item['key_hash']}",
+        }
+        total = (await portal.get(paths[item["scope"]])).json()["rows"][0]
+        assert [item[f] for f in fields] == [total[f] for f in fields], "as on the screen of each"
+
+
 # ─── TPM and RPM that other screens change in LiteLLM ─────────
 
 

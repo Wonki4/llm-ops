@@ -17,7 +17,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.auth.jwt import TokenPayload
 from app.config import settings
 from app.db.models.custom_user import CustomUser, GlobalRole
-from app.services.access_group_settings import group_order
+from app.services.access_group_settings import kept_groups
 from app.services.group_members import give_newcomer
 from app.services.personal_access import PREGRANT_MARKER
 
@@ -242,7 +242,7 @@ async def auto_provision_user(db: AsyncSession, litellm_db: AsyncSession, user_i
         )
         logger.info("Added user %s to team %s", user_id, team_id)
 
-    if group := (await group_order(db)).default:
+    if group := (await kept_groups(db)).default:
         await give_newcomer(litellm_db, group, user_id)
     await litellm_db.commit()
 

@@ -14,7 +14,6 @@ from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget as Budget
 from app.db.models.custom_model_rate_limit import CustomModelRateLimit as RateLimit
 from app.services import model_rate_limits
-from app.services.access_group_settings import save_order
 from app.services.budget_periods import window
 from app.services.litellm_totals import members_totals
 from app.services.model_budgets import DOLLAR, SpendRow, Subject, add_spend
@@ -48,9 +47,9 @@ async def models_of(db, table, key, value, models):
     await db.execute(text(f'UPDATE "{table}" SET models = :m WHERE {key} = :v'), {"m": models, "v": value})
 
 
-async def budget(db, subject, model="*", dollars=None, period="1mo", since=None):
+async def budget(db, subject, model="*", dollars=None, period="1mo", since=None, outside=False):
     nanos = None if dollars is None else round(dollars * DOLLAR)
-    db.add(Budget(model=model, **subject._asdict(), nanos=nanos, period=period, since=since))
+    db.add(Budget(model=model, **subject._asdict(), nanos=nanos, period=period, since=since, outside_total=outside))
     await db.commit()
 
 
@@ -194,17 +193,16 @@ async def test_a_row_says_what_applies_without_the_own_value(db, litellm):
 
 
 async def test_a_row_of_a_person_says_which_group_it_comes_from(db, litellm):
-    """Budget and TPM, RPM are picked apart, each from the first group that has one."""
+    """Budget, TPM and RPM are picked apart, each from the group with the most."""
     await db.execute(
         text("""INSERT INTO "LiteLLM_UserTable"(user_id, models) VALUES ('HONG', '{vip,developers,researchers}')""")
     )
-    await save_order(db, ["researchers", "developers"], "ADMIN")
     await budget(db, Subject("user"), "glm-5", 10)
     await limit(db, Subject("user"), "glm-5", tpm=100, rpm=1)
 
     async def shown():
         row = (await rows(db, litellm, PERSON))["glm-5"]
-        fields = ("budget", "own_budget", "other_budget", "budget_from", "tpm", "own_rate", "other_tpm", "rate_from")
+        fields = ("budget", "own_budget", "other_budget", "budget_from", "tpm", "own_rate", "other_tpm", "tpm_from")
         return tuple(row[field] for field in fields)
 
     assert await shown() == (10, False, 10, None, 100, False, 100, None)
@@ -213,8 +211,16 @@ async def test_a_row_of_a_person_says_which_group_it_comes_from(db, litellm):
     await budget(db, Subject("group", "researchers"), "glm-5", 80)
     await limit(db, Subject("group", "developers"), "glm-5", tpm=500, rpm=5)
     assert await shown() == (80, False, 80, "researchers", 500, False, 500, "developers")
+    await budget(db, Subject("group", "vip"), "glm-5", 60)
+    await limit(db, Subject("group", "vip"), "glm-5", tpm=200, rpm=50)
+    assert await shown() == (80, False, 80, "researchers", 500, False, 500, "developers")
+    row = (await rows(db, litellm, PERSON))["glm-5"]
+    assert (row["rpm"], row["other_rpm"], row["rpm_from"]) == (50, 50, "vip")
     await budget(db, PERSON, "glm-5", 200)
     assert await shown() == (200, True, 80, None, 500, False, 500, "developers")
+    await limit(db, PERSON, "glm-5", tpm=7)
+    row = (await rows(db, litellm, PERSON))["glm-5"]
+    assert (row["tpm"], row["rpm"], row["tpm_from"], row["rpm_from"]) == (7, None, None, None)
 
 
 async def test_a_group_reaches_no_team_and_no_other_person(db, litellm):
@@ -577,7 +583,7 @@ async def test_the_table_of_a_group(db, litellm):
 
 
 async def test_an_emptied_value_of_a_group_stays_only_where_another_would_apply(db, litellm):
-    """Someone may be in two groups: no limit in the first must not become the value of the second."""
+    """Someone may be in two groups: no limit in one must not become the value of the other."""
     nothing = {"budget": None, "tpm": None, "rpm": None}
     await save(db, litellm, VIP, {"model": "*", **nothing}, {"model": "glm-5", **nothing})
     assert (await budgets(db), await limits(db)) == ({}, {})

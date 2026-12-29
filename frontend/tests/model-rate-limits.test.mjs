@@ -8,7 +8,7 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-budgets", "model-rate-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { byModel, kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, replaced, parseLimit, rulesInTeam, rulesOfKey, rulesOfUser, totalRate } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { apart, byModel, kindsSet, limitsInTeam, limitsOfKey, limitsOfUser, replaced, parseLimit, rulesInTeam, rulesOfKey, rulesOfUser, totalRate } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const limit = (scope, more = {}) => ({ rule_id: "r", model: "A", scope, team_id: "", user_id: "", key_hash: "", rpm: 1, tpm: null, source: "default", ...more });
 
@@ -123,4 +123,10 @@ test("only TPM or RPM that is set somewhere gets a place, TPM first", () => {
   assert.deepEqual(kindsSet([rate(null, null)]), []);
   assert.deepEqual(kindsSet([rate(null, 3)]), ["rpm"]);
   assert.deepEqual(kindsSet([rate(null, 3), rate(1000, null)]), ["tpm", "rpm"]);
+});
+
+test("what the total leaves out has a row of its own, also without a limit", () => {
+  const models = [{ model: "A", tpm: 5, rpm: null }, { model: "B", tpm: null, rpm: 7 }];
+  assert.deepEqual(apart(models, ["B", "C"]), [[models[0]], [models[1], { model: "C", tpm: null, rpm: null }]]);
+  assert.deepEqual(apart(models, []), [models, []]);
 });

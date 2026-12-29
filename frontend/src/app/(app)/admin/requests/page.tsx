@@ -39,6 +39,7 @@ import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import { PersonalBudgetRequests } from "@/components/personal-budget-requests-admin";
 
 function StatusBadge({ status }: { status: JoinRequestStatus }) {
   const t = useTranslations("adminRequests");
@@ -167,7 +168,9 @@ function AdminRequestsPage() {
 
   const params=useSearchParams();
   const statusTab=["pending","approved","rejected"].includes(params.get("status")||"")?params.get("status")!:"all";
-  const typeTab=params.get("type")==="budget"?"budget":"join";
+  // Team administrators do not set the values of people.
+  const isSuperUser=useMe().data?.role==="super_user";
+  const typeTab=params.get("type")==="personal"&&isSuperUser?"personal":params.get("type")==="budget"?"budget":"join";
   const searchQuery=params.get("q")||"";
   function change(updates:Record<string,string>){const url=new URL(window.location.href);Object.entries(updates).forEach(([k,v])=>url.searchParams.set(k,v));window.history.pushState(null,"",url);}
   const setStatusTab=(status:string)=>change({status,page:"1"});
@@ -331,15 +334,28 @@ function AdminRequestsPage() {
     budget: t("typeBudget"),
   };
 
+  const header = (
+    <div>
+      <h1 className="text-2xl font-bold">{t("title")}</h1>
+      <p className="text-muted-foreground mt-1">
+        {t("subtitle")}
+      </p>
+    </div>
+  );
+  const typeTabs = (
+    <Tabs value={typeTab} onValueChange={setTypeTab}>
+      <TabsList>
+        <TabsTrigger value="join">{t("typeJoin")}</TabsTrigger>
+        <TabsTrigger value="budget">{t("typeBudget")}</TabsTrigger>
+        {isSuperUser && <TabsTrigger value="personal">{t("typePersonal")}</TabsTrigger>}
+      </TabsList>
+    </Tabs>
+  );
+  if (typeTab === "personal") return <div className="space-y-6">{header}<PersonalBudgetRequests tabs={typeTabs} /></div>;
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">
-          {t("subtitle")}
-        </p>
-      </div>
+      {header}
 
       {/* Error state */}
       {isError && (
@@ -359,12 +375,7 @@ function AdminRequestsPage() {
             className="pl-8 h-9"
           />
         </div>
-        <Tabs value={typeTab} onValueChange={setTypeTab}>
-          <TabsList>
-            <TabsTrigger value="join">{t("typeJoin")}</TabsTrigger>
-            <TabsTrigger value="budget">{t("typeBudget")}</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        {typeTabs}
         {(searchQuery || typeTab !== "join") && (
           <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(""); setTypeTab("join"); }}>
             <X className="size-3.5 mr-1" />

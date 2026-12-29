@@ -252,7 +252,19 @@ async def test_totals_come_in_the_order_they_were_asked(gateway, db):
     asked.append({"window": DECEMBER.id, "scope": "team", "team_id": "team-x", "model": "*"})
     asked += [hong | {"window": window, "model": "glm-5"} for window in ("1mo@2027-01-01T00", "1d@2026-12-23T00")]
     answer = await gateway.post("/api/external/spend-totals", json={"totals": asked})
-    assert answer.json() == {"nanos": [55 * DOLLAR, 60 * DOLLAR, 0, 0, 0, 55 * DOLLAR]}
+    nanos = [55 * DOLLAR, 60 * DOLLAR, 0, 0, 0, 55 * DOLLAR]
+    assert answer.json() == {"nanos": nanos, "knows_left_out": True}
+
+
+async def test_the_total_of_all_models_but_some(gateway, db):
+    """The gateways name what they leave out, and learn that this backend understood it."""
+    sign_in(person("nobody"), db)
+    batch = [spent(KEY2, "HONG", "", dollars, model) for model, dollars in (("glm-5", 5), ("a/b:c", 7), ("한글", 11))]
+    await add_spend(db, db, "one", batch)
+    hong = {"window": DECEMBER.id, "scope": "user", "user_id": "HONG"}
+    names = ["*", '*["glm-5"]', '*["a/b:c","한글"]', '*["other"]', '*["glm-5","a/b:c","한글"]', "*[", '*{"a":1}']
+    answer = await gateway.post("/api/external/spend-totals", json={"totals": [hong | {"model": m} for m in names]})
+    assert answer.json() == {"nanos": [n * DOLLAR for n in (23, 18, 5, 23, 0, 0, 0)], "knows_left_out": True}
 
 
 OF_KEY = {"window": DECEMBER.id, "scope": "key", "key_hash": KEY1, "model": "a"}

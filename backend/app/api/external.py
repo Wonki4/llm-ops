@@ -20,7 +20,7 @@ from app.db.models import CustomTrustedSystem
 from app.db.session import get_db, get_litellm_db
 from app.services.budget_periods import known_period, parse
 from app.services.litellm_totals import start_with, totals_of
-from app.services.model_budgets import ALL_MODELS, SpendRow, Subject, add_spend, spent_in
+from app.services.model_budgets import SpendRow, Subject, add_spend, in_total, left_out, spent_in
 from app.services.model_rate_limits import key_owners
 from app.services.sso_keys import get_or_issue_sso_key
 from app.services.subject_limits import follow_litellm, follow_rate
@@ -359,10 +359,11 @@ async def token_auth(
 async def rate_limits(
     _key: str = Depends(verify_external_api_key),
     db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     """All limits and budgets per model. The inference gateway keeps them and asks again twice a minute."""
-    return await rules_for_gateway(db, litellm)
+    return await rules_for_gateway(db, litellm_db, litellm)
 
 
 KeyHash = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]  # SHA-256 of the key, as LiteLLM stores it
@@ -417,7 +418,15 @@ async def read_spend_totals(
     _key: str = Depends(verify_external_api_key),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """What was spent so far, in nano-dollars and in the order asked. A gateway starts its totals in Redis with it."""
+    """What was spent so far, in nano-dollars and in the order asked. A gateway starts its totals in Redis with it.
+
+    Its total of all models may leave some out. A backend from before that says 0 for such a name, so this one says
+    that it knows them.
+    """
     asked = [((Subject(t.scope, t.team_id, t.user_id, t.key_hash), t.window), t.model) for t in body.totals]
     spent = await spent_in(db, {of for of, _ in asked})
-    return {"nanos": [sum(spent[of].values()) if m == ALL_MODELS else spent[of].get(m, 0) for of, m in asked]}
+    nanos = [
+        spent[of].get(model, 0) if (without := left_out(model)) is None else in_total(spent[of], without)
+        for of, model in asked
+    ]
+    return {"nanos": nanos, "knows_left_out": True}

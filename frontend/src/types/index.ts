@@ -578,6 +578,8 @@ export interface AccessGroupRevokeResult {
   input: string;
   user_id: string | null;
   status: AccessGroupRevokeStatus;
+  /** Whether someone taken out can still use personal keys. null for everyone else. */
+  keeps_access: boolean | null;
 }
 
 /** A user whose personal grant reaches a model: "direct", "all" and/or group names. */

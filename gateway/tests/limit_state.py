@@ -20,10 +20,11 @@ def rule(scope, rpm=None, tpm=None, model="A", team_id="", user_id="", key_hash=
     return {"model": model, "scope": scope, "rpm": rpm, "tpm": tpm} | subject
 
 
-def budget(scope, nanos, model="A", team_id="", user_id="", key_hash="", cycle="1mo"):
-    """A budget as the backend sends it."""
+def budget(scope, nanos, model="A", team_id="", user_id="", key_hash="", cycle="1mo", outside=None):
+    """A budget as the backend sends it. One from before models could be outside the total says nothing of that."""
     subject = {"team_id": team_id, "user_id": user_id, "key_hash": key_hash}
-    return {"model": model, "scope": scope, "nanos": nanos, "cycle": cycle} | subject
+    mark = {} if outside is None else {"outside_total": outside}
+    return {"model": model, "scope": scope, "nanos": nanos, "cycle": cycle} | subject | mark
 
 
 MONTH = "1mo@2026-12-01T00"
@@ -46,8 +47,11 @@ class PlayedBackend:
         }
         self.owners: dict[str, list | None] = {}  # user, team, and what the person was given
         self.input_rules: dict[str, dict] | None = {}  # None is a backend from before them
-        self.groups: list[str] | None = None  # those with values, in order. None is a backend from before them.
+        # By model: the groups with a budget, the largest first. None is a backend from before that.
+        self.budget_groups: dict[str, list[str]] | None = None
+        self.groups: list[str] = []  # all of them in one order, for a gateway from before that
         self.totals: dict[tuple[str, ...], int] = {}  # by scope, team, user, key and model, or with the window first
+        self.knows_left_out = True  # a backend from before that says 0 for a total without some models
         self.asked_totals: list[list[tuple[str, ...]]] = []
         self.asked_windows: list[set[str]] = []
         self.written: dict[str, list[list]] = {}  # rows by batch number
@@ -74,11 +78,11 @@ class PlayedBackend:
             return httpx.Response(500)
         if (request.method, request.url.path) == ("GET", "/api/external/rate-limits"):
             self.asked_rules += 1
-            answer = {"rules": self.rules, "names": self.names}
+            answer = {"rules": self.rules, "names": self.names, "groups": self.groups}
             if self.input_rules is not None:
                 answer["input_rules"] = self.input_rules
-            if self.groups is not None:
-                answer["groups"] = self.groups
+            if self.budget_groups is not None:
+                answer["budget_groups"] = self.budget_groups
             if self.windows is not None:  # otherwise a backend from before the budgets
                 answer |= {"budgets": self.budgets, "prices": self.prices, "windows": self.windows}
         elif (request.method, request.url.path) == ("POST", "/api/external/key-owners"):
@@ -93,7 +97,11 @@ class PlayedBackend:
             windows = [t["window"] for t in asked["totals"]]
             self.asked_totals.append(totals)
             self.asked_windows.append(set(windows))
-            answer = {"nanos": [self.totals.get((w, *t), self.totals.get(t, 0)) for w, t in zip(windows, totals)]}
+            nanos = [self.totals.get((w, *t), self.totals.get(t, 0)) for w, t in zip(windows, totals)]
+            if self.knows_left_out:
+                answer = {"nanos": nanos, "knows_left_out": True}
+            else:
+                answer = {"nanos": [0 if t[-1].startswith("*[") else n for n, t in zip(nanos, totals)]}
         elif (request.method, path) == ("POST", "spend"):
             batch = json.loads(request.content)
             self.asked_to_write += 1

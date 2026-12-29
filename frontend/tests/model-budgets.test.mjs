@@ -7,7 +7,7 @@ import ts from "typescript";
 const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
 const source = (await Promise.all(["budget-periods", "model-budgets"].map(read))).map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { hasBudget, isUsedUp, money, oldBudget, parseMoney } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { budgetRows, hasBudget, isUsedUp, money, oldBudget, parseMoney } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 test("an amount is dollars with at most two decimals, empty means unlimited", () => {
   assert.equal(parseMoney(""), null);
@@ -74,4 +74,15 @@ test("the same budget in LiteLLM is not shown a second time, unless only LiteLLM
 
 test("LiteLLM's budget of a person counts their team keys too, so it is shown even with the same amount", () => {
   assert.equal(oldBudget(litellm(50, 12), subject("user", [row({ model: "*", budget: 50, spent: 10 })])), "beside");
+});
+
+test("a person sees what the total leaves out apart from what is in it", () => {
+  const row = (model, spent, budget = null, without = []) => ({ model, spent, budget, without });
+  const names = (rows, mayCall) => budgetRows(rows, mayCall).map((part) => part.map((x) => x.model));
+  const rows = [row("*", 6, 20, ["B", "C", "D"]), row("A", 4), row("B", 4), row("C", 0), row("D", 0, 5), row("E", 2, 5)];
+  assert.deepEqual(names(rows, () => true), [["*", "E"], ["B", "C", "D"]]);
+  // A mark for everyone may be about a model that this person cannot call. What was spent on it is said all the same.
+  assert.deepEqual(names(rows, () => false), [["*", "E"], ["B"]]);
+  // Without a total nothing is outside of it.
+  assert.deepEqual(names([row("B", 4, 5)], () => true), [["B"], []]);
 });

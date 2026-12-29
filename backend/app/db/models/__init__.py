@@ -24,6 +24,8 @@ from app.db.models.custom_recipe_validation import (  # noqa: F401
     CustomValidationAttempt,
     CustomValidationCandidate,
 )
+from app.db.models.custom_personal_budget import CustomPersonalBudgetRaise, CustomPersonalBudgetRequest
+from app.db.models.custom_personal_key_rate import CustomPersonalKeyRate
 from app.db.models.custom_serving_grant import CustomServingGrant, CustomServingGrantEvent
 from app.db.models.custom_serving_recipe import CustomServingRecipe
 from app.db.models.custom_storage import CustomStorage, CustomStorageBinding
@@ -47,6 +49,9 @@ __all__ = [
     "CustomModelSpendHour",
     "CustomSpendBatch",
     "CustomModelStatusHistory",
+    "CustomPersonalBudgetRaise",
+    "CustomPersonalBudgetRequest",
+    "CustomPersonalKeyRate",
     "CustomTrustedSystem",
     "CustomK8sCluster",
     "CustomLlmdStack",

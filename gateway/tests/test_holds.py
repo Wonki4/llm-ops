@@ -5,7 +5,7 @@ import math
 import pytest
 
 from app import holds
-from app.cost import Tokens, cost_of
+from app.cost import Answerer, Tokens, cost_of
 from app.holds import OTHERS, Lesson, calls_of, lesson_of
 from app.limit_rules import Rules
 from app.usage import Called, Expected
@@ -25,7 +25,7 @@ def nothing_known():
 def rules(prices=None, by_deployment_id=None, by_target=None):
     by_deployment_id = {"a1": "A", "a2": "A", "b1": "B"} if by_deployment_id is None else by_deployment_id
     prices = {"a1": DEAR, "a2": CHEAP, "b1": CHEAP} if prices is None else prices
-    return Rules({}, {}, frozenset("AB"), by_deployment_id, by_target or {}, prices, {}, {}, {}, True, 0.0)
+    return Rules({}, {}, frozenset("AB"), by_deployment_id, by_target or {}, prices, {}, frozenset(), {}, {}, True, 0.0)
 
 
 def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), who=WHO):
@@ -34,7 +34,7 @@ def calls(*names, of=None, called=None, text=1000, files=0, most=None, also=(), 
 
 
 def answer(of, names, deployment, *tokens):
-    return cost_of(of, CHAT, names, deployment, Tokens(*tokens))
+    return cost_of(of, CHAT, names, Answerer(deployment), Tokens(*tokens))
 
 
 # ─── What a call may cost ─────────────────────────────────────

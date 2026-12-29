@@ -35,6 +35,7 @@ from app.api import (
     model_deployments,
     model_rate_limits,
     models_catalog,
+    personal_budget_requests,
     portal_settings,
     recipe_validations,
     serving_access,
@@ -82,6 +83,7 @@ app.include_router(admin_teams.router)
 app.include_router(teams.router)
 app.include_router(keys.router)
 app.include_router(team_requests.router)
+app.include_router(personal_budget_requests.router)
 app.include_router(models_catalog.router)
 app.include_router(model_connections.router)
 app.include_router(model_demand.router)
@@ -95,7 +97,6 @@ app.include_router(portal_settings.router)
 app.include_router(external.router)
 app.include_router(admin_users.router)
 app.include_router(access_groups.router)
-app.include_router(access_groups.order_router)
 app.include_router(default_access_group.router)
 app.include_router(admin_usage.router)
 app.include_router(announcements.router)

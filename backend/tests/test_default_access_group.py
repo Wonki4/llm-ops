@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import text
 
-from app.services.access_group_settings import group_order, save_default, save_order
+from app.services.access_group_settings import kept_groups, save_default, save_names
 from app.services.group_members import Everyone, count_everyone, give_everyone, remove
 from app.services.user_provisioning import auto_provision_user
 from tests.conftest import person, sign_in
@@ -106,13 +106,13 @@ async def test_who_was_taken_out_stays_out_until_it_is_given_again(client, litel
 
 
 async def test_another_group_is_only_added_and_none_stops_giving(client, litellm, everybody):  # noqa: F811
-    await save_order(everybody, ["legacy"], "ADMIN")
+    await save_names(everybody, ["legacy"], "ADMIN")
     await client.put(URL, json={"group": GROUP, "give_now": True})
     await client.put(URL, json={"group": "legacy", "give_now": True})
     assert (await access(everybody))["NULL"] == [GROUP, "legacy"]
     before = await access(everybody)
     assert (await client.put(URL, json={"group": None, "give_now": True})).json() == {"group": None, "given": 0}
-    assert (await group_order(everybody)).default is None and await access(everybody) == before
+    assert (await kept_groups(everybody)).default is None and await access(everybody) == before
 
 
 async def test_only_a_super_user_chooses_a_group_there_is(client, litellm, everybody):  # noqa: F811
@@ -131,7 +131,7 @@ async def test_only_a_super_user_chooses_a_group_there_is(client, litellm, every
 async def test_a_group_without_models_is_not_given_to_everyone(client, litellm, everybody):  # noqa: F811
     """Who has only that group can call nothing, and has a group nobody can use."""
     before = await access(everybody)
-    await save_order(everybody, ["empty"], "ADMIN")
+    await save_names(everybody, ["empty"], "ADMIN")
     for answer in (
         await client.get(f"{URL}/preview", params={"group": "empty"}),
         await client.put(URL, json={"group": "empty", "give_now": True}),

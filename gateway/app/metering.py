@@ -11,7 +11,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -19,7 +19,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app import rate_limit, spend
-from app.cost import Tokens, cost_of, tokens_of
+from app.cost import Answerer, Tokens, cost_of, tokens_of
 from app.holds import Call, Held, calls_of, lesson_of
 from app.limit_rules import (
     ALL_MODELS,
@@ -59,10 +59,13 @@ KEY_ORDER = (
     "ocp-apim-subscription-key",
 )
 
-DEPLOYMENT_HEADER = "x-litellm-model-id"  # LiteLLM's name for the deployment that answered
+# What LiteLLM calls the deployment that answered, and its model.
+_DEPLOYMENT, _GROUP = "x-litellm-model-id", "x-litellm-model-group"
 
 # Each model costs up to three counters and three totals, and all together as many again.
 _MAX_MODELS = 16
+
+_MAX_NAMES = 3  # models that a refusal says one by one
 
 # Routes that name a model without calling it.
 _NOT_A_CALL = ("messages/count_tokens", "responses/input_tokens")
@@ -142,12 +145,12 @@ class Meter:
         held, self._held = self._held, None
         return held
 
-    async def settle(self, content: bytes | None = None, deployment: str = "") -> None:
+    async def settle(self, content: bytes | None = None, headers: Mapping[str, str] | None = None) -> None:
         """Count a whole response. Without content the request failed: it used nothing and costs nothing.
 
         Comes back when the next call will be held against it.
         """
-        payload = None
+        payload, by = None, _answerer(headers or {})
         if content is not None:
             try:
                 payload = json.loads(content)
@@ -156,17 +159,19 @@ class Meter:
         if isinstance(payload, dict) and payload.get("status") in ("queued", "in_progress"):
             # Runs on in the background, and what it uses is never seen here.
             tokens = Tokens(self._expected.input, self._expected.output, 0, 0)
-            await self._charge([(self._models, tokens)], deployment, is_said=False)
+            await self._charge([(self._models, tokens)], by, is_said=False)
             return
         used = [tokens_of(self._path, usage) for usage in usage_per_answer(payload)]
         # LiteLLM answers a comma list with a list, in the order of the names.
         answers = [(self._models[i : i + 1] or self._models, tokens) for i, tokens in enumerate(used)]
-        if not isinstance(payload, list):
+        if isinstance(payload, list):
+            by = by._replace(group="")  # not of all of them
+        else:
             answers = [(self._models, tokens) for tokens in used]
         [total] = tokens_per_call(self._path, payload, 1)
         await asyncio.gather(
             self._correct(tokens_per_call(self._path, payload, len(self._per_call)), total),
-            self._charge(answers, deployment, is_said=True),
+            self._charge(answers, by, is_said=True),
         )
 
     async def relay(self, response: httpx.Response, close: Callable[[], Awaitable[None]]) -> AsyncIterator[bytes]:
@@ -249,7 +254,7 @@ class Meter:
             if not (tokens.input or tokens.cache_read or tokens.cache_write):
                 tokens = tokens._replace(input=self._expected.input)
             tokens = tokens._replace(output=max(tokens.output, usage.pieces))
-        work = [self._charge([(self._models, tokens)], response.headers.get(DEPLOYMENT_HEADER, ""), usage.complete)]
+        work = [self._charge([(self._models, tokens)], _answerer(response.headers), usage.complete)]
         # What broke off before it said its usage keeps the tokens held for it.
         if ended or usage.complete:
             total = usage.tokens or 0
@@ -266,7 +271,7 @@ class Meter:
                 used[limit] = total if limit.model == ALL_MODELS else used.get(limit, 0) + count
         await rate_limit.settle(self._reservation, used)
 
-    async def _charge(self, answers: list[tuple[list[str], Tokens]], deployment: str, is_said: bool) -> None:
+    async def _charge(self, answers: list[tuple[list[str], Tokens]], by: Answerer, is_said: bool) -> None:
         """Put what each answer cost, in the periods it ended in, in the place of what was held for them.
 
         ``answers`` say who may have given them. With ``is_said`` the tokens are what they said, and not estimated.
@@ -274,7 +279,8 @@ class Meter:
         rules, now = known(), time.time()
         costs = []
         if rules is not None and rules.takes_costs:  # otherwise the backend has never said what a model costs
-            costs = [cost_of(rules, self._path, names, deployment, tokens) for names, tokens in answers if any(tokens)]
+            outside = rules.left_out(self._owner)
+            costs = [cost_of(rules, self._path, names, by, tokens, outside) for names, tokens in answers if any(tokens)]
         lessons = [lesson_of(self._calls, cost) if is_said else None for cost in costs]
         if not self._held:  # what is usual is only asked for when there is a budget
             await asyncio.gather(*(spend.charge(self._key_hash, self._owner, cost, now) for cost in costs))
@@ -283,6 +289,10 @@ class Meter:
         added = [spend.charge(self._key_hash, self._owner, cost, now, None, lesson) for cost, lesson in others]
         added.append(spend.charge(self._key_hash, self._owner, last[0], now, self._let_go(), last[1]))
         await asyncio.gather(*added)
+
+
+def _answerer(headers: Mapping[str, str]) -> Answerer:
+    return Answerer(headers.get(_DEPLOYMENT, ""), headers.get(_GROUP, ""))
 
 
 async def _next(chunks: AsyncIterator[bytes]) -> bytes | None:
@@ -330,7 +340,12 @@ def _too_deep(path: str) -> JSONResponse:
 
 
 def _what(rule: Limit | Budget) -> str:
-    return "all models" if rule.model == ALL_MODELS else f"model {rule.model}"
+    if rule.model != ALL_MODELS:
+        return f"model {rule.model}"
+    if not rule.without:
+        return "all models"
+    is_few = len(rule.without) <= _MAX_NAMES
+    return f"all models except {', '.join(rule.without) if is_few else f'{len(rule.without)} of them'}"
 
 
 def _refused(path: str, refusal: Refusal) -> JSONResponse:

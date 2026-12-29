@@ -3,9 +3,10 @@
 // The budgets and limits of one subject as one table, with a row per model that has any.
 // Every screen that sets them uses this table. The backend decides who may change it.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2, Pencil, Plus } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 import { PeriodInput, useDay, usePeriodText } from "@/components/budget-period";
@@ -15,10 +16,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useLimitsTable, useSaveLimits } from "@/hooks/use-subject-limits";
+import { useEndRaise, useLimitsTable, useSaveLimits, useSaveRaise } from "@/hooks/use-subject-limits";
 import { draftOf, MONTH, periodOf } from "@/lib/budget-periods";
 import { ALL_MODELS, isUsedUp, money } from "@/lib/model-budgets";
-import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, changesOf, listedRows, litellmBudget, startEdit, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
+import { badCells, besideRate, besideTotal, blockedUntilReset, canGiveUp, canTakeOut, changesOf, leftOut, limitsText, listedRows, litellmBudget, raisableRows, raisedAmount, raisesOf, startEdit, tooLittle, whyNoRaise, withRow, type Edit, type LimitRow, type LimitsTable, type RowDraft } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 
 const MANY = 10;
@@ -26,7 +27,7 @@ const isPerson = (table: LimitsTable) => table.scope === "user" && table.user_id
 const RATES = ["tpm", "rpm"] as const;
 
 /** On a phone a row is a list of its cells, each with the name of its column. */
-function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
+export function Cell({ name, className, children }: { name: string; className?: string; children: React.ReactNode }) {
   return (
     <TableCell
       data-label={name}
@@ -42,6 +43,25 @@ function Cell({ name, className, children }: { name: string; className?: string;
 }
 
 export const Note = ({ children }: { children: React.ReactNode }) => <p className="text-xs font-normal break-keep text-muted-foreground">{children}</p>;
+
+/** The line above the models that the total leaves out. */
+export function OutsideLine({ columns, className }: { columns: number; className?: string }) {
+  const t = useTranslations("subjectLimits");
+  return (
+    <TableRow className={cn("bg-muted/60 hover:bg-muted/60", className)}>
+      <TableCell colSpan={columns} className={cn("break-keep whitespace-normal", className)}>
+        <span className="mr-2 font-medium">{t("outside")}</span>
+        <span className="inline-block text-xs text-muted-foreground">{t("outsideHint")}</span>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** The rows of a table: first what counts in the total. It is one list, so that a row keeps its inputs when it changes sides. */
+function inTwoParts(rows: LimitRow[], outside: LimitRow[], columns: number, show: (row: LimitRow) => React.ReactNode) {
+  const [inTotal, apart] = [rows.filter((row) => !outside.includes(row)), rows.filter((row) => outside.includes(row))];
+  return [...inTotal.map(show), apart.length > 0 && <OutsideLine key="*outside" columns={columns} className="max-sm:block" />, ...apart.map(show)];
+}
 
 /** The access group a value comes from. */
 const From = ({ group }: { group: string | null }) => group && <p className="font-mono text-xs font-normal wrap-anywhere text-muted-foreground">{group}</p>;
@@ -86,6 +106,24 @@ function RowName({ row, table, editing }: { row: LimitRow; table: LimitsTable; e
   );
 }
 
+/** Ends what was given for this period only. */
+function EndRaise({ row, path, onEnded }: { row: LimitRow; path: string; onEnded?: () => void }) {
+  const t = useTranslations("subjectLimits");
+  const end = useEndRaise(path, () => {
+    toast.success(t("raiseEnded"));
+    onEnded?.();
+  });
+  function ask() {
+    if (!window.confirm(t("endRaiseConfirm", { budget: money(row.budget ?? 0) }))) return;
+    end.mutate(row.model, { onError: (e) => toast.error(e.message) });
+  }
+  return (
+    <Button type="button" variant="ghost" size="sm" disabled={end.isPending} className="h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${row.model === ALL_MODELS ? t("allModels") : row.model} ${t("endRaise")}`} onClick={ask}>
+      {t("endRaise")}
+    </Button>
+  );
+}
+
 function BudgetNotes({ row, table }: { row: LimitRow; table: LimitsTable }) {
   const t = useTranslations("subjectLimits");
   const day = useDay();
@@ -108,12 +146,12 @@ function RateNote({ row, kind }: { row: LimitRow; kind: (typeof RATES)[number] }
 /** The period of a budget. One that only LiteLLM has may have another than can be chosen here, or none. */
 const periodOfRow = (row: LimitRow) => row.period ?? litellmBudget(row)?.period ?? null;
 
-function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable; hasSpend: boolean }) {
+function ShownRow({ row, table, path, editable, hasSpend }: { row: LimitRow; table: LimitsTable; path: string; editable: boolean; hasSpend: boolean }) {
   const t = useTranslations("subjectLimits");
   const tp = useTranslations("budgetPeriods");
   const text = usePeriodText();
   const total = row.model === ALL_MODELS;
-  const raised = total && table.boost && row.budget !== null ? Math.max(row.budget, table.boost.budget) : row.budget;
+  const raised = total && table.boost && row.budget !== null ? Math.max(row.budget, table.boost.budget) : raisedAmount(row);
   const usedUp = isUsedUp({ spent: row.spent, budget: raised });
   return (
     <TableRow className={cn("max-sm:block max-sm:py-2", total && "font-bold")}>
@@ -127,7 +165,15 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
         </Cell>
       )}
       <Cell name={t("budget")}>
-        <Value text={row.budget === null ? undefined : text.budget(row.budget, periodOfRow(row))} own={row.own_budget} from={row.budget_from} />
+        {row.raise ? (
+          <>
+            <p>{text.budget(row.raise.budget, row.period)}</p>
+            <Note>{t("raisedOnce", { when: text.again(row.window), budget: money(row.budget ?? 0) })}</Note>
+            {editable && <EndRaise row={row} path={path} />}
+          </>
+        ) : (
+          <Value text={row.budget === null ? undefined : text.budget(row.budget, periodOfRow(row))} own={row.own_budget} from={row.budget_from} />
+        )}
         <BudgetNotes row={row} table={table} />
       </Cell>
       <Cell name={tp("again")} className="font-normal">
@@ -135,7 +181,7 @@ function ShownRow({ row, table, hasSpend }: { row: LimitRow; table: LimitsTable;
       </Cell>
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
-          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} from={row.rate_from} />
+          <Value text={row[kind]?.toLocaleString()} own={row.own_rate} from={row[`${kind}_from`]} />
           <RateNote row={row} kind={kind} />
         </Cell>
       ))}
@@ -194,6 +240,11 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1 sm:pt-3.5">
         <div className="sm:min-w-28">
           <RowName row={row} table={table} editing />
+          {canTakeOut(table, row) && !draft.reset && (
+            <Button type="button" variant="outline" size="sm" className="mt-1 mr-1 h-6 px-2 text-xs font-normal" aria-label={`${name} ${t(draft.outside ? "putBack" : "takeOut")}`} onClick={() => change({ outside: !draft.outside })}>
+              {t(draft.outside ? "putBack" : "takeOut")}
+            </Button>
+          )}
           {!isDefault && !raised && canGiveUp(row) && (
             <Button type="button" variant="ghost" size="sm" className="-ml-2 h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${name} ${draft.reset ? tc("cancel") : resetName}`} onClick={() => change({ reset: !draft.reset })}>
               {draft.reset ? tc("cancel") : resetName}
@@ -224,6 +275,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
         {from("budget", row.budget_from)}
         <BudgetNotes row={row} table={table} />
         {raised && <Note>{t("cancelRaiseFirst")}</Note>}
+        {row.raise && <Note>{t("raisedOnceNow", { budget: money(row.raise.budget) })}</Note>}
         {blockedUntilReset(row, draft, table.scope) && (
           <p role="status" className="ml-auto max-w-56 text-xs font-normal break-keep text-amber-700 dark:text-amber-400">
             {t(samePeriod ? "blockedUntil" : "blockedForPeriod", { spent: money(litellmBudget(row)?.spent ?? 0), date: text.again(row.window) })}
@@ -233,7 +285,7 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
       {RATES.map((kind) => (
         <Cell key={kind} name={kind.toUpperCase()}>
           <div className="flex justify-end">{input(kind, kind.toUpperCase(), row[`other_${kind}`], row.own_rate)}</div>
-          {from(kind, row.rate_from)}
+          {from(kind, row[`${kind}_from`])}
           <RateNote row={row} kind={kind} />
         </Cell>
       ))}
@@ -241,33 +293,177 @@ function EditedRow({ row, table, draft, bad, hasSpend, change }: { row: LimitRow
   );
 }
 
+// ─── For a person: for good, or until the period ends ─────────
+
+/** The choice between the two, with what the chosen one means below. */
+export function OnceOrForGood({ once, noOnce = false, hint, onChange, children }: { once: boolean; noOnce?: boolean; hint: string; onChange: (once: boolean) => void; children?: React.ReactNode }) {
+  const t = useTranslations("subjectLimits");
+  const name = useId();
+  const choice = (value: boolean, label: string) => (
+    <label className="cursor-pointer rounded-md px-3 py-1 text-sm has-checked:bg-primary has-checked:text-primary-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-50">
+      <input type="radio" name={name} className="sr-only" checked={once === value} disabled={value && noOnce} onChange={() => onChange(value)} />
+      {label}
+    </label>
+  );
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="sr-only">{t("howLong")}</legend>
+      <div className="inline-flex gap-0.5 rounded-lg border p-0.5">
+        {choice(false, t("forGood"))}
+        {choice(true, t("once"))}
+      </div>
+      <Note>{hint}</Note>
+      {children}
+    </fieldset>
+  );
+}
+
+function HowLong({ once, table, onChange }: { once: boolean; table: LimitsTable; onChange: (once: boolean) => void }) {
+  const t = useTranslations("subjectLimits");
+  const problem = whyNoRaise(table.rows);
+  return (
+    <OnceOrForGood once={once} noOnce={problem !== null} hint={t(once ? "onceHint" : "forGoodHint")} onChange={onChange}>
+      {problem && <p className="text-xs break-keep text-amber-700 dark:text-amber-400">{t(`noRaise_${problem}`)}</p>}
+    </OnceOrForGood>
+  );
+}
+
+function RaisedRow({ row, table, path, typed, bad, onType }: { row: LimitRow; table: LimitsTable; path: string; typed: string; bad: boolean; onType: (text: string) => void }) {
+  const t = useTranslations("subjectLimits");
+  const text = usePeriodText();
+  const total = row.model === ALL_MODELS;
+  const name = total ? t("allModels") : row.model;
+  const [budget, spent] = [row.budget ?? 0, row.spent ?? 0];
+  return (
+    <TableRow className={cn("max-sm:block max-sm:py-2", total && "font-bold")}>
+      <TableCell className="align-top whitespace-normal max-sm:block max-sm:py-1 sm:pt-3.5">
+        <RowName row={row} table={table} />
+      </TableCell>
+      <Cell name={t("spent")} className={cn("sm:pt-3.5", isUsedUp({ spent, budget: raisedAmount(row) }) && "text-destructive")}>
+        {text.spent(spent, row.window)}
+      </Cell>
+      <Cell name={t("budgetNow")} className="sm:pt-3.5">
+        <Value text={text.budget(budget, row.period)} own={row.own_budget} from={row.budget_from} />
+      </Cell>
+      <Cell name={t("once")}>
+        <div className="flex justify-end">
+          <NumberInput dollar label={`${name} ${t("once")}`} placeholder={t("asNow")} value={typed} bad={bad} faint={false} autoFocus={total} onChange={onType} />
+        </div>
+        {bad && (
+          <p role="status" className="text-xs font-normal text-destructive">
+            {t("raiseMore", { budget: money(budget) })}
+          </p>
+        )}
+        {row.raise && <EndRaise row={row} path={path} onEnded={() => onType("")} />}
+      </Cell>
+      <Cell name={t("afterwards")} className="font-normal sm:pt-3.5">
+        {t("againFrom", { when: text.again(row.window), budget: money(budget) })}
+      </Cell>
+    </TableRow>
+  );
+}
+
+function RaiseForm({ table, path, title, choice, onSaved, onCancel }: { table: LimitsTable; path: string; title: string; choice: React.ReactNode; onSaved: () => void; onCancel: () => void }) {
+  const t = useTranslations("subjectLimits");
+  const tc = useTranslations("common");
+  const rows = raisableRows(table.rows);
+  const outside = leftOut(table.rows);
+  const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(rows.flatMap((row) => (row.raise ? [[row.model, row.raise.budget.toLocaleString("en-US")]] : []))));
+  const save = useSaveRaise(path, () => {
+    toast.success(t("raiseSaved"));
+    onSaved();
+  });
+  const bad = tooLittle(rows, typed);
+  const changes = raisesOf(rows, typed);
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bad.length && changes.length) save.mutate(changes);
+  }
+  const columns = [t("model"), t("spent"), t("budgetNow"), t("once"), t("afterwards")];
+  return (
+    <form onSubmit={submit} noValidate className="space-y-3" aria-label={title}>
+      <h3 className="text-base leading-6 font-semibold">{title}</h3>
+      {choice}
+      <div className="@container rounded-lg border">
+        <Table className="max-sm:block">
+          <TableHeader className="max-sm:hidden">
+            <TableRow>
+              {columns.map((name, i) => (
+                <TableHead key={name} className={i ? "text-right" : undefined}>
+                  {name}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody className="max-sm:block">
+            {inTwoParts(rows, outside, columns.length, (row) => (
+              <RaisedRow key={row.model} row={row} table={table} path={path} typed={typed[row.model] ?? ""} bad={bad.includes(row.model)} onType={(text) => setTyped((all) => ({ ...all, [row.model]: text }))} />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <FormEnd error={save.error?.message} busy={save.isPending} disabled={!changes.length || bad.length > 0} label={tc("save")} onCancel={onCancel} />
+    </form>
+  );
+}
+
+/** What went wrong, and the two buttons. */
+function FormEnd({ error, busy, disabled, label, onCancel }: { error?: string; busy: boolean; disabled: boolean; label: string; onCancel: () => void }) {
+  const tc = useTranslations("common");
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {error && (
+        <p role="alert" className="mr-auto text-sm break-keep text-destructive">
+          {error}
+        </p>
+      )}
+      <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+        {tc("cancel")}
+      </Button>
+      <Button type="submit" disabled={busy || disabled}>
+        {busy && <Loader2 className="size-4 animate-spin" />}
+        {label}
+      </Button>
+    </div>
+  );
+}
+
 // ─── The table ────────────────────────────────────────────────
 
-function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEditing, onCancel }: { table: LimitsTable } & Omit<Props, "bare">) {
+function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEditing, onCancel, onSaved }: { table: LimitsTable } & Omit<Props, "bare">) {
   const t = useTranslations("subjectLimits");
   const tp = useTranslations("budgetPeriods");
   const tc = useTranslations("common");
   const editable = table.editable && !readOnly;
   const [edit, setEdit] = useState<Edit | null>(startEditing && editable ? startEdit(listedRows(table.rows)) : null);
+  const [once, setOnce] = useState(false);
   const [showBad, setShowBad] = useState(false);
   const [search, setSearch] = useState("");
   const close = () => {
     setEdit(null);
+    setOnce(false);
     setShowBad(false);
+  };
+  const done = () => {
+    close();
+    onSaved?.();
   };
   const save = useSaveLimits(path, () => {
     toast.success(t("saved"));
-    close();
+    done();
   });
 
-  const [total, ...listed] = edit?.rows ?? listedRows(table.rows);
+  const rows = edit?.rows ?? listedRows(table.rows);
+  const [total, ...listed] = rows;
+  const outside = leftOut(rows, edit?.values);
   const hasSpend = total.spent !== null;
   const bad = edit ? badCells(edit) : [];
   const changes = edit && !bad.length ? changesOf(edit) : [];
   const addable = table.rows.filter((x) => x.usable && x.model !== ALL_MODELS && !listed.some((y) => y.model === x.model));
   const asked = listed.length > MANY ? search.trim().toLowerCase() : "";
   const shown = listed.filter((x) => x.model.toLowerCase().includes(asked));
-  const inherited = table.rows.some((x) => (!x.own_budget && x.budget !== null) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
+  const ofPerson = isPerson(table) ? limitsText(table.rows[0].litellm) : "";
+  const inherited = table.rows.some((x) => (!x.own_budget && (x.budget !== null || x.outside_total)) || (!x.own_rate && (x.tpm !== null || x.rpm !== null)));
 
   function cancel() {
     close();
@@ -282,9 +478,12 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
       setShowBad(true);
       return;
     }
-    if (!changes.length) return close();
+    if (!changes.length) return cancel();
     save.mutate(changes);
   }
+
+  const howLong = edit && isPerson(table) && <HowLong once={once} table={table} onChange={setOnce} />;
+  if (howLong && once) return <RaiseForm table={table} path={path} title={title} choice={howLong} onSaved={done} onCancel={cancel} />;
 
   const columns = [t("model"), ...(hasSpend ? [t("spent")] : []), t("budget"), ...(edit ? [] : [tp("again")]), "TPM", "RPM"];
   return (
@@ -304,6 +503,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
           </Button>
         )}
       </div>
+      {howLong}
       {listed.length > MANY && <Input type="search" className="max-w-xs" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("searchModel")} aria-label={t("searchModel")} />}
       <div className="@container rounded-lg border">
         <Table className="max-sm:block">
@@ -317,7 +517,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
             </TableRow>
           </TableHeader>
           <TableBody className="max-sm:block">
-            {[total, ...shown].map((row) =>
+            {inTwoParts([total, ...shown], outside, columns.length, (row) =>
               edit ? (
                 <EditedRow
                   key={row.model}
@@ -329,12 +529,28 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
                   change={(part) => setEdit((e) => e && { ...e, values: { ...e.values, [row.model]: { ...e.values[row.model], ...part } } })}
                 />
               ) : (
-                <ShownRow key={row.model} row={row} table={table} hasSpend={hasSpend} />
+                <ShownRow key={row.model} row={row} table={table} path={path} editable={editable} hasSpend={hasSpend} />
               ),
             )}
           </TableBody>
         </Table>
       </div>
+      {table.left_out.length > 0 && <Note>{t("keyTotalHint")}</Note>}
+      {/* What LiteLLM counts, it counts over all models, also those outside the total. */}
+      {ofPerson && outside.length > 0 && <Note>{t("perPersonHint", { rate: ofPerson })}</Note>}
+      {table.per_key && outside.length > 0 && (
+        <Note>
+          {t.rich("perKeyHint", {
+            tpm: table.per_key.tpm.toLocaleString(),
+            rpm: table.per_key.rpm.toLocaleString(),
+            link: (text) => (
+              <Link href="/admin/finance?tab=limits&for=user#personal-key-rates" className="underline">
+                {text}
+              </Link>
+            ),
+          })}
+        </Note>
+      )}
       {asked && !shown.length && <p className="text-sm text-muted-foreground">{t("noModel")}</p>}
       {edit && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -366,22 +582,7 @@ function LimitsForm({ table, path, title, hint, readOnly, readOnlyNote, startEdi
           {table.scope === "group" && <Note>{t("onlyGroupModels")}</Note>}
         </div>
       )}
-      {edit && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {(save.isError || (showBad && bad.length > 0)) && (
-            <p role="alert" className="mr-auto text-sm break-keep text-destructive">
-              {bad.length ? t("badNumber") : save.error?.message}
-            </p>
-          )}
-          <Button type="button" variant="outline" onClick={cancel} disabled={save.isPending}>
-            {tc("cancel")}
-          </Button>
-          <Button type="submit" disabled={save.isPending || (!changes.length && !bad.length)}>
-            {save.isPending && <Loader2 className="size-4 animate-spin" />}
-            {tc("save")}
-          </Button>
-        </div>
-      )}
+      {edit && <FormEnd error={showBad && bad.length ? t("badNumber") : save.error?.message} busy={save.isPending} disabled={!changes.length && !bad.length} label={tc("save")} onCancel={cancel} />}
     </form>
   );
 }
@@ -399,12 +600,14 @@ interface Props {
   bare?: boolean;
   startEditing?: boolean;
   onCancel?: () => void;
+  onSaved?: () => void;
 }
 
 export function SubjectLimits({ bare, ...props }: Props) {
   const t = useTranslations("subjectLimits");
-  const query = useLimitsTable(props.path);
-  const content = query.data ? (
+  // A form keeps what it starts from. It must not start from what was read earlier.
+  const query = useLimitsTable(props.path, props.startEditing);
+  const content = query.data && (!props.startEditing || query.isFetchedAfterMount) ? (
     <LimitsForm key={props.path} table={query.data} {...props} />
   ) : (
     <div className="space-y-2">

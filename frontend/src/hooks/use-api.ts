@@ -799,6 +799,11 @@ export interface PortalSettings {
   capacity_no_affinity_discount_percent?: number;
   default_team_id: string;
   hidden_teams: string[];
+  /** Whether people may ask for a larger budget of their personal keys, and for how much at most. null is no limit. */
+  personal_budget_requests_enabled: boolean;
+  personal_budget_request_max: number | null;
+  /** Whether new personal keys get no TPM and RPM in LiteLLM. It is changed where the default of people is. */
+  personal_rates_only_gateway: boolean;
 }
 
 export function usePortalSettings() {
@@ -1254,6 +1259,13 @@ export function usePreviewAccessGroupUsers() {
   });
 }
 
+/** What taking them out would do, without doing it. */
+export function usePreviewRemoval() {
+  return useMutation({
+    mutationFn: ({ group, user_ids }: { group: string; user_ids: string[] }) => removeUsers(group, user_ids, true),
+  });
+}
+
 /** Which of these people are in the group already. */
 export function useMembersAmong(group: string, userIds: string[]) {
   return useQuery({
@@ -1269,13 +1281,6 @@ export function useSaveDefaultAccessGroup() {
   );
 }
 
-/** The first group that sets a budget or a limit counts for someone in several. */
-export function useSaveAccessGroupOrder() {
-  return useAccessGroupMutation((names: string[]) =>
-    apiFetch<{ names: string[] }>("/api/admin/access-group-order", { method: "PUT", body: JSON.stringify({ names }) }),
-  );
-}
-
 export function useAddAccessGroupUsers() {
   return useAccessGroupMutation(({ group, user_ids }: { group: string; user_ids: string[] }) =>
     apiFetch<{ results: AccessGroupGrantResult[] }>(`${accessGroupPath(group)}/users`, {
@@ -1285,13 +1290,14 @@ export function useAddAccessGroupUsers() {
   );
 }
 
+const removeUsers = (group: string, user_ids: string[], dry_run = false) =>
+  apiFetch<{ results: AccessGroupRevokeResult[] }>(`${accessGroupPath(group)}/users/remove`, {
+    method: "POST",
+    body: JSON.stringify({ user_ids, dry_run }),
+  }).then((r) => r.results);
+
 export function useRemoveAccessGroupUsers() {
-  return useAccessGroupMutation(({ group, user_ids }: { group: string; user_ids: string[] }) =>
-    apiFetch<{ results: AccessGroupRevokeResult[] }>(`${accessGroupPath(group)}/users/remove`, {
-      method: "POST",
-      body: JSON.stringify({ user_ids }),
-    }).then((r) => r.results),
-  );
+  return useAccessGroupMutation(({ group, user_ids }: { group: string; user_ids: string[] }) => removeUsers(group, user_ids));
 }
 
 /** Only the limits per model. TPM and RPM over all models are set with the key's budgets. */

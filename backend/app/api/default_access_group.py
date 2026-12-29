@@ -13,7 +13,7 @@ from app.auth.deps import require_super_user
 from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.access_group_settings import group_order, save_default
+from app.services.access_group_settings import kept_groups, save_default
 from app.services.group_members import count_everyone, give_everyone
 
 router = APIRouter(prefix="/api/admin/default-access-group", tags=["access-groups"])
@@ -28,7 +28,7 @@ async def _check(db: AsyncSession, litellm: LiteLLMClient, group: str) -> None:
 async def read_default_group(
     _admin: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)
 ) -> dict:
-    return {"group": (await group_order(db)).default}
+    return {"group": (await kept_groups(db)).default}
 
 
 @router.get("/preview")

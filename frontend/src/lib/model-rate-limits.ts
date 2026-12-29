@@ -21,6 +21,8 @@ export interface AppliedRateLimit extends RateLimitSubject {
   rpm: number | null;
   tpm: number | null;
   source: "default" | "group" | "team" | "exception";
+  /** Of a rule over all models: those that it leaves out. */
+  without: string[];
 }
 
 /** null is unlimited, undefined is not a limit. */
@@ -115,6 +117,12 @@ export function limitsOfKey(limits: AppliedRateLimit[], key: KeyWithLimits): ({ 
 /** What is added up over the user's personal keys, per model. */
 export function limitsOfUser(limits: AppliedRateLimit[]): ({ model: string } & Rate)[] {
   return byModel(ofModels(rulesOfUser(limits)).filter(isLimit)).map(([model, [{ rpm, tpm }]]) => ({ model, rpm, tpm }));
+}
+
+/** The limits per model that count besides the total, then what the total leaves out, also without a limit. */
+export function apart(models: ({ model: string } & Rate)[], without: string[]): [typeof models, typeof models] {
+  const limits = new Map(models.map((x) => [x.model, x]));
+  return [models.filter((x) => !without.includes(x.model)), without.map((model) => limits.get(model) ?? { model, tpm: null, rpm: null })];
 }
 
 /** What is added up inside one team, per model: over the whole team, or over the user's own keys there. */

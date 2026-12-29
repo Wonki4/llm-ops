@@ -74,7 +74,8 @@ def is_enabled() -> bool:
 # it is held for each. Then the calls: the names of what is usual for each, and per call the money of
 # its input at the full price, that of a token of output, the most tokens of output or -1, the share
 # to begin with, the least output to expect, how often it is made, and for every budget a 1 when that
-# holds it, a 2 when it may take the place of any call the budget holds, or else a 0.
+# holds it, a 2 when it may take the place of any call the budget holds, a 3 when the budget only holds what
+# may take its place, or else a 0.
 # Returns {1, minute, slot, money held for each budget...}, {0, limit, dimension, seconds left},
 # {2, missing totals...}, {3, budget that is used up} or {4, budget that is in use}.
 # A counter is of no use after its minute. The few seconds more are for a clock that is set back.
@@ -142,8 +143,9 @@ end
 for i = 1, count do
   local a = calls + count + (i - 1) * 7
   for k = 1, budgets do
-    if string.byte(ARGV[a + 6], k) == 49 then
-      local amount = math.max(amounts[i], instead[k] or 0) * ARGV[a + 5]
+    local kind = string.byte(ARGV[a + 6], k)
+    if kind == 49 or kind == 51 then
+      local amount = math.max(kind == 49 and amounts[i] or 0, instead[k] or 0) * ARGV[a + 5]
       answer[3 + k] = answer[3 + k] + math.min(amount, {_MOST_MONEY})
     end
   end
@@ -182,7 +184,7 @@ def total_key(window: str, scope: str, subject: str, model: str) -> str:
 
 
 def total_of(budget: Budget) -> str:
-    return total_key(budget.window.id, budget.scope, budget.subject, budget.model)
+    return total_key(budget.window.id, budget.scope, budget.subject, budget.counts)
 
 
 async def _run(part: int, lua: str, keys: list[str], args: list[int]):
@@ -251,10 +253,20 @@ def _of_calls(calls: Sequence[Call], budgets: Sequence[Budget]) -> list:
     for c in calls:
         full_input, full_output = (min(rate * _NANO, _MOST_MONEY) for rate in c.price)
         args += [min(c.input * full_input, _MOST_MONEY), full_output, c.most, c.share, c.start, c.times]
-        # All models together pay for the calls that are made, each at the dearest model it may end at.
-        for_all = "1" if c.is_called else "2"
-        args.append("".join(for_all if b.model == ALL_MODELS else "01"[b.model in c.models] for b in budgets))
+        args.append("".join(_how(b, c) for b in budgets))
     return args
+
+
+def _how(budget: Budget, call: Call) -> str:
+    """How the budget holds the money of a call, as the script has it."""
+    if budget.model != ALL_MODELS:
+        return "1" if budget.model in call.models else "0"
+    # All models together pay for the calls that are made, each at the dearest model it may end at. What only ends
+    # at models they leave out costs them nothing.
+    is_outside = all(model in budget.without for model in call.models)
+    if call.is_called:
+        return "3" if is_outside else "1"
+    return "0" if is_outside else "2"
 
 
 async def settle(reservation: Reservation, used: Mapping[Limit, int]) -> None:

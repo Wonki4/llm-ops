@@ -146,7 +146,7 @@ function GroupDetail({ group, models, onDeleted }: { group: AccessGroup; models:
         <PageTabs label={group.name} active={tab} tabs={TABS.map((id) => ({ id, label: t(`tab_${id}`), href: href(id) }))} />
         {tab === "teams" && <AdminTeamList accessGroup={group.name} />}
         {tab === "users" && <AccessGroupUsers group={group} />}
-        {tab === "limits" && <SubjectLimits bare path={`/api/admin/limits/groups/${encodeURIComponent(group.name)}`} title={tl("ofGroup")} hint={tl("groupHint")} />}
+        {tab === "limits" && <SubjectLimits bare path={`/api/admin/limits/groups/${encodeURIComponent(group.name)}`} title={tl("ofGroup")} hint={tl(group.is_default ? "defaultGroupHint" : "groupHint")} />}
         {tab === "models" && (
           <section className="space-y-2">
             <div className="flex items-center justify-between">

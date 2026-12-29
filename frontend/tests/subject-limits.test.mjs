@@ -8,13 +8,13 @@ const read = (name) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url
 const parts = await Promise.all(["budget-periods", "model-rate-limits", "model-budgets", "subject-limits"].map(read));
 const source = parts.map((x) => x.replace(/^import .*$/gm, "")).join("\n");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, changedRate, changesOf, listedRows, lowerRate, settingsOf, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { aboveMost, badCells, besideRate, besideTotal, blockedUntilReset: blocks, canGiveUp, canTakeOut, changedRate, changesOf, leftOut, limitsText, listedRows, lowerRate, raisableRows, raisedAmount, raisesOf, settingsOf, tooLittle, whyNoRaise, startEdit, withRow } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const row = (model, more) => ({
   model, usable: true, priced: true, spent: 0,
   budget: null, own_budget: false, other_budget: null, period: more?.budget == null ? null : "1mo", other_period: null,
   tpm: null, rpm: null, own_rate: false, other_tpm: null, other_rpm: null,
-  litellm: null, ...more,
+  litellm: null, raise: null, outside_total: false, other_outside_total: false, ...more,
 });
 const rows = [
   row("*", { budget: 50, own_budget: true, other_budget: 30, tpm: 1000, rpm: 10, other_period: "1d", litellm: { budget: 50, spent: 45, period: "1mo", state: "same", restarts: ["1d", "6h"] } }),
@@ -39,6 +39,36 @@ test("of two rates that both hold the lower one is shown", () => {
 test("nobody types more than the most they may", () => {
   const typed = [["", 5], ["5", 5], ["6", 5], ["1", 0], ["900000", null]];
   assert.deepEqual(typed.map((x) => aboveMost(...x)), [false, false, true, true, false]);
+});
+
+const limited = [row("*", { budget: 10 }), row("A", { budget: 5, raise: { budget: 9, until: "2027-01-01" } }), row("B", { tpm: 5 }), row("C", { budget: 3, usable: false })];
+
+test("only a budget there is can be raised", () => {
+  assert.deepEqual(raisableRows(limited).map((x) => x.model), ["*", "A", "C"]);
+  assert.deepEqual(raisableRows([row("*"), row("A", { budget: 0 })]).map((x) => x.model), ["A"]);
+});
+
+test("a raise is more than the budget, and only what was typed is sent", () => {
+  const of = (typed) => [raisesOf(limited, typed), tooLittle(limited, typed)];
+  assert.deepEqual(of({}), [[], []]);
+  assert.deepEqual(of({ "*": " $1,020.50 ", A: "" }), [[{ model: "*", budget: 1020.5 }], []]);
+  assert.deepEqual(of({ "*": "10", A: "abc" }), [[], ["*", "A"]]);
+  assert.deepEqual(of({ A: "9" }), [[], []], "as it is already");
+  assert.deepEqual(of({ A: "6" }), [[{ model: "A", budget: 6 }], []], "less than the raise, more than the budget");
+  assert.deepEqual(of({ "*": "0" }), [[], ["*"]]);
+});
+
+test("why nothing can be raised", () => {
+  const old = (spent) => ({ budget: 20, spent, period: "1mo", state: "differs", restarts: [] });
+  assert.equal(whyNoRaise(limited), null);
+  assert.equal(whyNoRaise([row("*"), row("A", { tpm: 5 })]), "unlimited");
+  assert.equal(whyNoRaise([row("*", { litellm: old(5) })]), "onlyOld");
+  assert.equal(whyNoRaise([row("*", { budget: 10, litellm: old(20) })]), "oldUsedUp");
+  assert.equal(whyNoRaise([row("*", { budget: 10, litellm: old(19.99) })]), null);
+});
+
+test("what applies while a budget is raised", () => {
+  assert.deepEqual(limited.map(raisedAmount), [10, 9, null, 3]);
 });
 
 test("nothing typed is nothing to save", () => {
@@ -214,4 +244,53 @@ test("the values of a subject are changed on its own page", () => {
   assert.equal(own("team_user", { team_id: "x", user_id: "HONG" }), "/admin/teams/x?tab=budget");
   assert.equal(own("key", { key_hash: "k", key_owner: "a/b" }), "/admin/users/a%2Fb?tab=keys");
   assert.equal(own("key", { key_hash: "k" }), null, "the key of a system belongs to nobody's page");
+});
+
+const marked = [row("*", { budget: 50, without: ["B"] }), row("A", { budget: 20 }), row("B", { outside_total: true, budget_from: "vip" })];
+
+test("a model is taken out of the total, and only that is sent", () => {
+  const { values } = startEdit(marked);
+  assert.deepEqual(Object.values(values).map((x) => x.outside), [false, false, true]);
+  assert.deepEqual(changesOf(startEdit(marked)), []);
+  assert.deepEqual(changesOf(typing(marked, "A", { outside: true })), [{ model: "A", outside_total: true }]);
+  assert.deepEqual(changesOf(typing(marked, "B", { outside: false })), [{ model: "B", outside_total: false }]);
+  assert.deepEqual(changesOf(typing(marked, "A", { outside: true, budget: "", rpm: "5" })), [{ model: "A", budget: null, tpm: null, rpm: 5, outside_total: true }]);
+  assert.deepEqual(changesOf(typing(marked, "B", { outside: false, reset: true })), [{ model: "B", reset: true }]);
+});
+
+test("only models can be taken out, and only of the total of people", () => {
+  const of = (scope, model) => canTakeOut({ scope }, row(model));
+  assert.deepEqual(["user", "group", "team", "team_user", "key"].map((x) => of(x, "A")), [true, true, false, false, false]);
+  assert.equal(of("user", "*"), false);
+});
+
+test("a model outside the total has a row, also without any limit", () => {
+  assert.deepEqual(listedRows([...marked, row("C")]).map((x) => x.model), ["*", "A", "B"]);
+  // The total of a key leaves out what is marked for its owner, not for the key.
+  assert.deepEqual(listedRows([row("*", { without: ["B"] }), row("A"), row("B")]).map((x) => x.model), ["*", "B"]);
+});
+
+test("the models that the total leaves out stand apart, and change place as soon as that is chosen", () => {
+  const names = (rows, values) => leftOut(rows, values).map((x) => x.model);
+  assert.deepEqual(names(marked), ["B"]);
+  assert.deepEqual(names(marked, startEdit(marked).values), ["B"]);
+  assert.deepEqual(names(marked, typing(marked, "A", { outside: true }).values), ["A", "B"]);
+  assert.deepEqual(names(marked, typing(marked, "B", { outside: false }).values), []);
+  // What applies without the subject's own values decides once these are given up.
+  assert.deepEqual(names(marked, typing(marked, "B", { reset: true }).values), []);
+  const own = [row("*"), row("A", { other_outside_total: true })];
+  assert.deepEqual(names(own), []);
+  assert.deepEqual(names(own, typing(own, "A", { reset: true }).values), ["A"]);
+  // Nobody can choose it for a key.
+  const ofKey = [row("*", { without: ["B"] }), row("A"), row("B")];
+  assert.deepEqual(names(ofKey), ["B"]);
+  assert.deepEqual(names(ofKey, startEdit(ofKey).values), ["B"]);
+  assert.deepEqual(names([row("*", { without: [] }), row("A")]), []);
+});
+
+test("a rate is said without what has no limit", () => {
+  assert.equal(limitsText({ tpm: 5000, rpm: 10 }), "TPM 5,000, RPM 10");
+  assert.equal(limitsText({ tpm: null, rpm: 0 }), "RPM 0");
+  assert.equal(limitsText({ tpm: null, rpm: null }), "");
+  assert.equal(limitsText(null), "");
 });
