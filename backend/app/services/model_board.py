@@ -259,6 +259,7 @@ def _model(name: str, names: _Names, routes: _Routes, records: dict[str, list[st
             nowhere.append(entry["base"])
     return {
         "name": name,
+        "listed": name in names.entries,  # rather than only answered by a name such as ``openai/*``
         "units": list(units),
         "providers": sorted(providers),
         "unknown": len(nowhere),

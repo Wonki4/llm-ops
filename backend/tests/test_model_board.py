@@ -276,6 +276,7 @@ def test_cloud_models_are_counted_per_provider_unless_something_leads_to_them():
     assert result["folded"]["cloud"] == [{"provider": "OpenAI", "models": ["gpt", "gpt-mini", "openai/*"]}]
     assert names(result) == [(["best"], ["claude"], []), (["new"], ["openai/gpt-6"], [])]
     assert result["groups"][1]["models"][0]["providers"] == ["OpenAI"] and result["problems"] == []
+    assert [g["models"][0]["listed"] for g in result["groups"]] == [True, False]
 
 
 # ─── GPUs ───────────────────────────────────────────────────

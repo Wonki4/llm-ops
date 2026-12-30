@@ -28,6 +28,7 @@ from app.api import (
     llmd,
     llmd_releases,
     me,
+    model_board,
     model_budgets,
     model_capacity,
     model_connections,
@@ -111,6 +112,7 @@ app.include_router(serving_recipes.router)
 app.include_router(gpu_profiles.router)
 app.include_router(storages.router)
 app.include_router(serving_overview.router)
+app.include_router(model_board.router)
 app.include_router(serving_access.router)
 
 # Portal admin MCP for super users (Claude Code, Keycloak OAuth); off unless APP_MCP_ENABLED.
