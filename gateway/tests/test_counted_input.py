@@ -9,7 +9,7 @@ import httpx
 import pytest
 from limit_state import CHAT, call
 
-from app import input_rules
+from app import input_rules, metering
 from app.limit_rules import hash_key
 
 URL = "https://glm-a/v1/messages/count_tokens"
@@ -230,6 +230,17 @@ async def test_other_failures_do_not_stop_the_counting(upstreams, servers, statu
     for _ in range(3):
         await call(body=saying("1" * 1500))
     assert len(servers.asked) == 3
+
+
+async def test_what_the_gateway_itself_refuses_is_counted_once(servers, redis, monkeypatch):
+    """Whatever the reason. No limit has seen the request, so nothing else would end this."""
+    deep = []
+    for _ in range(200_000):
+        deep = [deep]
+    monkeypatch.setattr(metering, "with_stream_usage", lambda *_: deep)
+    answers = [await call(body=saying("1" * 1500)) for _ in range(3)]
+    assert [(answer.status_code, answer.json()["error"]["code"]) for answer in answers] == [(400, "invalid_json")] * 3
+    assert len(servers.asked) == 1
 
 
 async def test_a_short_request_that_was_refused_does_not_stop_the_counting(upstreams, servers):

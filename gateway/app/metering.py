@@ -332,12 +332,16 @@ async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
     return [], read_json(body)
 
 
-def _error(path: str, status: int, kind: str, code: str, message: str, headers: dict | None = None) -> JSONResponse:
+class TurnedAway(JSONResponse):
+    """The gateway's own answer to a request that goes no further. It takes nothing from any limit."""
+
+
+def _error(path: str, status: int, kind: str, code: str, message: str, headers: dict | None = None) -> TurnedAway:
     if path.startswith("messages"):
         content = {"type": "error", "error": {"type": kind, "message": message}}
     else:
         content = {"error": {"message": message, "type": kind, "param": None, "code": code}}
-    return JSONResponse(content, status_code=status, headers=headers)
+    return TurnedAway(content, status_code=status, headers=headers)
 
 
 def _too_deep(path: str) -> JSONResponse:
