@@ -78,9 +78,9 @@
 **Files:** Modify `backend/app/services/board_clusters.py`, `backend/app/services/model_board.py`, `backend/app/api/model_board.py`. Test `backend/tests/test_model_board.py`, `backend/tests/test_model_board_api.py`.
 
 **Interfaces, produces:**
-- `Board.usage: [{cluster_id, name, state: "read" | "late" | "none" | "first" | "settings", seen_at, error, days}]`
-- `Unit.usage: null | {now: {kv, running, waiting, rpm}, parts: [{role, now, high, util: {pool id: {now, high}}}], pools: {pool id: {now, known, high}}}`. Of a pair `running` and `rpm` are those of Decode, `waiting` the sum, `kv` the higher one.
-- `Board.idle: [{item, group, name, ns, pool, gpus, util, rpm, note: "fallback" | "no_name" | "unlinked" | null}]`, the most GPUs first; `item` and `group` null where nothing can be opened.
+- `Board.usage: [{cluster_id, name, state: "read" | "late" | "none" | "settings", seen_at, error, days}]`. Clusters that nobody asked yet, and those that are late themselves, are not in it.
+- `Unit.usage: null | {now: {kv, running, waiting, rpm}, parts: [{role, now, high, pools: {pool id: {now, known, high}}}], pools: {pool id: {now, known, high}}}`. Of a pair `running` and `rpm` are those of Decode, `waiting` the sum, `kv` the higher one.
+- `Board.idle: [{unit, group, name, ns, pool, gpus, util, rpm, note: "fallback" | "no_name" | "unlinked" | null}]`, the most GPUs first; `unit` is an id, and `group` is null where nothing can be opened.
 - Problem kind `queue`, right after `no_router`.
 
 - [ ] Tests: a pair, a pair with one idle side, a late usage (no values, no problem, no idle, the rest stays), one cluster registered twice, notes, a problem unfolds its group and an idle deployment does not.
@@ -90,7 +90,7 @@
 
 **Files:** Create `frontend/src/components/model-board/usage.tsx`. Modify `frontend/src/lib/model-board.ts`, `board.tsx`, `flow.tsx`, `details.tsx`, `gpu-map.tsx`, `words.tsx`, `frontend/messages/ko.json`, `en.json`. Test `frontend/tests/model-board.test.mjs`.
 
-**Interfaces, produces:** `busy(units: Unit[], pool: string): { util: number | null; known: number }`, used by the bars, the GPU cells and the map, so that they always agree.
+**Interfaces, produces:** `busy(units: Unit[], pool: string): { util: number | null; known: number; held: number }`, used by the bars, the GPU cells and the map, so that they always agree.
 
 - [ ] Tests of the library: `busy` weighs by GPUs and leaves out what is not known; the bar equals the map; a search and a cluster narrow the idle list; a board without the new fields.
 - [ ] See them fail, implement; types, eslint, build, tests; commit.
