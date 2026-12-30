@@ -213,8 +213,8 @@ async def test_pods_come_in_pages(cluster):
         cluster.pod(f"p-{n}", node="a", gpus=1, owner=("ReplicaSet", "many"))
     data = await read(cluster)
     assert workload(data, "many")["gpus"] == {H200: 1203}
-    pages = [query for kind, _, query in cluster.asked if kind == "pods"]
-    assert [(p["limit"], p.get("continue")) for p in pages] == [("500", None), ("500", "500"), ("500", "1000")]
+    pages = [(query["limit"], query.get("continue")) for kind, _, query in cluster.asked if kind == "pods"]
+    assert pages == [("200", None), *(("200", str(n)) for n in range(200, 1201, 200))]
 
 
 async def test_without_the_right_to_see_everything_the_known_namespaces_are_read(cluster):

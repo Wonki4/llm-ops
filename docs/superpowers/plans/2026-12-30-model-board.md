@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - The screen never asks a cluster or LiteLLM. One source is read at most once a minute, whatever the number of workers or viewers.
-- Pods as raw JSON, 500 per page, at most two pages in memory over all clusters. 20 s per cluster. A slow cluster never delays another one.
+- Pods as raw JSON, 200 per page, at most two pages in memory over all clusters. 20 s per cluster. A slow cluster never delays another one.
 - Unfolded groups and folded rows add up to the used GPUs of the bars.
 - Never stored, logged or sent: API keys, passwords, the query of an address, the whole answer of `/router/settings`.
 - What is wrong is never folded. A source not read for more than 3 minutes is named and drawn faint, and nothing from it is a problem.

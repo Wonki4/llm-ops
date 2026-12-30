@@ -19,7 +19,7 @@ from app.services.external_servings import _detect_engine
 
 logger = logging.getLogger(__name__)
 
-PAGE = 500  # items. The API server and the memory of the worker both take this easily
+PAGE = 200  # items. Larger ones hold up the other jobs of the worker while they are parsed
 _ASKED_AT_ONCE = 8  # lists of single namespaces, per cluster
 _ANSWER = 15  # seconds until an answer begins
 _BODY = 5  # seconds for a page, while it keeps its place from others
