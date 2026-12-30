@@ -21,7 +21,7 @@ _ANSWER = 8 * 1024 * 1024  # bytes
 _AT_ONCE = 3  # questions
 _FULL = 0.9  # of the KV cache: what waits then waits for room, whatever else it may wait for
 _SERVER = "namespace, pod, engine, engine_index, dp_rank"  # one engine, however often it is scraped
-_EXPORTED = "namespace, pod, exported_namespace, exported_pod"
+_GPU = "namespace, pod, exported_namespace, exported_pod, gpu, GPU_I_ID"  # or a part of one
 
 _KV = ("vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc", "sglang:token_usage")
 _FINISHED = ("vllm:e2e_request_latency_seconds_count", "sglang:e2e_request_latency_seconds_count")
@@ -73,7 +73,7 @@ def _questions(label: tuple[str, str] | None) -> list[str]:
         return f"max by (namespace, pod) ({of(name)} unless {of(name)} offset 5m) > 0"
 
     def gpus(name: str) -> str:
-        return f"avg by ({_EXPORTED}) (avg_over_time({of(name)}[5m]))"
+        return f"max by ({_GPU}) (avg_over_time({of(name)}[5m]))"
 
     return [
         named("running", total("vllm:num_requests_running"), total("sglang:num_running_reqs", 'priority=""')),
@@ -110,16 +110,26 @@ async def _ask(http: httpx.AsyncClient, conn: PrometheusConnection, query: str) 
         raise UsageError("unexpected answer") from None
 
 
-def _by_pod(rows: list[tuple[dict, float]]) -> dict[str, dict[tuple[str, str], float]]:
-    """The values by kind. The pod that holds a GPU is not the one of the exporter that tells about it."""
-    found: dict[str, dict[tuple[str, str], float]] = defaultdict(dict)
-    for labels, value in rows:
-        pod = (labels.get("exported_namespace") or labels.get("namespace"),
-               labels.get("exported_pod") or labels.get("pod"))
-        if math.isfinite(value) and value >= 0:
-            of = found[labels["kind"]]
-            of[pod] = max(value, of.get(pod, 0))
-    return found
+class _Told:
+    """What the answers say: of each pod a value by kind, and how busy each of its GPUs is."""
+
+    def __init__(self):
+        self.values: dict[str, dict[tuple[str, str], float]] = defaultdict(dict)
+        self.gpus: dict[tuple[str, str], dict[tuple, float]] = defaultdict(dict)
+
+    def add(self, rows: list[tuple[dict, float]]) -> None:
+        for labels, value in rows:
+            if not math.isfinite(value) or value < 0:
+                continue
+            # The pod that holds a GPU is not the one of the exporter that tells about it.
+            pod = (labels.get("exported_namespace") or labels.get("namespace"),
+                   labels.get("exported_pod") or labels.get("pod"))
+            if labels["kind"] in ("dev", "gr"):
+                # The first does not know parts of a GPU, and is 0 where the exporter cannot tell whose the work is.
+                of, key = self.gpus[pod], (labels.get("gpu"), labels.get("GPU_I_ID"))
+            else:
+                of, key = self.values[labels["kind"]], pod
+            of[key] = max(value, of.get(key, 0))
 
 
 def _waiting(say) -> tuple[float | None, bool]:
@@ -135,25 +145,25 @@ def _waiting(say) -> tuple[float | None, bool]:
     return None, False
 
 
-def _added_up(values: dict[str, dict], pods: dict[tuple[str, str], Pod], engine: str | None) -> dict:
+def _added_up(told: _Told, pods: dict[tuple[str, str], Pod], engine: str | None) -> dict:
     """The pods of one workload together."""
     mean, busiest = {}, {}
     numbers: dict[str, list[float]] = defaultdict(list)
     util_read, engine_read, asked, stuck = True, engine is not None, False, 0
     for name, pod in pods.items():
         def say(kind: str, name=name) -> float | None:
-            return values[kind].get(name) if kind in values else None
+            return told.values[kind].get(name) if kind in told.values else None
 
         if pod.gpus:
-            # The first does not know parts of a GPU, and is 0 where the exporter cannot tell whose the work is.
-            seen = [v for v in (say("dev"), say("gr")) if v is not None]
-            util_read = util_read and bool(seen)
-            busy = min(1.0, max(seen)) if seen else 0
-            for pool, gpus in pod.gpus.items() if seen else ():
-                all_ = mean.setdefault(pool, [0.0, 0])
-                all_[0] += busy * gpus
-                all_[1] += gpus
-                busiest[pool] = max(busiest.get(pool, 0), round(busy, 4))
+            busy = [min(1.0, value) for value in told.gpus.get(name, {}).values()]
+            held = sum(pod.gpus.values())
+            util_read = util_read and len(busy) >= held
+            for pool, gpus in pod.gpus.items() if busy else ():
+                if known := gpus * min(len(busy), held) // held:
+                    all_ = mean.setdefault(pool, [0.0, 0])
+                    all_[0] += sum(busy) / len(busy) * known
+                    all_[1] += known
+                    busiest[pool] = max(busiest.get(pool, 0), round(max(busy), 4))
         waiting, held_up = _waiting(say)
         of = {"kv": say("kv"), "running": say("running"), "waiting": waiting, "rpm": say("rpm")}
         for kind, value in of.items():
@@ -167,6 +177,7 @@ def _added_up(values: dict[str, dict], pods: dict[tuple[str, str], Pod], engine:
         "util": {pool: [round(all_ / gpus, 4), gpus] for pool, (all_, gpus) in mean.items()},
         "busiest": busiest,
         "util_read": util_read,
+        "engine": engine is not None,
         "engine_read": engine_read,
         "kv": round(max(numbers["kv"]), 4) if numbers["kv"] else None,
         **{k: round(sum(numbers[k]), 2) if numbers[k] else None for k in ("running", "waiting", "rpm")},
@@ -182,19 +193,19 @@ async def read_usage(
     """The workloads of ``pods`` by "namespace/kind/name". ``engines`` tells which of them serve a model."""
     at_once = asyncio.Semaphore(_AT_ONCE)
 
-    async def ask(query: str) -> dict:
-        async with at_once:
-            return _by_pod(await _ask(http, conn, query))
+    told = _Told()
 
-    values: dict[str, dict] = {}
+    async def ask(query: str) -> None:
+        async with at_once:
+            told.add(await _ask(http, conn, query))
+
     try:
         async with asyncio.TaskGroup() as group:
-            answers = [group.create_task(ask(query)) for query in _questions(conn.cluster_label)]
+            for query in _questions(conn.cluster_label):
+                group.create_task(ask(query))
     except ExceptionGroup as failed:  # the first one has ended the others
         raise failed.exceptions[0] from None
-    for answer in answers:
-        values |= answer.result()
     of_owner: dict[tuple, dict] = defaultdict(dict)
     for name, pod in pods.items():
         of_owner[pod.owner][name] = pod
-    return {"/".join(owner): _added_up(values, of, engines.get(owner)) for owner, of in of_owner.items()}
+    return {"/".join(owner): _added_up(told, of, engines.get(owner)) for owner, of in of_owner.items()}

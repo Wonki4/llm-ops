@@ -25,10 +25,12 @@ class PlayedPrometheus:
             self.values[kind].append(({"namespace": ns, "pod": pod}, value))
 
     def gpus(self, pod, value, ns="serving", kind="dev", exported=True):
-        """How busy the GPUs of a pod are. An exporter is a pod of its own, and Prometheus sets its name first."""
+        """How busy the GPUs of a pod are: each of them, or all 8 the same. An exporter is a pod of its own, and
+        Prometheus sets its name first."""
         own = {"namespace": "gpu-operator", "pod": "exporter-x"}
         of = {"exported_namespace": ns, "exported_pod": pod} if exported else {"namespace": ns, "pod": pod}
-        self.values[kind].append((own | of, value))
+        for gpu, busy in enumerate(value if isinstance(value, list) else [value] * 8):
+            self.values[kind].append((own | of | {"gpu": str(gpu)}, busy))
 
     def forget(self):
         self.values.clear()

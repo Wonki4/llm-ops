@@ -330,6 +330,14 @@ async def test_after_the_pods_of_a_cluster_its_prometheus_is_read(sessions, lite
     assert glm["now"]["util"] == {H200: [0.1, 8]} and glm["high"]["util"] == {H200: 0.7} and glm["high"]["rpm"] == 60
 
 
+async def test_a_time_zone_that_does_not_exist_stops_nothing(sessions, litellm, clusters, prometheus, monkeypatch):
+    monkeypatch.setattr(settings, "schedule_timezone", "")
+    a = await serving(clusters)
+    await job.read_once()
+    row = (await stored(sessions))[str(a.id)]
+    assert row.usage_error is None and row.usage["days"] == 1
+
+
 async def test_all_workers_ask_a_prometheus_once(sessions, litellm, clusters, prometheus):
     await serving(clusters)
     await asyncio.gather(job.read_once(), job.read_once(), job.read_once())
@@ -428,7 +436,7 @@ async def test_the_days_before_are_put_together_once_and_old_ones_go(
 ):
     a = await serving(clusters)
     prometheus.gpus("glm-5d9c-0", 0.1)
-    today = datetime.now(job.zone()).date()
+    today = datetime.now(job.schedule_tz()).date()
     of = {"high": {"kv": None, "running": None, "waiting": None, "rpm": 80}, "util": {H200: [0.5, 0.6]}, "asked": True,
           "util_read": 0, "engine_read": 0, "gpus": {}}
     async with sessions() as db:

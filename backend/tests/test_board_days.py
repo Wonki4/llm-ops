@@ -21,7 +21,8 @@ def runs(gpus=8, util=0.0, *, engine="vllm", rpm=0.0, busiest=None, pool=H200, u
     now = {
         "util": {pool: [util, gpus]} if known else {},
         "busiest": {pool: util if busiest is None else busiest} if known else {},
-        "util_read": known and util_read, "engine_read": engine is not None and rpm is not None,
+        "util_read": known and util_read, "engine": engine is not None,
+        "engine_read": engine is not None and rpm is not None,
         "kv": None, "running": rpm, "waiting": rpm, "rpm": rpm, "asked": asked, "stuck": 0,
     }
     return now | more, {pool: gpus}
@@ -91,13 +92,16 @@ def test_a_rollout_and_a_missed_reading_now_and_then_change_nothing():
 @pytest.mark.parametrize("name, at", [
     ("busy once in the week", lambda t: runs(8, 0.7 if t.day == 24 and t.hour == 3 and t.minute < 10 else 0)),
     ("busy today", lambda t: runs(8, 0.5 if ago(t) < timedelta(minutes=5) else 0)),
-    ("one busy pod of 24", lambda t: runs(24, 0.04, busiest=0.96)),
+    ("one busy GPU of 24", lambda t: runs(24, 0.04, busiest=0.96)),
     ("requests come while the GPUs seem to do nothing", lambda t: runs(8, 0.0, rpm=12)),
     ("only some of its GPUs are known", lambda t: runs(8, 0.0, util_read=False, rpm=3)),
     ("not known on one day", lambda t: runs(8, None if t.day == 27 else 0, engine=None)),
     ("not known since this morning", lambda t: runs(8, None if ago(t) < timedelta(hours=3) else 0, engine=None)),
     ("not known, with a request on one day", lambda t: runs(8, None, rpm=0.2 if ago(t) > timedelta(days=5) else 0)),
     ("an engine that says nothing", lambda t: runs(8, None, rpm=None)),
+    ("an engine that says nothing, while the GPUs seem to do nothing", lambda t: runs(8, 0.0, rpm=None)),
+    ("a request that never ends", lambda t: runs(8, 0.0, rpm=None, running=1, asked=True, engine_read=True)),
+    ("an engine that said nothing on one day", lambda t: runs(8, 0.0, rpm=None if t.day == 27 else 0.1)),
     ("a notebook nobody knows of", lambda t: runs(8, None, engine=None, rpm=None)),
     ("away for the nights", lambda t: runs(8 if 8 < t.hour < 20 else 0, 0.0)),
 ])
@@ -120,6 +124,25 @@ def test_a_worker_that_was_away_for_hours_does_not_know(since, hours):
 
 def test_requests_alone_are_enough_where_the_engine_told_all_the_time():
     assert idle(Worker().run(lambda t: {"glm": runs(8, None)})) == {H200: 8}
+
+
+def test_an_engine_that_had_no_request_yet_has_no_rate():
+    """As SGLang does: nobody asked, although it told all the time what it was doing."""
+    assert idle(Worker().run(lambda t: {"glm": runs(8, 0.0, rpm=None, engine_read=True)})) == {H200: 8}
+
+
+@pytest.mark.parametrize("kind", ["Pod", "Job", "StatefulSet"])
+def test_what_was_not_there_for_a_moment_was_still_busy_before(kind):
+    """A pod that was started again under its name, or a namespace that could not be read once."""
+    name = f"lab/{kind}/shell"
+
+    def at(t):
+        if (t.day, t.hour) == (26, 2) and t.minute < 5:
+            return {}
+        return {name: runs(8, 0.95 if (t.day, t.hour) in ((26, 0), (26, 1)) else 0.0, engine=None)}
+
+    found = Worker().run(at)
+    assert idle(found, name) is None and found["workloads"][name]["high"]["util"] == {H200: 0.95}
 
 
 def test_only_gpus_that_were_held_all_week_count():
@@ -166,17 +189,20 @@ def test_the_days_are_counted_from_the_first_one():
     assert Worker().run(lambda t: {"glm": runs()}, days=2)["days"] == 3
 
 
-def test_a_new_deployment_of_the_same_name_goes_on_and_a_job_that_is_gone_is_forgotten():
+def test_a_deployment_that_comes_back_goes_on_and_a_job_that_is_gone_is_forgotten():
+    """Jobs have a new name each time, whatever they are called by those who run them. So there may be many."""
+    kinds = ("Deployment", "StatefulSet", "LeaderWorkerSet", "Pod", "Job", "PyTorchJob")
+
     def at(t):
-        if ago(t) > timedelta(hours=2):
-            return {"glm": runs(8, 0.9), "research/Job/train": runs(1, 0.9), "research/Pod/shell": runs(1, 0.9)}
-        return {} if ago(t) > timedelta(hours=1) else {"glm": runs(8, 0.1), "research/Pod/shell": runs(1, 0.1)}
+        return {f"lab/{kind}/x": runs(8, 0.9) for kind in kinds} if ago(t) > timedelta(days=3) else {}
 
     worker = Worker()
-    found = worker.run(at, days=0.25)
-    assert found["workloads"]["serving/Deployment/glm"]["high"]["util"] == {H200: 0.9}
-    assert found["workloads"]["research/Pod/shell"]["high"]["util"] == {H200: 0.1}
-    assert "research/Job/train" not in worker.rows[NOON.date()]["workloads"]
+    worker.run(at, days=5)
+    today, before = (worker.rows[NOON.date() - timedelta(days=n)]["past"]["workloads"] for n in (0, 2))
+    assert {key.split("/")[1] for key in today} == {"Deployment", "StatefulSet", "LeaderWorkerSet"}
+    assert {key.split("/")[1] for key in before} == set(kinds)
+    assert worker.read(NOON, {"lab/Deployment/x": runs(8, 0.1)})["workloads"]["lab/Deployment/x"]["high"]["util"] == {
+        H200: 0.9}
 
 
 # ─── Days ───────────────────────────────────────────────────

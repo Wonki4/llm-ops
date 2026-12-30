@@ -12,7 +12,8 @@ _READ = 0.9  # of a day: with less nobody knows what the rest was like
 _LONGEST = 120  # seconds that one reading stands for
 _IDLE_UTIL, _IDLE_RPM = 0.05, 10
 _NUMBERS = ("kv", "running", "waiting", "rpm")
-_PASSING = ("Job", "Pod")  # kinds with a new name each time, of which many may come and go in a day
+# Others have a new name each time, and many of them may come and go in a day.
+_COME_BACK = ("Deployment", "StatefulSet", "DaemonSet", "LeaderWorkerSet")
 
 
 def start_of(day: date, zone: ZoneInfo) -> datetime:
@@ -28,7 +29,7 @@ def _nothing() -> dict:
 
 
 def _raise(of: dict, high: dict, util: dict, asked: bool) -> None:
-    """``util``: by type of GPU the average of all and the busiest pod."""
+    """``util``: by type of GPU the average of all and the busiest one."""
     for kind in _NUMBERS:
         of["high"][kind] = _higher(of["high"][kind], high[kind])
     for pool, values in util.items():
@@ -49,6 +50,7 @@ def _held(seconds: dict[str, float], length: float) -> int:
 def merge_past(rows: dict[date, dict], today: date, zone: ZoneInfo) -> dict:
     """The days before today as one. They do not change any more, so this is worked out once a day."""
     past = {"days": 0, "workloads": {}}
+    last = rows[max(rows)]["workloads"] if rows else {}
     for back in range(1, DAYS + 1):
         day = today - timedelta(days=back)
         if not (row := rows.get(day)):
@@ -56,6 +58,8 @@ def merge_past(rows: dict[date, dict], today: date, zone: ZoneInfo) -> dict:
         past["days"] += 1
         length = (start_of(day + timedelta(days=1), zone) - start_of(day, zone)).total_seconds()
         for key, of in row["workloads"].items():
+            if key not in last and key.split("/")[1] not in _COME_BACK:
+                continue
             all_ = past["workloads"].setdefault(key, _nothing() | {"util_days": 0, "engine_days": 0, "held": None})
             _raise(all_, of["high"], of["util"], of["asked"])
             all_["util_days"] += of["util_read"] >= _READ * length
@@ -77,9 +81,7 @@ def add_reading(
     row = row or {"at": None, "past": past, "workloads": {}}
     since = datetime.fromisoformat(row["at"]) if row["at"] else start_of(at.astimezone(zone).date(), zone)
     seconds = round(min(max((at - since).total_seconds(), 0), _LONGEST), 1)
-    workloads = {
-        key: of for key, of in row["workloads"].items() if key in held or key.split("/")[1] not in _PASSING
-    }
+    workloads = dict(row["workloads"])  # also those that are not there now: they may have been busy before
     for key, gpus in held.items():
         of = workloads.setdefault(key, _nothing() | {"util_read": 0, "engine_read": 0, "gpus": {}})
         for pool, n in gpus.items():
@@ -94,14 +96,16 @@ def add_reading(
     return {"at": at.isoformat(), "past": row["past"], "workloads": workloads}
 
 
-def _idle(today: dict, past: dict | None, length: float, held: dict[str, int]) -> dict[str, int] | None:
+def _idle(
+    today: dict, past: dict | None, length: float, held: dict[str, int], engine: bool,
+) -> dict[str, int] | None:
     """The GPUs that were held for all of the days and did hardly anything, as far as that is certain."""
     if past is None:
         return None
     all_ = _nothing()
     for of in (past, today):
         _raise(all_, of["high"], of["util"], of["asked"])
-    busiest = max((pod for _, pod in all_["util"].values()), default=None)
+    busiest = max((gpu for _, gpu in all_["util"].values()), default=None)
     rpm = all_["high"]["rpm"]
 
     def told(kind: str) -> bool:
@@ -110,7 +114,8 @@ def _idle(today: dict, past: dict | None, length: float, held: dict[str, int]) -
     if busiest is not None and busiest >= _IDLE_UTIL:
         return None
     # Requests that come while the GPUs seem to do nothing: then it is the measuring that does not work.
-    by_gpus = busiest is not None and told("util") and (rpm is None or rpm < _IDLE_RPM)
+    quiet = not engine or told("engine") and rpm is not None and rpm < _IDLE_RPM
+    by_gpus = busiest is not None and told("util") and quiet
     if not by_gpus and not (told("engine") and not all_["asked"]):
         return None
     found = {
@@ -135,6 +140,6 @@ def usage_of(
         found[key] = {
             "now": values and {k: values[k] for k in ("util", *_NUMBERS, "stuck")},
             "high": {"util": {pool: mean for pool, (mean, _) in all_["util"].items()}} | all_["high"],
-            "idle": _idle(today, past, length, gpus),
+            "idle": values and _idle(today, past, length, gpus, values["engine"]),
         }
     return {"days": min(DAYS, row["past"]["days"] + 1), "workloads": found}

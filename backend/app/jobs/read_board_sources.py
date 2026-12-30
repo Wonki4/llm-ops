@@ -11,7 +11,6 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import httpx
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -29,6 +28,7 @@ from app.db.models.custom_k8s_cluster import CustomK8sCluster
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.db.session import async_session_factory
+from app.jobs.apply_cost_schedule import schedule_tz
 from app.services.board_cluster import GpuNaming, Pod, read_cluster
 from app.services.board_clusters import NOT_CONNECTED, SETTINGS
 from app.services.board_days import DAYS, add_reading, merge_past, usage_of
@@ -53,10 +53,6 @@ class _Cluster:
     row: CustomK8sCluster | None
     naming: GpuNaming
     namespaces: set[str] = field(default_factory=set)
-
-
-def zone() -> ZoneInfo:
-    return ZoneInfo(settings.schedule_timezone)
 
 
 def _http() -> httpx.AsyncClient:
@@ -173,8 +169,8 @@ async def _read(source: str, read: Callable[[], Awaitable[dict]]) -> bool:
 
 async def _keep_usage(source: str, now: dict[str, dict], workloads: list[dict]) -> dict:
     """Add a reading to the row of today. What the board shows of it."""
-    at = datetime.now(UTC)
-    today = at.astimezone(zone()).date()
+    at, zone = datetime.now(UTC), schedule_tz()
+    today = at.astimezone(zone).date()
     held = {f"{w['ns']}/{w['kind']}/{w['name']}": w["gpus"] for w in workloads if w["gpus"] or w["engine"]}
     async with async_session_factory() as db:
         row, past = await db.scalar(select(UsageDay.data).where(UsageDay.source == source, UsageDay.day == today)), None
@@ -182,14 +178,14 @@ async def _keep_usage(source: str, now: dict[str, dict], workloads: list[dict]) 
             since = today - timedelta(days=DAYS)
             before = await db.execute(
                 select(UsageDay.day, UsageDay.data).where(UsageDay.source == source, UsageDay.day >= since))
-            past = merge_past({day: data for day, data in before}, today, zone())
+            past = merge_past({day: data for day, data in before}, today, zone)
             await db.execute(delete(UsageDay).where(UsageDay.source == source, UsageDay.day < since))
-        row = add_reading(row, past, now, held, at, zone())
+        row = add_reading(row, past, now, held, at, zone)
         new = insert(UsageDay).values(source=source, day=today, data=row)
         await db.execute(new.on_conflict_do_update(
             index_elements=[UsageDay.source, UsageDay.day], set_={"data": new.excluded.data}))
         await db.commit()
-    return usage_of(row, now, held, at, zone())
+    return usage_of(row, now, held, at, zone)
 
 
 async def _read_usage(cluster: _Cluster, workloads: list[dict], pods: dict[tuple[str, str], Pod]) -> None:

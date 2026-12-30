@@ -53,6 +53,25 @@ async def test_the_gpus_of_a_deployment_are_as_busy_as_their_average(place):
     assert glm["util_read"]
 
 
+async def test_each_gpu_of_a_pod_counts(place):
+    """The average of a pod hides that somebody works with one of its GPUs."""
+    place.pod("lab-0", engine=None)
+    place.prometheus.gpus("lab-0", [0, 0.4, 0, 0, 0, 0, 0, 0])
+    lab = (await place.read())["serving/Deployment/lab"]
+    assert lab["util"] == {H200: [0.05, 8]} and lab["busiest"] == {H200: 0.4} and lab["util_read"]
+
+
+async def test_a_pod_of_which_only_some_gpus_are_told_is_not_known(place):
+    place.pod("some-0")
+    place.pod("moved-0")
+    place.prometheus.gpus("some-0", [0.5, 0.7])
+    place.prometheus.gpus("moved-0", [0.2] * 10)  # started again under its name, on other GPUs
+    read = await place.read()
+    some, moved = read["serving/Deployment/some"], read["serving/Deployment/moved"]
+    assert some["util"] == {H200: [0.6, 2]} and not some["util_read"]
+    assert moved["util"] == {H200: [0.2, 8]} and moved["util_read"]
+
+
 async def test_of_the_two_measures_the_higher_one_counts(place):
     """MIG has only the second one. An exporter that cannot tell whose the work is writes 0 as the first one."""
     for name in ("mig-0", "zero-0", "whole-0", "shared-0"):
@@ -63,10 +82,14 @@ async def test_of_the_two_measures_the_higher_one_counts(place):
     for kind, value in (("dev", 0.8), ("gr", 0.6)):
         place.prometheus.gpus("whole-0", value, kind=kind)
     place.prometheus.gpus("shared-0", 1.7)
+    place.pod("mixed-0", gpus=2)
+    place.prometheus.gpus("mixed-0", [0.8, 0])
+    place.prometheus.gpus("mixed-0", [0.1, 0.6], kind="gr")
     read = await place.read()
     assert {key.rpartition("/")[2]: of["busiest"][H200] for key, of in read.items()} == {
-        "mig": 0.4, "zero": 0.7, "whole": 0.8, "shared": 1,
+        "mig": 0.4, "zero": 0.7, "whole": 0.8, "shared": 1, "mixed": 0.8,
     }
+    assert read["serving/Deployment/mixed"]["util"] == {H200: [0.7, 2]}
 
 
 async def test_only_pods_that_hold_gpus_are_busy_with_them(place):
