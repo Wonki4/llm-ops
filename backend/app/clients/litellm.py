@@ -256,6 +256,13 @@ class LiteLLMClient:
         data = await self._request("GET", "/model/info")
         return data.get("data", []) if isinstance(data, dict) else data
 
+    async def get_router_names(self) -> dict:
+        """The names that LiteLLM's router hands on to others. The rest of its settings may hold passwords."""
+        data = await self._request("GET", "/router/settings")
+        values = data.get("current_values") or {}
+        keys = ("model_group_alias", "fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
+        return {key: values.get(key) for key in keys}
+
     async def delete_model(self, model_id: str) -> dict:
         return await self._request("POST", "/model/delete", json={"id": model_id})
 
