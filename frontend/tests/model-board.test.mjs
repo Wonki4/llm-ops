@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-board.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { areas, flowOf, isOn, narrowed, openedBy, pathOf, problemsBy, tilesOf, unfoldedFor, waitingFor, withOpened } =
+const { areas, busy, everyUnit, flowOf, isOn, narrowed, openedBy, pathOf, problemsBy, tilesOf, unfoldedFor, waitingFor, withOpened } =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const H200 = "a|H200|nvidia.com/gpu", A100 = "b|A100|nvidia.com/gpu";
@@ -187,4 +187,46 @@ test("pods that wait are found by the type they ask for, or by none", () => {
 
 test("problems are found by the cell they belong to", () => {
   assert.deepEqual(problemsBy(BOARD.problems)["unit:a/ns/long"].map((p) => p.kind), ["waiting"]);
+});
+
+const used = (pools, more) => ({ usage: { now: {}, parts: [], pools }, ...more });
+const at = (now, known, high = now) => ({ now, known, high });
+
+test("how busy GPUs are is weighed by their number, and what is not known is left out", () => {
+  const units = [
+    unit("a", { [H200]: 30 }, used({ [H200]: at(0.9, 30) })), unit("b", { [H200]: 10, [A100]: 2 }, used({ [H200]: at(0.1, 10) })),
+    unit("c", { [H200]: 5 }), unit("d", { [H200]: 5 }, { usage: null }), unit("e", { [H200]: 4 }, used({ [H200]: at(null, 0, 1) })),
+  ];
+  const found = busy(units, H200);
+  assert.deepEqual([Math.round(found.util * 1000), found.known, found.held], [700, 40, 54]);
+  assert.deepEqual(busy(units, A100), { util: null, known: 0, held: 2 });
+});
+
+test("the bar of a pool says the same as the tiles of its map", () => {
+  const give = (now) => (of) => ({ ...of, ...used({ [H200]: at(now, of.gpus[H200] ?? 0) }) });
+  const with_ = (g, now) => ({ ...g, units: g.units.map(give(now)) });
+  const { folded } = BOARD;
+  const board = { ...BOARD, groups: BOARD.groups.map((g) => with_(g, 0.8)), folded: {
+    ...folded, single: folded.single.map((g) => with_(g, 0.2)), unlinked: folded.unlinked.map(give(0)), others: folded.others.map(give(0.5)) } };
+  const tiles = tilesOf(board, board.pools[0]).map((tile) => busy(tile.units ?? (tile.unit ? [tile.unit] : []), H200)).filter((of) => of.known);
+  const bar = busy(everyUnit(board), H200);
+  assert.equal(bar.known, board.pools[0].used);
+  assert.ok(Math.abs(bar.util - tiles.reduce((all, of) => all + of.util * of.known, 0) / bar.known) < 1e-9);
+});
+
+test("a search and a cluster narrow what was hardly used", () => {
+  const line = (id, group, name, pool) => ({ unit: id, group, name, ns: "ns", pool, gpus: 8, util: 0, rpm: 0, note: null });
+  const board = { ...BOARD, idle: [
+    line("a/ns/long", "glm", "long", H200), line("a/ns/vision", "glm", "vision", A100), line("a/ns/notebook", null, "notebook", H200), line("a/ns/embed", "embed", "embed", H200),
+  ] };
+  const names = (...by) => narrowed(board, ...by).idle.map((one) => one.name);
+  assert.deepEqual(names("", "b"), ["vision"]);
+  assert.deepEqual(names("chat", ""), ["long", "vision"]);
+  assert.deepEqual(names("noteb", ""), ["notebook"]);
+  assert.deepEqual(names("", ""), ["long", "vision", "notebook", "embed"]);
+});
+
+test("a board from before this was known has none of it", () => {
+  assert.equal(narrowed(BOARD, "glm", "").idle, undefined);
+  assert.deepEqual(busy(everyUnit(BOARD), H200), { util: null, known: 0, held: 114 });
 });

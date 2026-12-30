@@ -2,11 +2,15 @@
 
 // What the parts of the board say in the same way.
 
+import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { TriangleAlert } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import type { Board, Pool, Problem, Unit } from "@/lib/model-board";
+
+const SOME = 20;
 
 export function useTime() {
   const tag = useLocaleTag();
@@ -48,4 +52,19 @@ export function Pods({ unit, board }: { unit: Unit; board: Board }) {
     : unit.desired === null ? t("podsReady", { ready: unit.ready })
     : t("pods", { ready: unit.ready, desired: unit.desired });
   return <span className="text-xs tabular-nums text-muted-foreground">{count}{seen && ` · ${t("asOf", { time: time(seen) })}`}</span>;
+}
+
+/** A long list, a part at a time. `at` is always in it. */
+export function Some<T>({ items, at = -1, children }: { items: T[]; at?: number; children: (item: T) => ReactNode }) {
+  const t = useTranslations("modelBoard");
+  const [limit, setLimit] = useState(SOME);
+  const shown = Math.max(limit, at + 1);
+  return (
+    <>
+      <ul className="divide-y">{items.slice(0, shown).map(children)}</ul>
+      {items.length > shown && (
+        <div className="border-t py-2"><Button variant="ghost" size="sm" onClick={() => setLimit(shown + 5 * SOME)}>{t("more", { count: items.length - shown })}</Button></div>
+      )}
+    </>
+  );
 }

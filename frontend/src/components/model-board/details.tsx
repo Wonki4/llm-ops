@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { X } from "lucide-react";
 
 import { GpuMap } from "@/components/model-board/gpu-map";
+import { UnitUsage } from "@/components/model-board/usage";
 import { Pods, ProblemLine, usePoolName } from "@/components/model-board/words";
 import { Button } from "@/components/ui/button";
 import { modelPath } from "@/lib/input-rules";
@@ -125,6 +126,7 @@ function UnitDetails({ unit, board }: { unit: Unit; board: Board }) {
           </Fact>
         )}
       </Facts>
+      <UnitUsage unit={unit} board={board} />
       <Links>
         {unit.deployment_id && <Link href={`/admin/deployments/${unit.deployment_id}`}>{t("openDeployment")}</Link>}
         <Link href={`/admin/models/topology?${routes}`}>{t("openRoutes")}</Link>

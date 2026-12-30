@@ -4143,6 +4143,35 @@
     "more": "{count, number} more",
     "details": "Details",
     "close": "Close",
+    "usage": {
+      "util": "{value, number}% utilized",
+      "average": "average of {count, number}",
+      "high": "{days, number}-day high {value, number}%",
+      "highs": "7-day high: {values}",
+      "kv": "KV cache {value, number}%",
+      "rpm": "RPM {value, number}",
+      "waiting": "{value, number} waiting",
+      "number": "{value, number}",
+      "now": "Last 5 minutes",
+      "highest": "{days, number}-day high",
+      "gpus": "GPU utilization",
+      "fullest": "KV cache, fullest pod",
+      "running": "Running",
+      "queued": "Waiting",
+      "unknown": "Unknown",
+      "notConnected": "Connect this cluster with its Prometheus to see its usage.",
+      "clusters": "Cluster management",
+      "noNumbers": "Prometheus has no numbers for this deployment.",
+      "lateSince": "{name}: the usage could not be read since {time}.",
+      "neverRead": "{name}: the usage could not be read yet.",
+      "settings": "{name}: the usage is not read because the Prometheus settings do not fit. Clusters that share a Prometheus each need a label.",
+      "idle": "{count, plural, one {# GPU} other {# GPUs}} hardly used for 7 days",
+      "note": {
+        "fallback": "Used if another model fails",
+        "no_name": "No name to call it by",
+        "unlinked": "Model not known"
+      }
+    },
     "folded": {
       "single": "{count, plural, one {# model} other {# models}} on their own",
       "cloud": "{count, plural, one {# cloud model} other {# cloud models}}",
@@ -4153,6 +4182,7 @@
     "problem": {
       "no_ready": "No pod can answer",
       "no_router": "Router {target} has no ready pod",
+      "queue": "{count, plural, one {Requests pile up at # pod} other {Requests pile up at # pods}}",
       "waiting": "{count, plural, one {# pod waits} other {# pods wait}} for a place",
       "crash": "{count, plural, one {# pod keeps} other {# pods keep}} restarting",
       "image": "{count, plural, one {# pod} other {# pods}} cannot pull the image",

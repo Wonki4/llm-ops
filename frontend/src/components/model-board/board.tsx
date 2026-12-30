@@ -8,11 +8,15 @@ import { Search } from "lucide-react";
 import { COLUMNS, Flow } from "@/components/model-board/flow";
 import { Details } from "@/components/model-board/details";
 import { Folded } from "@/components/model-board/folded";
+import { HardlyUsed, UsageNotices, useUtil } from "@/components/model-board/usage";
 import { ProblemLine, usePoolName, useTime } from "@/components/model-board/words";
 import { Button } from "@/components/ui/button";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
-import { narrowed, openedBy, problemsBy, withOpened, type Board, type Late, type Opened, type Pool, type Problem } from "@/lib/model-board";
+import {
+  busy, everyUnit, narrowed, openedBy, problemsBy, withOpened,
+  type Board, type Late, type Opened, type Pool, type Problem, type UsageSource,
+} from "@/lib/model-board";
 import { cn } from "@/lib/utils";
 
 const FIRST_PROBLEMS = 5;
@@ -27,6 +31,11 @@ export function ModelBoard({ board }: { board: Board }) {
   const cluster = params.get("cluster") ?? "";
   const shown = useMemo(() => narrowed(board, term, cluster), [board, term, cluster]);
   const problems = useMemo(() => problemsBy(board.problems), [board]);
+  const used = useMemo(() => {
+    const units = everyUnit(board);
+    return Object.fromEntries(board.pools.map((pool) => [pool.id, busy(units, pool.id)]));
+  }, [board]);
+  const unread = board.usage?.filter(({ state }) => state === "late" || state === "settings") ?? [];
   // Groups stay whole, so they may lead to a cluster that is not chosen.
   const whole = { ...shown, pools: board.pools };
   const opened = openedBy(params, whole);
@@ -55,16 +64,17 @@ export function ModelBoard({ board }: { board: Board }) {
   const nothing = !shown.groups.length && Object.values(shown.folded).every((of) => !of.length);
   return (
     <div className="@container space-y-5">
-      {board.late.length > 0 && <Sources late={board.late} />}
+      {board.late.length + unread.length > 0 && <Sources late={board.late} unread={unread} />}
       {shown.pools.length > 0 && (
         <div className="space-y-3">
           <ul className="grid gap-3 @xl:grid-cols-2 @5xl:grid-cols-3">
-            {shown.pools.map((pool) => <li key={pool.id}><Bar pool={pool} open={!!opened && !opened.group && opened.item === `pool:${pool.id}`} onOpen={onOpen} /></li>)}
+            {shown.pools.map((pool) => <li key={pool.id}><Bar pool={pool} used={used[pool.id]} open={!!opened && !opened.group && opened.item === `pool:${pool.id}`} onOpen={onOpen} /></li>)}
           </ul>
           {opened && !opened.group && <Details key={opened.item} item={opened.item} group={null} board={board} onOpen={onOpen} />}
         </div>
       )}
       {shown.problems.length > 0 && <Attention problems={shown.problems} opened={opened} onOpen={onOpen} />}
+      {!!shown.idle?.length && <HardlyUsed idle={shown.idle} board={board} opened={opened} onOpen={onOpen} />}
       {(!nothing || shown !== board) && <div className="flex flex-wrap items-center gap-3">
         <label className="relative min-w-0 grow basis-60 @2xl:max-w-sm"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden />
           <Input type="search" className="pl-9" aria-label={t("search")} placeholder={t("search")} value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -93,7 +103,7 @@ export function ModelBoard({ board }: { board: Board }) {
 }
 
 /** Clusters, or LiteLLM, that could not be read for a while. */
-function Sources({ late }: { late: Late[] }) {
+function Sources({ late, unread }: { late: Late[]; unread: UsageSource[] }) {
   const t = useTranslations("modelBoard");
   const time = useTime();
   const first = late.filter((source) => !source.seen_at && !source.error);
@@ -104,23 +114,30 @@ function Sources({ late }: { late: Late[] }) {
         const of = { name: source === "litellm" ? "LiteLLM" : (name ?? t("portalCluster")) };
         return <p key={source}>{seen_at ? t("lateSince", { ...of, time: time(seen_at) }) : t("neverRead", of)}{error && <span className="text-muted-foreground"> ({error})</span>}</p>;
       })}
+      <UsageNotices sources={unread} />
     </div>
   );
 }
 
-function Bar({ pool, open, onOpen }: { pool: Pool; open: boolean; onOpen: (opened: Opened) => void }) {
+/** Of all GPUs those that are assigned, and of these as much darker as they really do. */
+function Bar({ pool, used: { util, known, held }, open, onOpen }: { pool: Pool; used: ReturnType<typeof busy>; open: boolean; onOpen: (opened: Opened) => void }) {
   const t = useTranslations("modelBoard");
   const poolName = usePoolName();
+  const says = useUtil()({ util, known, held });
   const { used, total } = pool;
   return (
     <button type="button" aria-expanded={open} onClick={() => onOpen({ item: `pool:${pool.id}`, group: null })}
       className={cn("w-full space-y-2 rounded-lg border bg-card px-4 py-3 text-left text-sm hover:border-foreground/40", open && "border-foreground", pool.late && "opacity-60")}>
-      <span className="flex items-baseline justify-between gap-3">
+      <span className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="min-w-0 font-medium wrap-anywhere">{poolName(pool)}</span>
-        <span className="shrink-0 tabular-nums">{total === null ? t("gpuCount", { count: used }) : `${used}/${total}`}</span>
+        <span className="tabular-nums">{total === null ? t("gpuCount", { count: used }) : `${used}/${total}`}{says && `, ${says}`}</span>
       </span>
       {total !== null && total > 0 && (
-        <span className="block h-2 overflow-hidden rounded-full bg-muted-foreground/20" aria-hidden><span className="block h-full rounded-full bg-foreground/70" style={{ width: `${Math.min(100, (used / total) * 100)}%` }} /></span>
+        <span className="block h-2 overflow-hidden rounded-full bg-muted-foreground/20" aria-hidden>
+          <span className={cn("block h-full overflow-hidden rounded-full", util === null ? "bg-foreground/70" : "bg-foreground/35")} style={{ width: `${Math.min(100, (used / total) * 100)}%` }}>
+            {util !== null && <span className="block h-full bg-foreground/90" style={{ width: `${util * 100}%` }} />}
+          </span>
+        </span>
       )}
       {pool.partial && <span className="block text-xs text-muted-foreground">{t("partial")}</span>}
     </button>

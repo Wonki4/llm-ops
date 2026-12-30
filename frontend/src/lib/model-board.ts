@@ -11,6 +11,15 @@ export type Pool = {
   partial: boolean; late: boolean;
 };
 type PodTrouble = "waiting" | "crash" | "image" | "slow";
+/** What an engine says. null: it does not say that. */
+export type Numbers = { kv: number | null; running: number | null; waiting: number | null; rpm: number | null };
+/** How busy GPUs are, from 0 to 1: the average of those that are known, and the highest one of the last days. */
+export type Busy = { now: number | null; known: number; high: number | null };
+export type Usage = {
+  now: Numbers; pools: Record<string, Busy>;
+  /** Prefill and Decode each have highs of their own: they may be from different times. */
+  parts: { role: "prefill" | "decode" | null; now: Numbers; high: Numbers; pools: Record<string, Busy> }[];
+};
 type Role = { role: "prefill" | "decode"; name: string; ready: number; desired: number | null; per_pod: number };
 /** A deployment, or the two of Prefill and Decode as one. */
 export type Unit = {
@@ -19,6 +28,7 @@ export type Unit = {
   gpus: Record<string, number>; waiting: Record<string, number>;
   troubles: { kind: PodTrouble; count: number; pods: { name: string; message: string }[] }[];
   roles: Role[]; deployment_id: string | null; temporary: boolean; service: boolean; gone: boolean; late: boolean;
+  usage?: Usage | null;
 };
 export type FallbackKind = "error" | "context" | "policy";
 export type Fallback = { kind: FallbackKind; to: string[] };
@@ -35,11 +45,21 @@ export type Group = {
   folded: { called: string[]; models: string[]; units: string[] };
 };
 export type Problem = {
-  kind: "no_ready" | "no_router" | PodTrouble | "dead_address" | "missing_model" | "no_name";
+  kind: "no_ready" | "no_router" | "queue" | PodTrouble | "dead_address" | "missing_model" | "no_name";
   item: string | null; name: string | null; more: number; count: number;
   target: string | null; via: "rule" | "alias" | "fallback" | null; group: string | null;
 };
 export type Late = { source: string; name: string | null; seen_at: string | null; error: string | null };
+/** Whether the usage of a cluster is known. "none": it is not connected with its Prometheus. */
+export type UsageSource = {
+  cluster_id: string; name: string | null; state: "read" | "late" | "settings" | "none"; seen_at: string | null; error: string | null;
+  days: number | null;
+};
+/** GPUs of a deployment that did hardly anything for a week. `group` is null where there is nothing to open. */
+export type Idle = {
+  unit: string; group: string | null; name: string; ns: string; pool: string; gpus: number; util: number | null; rpm: number | null;
+  note: "fallback" | "no_name" | "unlinked" | null;
+};
 export type Board = {
   read_at: string | null; late: Late[]; clusters: { id: string; name: string | null }[]; pools: Pool[]; problems: Problem[]; groups: Group[];
   folded: {
@@ -47,12 +67,30 @@ export type Board = {
     unlinked: Unit[]; others: Unit[];
   };
   fallbacks_for_all: Fallback[];
+  /** A backend from before the usage was known has neither. */
+  usage?: UsageSource[]; idle?: Idle[];
 };
 
 export const sum = (of: Record<string, number>) => Object.values(of).reduce((all, n) => all + n, 0);
 
 /** A deployment that nobody calls, drawn like a group. */
 export const alone = (unit: Unit): Group => ({ id: unit.id, called: [], models: [], units: [unit], gpus: unit.gpus, folded: { called: [], models: [], units: [] } });
+
+const ofModels = (board: Board) => [...board.groups, ...board.folded.single].flatMap((group) => group.units).concat(board.folded.unlinked);
+export const everyUnit = (board: Board) => [...ofModels(board), ...board.folded.others];
+
+/** How busy the GPUs of a pool are that these deployments hold: the average of the `known` ones. */
+export function busy(units: Unit[], pool: string): { util: number | null; known: number; held: number } {
+  let all = 0, known = 0, held = 0;
+  for (const { gpus, usage } of units) {
+    const of = usage?.pools[pool];
+    held += gpus[pool] ?? 0;
+    if (!of || of.now === null) continue;
+    all += of.now * of.known;
+    known += of.known;
+  }
+  return { util: known ? all / known : null, known, held };
+}
 
 export function problemsBy(problems: Problem[]): Record<string, Problem[]> {
   const found: Record<string, Problem[]> = {};
@@ -74,9 +112,10 @@ export function narrowed(board: Board, term: string, cluster: string): Board {
   const units = (of: Unit[]) => of.filter((unit) => here([unit]) && says(unit.name));
   const { folded } = board;
   const kept = groups(board.groups);
-  return {
+  const pools = board.pools.filter((pool) => !place || pool.cluster_id === place);
+  const found: Board = {
     ...board,
-    pools: board.pools.filter((pool) => !place || pool.cluster_id === place),
+    pools,
     problems: board.problems.filter((problem) => kept.some((group) => group.id === problem.group)),
     groups: kept,
     folded: {
@@ -89,6 +128,8 @@ export function narrowed(board: Board, term: string, cluster: string): Board {
       others: units(folded.others),
     },
   };
+  const left = new Set(everyUnit(found).map((unit) => unit.id));
+  return { ...found, idle: board.idle?.filter((line) => left.has(line.unit) && pools.some((pool) => pool.id === line.pool)) };
 }
 
 // ─── What is open ───────────────────────────────────────────
@@ -242,13 +283,11 @@ const SMALLEST = 0.04; // of the map. In less a name cannot be read, so nothing 
 /** Who holds the GPUs of a pool. "more" are the small ones, "others" what is no model. */
 export type Tile = { key: string; gpus: number; size: number; unit?: Unit; units?: Unit[] };
 
-const everyUnit = (board: Board) => [...board.groups, ...board.folded.single].flatMap((group) => group.units).concat(board.folded.unlinked);
-
 export function tilesOf(board: Board, pool: Pool): Tile[] {
   const holding = (units: Unit[]) =>
     units.filter((unit) => unit.gpus[pool.id]).sort((a, b) => b.gpus[pool.id] - a.gpus[pool.id] || a.name.localeCompare(b.name));
   const many = (key: string, units: Unit[]) => ({ key, units, gpus: units.reduce((all, unit) => all + unit.gpus[pool.id], 0) });
-  const models = holding(everyUnit(board)), others = holding(board.folded.others);
+  const models = holding(ofModels(board)), others = holding(board.folded.others);
   const all = pool.used + (pool.free ?? 0) + (pool.unusable ?? 0);
   const large = models.filter((unit, at) => at < MOST_TILES && unit.gpus[pool.id] >= all * SMALLEST);
   const small = models.slice(large.length);
@@ -280,7 +319,7 @@ export function areas<T extends { size: number }>(tiles: T[], ratio: number): (T
 /** The deployments with pods that wait for a place in this pool. One that names no type of GPU may wait for any. */
 export function waitingFor(board: Board, pool: Pool): { unit: Unit; pods: number }[] {
   const any = `${pool.cluster_id}||${pool.resource}`;
-  return everyUnit(board)
+  return ofModels(board)
     .map((unit) => ({ unit, pods: (unit.waiting[pool.id] ?? 0) + (any === pool.id ? 0 : (unit.waiting[any] ?? 0)) }))
     .filter(({ pods }) => pods > 0)
     .sort((a, b) => b.pods - a.pods);

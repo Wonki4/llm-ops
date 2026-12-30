@@ -8,9 +8,10 @@ import { useTranslations } from "next-intl";
 import { Between } from "@/components/model-input-rules";
 import { Details } from "@/components/model-board/details";
 import { Lines } from "@/components/model-board/lines";
+import { UnitNumbers, useUtil } from "@/components/model-board/usage";
 import { Pods, ProblemLine, usePoolName } from "@/components/model-board/words";
 import {
-  flowOf, pathOf, sum, unfoldedFor, type Board, type Group, type Model, type Opened, type Problem, type Unfolded, type Unit,
+  busy, flowOf, pathOf, sum, unfoldedFor, type Board, type Group, type Model, type Opened, type Problem, type Unfolded, type Unit,
 } from "@/lib/model-board";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,7 @@ function Column({ title, children }: { title: string; children: ReactNode }) {
 export function Flow({ group, board, problems, term, opened, onOpen }: { group: Group } & Shown) {
   const t = useTranslations("modelBoard");
   const poolName = usePoolName();
+  const util = useUtil();
   const box = useRef<HTMLDivElement>(null);
   const [unfolded, setUnfolded] = useState<Unfolded>({});
   const item = opened?.group === group.id ? opened.item : null;
@@ -133,6 +135,7 @@ export function Flow({ group, board, problems, term, opened, onOpen }: { group: 
                 <span className={cn("flex flex-wrap items-baseline justify-between gap-x-3", pool.late && "opacity-60")}>
                   <span className="min-w-0 wrap-anywhere">{poolName(pool)}</span>
                   <span className="font-medium tabular-nums">{t("count", { count: group.gpus[pool.id] })}</span>
+                  <span className="w-full text-xs tabular-nums text-muted-foreground">{util(busy(group.units, pool.id))}</span>
                 </span>
               </button>
             ))}
@@ -178,6 +181,7 @@ function UnitText({ unit, board, place }: { unit: Unit; board: Board; place: boo
     <span className="flex flex-wrap items-baseline justify-between gap-x-3">
       <span className="min-w-0 font-medium wrap-anywhere">{unit.name}</span>
       <Pods unit={unit} board={board} />
+      <UnitNumbers unit={unit} />
       {place && <span className="w-full text-xs text-muted-foreground">{unit.cluster ?? t("portalCluster")}</span>}
       {unit.temporary && <span className="w-full text-xs text-muted-foreground">{t("temporary")}</span>}
     </span>

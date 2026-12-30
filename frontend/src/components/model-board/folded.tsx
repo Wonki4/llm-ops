@@ -8,13 +8,10 @@ import { useTranslations } from "next-intl";
 import { ChevronRight } from "lucide-react";
 
 import { COLUMNS, Flow, type Shown } from "@/components/model-board/flow";
-import { usePoolName } from "@/components/model-board/words";
-import { Button } from "@/components/ui/button";
+import { Some, usePoolName } from "@/components/model-board/words";
 import { modelPath } from "@/lib/input-rules";
 import { alone, sum, type Board, type Group, type Unit } from "@/lib/model-board";
 import { cn } from "@/lib/utils";
-
-const SOME = 20;
 
 /** `open`: something in it is open or searched for. After that the reader decides. */
 function Row({ title, middle, units = [], open, children }: { title: string; middle?: string; units?: Unit[]; open: boolean; children: ReactNode }) {
@@ -36,21 +33,6 @@ function Row({ title, middle, units = [], open, children }: { title: string; mid
       </h2>
       {shown && <div className="border-t px-4">{children}</div>}
     </section>
-  );
-}
-
-/** A long list, a part at a time. `at` is always in it. */
-function Some<T>({ items, at = -1, children }: { items: T[]; at?: number; children: (item: T) => ReactNode }) {
-  const t = useTranslations("modelBoard");
-  const [limit, setLimit] = useState(SOME);
-  const shown = Math.max(limit, at + 1);
-  return (
-    <>
-      <ul className="divide-y">{items.slice(0, shown).map(children)}</ul>
-      {items.length > shown && (
-        <div className="border-t py-2"><Button variant="ghost" size="sm" onClick={() => setLimit(shown + 5 * SOME)}>{t("more", { count: items.length - shown })}</Button></div>
-      )}
-    </>
   );
 }
 
