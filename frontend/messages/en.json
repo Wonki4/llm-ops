@@ -3384,6 +3384,7 @@
     "all": "All",
     "cluster": "Internal cluster",
     "cloud": "External cloud",
+    "shown": "{from, number}–{to, number} of {total, number}",
     "unknown": "Unresolved connection",
     "source": "Source",
     "status": "Status",

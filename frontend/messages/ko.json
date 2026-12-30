@@ -3384,6 +3384,7 @@
     "all": "전체",
     "cluster": "내부 클러스터",
     "cloud": "외부 Cloud",
+    "shown": "총 {total, number}개 중 {from, number}–{to, number}",
     "unknown": "연결 미확인",
     "source": "출처",
     "status": "상태",
