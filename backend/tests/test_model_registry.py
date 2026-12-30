@@ -53,3 +53,25 @@ def test_external_api_classification_matches_routing_graph():
     assert registration_view(r)["origin"] == "cloud"
     assert _cloud_provider(r["litellm_params"], r["model_info"], _endpoint(r["litellm_params"]["api_base"]))
     assert registration_view(r, {"external": {"id": "dep"}})["origin"] == "cluster"
+
+
+def callable_names(rows, *names):
+    catalog = {name: {"visible": True} for name in names}
+    return {m["model_name"]: m["callable"] for m in merge_models(rows, catalog, admin=False, sanitize=lambda r: r)}
+
+
+def test_a_model_that_is_only_in_the_catalog_cannot_be_called_yet():
+    assert callable_names([row("a")], "shared", "soon") == {"shared": True, "soon": False}
+
+
+def test_a_model_behind_a_wildcard_can_be_called_without_an_entry_of_its_own():
+    rows = [{**row("a"), "model_name": "openai/*"}]
+    assert callable_names(rows, "openai/gpt-5", "openai", "azure/openai/x") == {
+        "openai/gpt-5": True,
+        "openai": False,
+        "azure/openai/x": False,
+    }
+
+
+def test_nothing_is_said_about_calling_while_litellm_does_not_answer():
+    assert callable_names(None, "shared") == {"shared": None}

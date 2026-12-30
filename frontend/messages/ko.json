@@ -744,6 +744,8 @@
       "noModels": "이 팀에 모델이 없습니다.",
       "notDeployed": "미배포",
       "personal": "개인",
+      "notCallable": "아직 호출할 수 없음",
+      "notCallableCount": "아직 호출할 수 없음 {count}개",
       "personalDescription": "내 개인 키로 사용할 수 있는 모델",
       "createPersonalKey": "개인 키 만들기",
       "personalAllModels": "전체 모델"

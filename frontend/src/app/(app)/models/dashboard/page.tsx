@@ -28,6 +28,7 @@ import {
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import type { ModelStatus, ModelWithCatalog, Team } from "@/types";
 import { buildAccessGroupIndex, expandTeamModels, hasAllTeamModels } from "@/lib/access-groups";
+import { countModels, usableFirst } from "@/lib/model-rows";
 import { rateText } from "@/lib/model-rate-limits";
 import { expandPersonalScope, grantState } from "@/lib/personal-access";
 
@@ -90,22 +91,23 @@ export default function ModelDashboardPage() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("");
 
-  // ── Rows for the selected team ──
-  const teamRows = useMemo<ModelRow[]>(() => {
-    if (!selectedTeam && !isPersonal) return [];
-
-    let rows: ModelRow[];
-    if (isPersonal || !selectedTeam) {
-      rows = personalRows;
-    } else if (hasAllTeamModels(selectedTeam)) {
-      rows = (models ?? [])
+  // ── All rows of the selected team ──
+  const scopeRows = useMemo<ModelRow[]>(() => {
+    if (isPersonal) return personalRows;
+    if (!selectedTeam) return [];
+    if (hasAllTeamModels(selectedTeam)) {
+      return (models ?? [])
         .filter((m) => m.catalog && m.catalog.visible !== false)
         .map((m) => ({ name: m.model_name, model: m }));
-    } else {
-      // Access-group grants expand into their member models (tagged viaGroup),
-      // followed by the models of the team's unified access groups.
-      rows = expandTeamModels(selectedTeam, accessGroupIndex, modelsByName);
     }
+    // Access-group grants expand into their member models (tagged viaGroup),
+    // followed by the models of the team's unified access groups.
+    return expandTeamModels(selectedTeam, accessGroupIndex, modelsByName);
+  }, [selectedTeam, isPersonal, personalRows, models, modelsByName, accessGroupIndex]);
+
+  // ── Those that match the filters ──
+  const teamRows = useMemo<ModelRow[]>(() => {
+    let rows = scopeRows;
 
     const q = query.trim().toLowerCase();
     if (q) {
@@ -120,12 +122,12 @@ export default function ModelDashboardPage() {
       rows = rows.filter((r) => r.model?.catalog?.status === statusFilter);
     }
 
-    return rows.sort((a, b) => {
+    return usableFirst([...rows].sort((a, b) => {
       const an = a.model?.catalog?.display_name ?? a.name;
       const bn = b.model?.catalog?.display_name ?? b.name;
       return an.localeCompare(bn);
-    });
-  }, [selectedTeam, isPersonal, personalRows, models, modelsByName, accessGroupIndex, query, statusFilter]);
+    }));
+  }, [scopeRows, query, statusFilter]);
 
   // ── Filter handlers ──
   function resetFilters() {
@@ -143,12 +145,16 @@ export default function ModelDashboardPage() {
   function teamModelLabel(team: Team): string {
     return hasAllTeamModels(team)
       ? t("byTeam.allModels")
-      : t("byTeam.modelCount", { count: expandTeamModels(team, accessGroupIndex, modelsByName).length });
+      : t("byTeam.modelCount", { count: countModels(expandTeamModels(team, accessGroupIndex, modelsByName)).usable });
   }
   const personalLabel =
-    personalState === "all" ? t("byTeam.personalAllModels") : t("byTeam.modelCount", { count: personalRows.length });
+    personalState === "all" ? t("byTeam.personalAllModels") : t("byTeam.modelCount", { count: countModels(personalRows).usable });
   const headerTitle = isPersonal ? t("byTeam.personal") : selectedTeam?.team_alias ?? "";
-  const headerLabel = isPersonal ? personalLabel : selectedTeam ? teamModelLabel(selectedTeam) : "";
+  const { notYet } = countModels(scopeRows);
+  const headerLabel = [
+    isPersonal ? personalLabel : selectedTeam && teamModelLabel(selectedTeam),
+    notYet > 0 && t("byTeam.notCallableCount", { count: notYet }),
+  ].filter(Boolean).join(" · ");
 
   return (
     <div className="space-y-6">

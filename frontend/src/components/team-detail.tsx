@@ -17,9 +17,10 @@ import { ModelDetailSheet } from "@/components/model-detail-sheet";
 import { usePeriodText } from "@/components/budget-period";
 import { ModelIcon } from "@/components/model-icon";
 import { KeyLimitsHint, KeyLimitsRow, TeamLimits, useKeyLimits } from "@/components/my-limits";
-import { ModelTable, type ModelTableRow } from "@/components/model-table";
+import { ModelTable, NotCallableBadge, type ModelTableRow } from "@/components/model-table";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/access-groups";
+import { countModels, notCallable, usableFirst } from "@/lib/model-rows";
 import { aboveMost, changedRate, lowerRate } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
 import { TeamBoostHistory } from "@/components/team-boost-history";
@@ -408,7 +409,7 @@ function OverviewTab({
             <Boxes className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{hasAllProxyModels ? t("allModels") : modelsMessage ? "—" : t("modelCount", { count: modelRows.length })}</div>
+            <div className="text-2xl font-bold">{hasAllProxyModels ? t("allModels") : modelsMessage ? "—" : t("modelCount", { count: countModels(modelRows).usable })}</div>
             <p className="text-xs text-muted-foreground">{t("availableModels")}</p>
           </CardContent>
         </Card>
@@ -541,6 +542,7 @@ function OverviewTab({
                         ) : (
                           <p className="text-sm font-medium">{modelName}</p>
                         )}
+                        {notCallable({ model }) && <NotCallableBadge />}
                         <div className="flex items-center gap-2 text-xs text-muted-foreground">
                           <Globe className="size-3.5" />
                           {model?.litellm_info?.model_info?.litellm_provider || "-"}
@@ -1822,7 +1824,7 @@ export default function TeamDetailPage({
   const allowedTabs = ["overview", "keys", "models", "deployments", "usage", ...(is_admin ? ["members", "settings"] : [])];
   const activeTab = allowedTabs.includes(requestedTab) ? requestedTab : "overview";
   const { rows, assignedGroups } = teamModelScope(team, accessGroupIndex, modelsByName);
-  const teamModelRows = catalog.data ? rows : [];
+  const teamModelRows = catalog.data ? usableFirst(rows) : [];
   const modelsMessage = catalog.data ? null : catalog.isError ? t("modelsLoadError") : tc("loading");
 
   return (

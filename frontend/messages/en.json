@@ -744,6 +744,8 @@
       "noModels": "This team has no models.",
       "notDeployed": "Not deployed",
       "personal": "Personal",
+      "notCallable": "Cannot be called yet",
+      "notCallableCount": "{count} cannot be called yet",
       "personalDescription": "Models your personal keys can call",
       "createPersonalKey": "Create personal key",
       "personalAllModels": "All models"

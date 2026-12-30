@@ -10,6 +10,7 @@ import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import { buildAccessGroupIndex } from "@/lib/access-groups";
 import { oldBudget } from "@/lib/model-budgets";
+import { countModels, usableFirst } from "@/lib/model-rows";
 import { expandPersonalScope } from "@/lib/personal-access";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
 import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
@@ -85,7 +86,7 @@ function useMyModels(me: User) {
   const rows = useMemo(() => {
     const byName = new Map(data?.map((m) => [m.model_name, m]));
     const label = (row: { name: string }) => byName.get(row.name)?.catalog?.display_name ?? row.name;
-    return expandPersonalScope(me.models, buildAccessGroupIndex(data), byName, data).sort((a, b) => label(a).localeCompare(label(b)));
+    return usableFirst(expandPersonalScope(me.models, buildAccessGroupIndex(data), byName, data).sort((a, b) => label(a).localeCompare(label(b))));
   }, [data, me.models]);
   return { rows, known: !!data, isError };
 }
@@ -104,7 +105,7 @@ function OverviewTab({ me, keys, onShowModels }: { me: User; keys: ApiKey[]; onS
     me.personal_access === "all"
       ? t("modelsAll")
       : me.personal_access === "custom"
-        ? known ? t("modelsCustom", { count: rows.length }) : "—"
+        ? known ? t("modelsCustom", { count: countModels(rows).usable }) : "—"
         : t("modelsNone");
 
   return (
