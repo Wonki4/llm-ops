@@ -251,7 +251,7 @@ async def proxy_inference(request: Request, path: str) -> Response:
         if not _is_too_long(response):
             break
         too_long = model, response
-    if choice.counted and response.status_code in (401, 403, 429):
+    if choice.counted and response.status_code >= 400:
         input_rules.was_refused(key)
     response.headers[_MODEL_HEADER] = quote(model, safe=_PLAIN)
     response.headers[_LENGTH_HEADER] = f"{choice.tokens}; by={'server' if choice.counted else 'estimate'}"

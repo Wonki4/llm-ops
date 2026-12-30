@@ -57,7 +57,8 @@ _REST = 30.0
 _NOT_THIS_ONE = (400, 413, 422)
 
 # Counting comes before the limits, which are those of the model that is called in the end. So it has limits of its own:
-# a server has one thread for this and for the requests it answers, and a key over its RPM shall not keep that busy.
+# a server has one thread for this and for the requests it answers, and a key over its RPM or budget shall not keep
+# that busy.
 _AT_ONCE = 8
 _REST_OF_KEY = 10.0
 _MAX_KEYS = 10_000
@@ -150,7 +151,7 @@ def forget() -> None:
 
 
 def was_refused(key: str) -> None:
-    """To be told when a request got no further than its limits: for a while nothing is counted for this key."""
+    """To be told when a request that was counted got no answer: for a while nothing is counted for this key."""
     if len(_refused_until) >= _MAX_KEYS:
         _refused_until.clear()
     _refused_until[limit_rules.hash_key(key)] = monotonic() + _REST_OF_KEY

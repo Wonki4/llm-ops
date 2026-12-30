@@ -188,9 +188,9 @@ async def test_a_key_that_nobody_knows_makes_no_work_for_the_server(upstreams, s
     assert servers.asked == []
 
 
-@pytest.mark.parametrize("status", [401, 403, 429])
+@pytest.mark.parametrize("status", [400, 401, 403, 429, 500])
 async def test_a_key_that_was_just_refused_makes_no_more_work(upstreams, servers, status):
-    """Otherwise somebody over their RPM could keep the server busy all the same."""
+    """Otherwise somebody over their RPM or budget could keep the server busy all the same."""
     takes = upstreams.answer
     upstreams.answer = lambda request: httpx.Response(status, json={"error": {"message": "no"}})
     lengths = [(await call(body=saying("1" * 1500))).headers["x-gateway-input-tokens"] for _ in range(3)]
