@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RecipeOptions } from "@/components/recipe-options";
+import { DeleteDeploymentDialog, StopPodsDialog } from "@/components/deployment-confirm";
 import { DeployRecipeBrowser, SelectedRecipe } from "@/components/deploy-recipe-browser";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMe } from "@/hooks/use-api";
@@ -16,6 +17,7 @@ import { useWarningText } from "@/hooks/use-warning-text";
 import { scopeKey, teamScopeParams, type TeamScope } from "@/hooks/use-serving-access";
 import { apiFetch } from "@/lib/api";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
+import { stopsPods } from "@/lib/deployment-effects";
 import type { RecipeValidationMark } from "@/types";
 import type { RegistrationState } from "@/lib/serving-registrations";
 
@@ -27,7 +29,7 @@ interface Recipe {
   validation?: RecipeValidationMark | null;
 }
 interface ManagedDeployment {
-  id: string; model_name: string; recipe_id: string | null; serving_mode: string;
+  id: string; model_name: string; litellm_model_name: string | null; recipe_id: string | null; serving_mode: string;
   replicas: number; prefill_replicas: number | null; decode_replicas: number | null;
   live_changed_at: string | null;
   registration_state: RegistrationState;
@@ -151,14 +153,20 @@ function ScaleForm({deployment, pool, disabled, submit}: {
   const tr = useTranslations("servingRecipes");
   const td = useTranslations("adminDeployments");
   const count = pool ? (deployment[`${pool}_replicas`] ?? 1) : deployment.replicas;
+  const path = pool ? "/pools/" + pool + "/replicas" : "/replicas";
+  const [stopping, setStopping] = useState(false);
   const label = pool === "prefill" ? tr("deployPrefillReplicas") : pool === "decode" ? tr("deployDecodeReplicas") : tr("deployReplicas");
-  return <form className="flex items-end gap-2" onSubmit={event => {
+  return <><form className="flex items-end gap-2" onSubmit={event => {
     event.preventDefault();
-    submit(pool ? "/pools/" + pool + "/replicas" : "/replicas", Number(new FormData(event.currentTarget).get("count")));
+    const next = Number(new FormData(event.currentTarget).get("count"));
+    if (stopsPods(count, next)) setStopping(true);
+    else submit(path, next);
   }}>
     <CountInput key={count} name="count" count={count} label={label} />
     <Button type="submit" variant="outline" disabled={disabled}>{td("applyReplicas")}</Button>
-  </form>;
+  </form>
+  {stopping && <StopPodsDialog dep={deployment} pool={pool && td(pool === "prefill" ? "pdPrefill" : "pdDecode")}
+    onClose={() => setStopping(false)} onConfirm={() => { setStopping(false); submit(path, 0); }} />}</>;
 }
 
 export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope; deployment: ManagedDeployment}) {
@@ -169,6 +177,7 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
   const router = useRouter();
   const refresh = useRefreshDeployments();
   const [edit, setEdit] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const url = deployments + "/" + deployment.id;
   const manage = useMutation({
     mutationFn: (action: {path: string; count: number} | "delete") => action === "delete"
@@ -200,9 +209,8 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" onClick={() => setEdit(true)} disabled={manage.isPending || liveChanged}
         data-testid="team-reapply">{t("reapplyButton")}</Button>
-      <Button variant="destructive" disabled={manage.isPending} onClick={() => {
-        if (window.confirm(t("deleteConfirm", {name: deployment.model_name}))) manage.mutate("delete");
-      }}>{tc("delete")}</Button>
+      <Button variant="destructive" disabled={manage.isPending}
+        onClick={() => { manage.reset(); setDeleting(true); }}>{tc("delete")}</Button>
       <Button variant="outline" disabled={busy} data-testid="team-registration" onClick={() => {
         if (deployment.registration_state === "registered"
           && !window.confirm(ts("unregisterConfirm", {name: deployment.model_name}))) return;
@@ -210,7 +218,9 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
       }}>{ts({none: "registerDeployment", requested: "cancelRegistration", registered: "unregisterDeployment"}[deployment.registration_state])}</Button>
     </div>
     {liveChanged && <p className="text-sm text-muted-foreground" data-testid="team-live-changed">{ts("liveChangedBlocked")}</p>}
-    {manage.isError && <p role="alert" className="text-sm text-destructive">{manage.error.message}</p>}
+    {deleting && <DeleteDeploymentDialog dep={deployment} pending={manage.isPending || manage.isSuccess} error={manage.error}
+      onConfirm={() => manage.mutate("delete")} onClose={() => setDeleting(false)} />}
+    {manage.isError && !deleting && <p role="alert" className="text-sm text-destructive">{manage.error.message}</p>}
     {registration.isError && <p role="alert" className="text-sm text-destructive">{registration.error.message}</p>}
     {edit && <OperatorRecipeDialog scope={scope} deployment={deployment} close={() => setEdit(false)} />}
   </section>;
