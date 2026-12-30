@@ -30,7 +30,7 @@ def runs(gpus=8, util=0.0, *, engine="vllm", rpm=0.0, busiest=None, pool=H200, u
 class Worker:
     """Reads what ``at`` says there is, and keeps its rows as the job does."""
 
-    def __init__(self, zone=SEOUL, step=60):
+    def __init__(self, zone=SEOUL, step=110):
         self.zone, self.step, self.rows = zone, step, {}
 
     def read(self, moment, there):

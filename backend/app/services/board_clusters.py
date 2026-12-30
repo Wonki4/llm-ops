@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 LITELLM, DEFAULT = "litellm", "default"  # sources that are no registered cluster
+NOT_CONNECTED, SETTINGS = "not_connected", "settings"  # why nothing is known of how busy a cluster is
 _LATE = timedelta(minutes=3)
 
 

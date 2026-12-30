@@ -92,6 +92,9 @@ configMapGenerator:
     literals:
       - APP_DATABASE_URL=postgresql+asyncpg://llmproxy:dbpassword9090@db:5432/litellm
       - APP_LITELLM_BASE_URL=http://litellm:4000
+      # Prometheus of the cluster the portal runs in, for the usage on the model board: empty = not connected.
+      # The same value belongs in backend-config. Clusters registered in the portal have their own there.
+      - APP_PROMETHEUS_URL=
 
   - name: gateway-config
     literals:

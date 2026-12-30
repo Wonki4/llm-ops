@@ -6,6 +6,7 @@ has just read. So a question needs no names, and nothing of what is not known be
 
 import asyncio
 import json
+import logging
 import math
 from collections import defaultdict
 
@@ -14,6 +15,7 @@ import httpx
 from app.services.board_cluster import Pod
 from app.services.cluster_prometheus import PrometheusConnection
 
+_PATH = "/api/v1/query"
 _PATIENCE = 10  # seconds, for a question. The caller has as many for all of them
 _ANSWER = 8 * 1024 * 1024  # bytes
 _AT_ONCE = 3  # questions
@@ -30,6 +32,14 @@ _WAITING = {
     "queue": ("sglang:num_queue_reqs", 'priority=""'),
     "prealloc": ("sglang:num_decode_prealloc_queue_reqs", 'priority=""'),
 }
+
+
+def _tells_no_address(record: logging.LogRecord) -> bool:
+    return _PATH not in record.getMessage()
+
+
+# It writes every address that it asks into the log of the worker.
+logging.getLogger("httpx").addFilter(_tells_no_address)
 
 
 class UsageError(Exception):
@@ -80,7 +90,7 @@ def _questions(label: tuple[str, str] | None) -> list[str]:
 
 async def _ask(http: httpx.AsyncClient, conn: PrometheusConnection, query: str) -> list[tuple[dict, float]]:
     async with http.stream(
-        "POST", f"{conn.url}/api/v1/query", data={"query": query, "timeout": f"{_PATIENCE}s"}, timeout=_PATIENCE,
+        "POST", conn.url + _PATH, data={"query": query, "timeout": f"{_PATIENCE}s"}, timeout=_PATIENCE,
         headers={"Accept-Encoding": "identity"} | ({"Authorization": f"Bearer {conn.token}"} if conn.token else {}),
         follow_redirects=False,
     ) as response:

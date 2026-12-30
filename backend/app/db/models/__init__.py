@@ -1,4 +1,5 @@
 from app.db.models.custom_board_source import CustomBoardSource
+from app.db.models.custom_board_usage_day import CustomBoardUsageDay
 from app.db.models.custom_external_serving import CustomExternalServing
 from app.db.models.custom_gpu_profile import CustomGpuProfile  # noqa: F401
 from app.db.models.custom_input_rule import CustomInputRule
@@ -40,6 +41,7 @@ __all__ = [
     "CustomModelCatalog",
     "CustomAppliedCostSchedule",
     "CustomBoardSource",
+    "CustomBoardUsageDay",
     "CustomDeploymentReplicas",
     "CustomModelBudget",
     "CustomInputRule",
