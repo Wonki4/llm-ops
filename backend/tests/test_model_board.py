@@ -20,6 +20,7 @@ class Cluster:
 
     def __init__(self, source="a", name="A", *, total=128, seen=NOW, error=None, partial=False, uids=None):
         self.source, self.name, self.seen, self.error = source, name, seen, error
+        self.usage, self.usage_seen, self.usage_error = None, None, None
         self.data = {
             "uids": uids or [f"node-of-{source}"], "partial": partial, "namespaces": {}, "workloads": [],
             "pools": [{"type": "H200", "resource": GPU, "total": total, "free": 12, "most_free": 4, "unusable": 0}],
@@ -50,8 +51,20 @@ class Cluster:
         if host:
             self.ns(ns)["paths"].append([f"{service}-ing", host, "/", "Prefix", service])
 
+    def uses(self, name, now=None, high=None, *, ns="serving", kind="Deployment", idle=None, stuck=0, **numbers):
+        """What its Prometheus told: ``now`` and ``high`` by pool, and numbers of the engine as (now, high)."""
+        kinds = ("kv", "running", "waiting", "rpm")
+        self.usage = self.usage or {"days": 7, "workloads": {}}
+        self.usage_seen = self.usage_seen or self.seen
+        self.usage["workloads"][f"{ns}/{kind}/{name}"] = {
+            "now": {"util": now or {}, "stuck": stuck} | {k: numbers.get(k, (None, None))[0] for k in kinds},
+            "high": {"util": high or {}} | {k: numbers.get(k, (None, None))[1] for k in kinds},
+            "idle": idle,
+        }
+
     def read(self):
-        return Read(self.source, self.name, self.seen, self.error, self.data)
+        return Read(self.source, self.name, self.seen, self.error, self.data,
+                    self.usage, self.usage_seen, self.usage_error)
 
 
 def model(name, base=None, mid=None, provider=None):
@@ -98,7 +111,8 @@ def stack(app, selector, *, cluster=None, ns="serving"):
 
 def board(lite, *clusters, rules=(), deployments=(), externals=(), stacks=(), now=NOW):
     result = build_board(lite, [c.read() for c in clusters], rules, deployments, externals, stacks, now)
-    json.dumps(result)
+    sent = json.dumps(result)
+    assert "routers_down" not in sent and "answered" not in sent  # these are told as problems
     adds_up(result)
     return result
 
@@ -261,6 +275,7 @@ def test_a_router_without_a_ready_pod_is_told_for_the_models_behind_it():
     problem, = down["problems"]
     assert (problem["kind"], problem["item"], problem["name"], problem["more"], problem["target"]) == (
         "no_router", "model:glm", "glm", 1, "glm-epp")
+    assert (problem["level"], problem["models"], problem["clusters"]) == ("stopped", ["glm", "glm-lora"], ["A"])
     assert names(down) == [([], ["glm", "glm-lora"], ["glm-dep"])]
     assert problems(of(0, service=False)) == [("no_router", "glm", 0)]
     for fine in (of(1), of(0, ["Pod"]), of(0, seen=NOW - timedelta(hours=1))):
@@ -467,8 +482,8 @@ def test_a_name_that_leads_to_a_model_litellm_does_not_have():
     )
     result = board(lite, a, rules=[rule("glm", [(10, "glm"), (None, "glm-long")]), rule("nobody", [(None, "x")])])
     assert [(p["kind"], p["name"], p["target"], p["via"]) for p in result["problems"]] == [
-        ("missing_model", "glm", "glm-long", "rule"), ("missing_model", "glm", "qwen", "fallback"),
-        ("missing_model", "old", "gone", "alias"), ("missing_model", None, "last", "fallback"),
+        ("missing_model", "old", "gone", "alias"), ("missing_model", "glm", "glm-long", "rule"),
+        ("missing_model", "glm", "qwen", "fallback"), ("missing_model", None, "last", "fallback"),
     ]
     assert result["fallbacks_for_all"] == [{"kind": "error", "to": ["last"]}]
     assert result["problems"][-1]["group"] is None
@@ -629,3 +644,288 @@ def test_what_holds_the_most_gpus_is_on_top():
     lite = litellm(*(model(n, at(n)) for n in ("small", "big", "b-same", "a-same")),
                    aliases={"s": "small", "b": "big", "x": "b-same", "y": "a-same"})
     assert [g["id"] for g in board(lite, a)["groups"]] == ["b", "x", "y", "s"]
+
+
+# ─── How busy the GPUs are ──────────────────────────────────
+
+NOTHING = {"kv": None, "running": None, "waiting": None, "rpm": None}
+
+
+def usage_of(result, name):
+    return next(u["usage"] for u in every_unit(result) if u["name"] == name)
+
+
+def idle(result):
+    return [(line["name"], line["gpus"], line["note"]) for line in result["idle"]]
+
+
+def test_a_deployment_tells_how_busy_its_gpus_are():
+    a, a100 = Cluster(), f"A100|{GPU}"
+    a.runs("glm", 8)
+    a.data["workloads"][0]["gpus"][a100] = 4
+    a.uses("glm", {H200: [0.5, 8], a100: [0.2, 2]}, {H200: 0.9, a100: 0.3, "Old|gpu": 1.0},
+           kv=(0.4, 0.8), running=(3, 9), waiting=(0, 2), rpm=(60, 100))
+    a.runs("quiet", 8)
+    a.uses("quiet")
+    a.runs("unheard", 8)
+    result = board(litellm(model("glm", at("glm"))), a)
+    pools = {f"a|{H200}": {"now": 0.5, "known": 8, "high": 0.9}, f"a|{a100}": {"now": 0.2, "known": 2, "high": 0.3}}
+    now, high = {"kv": 0.4, "running": 3, "waiting": 0, "rpm": 60}, {"kv": 0.8, "running": 9, "waiting": 2, "rpm": 100}
+    assert usage_of(result, "glm") == {
+        "now": now, "pools": pools, "parts": [{"role": None, "now": now, "high": high, "pools": pools}]}
+    assert usage_of(result, "quiet") is None and usage_of(result, "unheard") is None
+    assert result["usage"] == [
+        {"cluster_id": "a", "name": "A", "state": "read", "seen_at": NOW.isoformat(), "error": None, "days": 7}]
+
+
+def test_prefill_and_decode_tell_apart_what_must_not_be_added():
+    a = Cluster()
+    for role, gpus in (("prefill", 8), ("decode", 24)):
+        a.runs(f"pd-{role}", gpus, labels={"m": "pd", "llm-d.ai/role": role}, service=False)
+    a.uses("pd-prefill", {H200: [0.8, 8]}, {H200: 0.95}, kv=(0.7, 0.8), running=(2, 5), waiting=(1, 4), rpm=(50, 90))
+    a.uses("pd-decode", {H200: [0.4, 24]}, {H200: 0.6}, kv=(0.3, 0.9), running=(6, 7), waiting=(2, 3), rpm=(48, 91))
+    usage = usage_of(board(litellm(), a), "pd")
+    assert usage["now"] == {"kv": 0.7, "running": 6, "waiting": 3, "rpm": 48}
+    assert usage["pools"] == {f"a|{H200}": {"now": 0.5, "known": 32, "high": 0.95}}
+    assert [(p["role"], p["now"]["rpm"], p["high"]["rpm"], p["pools"][f"a|{H200}"]) for p in usage["parts"]] == [
+        ("prefill", 50, 90, {"now": 0.8, "known": 8, "high": 0.95}),
+        ("decode", 48, 91, {"now": 0.4, "known": 24, "high": 0.6}),
+    ]
+    # Prefill has no number of its own there. That of Decode is still right.
+    a.uses("pd-prefill")
+    usage = usage_of(board(litellm(), a), "pd")
+    assert usage["now"] == {"kv": 0.3, "running": 6, "waiting": 2, "rpm": 48}
+    assert usage["pools"] == {f"a|{H200}": {"now": 0.4, "known": 24, "high": 0.6}}
+
+
+def test_a_deployment_that_shrank_since_is_not_known_better_than_it_is_large():
+    a = Cluster()
+    a.runs("glm", 8)
+    a.uses("glm", {H200: [0.5, 16]}, {H200: 0.9}, idle={H200: 16})
+    a.runs("moved", 4)
+    a.uses("moved", {"A100": [0.5, 4]}, {"A100": 0.9}, idle={"A100": 4}, rpm=(5, 9))  # GPUs that it has left
+    result = board(litellm(), a)
+    assert usage_of(result, "glm")["pools"] == {f"a|{H200}": {"now": 0.5, "known": 8, "high": 0.9}}
+    assert usage_of(result, "moved")["pools"] == {} and usage_of(result, "moved")["now"]["rpm"] == 5
+    assert [(line["name"], line["pool"], line["gpus"]) for line in result["idle"]] == [("glm", f"a|{H200}", 8)]
+
+
+def test_what_was_only_known_before_is_still_told():
+    """A model whose pods are gone for now, or whose exporter is."""
+    a = Cluster()
+    a.runs("glm", 8)
+    a.uses("glm", {}, {H200: 0.9}, rpm=(None, 40))
+    a.usage["workloads"]["serving/Deployment/glm"]["now"] = None
+    usage = usage_of(board(litellm(), a), "glm")
+    assert usage["now"] == NOTHING and usage["parts"][0]["high"]["rpm"] == 40
+    assert usage["pools"] == {f"a|{H200}": {"now": None, "known": 0, "high": 0.9}}
+
+
+def test_requests_that_wait_for_room_are_something_to_look_at():
+    a = Cluster()
+    a.runs("glm", crash=1)
+    a.uses("glm", {H200: [0.9, 8]}, stuck=3)
+    a.runs("fine")
+    a.uses("fine", {H200: [0.9, 8]}, waiting=(4, 4))
+    a.runs("down", ready=0, desired=1)
+    for role, stuck in (("prefill", 1), ("decode", 2)):
+        a.runs(f"pd-{role}", labels={"m": "pd", "llm-d.ai/role": role}, service=False)
+        a.uses(f"pd-{role}", stuck=stuck)
+    a.serves("pd", selector={"m": "pd"})
+    result = board(litellm(*(model(n, at(n)) for n in ("glm", "fine", "down", "pd"))), a)
+    assert problems(result) == [("no_ready", "down", 0), ("queue", "pd", 3), ("queue", "glm", 3), ("crash", "glm", 1)]
+    assert singles(result) == ["fine"]
+
+
+def test_what_never_answers_comes_before_what_is_slow_and_a_missing_spare_after_it():
+    a = Cluster()
+    a.runs("glm", crash=1)
+    a.uses("glm", {H200: [0.9, 8]}, stuck=3)
+    a.runs("down", ready=0, desired=1)
+    a.ns("models")
+    lite = litellm(
+        model("glm", at("glm")), model("down", at("down")), model("lost", at("lost", "models")),
+        aliases={"old": "gone"}, glm=["nowhere"],
+    )
+    told = [(p["kind"], p["name"], p["via"]) for p in board(lite, a)["problems"]]
+    assert told == [
+        ("no_ready", "down", None), ("dead_address", "lost", None), ("missing_model", "old", "alias"),
+        ("queue", "glm", None), ("crash", "glm", None), ("missing_model", "glm", "fallback"),
+    ]
+
+
+def test_only_what_nobody_answers_is_told_as_stopped():
+    """The gateway passes over a row whose model is gone, and LiteLLM asks at every address of a model."""
+    a, b = Cluster("a", "A"), Cluster("b", "B")
+    a.runs("glm", crash=1)
+    a.uses("glm", {H200: [0.9, 8]}, stuck=1)
+    b.runs("idle")
+    a.ns("models"), b.ns("models"), b.ns("serving")
+    lite = litellm(model("glm", at("glm")), model("glm", LOST), model("lost", LOST), aliases={"old": "gone"})
+    result = board(lite, a, b, rules=[rule("glm", [(10, "glm"), (None, "gone-too")])])
+    assert [(p["level"], p["kind"], p["name"]) for p in result["problems"]] == [
+        ("stopped", "dead_address", "lost"), ("stopped", "missing_model", "old"), ("worse", "dead_address", "glm"),
+        ("worse", "queue", "glm"), ("worse", "crash", "glm"), ("worse", "missing_model", "glm"),
+        ("spare", "no_name", "idle"),
+    ]
+
+
+LOST = at("lost", "models")
+
+
+@pytest.mark.parametrize("other, level", [
+    (dict(base=LOST), "stopped"), (dict(base=at("asleep")), "stopped"), (dict(base=at("glm")), "worse"),
+    (dict(base=LOST, mid="recorded"), "worse"), (dict(base="https://far.example/v1"), "worse"),
+    (dict(provider="OpenAI"), "worse"), (dict(base=LOST, provider="External API"), "worse"),
+])
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_dead_address_stops_a_model_unless_another_one_may_answer(other, level, order):
+    a = Cluster()
+    a.runs("glm"), a.runs("asleep", ready=0, desired=0), a.ns("models")
+    entries = [model("chat", LOST), model("chat", **{"mid": "other"} | other)][::order]
+    entries.append(model("chat", at("asleep"), "never"))
+    dep = external("glm", "recorded", cluster="a")
+    problem, = [p for p in board(litellm(*entries), a, externals=[dep])["problems"] if p["kind"] == "dead_address"]
+    assert problem["level"] == level
+
+
+@pytest.mark.parametrize("other, level", [(1, "worse"), (0, "stopped")])
+def test_a_router_that_is_down_in_one_of_two_clusters_stops_nobody_as_long_as_the_other_one_answers(other, level):
+    clusters = [Cluster("a", "A"), Cluster("b", "B")]
+    for cluster, ready in zip(clusters, (0, 1), strict=True):
+        cluster.runs("glm-dep", labels={"m": "glm"}, service=False, ready=other if ready else 1, desired=1)
+        cluster.runs("glm-epp", 0, engine=None, labels={"app": "epp"}, ready=ready, desired=1)
+        cluster.ns("serving")["paths"].append(["glm-ing", "glm.test", "/", "Prefix", "glm-epp"])
+    stacks = [stack("glm", {"m": "glm"}, cluster=cluster.source) for cluster in clusters]
+    problem, = board(litellm(model("glm", "http://glm.test/v1")), *clusters, stacks=stacks)["problems"]
+    assert (problem["kind"], problem["level"], problem["clusters"]) == ("no_router", level, ["A"])
+
+
+def test_a_router_that_is_down_stops_as_soon_as_one_of_its_models_has_nobody_else():
+    a = Cluster()
+    a.runs("glm-dep", labels={"m": "glm"}, service=False)
+    a.runs("glm-epp", 0, engine=None, labels={"app": "epp"}, ready=0, desired=1)
+    lite = litellm(model("glm", at("glm-epp")), model("lora", at("glm-epp")), model("glm", provider="OpenAI"))
+    problem, = board(lite, a, stacks=[stack("glm", {"m": "glm"}, cluster="a")])["problems"]
+    assert (problem["kind"], problem["level"], problem["models"]) == ("no_router", "stopped", ["glm", "lora"])
+
+
+def test_a_problem_tells_all_the_models_and_clusters_it_is_about():
+    clusters = [Cluster("a", "A"), Cluster("b", None)]
+    for cluster in clusters:
+        cluster.runs("glm", ready=0, desired=1, host="glm.test", crash=1)
+    lite = litellm(model("glm", "http://glm.test"), model("lora", "http://glm.test"), aliases={"chat": "lora"})
+    down, *crashes = board(lite, *clusters)["problems"]
+    assert (down["kind"], down["more"], down["models"]) == ("no_ready", 1, ["glm", "lora"])
+    assert down["clusters"] == [None, "A"]
+    assert [(p["kind"], p["models"], p["clusters"]) for p in crashes] == [("crash", [], [None]), ("crash", [], ["A"])]
+
+
+def test_a_wrong_rule_belongs_to_the_name_that_has_it():
+    lite = litellm(*(model(name, provider="OpenAI") for name in ("glm", "qwen", "long")), glm=["y"])
+    result = board(lite, rules=[rule("glm", [(10, "long"), (None, "x")]), rule("qwen", [(None, "x")])])
+    # Of the second rule nothing is left to draw: qwen answers everything. A fallback belongs to the model.
+    assert {(p["target"], p["item"]) for p in result["problems"]} == {
+        ("x", "called:glm"), ("x", "model:qwen"), ("y", "model:glm"),
+    }
+
+
+def test_gpus_that_were_hardly_used_are_told_the_most_first():
+    a = Cluster()
+    for name, gpus in (("spare", 16), ("glm", 8), ("busy", 8), ("lost", 4), ("half-known", 2)):
+        a.runs(name, gpus)
+        a.uses(name, {H200: [0, gpus]}, {H200: 0.02}, rpm=(0, 3), idle=None if name == "busy" else {H200: gpus})
+    a.runs("notebook", 32, "lab", engine=None, kind="StatefulSet")
+    a.uses("notebook", {H200: [0, 32]}, {H200: 0.01}, ns="lab", kind="StatefulSet", idle={H200: 24})
+    a.runs("dark", 1, "forbidden")
+    a.uses("dark", ns="forbidden", rpm=(0, 0), idle={H200: 1})
+    a.ns("forbidden")["unavailable"] = ["Ingress"]
+    lite = litellm(*(model(n, at(n)) for n in ("spare", "glm", "busy", "half-known")), glm=["spare"])
+    result = board(lite, a)
+    assert idle(result) == [
+        ("notebook", 24, None), ("spare", 16, "fallback"), ("glm", 8, None), ("lost", 4, "no_name"),
+        ("half-known", 2, None), ("dark", 1, "unlinked"),
+    ]
+    first, second = result["idle"][:2]
+    assert first == {"unit": "a/lab/notebook", "group": None, "name": "notebook", "ns": "lab", "pool": f"a|{H200}",
+                     "gpus": 24, "util": 0.01, "rpm": None, "note": None}
+    assert (second["unit"], second["group"], second["util"], second["rpm"]) == ("a/serving/spare", "spare", 0.02, 3)
+    assert result["idle"][5]["group"] == "a/forbidden/dark" and result["idle"][5]["util"] is None
+    # It is nothing urgent: what is idle does not unfold its group.
+    assert singles(result) == ["spare", "busy", "glm", "half-known"]
+
+
+def test_a_fallback_of_all_models_and_one_that_is_called_by_an_alias_are_spare_too():
+    a = Cluster()
+    for name in ("one", "two"):
+        a.runs(name)
+        a.uses(name, idle={H200: 8}, rpm=(0, 0))
+    lite = litellm(model("one", at("one")), model("two", at("two")), aliases={"spare": "two"}, all=["one", "spare"])
+    assert idle(board(lite, a)) == [("one", 8, "fallback"), ("two", 8, "fallback")]
+
+
+def test_only_what_answers_for_the_spare_model_is_spare():
+    """A rule brings both into one group."""
+    a = Cluster()
+    for name in ("glm", "glm-long"):
+        a.runs(name)
+        a.uses(name, idle={H200: 8}, rpm=(0, 0))
+    lite = litellm(model("glm", at("glm")), model("glm-long", at("glm-long")), model("qwen"), qwen=["glm-long"])
+    result = board(lite, a, rules=[rule("glm", [(4000, "glm"), (None, "glm-long")])])
+    assert idle(result) == [("glm", 8, None), ("glm-long", 8, "fallback")]
+
+
+def test_a_pair_is_idle_only_when_both_are():
+    a = Cluster()
+    for role, gpus in (("prefill", 8), ("decode", 16)):
+        a.runs(f"pd-{role}", gpus, labels={"m": "pd", "llm-d.ai/role": role}, service=False)
+        a.uses(f"pd-{role}", {H200: [0, gpus]}, {H200: gpus / 1000}, rpm=(0, gpus / 8), idle={H200: gpus})
+    line, = board(litellm(), a)["idle"]
+    assert (line["name"], line["gpus"], line["util"], line["rpm"]) == ("pd", 24, 0.016, 2)
+    a.usage["workloads"]["serving/Deployment/pd-prefill"]["idle"] = None
+    assert board(litellm(), a)["idle"] == []
+
+
+@pytest.mark.parametrize("change, state", [
+    ({"usage_seen": NOW - timedelta(minutes=2), "usage_error": "timeout"}, "read"),
+    ({"usage_seen": NOW - timedelta(minutes=4)}, "late"),
+    ({"usage_seen": NOW - timedelta(minutes=4), "usage_error": "HTTP 503"}, "late"),
+    ({"usage_seen": None, "usage": None, "usage_error": "timeout"}, "late"),
+    ({"usage_seen": NOW - timedelta(minutes=4), "usage_error": "settings"}, "settings"),
+    ({"usage_seen": None, "usage": None, "usage_error": "not_connected"}, "none"),
+    ({"usage_seen": None, "usage": None}, None),
+    ({"seen": NOW - timedelta(minutes=4)}, None),  # the cluster itself is named
+])
+def test_old_values_are_not_shown_as_those_of_now(change, state):
+    a = Cluster()
+    a.runs("glm")
+    a.uses("glm", {H200: [0.9, 8]}, stuck=1, idle={H200: 8})
+    for name, value in change.items():
+        setattr(a, name, value)
+    result = board(litellm(model("glm", at("glm"))), a)
+    assert [(one["state"], one["error"], one["days"]) for one in result["usage"]] == (
+        [(state, a.usage_error, 7 if state == "read" else None)] if state else [])
+    fresh = state == "read"
+    assert (usage_of(result, "glm") is not None, problems(result), idle(result)) == (
+        fresh, [("queue", "glm", 1)] if fresh else [], [("glm", 8, None)] if fresh else [])
+    assert result["pools"][0]["used"] == 8
+
+
+def test_of_a_cluster_that_is_registered_twice_the_side_with_prometheus_tells():
+    """Each side may have its own names for the GPUs, and here only one looks into all namespaces."""
+    a, b = Cluster("a", "A", uids=["n1"]), Cluster("b", "B", uids=["n1"], partial=True)
+    named = f"H200-SXM|{GPU}"
+    a.runs("glm", 8)
+    a.runs("only-a", 8, "elsewhere")
+    b.runs("glm", 8, pool=named)
+    a.usage_error = "not_connected"
+    b.uses("glm", {named: [0.7, 8]}, {named: 0.9}, idle={named: 8})
+    result = board(litellm(model("glm", at("glm"))), a, b)
+    assert usage_of(result, "glm")["pools"] == {f"a|{H200}": {"now": 0.7, "known": 8, "high": 0.9}}
+    assert result["idle"][0]["pool"] == f"a|{H200}" and usage_of(result, "only-a") is None
+    assert [(one["cluster_id"], one["name"], one["state"]) for one in result["usage"]] == [("a", "A", "read")]
+
+    a.uses("glm", {H200: [0.2, 8]})  # both: the side that the rest is from
+    assert usage_of(board(litellm(), a, b), "glm")["pools"][f"a|{H200}"]["now"] == 0.2
+    a.usage_seen = NOW - timedelta(minutes=9)
+    assert usage_of(board(litellm(), a, b), "glm")["pools"][f"a|{H200}"]["now"] == 0.7

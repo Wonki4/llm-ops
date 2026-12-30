@@ -51,6 +51,15 @@ class GpuNaming:
         return fit.get(True) or fit.get(False) or labels.get(self.label_key)
 
 
+@dataclass(frozen=True, slots=True)
+class Pod:
+    """One that may be busy: it holds GPUs or runs an engine."""
+
+    owner: tuple[str, str, str]  # namespace, kind and name of the workload
+    gpus: dict[str, int]  # by type and resource
+    serves: bool  # of a server on many nodes only the first pod answers
+
+
 def shared_labels(labels: dict) -> dict:
     """Without those that tell the pods of one owner apart."""
     return {k: v for k, v in labels.items() if k not in _PER_POD}
@@ -125,6 +134,7 @@ class _Reader:
         self.nodes: list[tuple[str, str, int, bool]] = []  # name, resource, GPUs, takes new pods
         self.held: dict[tuple[str, str], int] = defaultdict(int)  # by node and resource
         self.workloads: dict[tuple[str, str, str], dict] = {}
+        self.pods: dict[tuple[str, str], Pod] = {}  # by namespace and name
 
     async def pages(self, ask, *args, take, **query) -> None:
         """Hand each item of a list to ``take``. Only a page that is in memory keeps a place in the gate."""
@@ -178,13 +188,20 @@ class _Reader:
         meta, spec, status = pod["metadata"], pod["spec"], pod["status"]
         if status.get("phase") in _ENDED:
             return
+        labels = meta.get("labels") or {}
         of = self.workload(meta["namespace"], *_owner(meta))
-        gpus = self._describe(of, meta.get("labels") or {}, spec)
+        gpus = self._describe(of, labels, spec)
         node = spec.get("nodeName")
+        held = {}
         for resource, n in gpus.items() if node else ():  # a pod that ends holds its GPUs until it is gone
             key = pool_key(self.type_of_node.get((node, resource)), resource)
+            held[key] = held.get(key, 0) + n
             of["gpus"][key] = of["gpus"].get(key, 0) + n
             self.held[node, resource] += n
+        if held or node and of["engine"]:
+            owner = of["ns"], of["kind"], of["name"]
+            self.pods[meta["namespace"], meta["name"]] = Pod(
+                owner, held, labels.get(f"{_LWS}/worker-index", "0") == "0")
         if meta.get("deletionTimestamp"):
             return
         of["pods"] += 1
@@ -234,8 +251,11 @@ def _forbidden(exc: Exception) -> bool:
 
 async def read_cluster(
     k8s: K8sClient, namespaces: set[str], naming: GpuNaming, now: datetime, turn: asyncio.Lock
-) -> dict:
-    """``namespaces`` are those the portal knows. ``turn`` is shared by all clusters that are read at the time."""
+) -> tuple[dict, dict[tuple[str, str], Pod]]:
+    """What the board keeps of a cluster, and its pods that may be busy, by namespace and name.
+
+    ``namespaces`` are those the portal knows. ``turn`` is shared by all clusters that are read at the time.
+    """
     reader = _Reader(naming, now, turn)
     partial = False
     at_once = asyncio.Semaphore(_ASKED_AT_ONCE)
@@ -309,4 +329,4 @@ async def read_cluster(
         "pools": reader.pools(partial),
         "namespaces": {ns: found | {"unavailable": sorted(unavailable[ns])} for ns, found in routes.items()},
         "workloads": kept,
-    }
+    }, reader.pods

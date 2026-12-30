@@ -15,11 +15,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.clients.litellm import LiteLLMClient
 from app.config import settings
 from app.db.models.custom_board_source import CustomBoardSource as Source
+from app.db.models.custom_board_usage_day import CustomBoardUsageDay as UsageDay
 from app.db.models.custom_external_serving import CustomExternalServing
 from app.db.models.custom_gpu_profile import CustomGpuProfile
 from app.db.models.custom_k8s_cluster import CustomK8sCluster as Cluster
 from app.jobs import read_board_sources as job
-from tests.played_cluster import PlayedCluster
+from app.services import crypto
+from tests.played_cluster import GPU, PlayedCluster
+from tests.played_prometheus import PlayedPrometheus
 
 SECRET = "secret-value"
 
@@ -58,7 +61,7 @@ async def sessions(monkeypatch):
 
     async def empty():
         async with factory() as db:
-            for model in (Source, CustomExternalServing, CustomGpuProfile, Cluster):
+            for model in (Source, UsageDay, CustomExternalServing, CustomGpuProfile, Cluster):
                 await db.execute(delete(model))
             await db.commit()
 
@@ -76,6 +79,7 @@ def litellm(monkeypatch):
         LiteLLMClient, "_client", lambda self: httpx.AsyncClient(transport=transport, base_url="http://litellm")
     )
     monkeypatch.setattr(settings, "kubeconfig_path", "")
+    monkeypatch.setattr(settings, "prometheus_url", "")
     return played
 
 
@@ -252,9 +256,12 @@ async def test_the_row_of_a_removed_cluster_goes_and_does_not_come_back(sessions
     await job.read_once()
     assert str(a.id) in await stored(sessions)
     a.wait = 0.5
+    a.asked.clear()
     await later(sessions)
     turn = asyncio.create_task(job.read_once())
-    await asyncio.sleep(0.2)
+    async with asyncio.timeout(10):
+        while not a.asked:  # its row is there again as soon as the reading has begun
+            await asyncio.sleep(0.01)
     async with sessions() as db:
         await db.execute(delete(Cluster))
         await db.execute(delete(Source).where(Source.source == str(a.id)))  # what the next turn does
@@ -282,3 +289,174 @@ async def test_credentials_that_cannot_be_read_concern_one_cluster(sessions, lit
     rows = await stored(sessions)
     assert rows[str(a.id)].error == "ValueError" and rows[str(a.id)].seen_at is None
     assert rows[str(b.id)].error is None
+
+
+# ─── How busy the GPUs are ──────────────────────────────────
+
+H200 = f"H200|{GPU}"
+WHERE = "http://prometheus.example"
+
+
+@pytest.fixture
+def prometheus(monkeypatch):
+    played = PlayedPrometheus()
+    monkeypatch.setattr(job, "_http", played.client)
+    return played
+
+
+async def serving(clusters, name="a", **fields):
+    """A cluster with a server on two nodes, connected with the Prometheus."""
+    cluster = await clusters(name, **{"prometheus_url": WHERE} | fields)
+    for node in "xy":
+        cluster.node(node)
+    cluster.serve("glm", nodes=["x", "y"], gpus=8)
+    return cluster
+
+
+async def test_after_the_pods_of_a_cluster_its_prometheus_is_read(sessions, litellm, clusters, prometheus):
+    a = await serving(clusters)
+    prometheus.gpus("glm-5d9c-0", 0.9)
+    prometheus.gpus("glm-5d9c-1", 0.5)
+    prometheus.says("glm-5d9c-0", running=3, rpm=60, kv=0.4)
+    await job.read_once()
+    row = (await stored(sessions))[str(a.id)]
+    glm = row.usage["workloads"]["serving/Deployment/glm"]
+    assert row.usage["days"] == 1 and glm["idle"] is None
+    assert glm["now"]["util"] == {H200: [0.7, 16]} and glm["now"]["rpm"] == 60
+    assert row.usage_error is None and datetime.now(UTC) - row.usage_seen_at < timedelta(seconds=30)
+
+    await later(sessions)
+    prometheus.forget()
+    prometheus.gpus("glm-5d9c-0", 0.1)
+    await job.read_once()
+    glm = (await stored(sessions))[str(a.id)].usage["workloads"]["serving/Deployment/glm"]
+    assert glm["now"]["util"] == {H200: [0.1, 8]} and glm["high"]["util"] == {H200: 0.7} and glm["high"]["rpm"] == 60
+
+
+async def test_a_time_zone_that_does_not_exist_stops_nothing(sessions, litellm, clusters, prometheus, monkeypatch):
+    monkeypatch.setattr(settings, "schedule_timezone", "")
+    a = await serving(clusters)
+    await job.read_once()
+    row = (await stored(sessions))[str(a.id)]
+    assert row.usage_error is None and row.usage["days"] == 1
+
+
+async def test_all_workers_ask_a_prometheus_once(sessions, litellm, clusters, prometheus):
+    await serving(clusters)
+    await asyncio.gather(job.read_once(), job.read_once(), job.read_once())
+    questions = [query for _, _, query in prometheus.asked]
+    assert 0 < len(questions) == len(set(questions)) < 8
+
+
+async def test_what_is_wrong_with_prometheus_leaves_the_cluster_as_it_is(
+    sessions, litellm, clusters, prometheus, monkeypatch, caplog,
+):
+    a = await serving(clusters, prometheus_token_encrypted=crypto.encrypt(SECRET))
+    prometheus.gpus("glm-5d9c-0", 0.9)
+    caplog.set_level(logging.INFO)
+    await job.read_once()
+    before = (await stored(sessions))[str(a.id)]
+    monkeypatch.setattr(job, "_USAGE_PATIENCE", 0.3)
+
+    async def refused():
+        raise httpx.ConnectError(f"{WHERE} {SECRET}")
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    for wait, answer, error in (
+        (None, (503, {}, SECRET.encode()), "HTTP 503"), (refused, None, "ConnectError"), (slow, None, "timeout"),
+    ):
+        await later(sessions)
+        a.node(f"new-{error}")
+        prometheus.before, prometheus.answer = wait, answer
+        await job.read_once()
+        row = (await stored(sessions))[str(a.id)]
+        assert row.usage_error == error and row.error is None
+        assert row.usage == before.usage and row.usage_seen_at == before.usage_seen_at
+        assert row.data["pools"][0]["total"] > before.data["pools"][0]["total"] and row.seen_at > before.seen_at
+    for told in (caplog.text, json.dumps([row.usage, row.data])):
+        assert SECRET not in told and "prometheus.example" not in told
+
+
+async def test_a_slow_prometheus_keeps_nobody_waiting_for_the_pods(sessions, litellm, clusters, prometheus):
+    a = await serving(clusters)
+    asked, go_on = asyncio.Event(), asyncio.Event()
+
+    async def wait():
+        asked.set()
+        await go_on.wait()
+
+    prometheus.before = wait
+    turn = asyncio.create_task(job.read_once())
+    await asyncio.wait_for(asked.wait(), 5)
+    row = (await stored(sessions))[str(a.id)]
+    assert row.data["pools"][0]["total"] == 16 and row.usage is None
+    go_on.set()
+    await turn
+    assert (await stored(sessions))[str(a.id)].usage
+
+
+async def test_a_cluster_without_prometheus_says_so_and_forgets_what_it_had(sessions, litellm, clusters, prometheus):
+    a = await serving(clusters)
+    prometheus.gpus("glm-5d9c-0", 0.9)
+    await job.read_once()
+    async with sessions() as db:
+        await db.execute(update(Cluster).values(prometheus_url=None))
+        await db.commit()
+    await later(sessions)
+    asked = len(prometheus.asked)
+    await job.read_once()
+    row = (await stored(sessions))[str(a.id)]
+    assert (row.usage, row.usage_seen_at, row.usage_error) == (None, None, "not_connected")
+    assert len(prometheus.asked) == asked
+
+
+async def test_clusters_that_cannot_be_told_apart_in_one_prometheus_are_not_read(
+    sessions, litellm, clusters, prometheus,
+):
+    a, b = await serving(clusters, "a"), await serving(clusters, "b")
+    await job.read_once()
+    rows = await stored(sessions)
+    assert [rows[str(one.id)].usage_error for one in (a, b)] == ["settings"] * 2 and not prometheus.asked
+
+
+async def test_the_prometheus_of_the_portal_is_that_of_its_own_cluster(
+    sessions, litellm, clusters, prometheus, monkeypatch,
+):
+    own = await clusters("default")
+    monkeypatch.setattr(settings, "kubeconfig_path", "/somewhere")
+    monkeypatch.setattr(settings, "prometheus_url", WHERE)
+    own.node("x")
+    own.serve("glm", nodes=["x"])
+    prometheus.gpus("glm-5d9c-0", 0.9)
+    await job.read_once()
+    assert (await stored(sessions))["default"].usage["workloads"]["serving/Deployment/glm"]["now"]["util"]
+
+
+async def test_the_days_before_are_put_together_once_and_old_ones_go(
+    sessions, litellm, clusters, prometheus, monkeypatch,
+):
+    a = await serving(clusters)
+    prometheus.gpus("glm-5d9c-0", 0.1)
+    today = datetime.now(job.schedule_tz()).date()
+    of = {"high": {"kv": None, "running": None, "waiting": None, "rpm": 80}, "util": {H200: [0.5, 0.6]}, "asked": True,
+          "util_read": 0, "engine_read": 0, "gpus": {}}
+    async with sessions() as db:
+        for source in (str(a.id), str(uuid.uuid4())):
+            for back in (1, 7, 8, 30):
+                db.add(UsageDay(source=source, day=today - timedelta(days=back), data={
+                    "at": None, "past": {"days": 0, "workloads": {}},
+                    "workloads": {"serving/Deployment/glm": of | {"high": of["high"] | {"rpm": 80 + back}}}}))
+        await db.commit()
+    merged = []
+    monkeypatch.setattr(job, "merge_past", lambda *args, merge=job.merge_past: merged.append(1) or merge(*args))
+    for _ in range(3):
+        await job.read_once()
+        await later(sessions)
+    row = (await stored(sessions))[str(a.id)]
+    assert row.usage["days"] == 3 and len(merged) == 1
+    assert row.usage["workloads"]["serving/Deployment/glm"]["high"]["rpm"] == 87
+    async with sessions() as db:
+        days = {(d.source, (today - d.day).days) for d in await db.scalars(select(UsageDay))}
+    assert days == {(str(a.id), 0), (str(a.id), 1), (str(a.id), 7)}

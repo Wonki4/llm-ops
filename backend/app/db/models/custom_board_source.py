@@ -20,3 +20,7 @@ class CustomBoardSource(CustomBase):
     seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error: Mapped[str | None] = mapped_column(String(128), nullable=True)
     data: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    # How busy its GPUs are, from its Prometheus. Read after the rest, and it fails apart from the rest.
+    usage: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    usage_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    usage_error: Mapped[str | None] = mapped_column(String(128), nullable=True)
