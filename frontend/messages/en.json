@@ -617,6 +617,7 @@
     "prevPage": "Previous",
     "nextPage": "Next",
     "empty": "No requests to process.",
+    "noneFound": "No requests match.",
     "detailTitle": "Request Detail",
     "budgetAmount": "Budget Amount",
     "budgetDuration": "Period",

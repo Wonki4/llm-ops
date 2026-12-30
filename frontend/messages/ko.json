@@ -617,6 +617,7 @@
     "prevPage": "이전",
     "nextPage": "다음",
     "empty": "처리할 요청이 없습니다.",
+    "noneFound": "조건에 맞는 요청이 없습니다.",
     "detailTitle": "요청 상세",
     "budgetAmount": "변경 금액",
     "budgetDuration": "기간",

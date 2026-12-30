@@ -40,6 +40,7 @@ import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { PersonalBudgetRequests } from "@/components/personal-budget-requests-admin";
+import { usePersonalRequests } from "@/hooks/use-personal-budget-requests";
 
 function StatusBadge({ status }: { status: JoinRequestStatus }) {
   const t = useTranslations("adminRequests");
@@ -158,6 +159,25 @@ function RequesterHistorySection({ requestId }: { requestId: string | null }) {
   );
 }
 
+/** How many requests of a kind wait for an answer, beside its name. */
+function Waiting({ count = 0 }: { count?: number }) {
+  const t = useTranslations("adminRequests");
+  if (!count) return null;
+  return (
+    <span className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground tabular-nums">
+      <span className="sr-only">{t("statusPending")} </span>
+      {count}
+    </span>
+  );
+}
+
+const PersonalWaiting = () => <Waiting count={usePersonalRequests({ status: "pending", search: "", page: 1 }, 1).data?.waiting} />;
+
+// The buttons stay in sight where the table is wider than the screen. The rows are opaque for that, and the
+// line is drawn as a box of its own: a border of the cell would scroll away with the table.
+const ROW = "bg-background hover:bg-muted";
+const ACTIONS = "sticky right-0 bg-inherit before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border";
+
 function AdminRequestsPage() {
   const localeTag = useLocaleTag();
   const { data: requests, isLoading, isError } = useJoinRequests();
@@ -167,7 +187,7 @@ function AdminRequestsPage() {
   const tc = useTranslations("common");
 
   const params=useSearchParams();
-  const statusTab=["pending","approved","rejected"].includes(params.get("status")||"")?params.get("status")!:"all";
+  const statusTab=["all","approved","rejected"].includes(params.get("status")||"")?params.get("status")!:"pending";
   // Team administrators do not set the values of people.
   const isSuperUser=useMe().data?.role==="super_user";
   const typeTab=params.get("type")==="personal"&&isSuperUser?"personal":params.get("type")==="budget"?"budget":"join";
@@ -328,6 +348,7 @@ function AdminRequestsPage() {
   }
 
   const isPending = approveRequest.isPending || rejectRequest.isPending;
+  const waiting = (type: RequestType) => requests?.filter((r) => r.status === "pending" && (r.request_type ?? "join") === type).length;
   const reqType = (selectedRequest?.request_type ?? "join") as RequestType;
   const TYPE_LABELS: Record<RequestType, string> = {
     join: t("typeJoin"),
@@ -345,9 +366,9 @@ function AdminRequestsPage() {
   const typeTabs = (
     <Tabs value={typeTab} onValueChange={setTypeTab}>
       <TabsList>
-        <TabsTrigger value="join">{t("typeJoin")}</TabsTrigger>
-        <TabsTrigger value="budget">{t("typeBudget")}</TabsTrigger>
-        {isSuperUser && <TabsTrigger value="personal">{t("typePersonal")}</TabsTrigger>}
+        <TabsTrigger value="join">{t("typeJoin")}<Waiting count={waiting("join")} /></TabsTrigger>
+        <TabsTrigger value="budget">{t("typeBudget")}<Waiting count={waiting("budget")} /></TabsTrigger>
+        {isSuperUser && <TabsTrigger value="personal">{t("typePersonal")}<PersonalWaiting /></TabsTrigger>}
       </TabsList>
     </Tabs>
   );
@@ -366,7 +387,7 @@ function AdminRequestsPage() {
 
       {/* Filters */}
       <div className="flex items-center gap-4 flex-wrap">
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative min-w-48 flex-1 max-w-xs">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
           <Input
             placeholder={t("searchPlaceholder")}
@@ -418,7 +439,7 @@ function AdminRequestsPage() {
 
       {/* Status tabs + Table */}
       <div>
-        <FormSelect aria-label={t("tabAll")} value={statusTab} onValueChange={selectedValue=>setStatusTab(selectedValue)}>
+        <FormSelect aria-label={t("colStatus")} value={statusTab} onValueChange={selectedValue=>setStatusTab(selectedValue)}>
           <FormSelectItem value="all">{t("tabAll")}</FormSelectItem><FormSelectItem value="pending">{t("statusPending")}</FormSelectItem><FormSelectItem value="approved">{t("statusApproved")}</FormSelectItem><FormSelectItem value="rejected">{t("statusRejected")}</FormSelectItem>
         </FormSelect>
         <div className="mt-4">
@@ -429,7 +450,7 @@ function AdminRequestsPage() {
             <div className="rounded-lg border">
               <Table>
                 <TableHeader>
-                  <TableRow>
+                  <TableRow className={ROW}>
                     <TableHead className="w-8">
                       <input
                         type="checkbox"
@@ -451,12 +472,12 @@ function AdminRequestsPage() {
                     <TableHead>{t("colStatus")}</TableHead>
                     <TableHead>{t("colRequestedAt")}</TableHead>
                     <TableHead>{t("colReviewedBy")}</TableHead>
-                    <TableHead>{t("colAction")}</TableHead>
+                    <TableHead className={ACTIONS}>{t("colAction")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {pageRequests.map((req) => (
-                    <TableRow key={req.id}>
+                    <TableRow key={req.id} className={ROW}>
                       <TableCell className="w-8">
                         {req.status === "pending" ? (
                           <input
@@ -511,7 +532,7 @@ function AdminRequestsPage() {
                           "-"
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className={ACTIONS}>
                         {req.status === "pending" ? (
                           <div className="flex gap-2">
                             <Button
@@ -570,7 +591,7 @@ function AdminRequestsPage() {
             <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-12 text-center">
               <Inbox className="size-10 text-muted-foreground mb-3" />
               <p className="text-muted-foreground">
-                {t("empty")}
+                {t(searchQuery || statusTab !== "pending" ? "noneFound" : "empty")}
               </p>
             </div>
           )}
