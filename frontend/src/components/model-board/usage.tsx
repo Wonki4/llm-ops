@@ -7,8 +7,8 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { ChevronRight } from "lucide-react";
 
-import { Some, usePoolName, useTime } from "@/components/model-board/words";
-import { busy, type Board, type Busy, type Idle, type Numbers, type Opened, type Unit, type UsageSource } from "@/lib/model-board";
+import { FOCUS, Some, usePoolName, useTime } from "@/components/model-board/words";
+import { busy, uncounted, type Board, type Busy, type Numbers, type Opened, type Unit, type UsageSource } from "@/lib/model-board";
 import { cn } from "@/lib/utils";
 
 const ENOUGH = 0.9; // of the GPUs: with less it is told how many are known
@@ -105,22 +105,37 @@ export function UsageNotices({ sources }: { sources: UsageSource[] }) {
   const time = useTime();
   return sources.map(({ cluster_id, name, state, seen_at, error }) => {
     const of = { name: name ?? t("portalCluster") };
-    if (state === "settings") return <p key={cluster_id}>{t("usage.settings", of)}</p>;
+    if (state === "settings") return <p key={cluster_id}>{t("usage.settings", of)} <Link className="underline" href="/admin/infrastructure?tab=clusters">{t("usage.clusters")}</Link></p>;
     return <p key={cluster_id}>{seen_at ? t("usage.lateSince", { ...of, time: time(seen_at) }) : t("usage.neverRead", of)}{error && <span className="text-muted-foreground"> ({error})</span>}</p>;
   });
 }
 
-/** One line, because it is nothing urgent. Whoever looks for GPUs opens it. */
-export function HardlyUsed({ idle, board, opened, onOpen }: { idle: Idle[]; board: Board; opened: Opened | null; onOpen: (opened: Opened) => void }) {
+/**
+ * One line, because it is nothing urgent. Whoever looks for GPUs opens it. The number is not that of all clusters if of some
+ * nobody knows, so these are named, also when the number is 0.
+ */
+export function HardlyUsed({ board, searched, opened, onShow }: { board: Board; searched: boolean; opened: Opened | null; onShow: (opened: Opened) => void }) {
   const t = useTranslations("modelBoard");
   const poolName = usePoolName();
   const [open, setOpen] = useState(false);
   const pools = Object.fromEntries(board.pools.map((pool) => [pool.id, pool]));
+  const { idle } = board;
+  if (!idle) return null;
+  const without = uncounted(board);
+  const counted = board.pools.some((pool) => without.every((cluster) => cluster.id !== pool.cluster_id));
+  if (!idle.length && (searched || !without.length || !counted)) return null;
+  const title = (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+      {t("usage.idle", { count: idle.reduce((all, line) => all + line.gpus, 0) })}
+      {without.length > 0 && <span className="min-w-0 text-xs font-normal wrap-anywhere text-muted-foreground">{t("usage.uncounted", { names: without.map(({ name }) => name ?? t("portalCluster")).join(", ") })}</span>}
+    </span>
+  );
+  if (!idle.length) return <p className="rounded-lg border bg-card px-4 py-3 text-sm font-medium">{title}</p>;
   return (
     <section className="rounded-lg border bg-card">
       <h2>
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 rounded-lg px-4 py-3 text-left text-sm font-medium hover:bg-muted/50">
-          <ChevronRight className={cn("size-4 shrink-0", open && "rotate-90")} />{t("usage.idle", { count: idle.reduce((all, line) => all + line.gpus, 0) })}
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("flex w-full items-center gap-2 rounded-lg px-4 py-3 text-left text-sm font-medium hover:bg-muted/50", FOCUS)}>
+          <ChevronRight className={cn("size-4 shrink-0", open && "rotate-90")} />{title}
         </button>
       </h2>
       {open && (
@@ -137,10 +152,12 @@ export function HardlyUsed({ idle, board, opened, onOpen }: { idle: Idle[]; boar
                 </>
               );
               const look = "grid w-full items-baseline gap-x-6 rounded-md px-2 py-2 text-left text-sm @2xl:grid-cols-3";
-              const item = `unit:${unit}`;
+              const item = `unit:${unit}`, isOpen = opened?.item === item;
               return (
                 <li key={`${unit} ${pool}`}>
-                  {group ? <button type="button" className={cn(look, "hover:bg-muted/60")} onClick={() => opened?.item !== item && onOpen({ item, group })}>{text}</button> : <div className={look}>{text}</div>}
+                  {group
+                    ? <button type="button" aria-current={isOpen || undefined} className={cn(look, FOCUS, isOpen ? "bg-muted" : "hover:bg-muted/60")} onClick={() => onShow({ item, group })}>{text}</button>
+                    : <div className={look}>{text}</div>}
                 </li>
               );
             }}

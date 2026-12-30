@@ -8,16 +8,24 @@ import { useTranslations } from "next-intl";
 import { ChevronRight } from "lucide-react";
 
 import { COLUMNS, Flow, type Shown } from "@/components/model-board/flow";
-import { Some, usePoolName } from "@/components/model-board/words";
+import { FOCUS, Some, usePoolName } from "@/components/model-board/words";
 import { modelPath } from "@/lib/input-rules";
 import { alone, sum, type Board, type Group, type Unit } from "@/lib/model-board";
 import { cn } from "@/lib/utils";
 
-/** `open`: something in it is open or searched for. After that the reader decides. */
-function Row({ title, middle, units = [], open, children }: { title: string; middle?: string; units?: Unit[]; open: boolean; children: ReactNode }) {
+/**
+ * `open`: something in it is searched for. `holds`: a cell in it is open, and when that one is closed the focus is still on it.
+ * After that the reader decides.
+ */
+function Row({ title, middle, units = [], open, holds = false, children }: { title: string; middle?: string; units?: Unit[]; open: boolean; holds?: boolean; children: ReactNode }) {
   const t = useTranslations("modelBoard");
-  const [chosen, choose] = useState<{ open: boolean; when: boolean } | null>(null);
-  const shown = chosen?.when === open ? chosen.open : open;
+  const [chosen, choose] = useState<{ open: boolean; when: boolean | "always" } | null>(null);
+  const [held, setHeld] = useState(false);
+  if (holds !== held) {
+    setHeld(holds);
+    if (holds) choose({ open: true, when: "always" });
+  }
+  const shown = chosen && [open, "always"].includes(chosen.when) ? chosen.open : open;
   const gpus = units.reduce((all, unit) => all + sum(unit.gpus), 0);
   const known = units.filter((unit) => unit.ready !== null && unit.desired !== null);
   const pods = known.length > 0 && t("pods", { ready: known.reduce((all, unit) => all + unit.ready!, 0), desired: known.reduce((all, unit) => all + unit.desired!, 0) });
@@ -25,7 +33,7 @@ function Row({ title, middle, units = [], open, children }: { title: string; mid
     <section className="rounded-xl border bg-card">
       <h2>
         <button type="button" aria-expanded={shown} onClick={() => choose({ open: !shown, when: open })}
-          className={cn("w-full items-center rounded-xl px-4 py-3 text-left text-sm hover:bg-muted/50", COLUMNS, "gap-y-0.5")}>
+          className={cn("w-full items-center rounded-xl px-4 py-3 text-left text-sm hover:bg-muted/50", FOCUS, COLUMNS, "gap-y-0.5")}>
           <span className="flex items-center gap-2 font-medium @4xl:col-span-2"><ChevronRight className={cn("size-4 shrink-0", shown && "rotate-90")} />{title}</span>
           <span className="pl-6 tabular-nums text-muted-foreground @4xl:pl-0">{middle ?? pods}</span>
           {gpus > 0 && <span className="pl-6 tabular-nums text-muted-foreground @4xl:pl-0">{t("gpuCount", { count: gpus })}</span>}
@@ -43,7 +51,7 @@ export function Folded({ folded, ...shown }: { folded: Board["folded"] } & Shown
   const searched = !!shown.term.trim();
   const groups = (list: Group[]) => {
     const at = list.findIndex((group) => group.id === shown.opened?.group);
-    return { open: searched || at >= 0, children: <Some items={list} at={at}>{(group) => <li key={group.id} className="py-2"><Flow group={group} {...shown} /></li>}</Some> };
+    return { open: searched, holds: at >= 0, children: <Some items={list} at={at}>{(group) => <li key={group.id} className="py-2"><Flow group={group} {...shown} /></li>}</Some> };
   };
   const cloudModels = cloud.reduce((all, of) => all + of.models.length, 0);
   return (

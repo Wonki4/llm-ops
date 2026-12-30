@@ -3,8 +3,8 @@
 import { useEffect, useState, type RefObject } from "react";
 import { isOn, type Line } from "@/lib/model-board";
 
-/** The lines between the cells of a group, drawn behind them from where the cells are. */
-export function Lines({ box, lines, path }: { box: RefObject<HTMLDivElement | null>; lines: Line[]; path: Set<string> | null }) {
+/** The lines between the cells of a group, drawn behind them from where the cells are. `chosen`: only the path matters now. */
+export function Lines({ box, lines, path, chosen }: { box: RefObject<HTMLDivElement | null>; lines: Line[]; path: Set<string> | null; chosen: boolean }) {
   const [drawn, setDrawn] = useState<string[]>([]);
 
   useEffect(() => {
@@ -32,7 +32,7 @@ export function Lines({ box, lines, path }: { box: RefObject<HTMLDivElement | nu
         const strong = path && isOn(path, line);
         return drawn[at] && (
           <path key={`${line.from} ${line.to}`} d={drawn[at]} strokeWidth={strong ? 2 : 1.25}
-            className={strong ? "stroke-foreground" : path ? "stroke-border" : "stroke-muted-foreground/50"} />
+            className={strong ? "stroke-foreground" : chosen ? "stroke-border" : "stroke-muted-foreground/50"} />
         );
       })}
     </svg>

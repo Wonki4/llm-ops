@@ -8,13 +8,12 @@ import { useTranslations } from "next-intl";
 
 import { Note } from "@/components/subject-limits";
 import { percent, sourceOf, useUtil } from "@/components/model-board/usage";
-import { usePoolName } from "@/components/model-board/words";
+import { FOCUS } from "@/components/model-board/words";
 import { areas, busy, tilesOf, waitingFor, type Board, type Group, type Opened, type Pool, type Tile } from "@/lib/model-board";
 import { cn } from "@/lib/utils";
 
-export function GpuMap({ board, pool, group, onOpen }: { board: Board; pool: Pool; group: Group | null; onOpen: (opened: Opened) => void }) {
+export function GpuMap({ board, pool, group, onShow }: { board: Board; pool: Pool; group: Group | null; onShow: (opened: Opened) => void }) {
   const t = useTranslations("modelBoard");
-  const poolName = usePoolName();
   const util = useUtil();
   const days = sourceOf(board, pool.cluster_id)?.days;
   const [listed, setListed] = useState<string | null>(null);
@@ -30,12 +29,11 @@ export function GpuMap({ board, pool, group, onOpen }: { board: Board; pool: Poo
   const open = (tile: Tile) => {
     if (tile.units) return () => setListed(listed === tile.key ? null : tile.key);
     const to = tile.unit;
-    return to && (() => onOpen({ item: `unit:${to.id}`, group: null }));
+    return to && (() => onShow({ item: `unit:${to.id}`, group: null }));
   };
 
   return (
     <div className="space-y-3">
-      <p className="pr-8 text-sm font-medium">{poolName(pool)} <span className="font-normal tabular-nums text-muted-foreground">{t("gpuCount", { count: pool.total ?? pool.used })}</span></p>
       {pool.partial && <Note>{t("partial")}</Note>}
       <ul className="space-y-1 @2xl:relative @2xl:h-64 @2xl:space-y-0">
         {areas(tiles, 3).map(({ x, y, w, h, ...tile }) => {
@@ -48,18 +46,19 @@ export function GpuMap({ board, pool, group, onOpen }: { board: Board; pool: Poo
           const says = [text(tile), t("gpuCount", { count: tile.gpus }), ...more].join(", ");
           return (
             <li key={tile.key} style={{ "--x": `${x}%`, "--y": `${y}%`, "--w": `${w}%`, "--h": `${h}%` } as CSSProperties}
-              className="@2xl:absolute @2xl:top-(--y) @2xl:left-(--x) @2xl:h-(--h) @2xl:w-(--w) @2xl:p-0.5">
+              className="@2xl:absolute @2xl:top-(--y) @2xl:left-(--x) @2xl:h-(--h) @2xl:w-(--w) @2xl:p-0.5 has-focus-visible:z-10">
               <Tag {...(onClick && { type: "button", onClick, "aria-label": says, "aria-expanded": tile.units ? listed === tile.key : undefined })} title={says}
                 className={cn("relative flex size-full flex-wrap justify-between gap-x-3 overflow-hidden rounded-md border p-2 text-left text-xs leading-tight @2xl:flex-col @2xl:flex-nowrap @2xl:justify-start",
+                  FOCUS, "outline-offset-0",
                   !tile.unit && !tile.units ? "border-dashed text-muted-foreground"
                     : tile.unit && mine.has(tile.unit.id) ? "border-2 border-primary bg-primary/15"
                     : "bg-muted hover:border-foreground/40")}>
                 {used.util !== null && (
                   <span aria-hidden style={{ "--busy": `${used.util * 100}%` } as CSSProperties}
-                    className={cn("absolute bottom-0 left-0 h-full w-(--busy) @2xl:h-(--busy) @2xl:w-full", tile.unit && mine.has(tile.unit.id) ? "bg-primary/15" : "bg-foreground/10")} />
+                    className={cn("absolute bottom-0 left-0 h-full w-(--busy) @2xl:h-(--busy) @2xl:w-full", tile.unit && mine.has(tile.unit.id) ? "bg-primary/25" : "bg-foreground/15")} />
                 )}
                 <span className="relative font-medium wrap-anywhere">{text(tile)}</span>
-                <span className="relative tabular-nums">{t("count", { count: tile.gpus })}</span>
+                <span className="relative tabular-nums">{t("gpuCount", { count: tile.gpus })}</span>
                 {more.map((line) => <span key={line} className="relative w-full tabular-nums">{line}</span>)}
               </Tag>
             </li>
@@ -71,7 +70,7 @@ export function GpuMap({ board, pool, group, onOpen }: { board: Board; pool: Poo
           {list.units.map((unit) => (
             <li key={unit.id} className="flex items-baseline justify-between gap-3 px-3 py-1.5">
               <span className="min-w-0 wrap-anywhere"><span className="text-muted-foreground">{unit.ns} / </span>{unit.name}</span>
-              <span className="shrink-0 text-right tabular-nums">{[t("count", { count: unit.gpus[pool.id] }), util(busy([unit], pool.id))].filter(Boolean).join(", ")}</span>
+              <span className="shrink-0 text-right tabular-nums">{[t("gpuCount", { count: unit.gpus[pool.id] }), util(busy([unit], pool.id))].filter(Boolean).join(", ")}</span>
             </li>
           ))}
         </ul>

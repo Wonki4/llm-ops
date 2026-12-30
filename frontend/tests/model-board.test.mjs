@@ -5,7 +5,10 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-board.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { areas, busy, everyUnit, flowOf, isOn, narrowed, openedBy, pathOf, problemsBy, tilesOf, unfoldedFor, waitingFor, withOpened } =
+const {
+  apart, areas, busy, busyOn, everyUnit, flowOf, groupName, isOn, matching, namesFor, narrowed, openedBy, outOfFold, pathOf, problemsBy, tilesOf, troublesOf,
+  uncounted, waitingFor, withOpened,
+} =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const H200 = "a|H200|nvidia.com/gpu", A100 = "b|A100|nvidia.com/gpu";
@@ -29,7 +32,7 @@ test("a model in a rule is drawn in its stack, and every other one alone", () =>
   ]);
   assert.deepEqual(flow.models.map((m) => m.name), ["other"]);
   assert.deepEqual(ends(flow), [
-    "called:chat > step:glm:text:0", "called:glm > stack:glm:media", "called:glm > stack:glm:text",
+    "called:chat > step:glm:text:0", "called:glm > step:glm:media:0", "called:glm > step:glm:text:0", "called:glm > step:glm:text:1",
     "model:other > unit:a/ns/prod", "step:glm:media:0 > unit:a/ns/vision",
     "step:glm:text:0 > unit:a/ns/prod", "step:glm:text:1 > unit:a/ns/long",
     `unit:a/ns/long > pool:${H200}`, `unit:a/ns/prod > pool:${H200}`, `unit:a/ns/vision > pool:${A100}`,
@@ -59,18 +62,45 @@ test("what is folded is one cell with the lines of all that is in it", () => {
   assert.equal(flowOf(folded, { units: true }).more.units.length, 0);
 });
 
+test("what is looked at comes out of its fold, and one that is left behind comes with it", () => {
+  const units = [1, 2, 3, 4].map((n) => unit(`d${n}`, { [H200]: n }));
+  const folded = group("m", [], units.map((u, n) => model(`m${n + 1}`, u.id)), units, { called: [], models: [], units: units.slice(1).map((u) => u.id) });
+  const cells = (...items) => { const { units: shown, more } = flowOf(folded, {}, outOfFold(folded, items)); return [shown.map((u) => u.name), more.units.map((u) => u.name)]; };
+  assert.deepEqual(cells(), [["d1"], ["d2", "d3", "d4"]]);
+  assert.deepEqual(cells("model:m3"), [["d1", "d3"], ["d2", "d4"]]);
+  assert.deepEqual(cells("model:m3", "model:m2"), [["d1", "d2", "d3", "d4"], []]);
+});
+
+test("more than a look can take in stays folded, but for what is looked at itself", () => {
+  const units = Array.from({ length: 30 }, (_, n) => unit(`d${n}`, { [H200]: 1 }));
+  const many = group("m", [], [model("m", ...units.map((u) => u.id))], units, { called: [], models: [], units: units.slice(5).map((u) => u.id) });
+  assert.deepEqual([...outOfFold(many, ["model:m"])], ["model:m"]);
+  assert.deepEqual([...outOfFold(many, [`pool:${H200}`])].filter((of) => of.startsWith("unit:")), []);
+  assert.equal(flowOf(many, {}, outOfFold(many, [`unit:${units[20].id}`])).units.length, 6);
+  const out = (count) => outOfFold(group("m", [], [model("m", ...units.slice(0, count).map((u) => u.id))], units,
+    { called: [], models: [], units: units.map((u) => u.id) }), ["model:m"]).size - 1;
+  assert.deepEqual([out(12), out(13)], [12, 0]);
+});
+
+test("one of several with the same name is told by its cluster, and by its namespace where that is not enough", () => {
+  const glm = (id, cluster, ns = "ns") => unit("glm", {}, { id, cluster_id: cluster, cluster: cluster.toUpperCase(), ns });
+  const g = group("g", [], [], [glm("1", "a"), glm("2", "a", "test"), glm("3", "b"), unit("other", {})]);
+  assert.deepEqual(g.units.map((u) => apart(g, u)), [{ cluster: "A", ns: "ns" }, { cluster: "A", ns: "test" }, { cluster: "B", ns: null }, null]);
+});
+
 test("names with a colon in them keep to their own stacks", () => {
   const steps = [{ up_to: 5, model: "x" }, { up_to: null, model: "y" }];
   const flow = flowOf(group("g", [called("a", { text: steps }), called("a:b", { text: steps })], [model("x"), model("y")], []), {});
-  assert.deepEqual(ends(flow), ["called:a > stack:a:text", "called:a:b > stack:a:b:text"]);
+  assert.deepEqual(ends(flow), ["called:a > step:a:text:0", "called:a > step:a:text:1", "called:a:b > step:a:b:text:0", "called:a:b > step:a:b:text:1"]);
 });
 
 test("a cell that is open or searched for is not left in a fold", () => {
   const g = group("m", [], [model("m"), model("lora-1"), model("lora-2")], [unit("d1", {}), unit("d2", {})],
     { called: [], models: ["lora-1", "lora-2"], units: ["a/ns/d1", "a/ns/d2"] });
-  assert.deepEqual(unfoldedFor(g, null, ""), { called: false, models: false, units: false });
-  assert.deepEqual(unfoldedFor(g, "unit:a/ns/d2", " LORA-2"), { called: false, models: true, units: true });
-  assert.deepEqual(unfoldedFor(g, "model:m", "m"), { called: false, models: false, units: false });
+  assert.deepEqual(matching(g, " LORA-2"), ["model:lora-2"]);
+  assert.deepEqual(matching(g, "D"), ["unit:a/ns/d1", "unit:a/ns/d2"]);
+  assert.deepEqual(matching(g, " "), []);
+  assert.deepEqual([...outOfFold(g, ["unit:a/ns/d2", ...matching(g, "lora-1")])].sort(), ["model:lora-1", "unit:a/ns/d2"]);
 });
 
 test("the path of a cell is what leads to it and what it leads to", () => {
@@ -79,6 +109,16 @@ test("the path of a cell is what leads to it and what it leads to", () => {
   assert.deepEqual(path("unit:a/ns/prod"), ["called:chat", "called:glm", "model:glm", "model:other", `pool:${H200}`, "unit:a/ns/prod"]);
   assert.deepEqual(path(`pool:${A100}`), ["called:glm", "model:vision", `pool:${A100}`, "unit:a/ns/vision"]);
   assert.deepEqual(path("called:chat"), ["called:chat", "model:glm", `pool:${H200}`, "unit:a/ns/prod"]);
+  const both = [...pathOf(GLM, "called:chat", "unit:a/ns/vision")].filter((of) => !of.startsWith("step:")).sort();
+  assert.deepEqual(both, ["called:chat", "called:glm", "model:glm", "model:vision", `pool:${H200}`, `pool:${A100}`, "unit:a/ns/prod", "unit:a/ns/vision"]);
+});
+
+test("the names that reach a deployment are those that lead there, and a model's own unless it leads elsewhere", () => {
+  assert.deepEqual(namesFor(GLM, "unit:a/ns/prod"), ["glm", "chat", "other"]);
+  assert.deepEqual(namesFor(GLM, "unit:a/ns/long"), ["glm", "glm-long"]);
+  assert.deepEqual(namesFor(GLM, "model:vision"), ["glm", "vision"]);
+  const away = group("x", [called("x", { to: "y" })], [model("x", "a/ns/x"), model("y", "a/ns/y")], [unit("x", {}), unit("y", {})]);
+  assert.deepEqual([namesFor(away, "unit:a/ns/x"), namesFor(away, "unit:a/ns/y")], [[], ["x", "y"]]);
 });
 
 test("only the cells and lines that a request passes are on the path of a name", () => {
@@ -95,13 +135,13 @@ test("only the cells and lines that a request passes are on the path of a name",
   };
   const long = "unit:a/ns/long", qwen = "unit:a/ns/qwen", prod = "unit:a/ns/prod";
   const gpus = [`${long} > pool:${H200}`, `${qwen} > pool:${A100}`];
-  assert.deepEqual(on("called:qwen"), ["called:qwen > stack:qwen:text", "step:qwen:text:0", `step:qwen:text:0 > ${qwen}`,
+  assert.deepEqual(on("called:qwen"), ["called:qwen > step:qwen:text:0", "called:qwen > step:qwen:text:1", "step:qwen:text:0", `step:qwen:text:0 > ${qwen}`,
     "step:qwen:text:1", `step:qwen:text:1 > ${long}`, ...gpus].sort());
   // An alias leads to the model in the rule of its own name.
   assert.deepEqual(on("called:chat"), ["called:chat > step:qwen:text:0", "step:qwen:text:0", `step:qwen:text:0 > ${qwen}`, gpus[1]].sort());
   assert.deepEqual(on("called:best"), ["called:best > step:glm:text:1", "step:glm:text:1", `step:glm:text:1 > ${prod}`, `${prod} > pool:${H200}`].sort());
   // Every rule that a model is in leads to it.
-  assert.deepEqual(on("model:long"), ["called:glm > stack:glm:text", "called:qwen > stack:qwen:text", "step:glm:text:2", `step:glm:text:2 > ${long}`,
+  assert.deepEqual(on("model:long"), ["called:glm > step:glm:text:2", "called:qwen > step:qwen:text:1", "step:glm:text:2", `step:glm:text:2 > ${long}`,
     "step:qwen:text:1", `step:qwen:text:1 > ${long}`, gpus[0]].sort());
 });
 
@@ -128,11 +168,29 @@ test("a search keeps whole groups", () => {
   assert.equal(narrowed(BOARD, "", ""), BOARD);
 });
 
+test("a search tells only the problems of what it found, and of what that leads to", () => {
+  const kinds = (...by) => narrowed(BOARD, ...by).problems.map((p) => p.item);
+  assert.deepEqual([kinds("glm-long", ""), kinds("glm", ""), kinds("vision", ""), kinds("chat", ""), kinds("", "")],
+    [["unit:a/ns/long"], ["unit:a/ns/long"], [], [], ["unit:a/ns/long", null]]);
+});
+
 test("a cluster keeps what runs in it", () => {
-  const found = narrowed(BOARD, "", "b");
-  assert.deepEqual([found.pools.map((p) => p.id), found.groups.length, found.problems.length], [[A100], 1, 1]);
+  const here = { kind: "crash", item: "unit:a/ns/vision", group: "glm", count: 1 }, model_ = { kind: "no_ready", item: "model:vision", models: ["vision"], group: "glm" };
+  const found = narrowed({ ...BOARD, problems: [...BOARD.problems, here, model_] }, "", "b");
+  assert.deepEqual([found.pools.map((p) => p.id), found.groups.length, found.problems], [[A100], 1, [here, model_]]);
   assert.deepEqual(Object.values(found.folded).map((of) => of.length), [0, 0, 0, 0, 0]);
   assert.equal(narrowed(BOARD, "", "gone"), BOARD);
+});
+
+test("what stops several models is found by each of them, and what is wrong with a rule by all that it leads to", () => {
+  const down = group("g", [called("chat", { to: "m2" }), called("m3", { text: [{ up_to: null, model: "m4" }] })],
+    [model("m1", "a/ns/x"), model("m2", "a/ns/x"), model("m3", "a/ns/y"), model("m4", "a/ns/y")], [unit("x", {}), unit("y", {}, { cluster_id: "b" })]);
+  const board = { ...BOARD, groups: [down], problems: [
+    { kind: "no_ready", item: "model:m1", models: ["m1", "m2"], group: "g" }, { kind: "missing_model", via: "rule", item: "called:m3", name: "m3", group: "g" },
+  ] };
+  const kinds = (...by) => narrowed(board, ...by).problems.map((p) => p.kind);
+  assert.deepEqual([kinds("m1", ""), kinds("m2", ""), kinds("chat", ""), kinds("m4", "")], [["no_ready"], ["no_ready"], ["no_ready"], ["missing_model"]]);
+  assert.deepEqual([kinds("", "a"), kinds("", "b"), kinds("m2", "a"), kinds("m2", "b"), kinds("m", "b")], [["no_ready"], ["missing_model"], ["no_ready"], [], ["missing_model"]]);
 });
 
 test("the address keeps what is open and gives it back", () => {
@@ -187,6 +245,8 @@ test("pods that wait are found by the type they ask for, or by none", () => {
 
 test("problems are found by the cell they belong to", () => {
   assert.deepEqual(problemsBy(BOARD.problems)["unit:a/ns/long"].map((p) => p.kind), ["waiting"]);
+  const both = problemsBy([{ kind: "no_ready", item: "model:m1", models: ["m1", "m2"] }]);
+  assert.deepEqual(Object.entries(both).map(([item, of]) => [item, of.length]), [["model:m1", 1], ["model:m2", 1]]);
 });
 
 const used = (pools, more) => ({ usage: { now: {}, parts: [], pools }, ...more });
@@ -221,9 +281,91 @@ test("a search and a cluster narrow what was hardly used", () => {
   ] };
   const names = (...by) => narrowed(board, ...by).idle.map((one) => one.name);
   assert.deepEqual(names("", "b"), ["vision"]);
-  assert.deepEqual(names("chat", ""), ["long", "vision"]);
-  assert.deepEqual(names("noteb", ""), ["notebook"]);
+  assert.deepEqual([names("chat", ""), names("glm", ""), names("glm-long", "")], [[], ["long", "vision"], ["long"]]);
+  assert.deepEqual([names("noteb", ""), names("embed", ""), names("embed", "b"), names("glm", "b")], [["notebook"], ["embed"], [], ["vision"]]);
+  const both = narrowed({ ...board, idle: [...board.idle, line("a/ns/long", "glm", "long", A100), line("a/ns/bench", "a/ns/bench", "bench", H200)] }, "", "a").idle;
+  assert.deepEqual(both.map((one) => [one.name, one.pool]), [["long", H200], ["notebook", H200], ["embed", H200], ["bench", H200]]);
   assert.deepEqual(names("", ""), ["long", "vision", "notebook", "embed"]);
+});
+
+test("clusters whose GPUs were not looked at are named beside the number of those that were hardly used", () => {
+  const with_ = (...usage) => uncounted({ ...BOARD, usage }).map((c) => c.name);
+  const read = (id, days = 7) => ({ cluster_id: id, state: "read", days });
+  const none = { cluster_id: "b", state: "none", days: null };
+  assert.deepEqual([with_(read("a"), read("b")), with_(read("a"), none), with_(read("a")), with_(read("a"), read("b", 3))], [[], ["B"], ["B"], ["B"]]);
+  // One without GPUs has none to count, and one that is not chosen is not asked for.
+  assert.deepEqual(uncounted({ ...BOARD, usage: [read("a")], pools: BOARD.pools.slice(0, 1) }), []);
+});
+
+test("on a path only the GPUs of the deployments on it count", () => {
+  const give = (now) => (of) => ({ ...of, ...used({ [H200]: at(now, of.gpus[H200] ?? 0) }) });
+  const g = { ...GLM, units: [give(0.94)(GLM.units[0]), give(0.5)(GLM.units[1]), GLM.units[2]] };
+  assert.deepEqual(busyOn(g, H200, pathOf(g, "called:chat")), { util: 0.94, known: 48, held: 48 });
+  assert.equal(busyOn(g, H200, null).held, 104);
+  assert.equal(busyOn(g, H200, pathOf(g, `pool:${H200}`)).held, 104);
+});
+
+// ─── What to look at ────────────────────────────────────────
+
+const problem = (kind, item, name, more) => ({ kind, item, name, more: 0, count: 1, target: null, via: null, group: "g", clusters: ["A"], ...more });
+const ofModels = (kind, names, more) => problem(kind, `model:${names[0]}`, names[0], { more: names.length - 1, models: names, ...more });
+const troubles = (g, ...problems) => troublesOf({ ...BOARD, groups: [{ ...g, id: "g" }], problems }).map((row) => [row.name, row.item, row.problems.map((p) => p.kind), row.clusters, row.names]);
+
+test("a model that nobody answers for and the pods that are the cause are one thing to look at", () => {
+  const down = group("g", [called("chat", { to: "whisper" })], [model("whisper", "a/ns/w"), model("fine", "a/ns/f")], [unit("w", {}, { cluster: "B" }), unit("f", {})]);
+  const [no_ready, crash, slow] = [ofModels("no_ready", ["whisper"], { clusters: ["B"] }), problem("crash", "unit:a/ns/w", "w", { clusters: ["B"] }), problem("slow", "unit:a/ns/f", "f")];
+  assert.deepEqual(troubles(down, no_ready, crash, slow), [
+    ["whisper", "unit:a/ns/w", ["no_ready", "crash"], ["B"], ["chat", "whisper"]],
+    ["f", "unit:a/ns/f", ["slow"], ["A"], ["fine"]],
+  ]);
+  assert.deepEqual(troubles(down, no_ready), [["whisper", "model:whisper", ["no_ready"], ["B"], ["chat", "whisper"]]]);
+});
+
+test("of several deployments behind a dead model none is the one to open", () => {
+  const down = group("g", [], [model("m", "a/ns/x", "a/ns/y")], [unit("x", {}), unit("y", {}, { cluster: null })]);
+  const [crash, image] = [problem("crash", "unit:a/ns/x", "x"), problem("image", "unit:a/ns/y", "y", { clusters: [null] })];
+  assert.deepEqual(troubles(down, ofModels("no_ready", ["m"], { clusters: ["A", null] }), crash, image),
+    [["m", "model:m", ["no_ready", "crash", "image"], ["A", null], ["m"]]]);
+});
+
+test("a deployment behind two dead models is told once, with the first of them", () => {
+  const down = group("g", [], [model("m", "a/ns/x"), model("n", "a/ns/x", "a/ns/y")], [unit("x", {}), unit("y", {})]);
+  const rows = troubles(down, ofModels("no_ready", ["m"]), ofModels("no_ready", ["n"]), problem("crash", "unit:a/ns/x", "x"));
+  assert.deepEqual(rows.map((row) => row.slice(0, 3)), [["m", "unit:a/ns/x", ["no_ready", "crash"]], ["n", "model:n", ["no_ready"]]]);
+});
+
+test("models that fail together are all told", () => {
+  const down = group("g", [called("chat", { to: "m2" })], [model("m1", "a/ns/x"), model("m2", "a/ns/x"), model("m3", "a/ns/x", "a/ns/y")],
+    [unit("x", {}), unit("y", {})]);
+  assert.deepEqual(troubles(down, ofModels("no_ready", ["m1", "m2"]))[0][4], ["chat", "m1", "m2"]);
+  assert.deepEqual(troubles(down, ofModels("no_router", ["m1", "m2"], { target: "r", clusters: ["B"] }))[0].slice(3), [["B"], ["chat", "m1", "m2"]]);
+});
+
+test("two troubles of one deployment are one thing to look at, and of a wrong rule only its name suffers", () => {
+  const missing = (via, item, name) => problem("missing_model", item, name, { via, target: "x", clusters: [] });
+  const g = { ...GLM, id: "g" };
+  assert.deepEqual(troubles(g, missing("rule", "model:glm", "glm"), problem("queue", "unit:a/ns/long", "long"), problem("waiting", "unit:a/ns/long", "long"), problem("no_name", "unit:a/ns/vision", "vision", { clusters: ["B"] })), [
+    ["glm", "model:glm", ["missing_model"], [], ["glm"]],
+    ["long", "unit:a/ns/long", ["queue", "waiting"], ["A"], ["glm", "glm-long"]],
+    ["vision", "unit:a/ns/vision", ["no_name"], ["B"], []],
+  ]);
+  const of = (...by) => troubles(g, missing(...by))[0][4];
+  assert.deepEqual([of("rule", "called:glm", "glm"), of("alias", "called:chat", "chat"), of("fallback", "called:chat", "chat"), of("fallback", "model:glm", "glm")],
+    [["glm"], ["chat"], ["chat"], ["glm", "chat"]]);
+  assert.deepEqual(troubles(group("m", [called("chat", { to: "m" })], [model("m", "a/ns/x")], [unit("x", {})]), missing("fallback", "called:chat", "chat"))[0][4], ["chat"]);
+  assert.deepEqual(troublesOf({ ...BOARD, problems: [missing("fallback", null, null), missing("fallback", null, null)] }).map((row) => [row.item, row.names]), [[null, []], [null, []]]);
+  const one = troublesOf({ ...BOARD, clusters: BOARD.clusters.slice(0, 1), groups: [g], problems: [problem("queue", "unit:a/ns/long", "long")] });
+  assert.deepEqual(one[0].clusters, []); // there is no other one
+});
+
+test("a row keeps its key when others come before it", () => {
+  const [a, b] = [problem("queue", "unit:a/ns/prod", "prod"), problem("queue", "unit:a/ns/long", "long")];
+  const keys = (...problems) => troublesOf({ ...BOARD, groups: [{ ...GLM, id: "g" }], problems }).map((row) => row.key);
+  assert.deepEqual(keys(a, b), keys(b, a).reverse());
+});
+
+test("a group is called by a name that people know", () => {
+  assert.deepEqual([groupName(GLM), groupName(single), groupName(group("a/ns/x", [], [], [unit("x", {})]))], ["glm", "embed", "x"]);
 });
 
 test("a board from before this was known has none of it", () => {

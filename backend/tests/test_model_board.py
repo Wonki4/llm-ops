@@ -111,7 +111,8 @@ def stack(app, selector, *, cluster=None, ns="serving"):
 
 def board(lite, *clusters, rules=(), deployments=(), externals=(), stacks=(), now=NOW):
     result = build_board(lite, [c.read() for c in clusters], rules, deployments, externals, stacks, now)
-    json.dumps(result)
+    sent = json.dumps(result)
+    assert "routers_down" not in sent and "answered" not in sent  # these are told as problems
     adds_up(result)
     return result
 
@@ -274,6 +275,7 @@ def test_a_router_without_a_ready_pod_is_told_for_the_models_behind_it():
     problem, = down["problems"]
     assert (problem["kind"], problem["item"], problem["name"], problem["more"], problem["target"]) == (
         "no_router", "model:glm", "glm", 1, "glm-epp")
+    assert (problem["level"], problem["models"], problem["clusters"]) == ("stopped", ["glm", "glm-lora"], ["A"])
     assert names(down) == [([], ["glm", "glm-lora"], ["glm-dep"])]
     assert problems(of(0, service=False)) == [("no_router", "glm", 0)]
     for fine in (of(1), of(0, ["Pod"]), of(0, seen=NOW - timedelta(hours=1))):
@@ -480,8 +482,8 @@ def test_a_name_that_leads_to_a_model_litellm_does_not_have():
     )
     result = board(lite, a, rules=[rule("glm", [(10, "glm"), (None, "glm-long")]), rule("nobody", [(None, "x")])])
     assert [(p["kind"], p["name"], p["target"], p["via"]) for p in result["problems"]] == [
-        ("missing_model", "glm", "glm-long", "rule"), ("missing_model", "glm", "qwen", "fallback"),
-        ("missing_model", "old", "gone", "alias"), ("missing_model", None, "last", "fallback"),
+        ("missing_model", "old", "gone", "alias"), ("missing_model", "glm", "glm-long", "rule"),
+        ("missing_model", "glm", "qwen", "fallback"), ("missing_model", None, "last", "fallback"),
     ]
     assert result["fallbacks_for_all"] == [{"kind": "error", "to": ["last"]}]
     assert result["problems"][-1]["group"] is None
@@ -733,6 +735,99 @@ def test_requests_that_wait_for_room_are_something_to_look_at():
     result = board(litellm(*(model(n, at(n)) for n in ("glm", "fine", "down", "pd"))), a)
     assert problems(result) == [("no_ready", "down", 0), ("queue", "pd", 3), ("queue", "glm", 3), ("crash", "glm", 1)]
     assert singles(result) == ["fine"]
+
+
+def test_what_never_answers_comes_before_what_is_slow_and_a_missing_spare_after_it():
+    a = Cluster()
+    a.runs("glm", crash=1)
+    a.uses("glm", {H200: [0.9, 8]}, stuck=3)
+    a.runs("down", ready=0, desired=1)
+    a.ns("models")
+    lite = litellm(
+        model("glm", at("glm")), model("down", at("down")), model("lost", at("lost", "models")),
+        aliases={"old": "gone"}, glm=["nowhere"],
+    )
+    told = [(p["kind"], p["name"], p["via"]) for p in board(lite, a)["problems"]]
+    assert told == [
+        ("no_ready", "down", None), ("dead_address", "lost", None), ("missing_model", "old", "alias"),
+        ("queue", "glm", None), ("crash", "glm", None), ("missing_model", "glm", "fallback"),
+    ]
+
+
+def test_only_what_nobody_answers_is_told_as_stopped():
+    """The gateway passes over a row whose model is gone, and LiteLLM asks at every address of a model."""
+    a, b = Cluster("a", "A"), Cluster("b", "B")
+    a.runs("glm", crash=1)
+    a.uses("glm", {H200: [0.9, 8]}, stuck=1)
+    b.runs("idle")
+    a.ns("models"), b.ns("models"), b.ns("serving")
+    lite = litellm(model("glm", at("glm")), model("glm", LOST), model("lost", LOST), aliases={"old": "gone"})
+    result = board(lite, a, b, rules=[rule("glm", [(10, "glm"), (None, "gone-too")])])
+    assert [(p["level"], p["kind"], p["name"]) for p in result["problems"]] == [
+        ("stopped", "dead_address", "lost"), ("stopped", "missing_model", "old"), ("worse", "dead_address", "glm"),
+        ("worse", "queue", "glm"), ("worse", "crash", "glm"), ("worse", "missing_model", "glm"),
+        ("spare", "no_name", "idle"),
+    ]
+
+
+LOST = at("lost", "models")
+
+
+@pytest.mark.parametrize("other, level", [
+    (dict(base=LOST), "stopped"), (dict(base=at("asleep")), "stopped"), (dict(base=at("glm")), "worse"),
+    (dict(base=LOST, mid="recorded"), "worse"), (dict(base="https://far.example/v1"), "worse"),
+    (dict(provider="OpenAI"), "worse"), (dict(base=LOST, provider="External API"), "worse"),
+])
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_dead_address_stops_a_model_unless_another_one_may_answer(other, level, order):
+    a = Cluster()
+    a.runs("glm"), a.runs("asleep", ready=0, desired=0), a.ns("models")
+    entries = [model("chat", LOST), model("chat", **{"mid": "other"} | other)][::order]
+    entries.append(model("chat", at("asleep"), "never"))
+    dep = external("glm", "recorded", cluster="a")
+    problem, = [p for p in board(litellm(*entries), a, externals=[dep])["problems"] if p["kind"] == "dead_address"]
+    assert problem["level"] == level
+
+
+@pytest.mark.parametrize("other, level", [(1, "worse"), (0, "stopped")])
+def test_a_router_that_is_down_in_one_of_two_clusters_stops_nobody_as_long_as_the_other_one_answers(other, level):
+    clusters = [Cluster("a", "A"), Cluster("b", "B")]
+    for cluster, ready in zip(clusters, (0, 1), strict=True):
+        cluster.runs("glm-dep", labels={"m": "glm"}, service=False, ready=other if ready else 1, desired=1)
+        cluster.runs("glm-epp", 0, engine=None, labels={"app": "epp"}, ready=ready, desired=1)
+        cluster.ns("serving")["paths"].append(["glm-ing", "glm.test", "/", "Prefix", "glm-epp"])
+    stacks = [stack("glm", {"m": "glm"}, cluster=cluster.source) for cluster in clusters]
+    problem, = board(litellm(model("glm", "http://glm.test/v1")), *clusters, stacks=stacks)["problems"]
+    assert (problem["kind"], problem["level"], problem["clusters"]) == ("no_router", level, ["A"])
+
+
+def test_a_router_that_is_down_stops_as_soon_as_one_of_its_models_has_nobody_else():
+    a = Cluster()
+    a.runs("glm-dep", labels={"m": "glm"}, service=False)
+    a.runs("glm-epp", 0, engine=None, labels={"app": "epp"}, ready=0, desired=1)
+    lite = litellm(model("glm", at("glm-epp")), model("lora", at("glm-epp")), model("glm", provider="OpenAI"))
+    problem, = board(lite, a, stacks=[stack("glm", {"m": "glm"}, cluster="a")])["problems"]
+    assert (problem["kind"], problem["level"], problem["models"]) == ("no_router", "stopped", ["glm", "lora"])
+
+
+def test_a_problem_tells_all_the_models_and_clusters_it_is_about():
+    clusters = [Cluster("a", "A"), Cluster("b", None)]
+    for cluster in clusters:
+        cluster.runs("glm", ready=0, desired=1, host="glm.test", crash=1)
+    lite = litellm(model("glm", "http://glm.test"), model("lora", "http://glm.test"), aliases={"chat": "lora"})
+    down, *crashes = board(lite, *clusters)["problems"]
+    assert (down["kind"], down["more"], down["models"]) == ("no_ready", 1, ["glm", "lora"])
+    assert down["clusters"] == [None, "A"]
+    assert [(p["kind"], p["models"], p["clusters"]) for p in crashes] == [("crash", [], [None]), ("crash", [], ["A"])]
+
+
+def test_a_wrong_rule_belongs_to_the_name_that_has_it():
+    lite = litellm(*(model(name, provider="OpenAI") for name in ("glm", "qwen", "long")), glm=["y"])
+    result = board(lite, rules=[rule("glm", [(10, "long"), (None, "x")]), rule("qwen", [(None, "x")])])
+    # Of the second rule nothing is left to draw: qwen answers everything. A fallback belongs to the model.
+    assert {(p["target"], p["item"]) for p in result["problems"]} == {
+        ("x", "called:glm"), ("x", "model:qwen"), ("y", "model:glm"),
+    }
 
 
 def test_gpus_that_were_hardly_used_are_told_the_most_first():

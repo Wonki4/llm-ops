@@ -7,20 +7,35 @@ import { X } from "lucide-react";
 
 import { GpuMap } from "@/components/model-board/gpu-map";
 import { UnitUsage } from "@/components/model-board/usage";
-import { Pods, ProblemLine, usePoolName } from "@/components/model-board/words";
+import { FOCUS, Pods, ProblemLine, usePlace, usePoolName } from "@/components/model-board/words";
 import { Button } from "@/components/ui/button";
 import { modelPath } from "@/lib/input-rules";
-import type { Board, Called, Fallback, Group, Model, Opened, Problem, Unit } from "@/lib/model-board";
+import { apart, namesFor, pathOf, type Board, type Called, type Fallback, type Group, type Model, type Problem, type Unit } from "@/lib/model-board";
+import type { Shown } from "@/components/model-board/flow";
+import { cn } from "@/lib/utils";
 
-type Props = { item: string; group: Group | null; board: Board; problems?: Problem[]; onOpen: (opened: Opened) => void };
+export const DETAILS = "model-board-details"; // there is one at a time
+const GAP = 16; // between the open cell and this
 
-/** What there is to know of the cell that is open. */
-export function Details({ item, group, board, problems, onOpen }: Props) {
+type Props = { item: string; group: Group | null; problems?: Problem[] } & Pick<Shown, "board" | "onShow" | "onClose">;
+
+/** What there is to know of the cell that is open. In a group it stays at the lower edge of the screen, with the cell above it. */
+export function Details({ item, group, board, problems, onShow, onClose }: Props) {
   const t = useTranslations("modelBoard");
+  const poolName = usePoolName();
   const box = useRef<HTMLElement>(null);
-  // It may be opened from the list at the top or by an address.
+  // Tells the cells around it how high it is, so that none is behind it when it is opened or has the focus.
   useEffect(() => {
-    box.current?.scrollIntoView({ block: "nearest" }); // a promise in new browsers, which an effect must not return
+    const panel = box.current, around = panel?.parentElement;
+    if (!around) return;
+    const measure = () => around.style.setProperty("--below", `${panel.offsetHeight + GAP}px`);
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(panel);
+    return () => {
+      sizes.disconnect();
+      around.style.removeProperty("--below");
+    };
   }, []);
 
   const at = item.indexOf(":");
@@ -29,15 +44,22 @@ export function Details({ item, group, board, problems, onOpen }: Props) {
   const unit = kind === "unit" && group?.units.find((one) => one.id === key);
   const model = kind === "model" && group?.models.find((one) => one.name === key);
   const called = kind === "called" && group?.called.find((one) => one.name === key);
+  const name = pool ? poolName(pool) : unit ? unit.name : key;
   return (
-    <section ref={box} aria-label={t("details")} className="relative scroll-my-6 rounded-lg border bg-muted/40 p-4">
-      <Button variant="ghost" size="icon" className="absolute right-2 top-2 size-7" aria-label={t("close")} onClick={() => onOpen({ item, group: group?.id ?? null })}><X /></Button>
-      <div className="space-y-3">
-        {pool ? <GpuMap board={board} pool={pool} group={group} onOpen={onOpen} /> : <p className="pr-8 text-sm font-medium wrap-anywhere">{unit ? unit.name : key}</p>}
+    <section ref={box} id={DETAILS} tabIndex={-1} aria-label={t("details", { name })}
+      className={cn("scroll-my-6 rounded-lg border border-foreground/40 bg-card", FOCUS, group && "sticky -bottom-2 z-10 max-h-[45dvh] overflow-y-auto shadow-lg md:-bottom-5")}>
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-3 rounded-t-lg bg-card py-2 pr-2 pl-4">
+        <p className="min-w-0 py-1 text-sm font-medium wrap-anywhere">
+          {name}{pool && <span className="font-normal tabular-nums text-muted-foreground"> {t("gpuCount", { count: pool.total ?? pool.used })}</span>}
+        </p>
+        <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={t("close")} onClick={(event) => onClose(event.detail === 0)}><X /></Button>
+      </div>
+      <div className="space-y-3 px-4 pb-4">
+        {pool && <GpuMap board={board} pool={pool} group={group} onShow={onShow} />}
         {problems?.map((problem, n) => <ProblemLine key={n} problem={problem} />)}
-        {unit && <UnitDetails unit={unit} board={board} />}
-        {model && <ModelDetails model={model} called={group!.called} everyone={board.fallbacks_for_all} />}
-        {called && <CalledDetails called={called} />}
+        {unit && <UnitDetails unit={unit} group={group!} board={board} />}
+        {model && <ModelDetails model={model} group={group!} everyone={board.fallbacks_for_all} />}
+        {called && <CalledDetails called={called} group={group!} />}
       </div>
     </section>
   );
@@ -66,24 +88,44 @@ function Fallbacks({ of, everyone = [] }: { of: Fallback[]; everyone?: Fallback[
   );
 }
 
-function CalledDetails({ called }: { called: Called }) {
+/** The models or the deployments on the path of an item. */
+function OnPath({ of, item, group }: { of: "models" | "units"; item: string; group: Group }) {
+  const t = useTranslations("modelBoard");
+  const place = usePlace();
+  const path = pathOf(group, item);
+  const nameOf = (unit: Unit) => {
+    const at = apart(group, unit);
+    return at ? `${unit.name} (${place(at)})` : unit.name;
+  };
+  const names = of === "models" ? group.models.map(({ name }) => name).filter((name) => path.has(`model:${name}`))
+    : group.units.filter(({ id }) => path.has(`unit:${id}`)).map(nameOf);
+  return names.length > 0 && <Fact name={t(of)}>{names.join(", ")}</Fact>;
+}
+
+function CalledDetails({ called, group }: { called: Called; group: Group }) {
   const t = useTranslations("modelBoard.detail");
+  const item = `called:${called.name}`;
   return (
     <>
       <p className="text-sm">{called.to ? t("alias", { model: called.to }) : t("rule")}</p>
-      {called.fallbacks.length > 0 && <Facts><Fallbacks of={called.fallbacks} /></Facts>}
+      <Facts>
+        <OnPath of="models" item={item} group={group} />
+        <OnPath of="units" item={item} group={group} />
+        <Fallbacks of={called.fallbacks} />
+      </Facts>
       {!called.to && <Links><Link href={modelPath(called.name, "inputs")}>{t("openRule")}</Link></Links>}
     </>
   );
 }
 
-function ModelDetails({ model, called, everyone }: { model: Model; called: Called[]; everyone: Fallback[] }) {
+function ModelDetails({ model, group, everyone }: { model: Model; group: Group; everyone: Fallback[] }) {
   const t = useTranslations("modelBoard.detail");
-  const from = called.filter((c) => c.name !== model.name && (c.to === model.name || [...(c.text ?? []), ...(c.media ?? [])].some((step) => step.model === model.name)));
+  const from = group.called.filter((c) => c.name !== model.name && (c.to === model.name || [...(c.text ?? []), ...(c.media ?? [])].some((step) => step.model === model.name)));
   return (
     <>
       <Facts>
         {from.length > 0 && <Fact name={t("calledBy")}>{from.map((c) => c.name).join(", ")}</Fact>}
+        <OnPath of="units" item={`model:${model.name}`} group={group} />
         <Fallbacks of={model.fallbacks} everyone={everyone} />
         {model.addresses.length > 0 && <Fact name={t("addresses")}>{model.addresses.map((address) => <span key={address} className="block">{address}</span>)}</Fact>}
       </Facts>
@@ -97,40 +139,45 @@ function ModelDetails({ model, called, everyone }: { model: Model; called: Calle
   );
 }
 
-function UnitDetails({ unit, board }: { unit: Unit; board: Board }) {
+function UnitDetails({ unit, group, board }: { unit: Unit; group: Group; board: Board }) {
   const t = useTranslations("modelBoard.detail");
   const tb = useTranslations("modelBoard");
   const poolName = usePoolName();
+  const item = `unit:${unit.id}`, names = namesFor(group, item);
   const pods = unit.troubles.flatMap((trouble) => trouble.pods);
   const unnamed = unit.troubles.reduce((all, trouble) => all + trouble.count, 0) - pods.length;
   const routes = new URLSearchParams({ tab: "routes", cluster: unit.cluster_id, ns: unit.ns });
   return (
-    <>
-      <Facts>
-        <Fact name={t("place")}>{unit.cluster ?? tb("portalCluster")} / {unit.ns}</Fact>
-        {unit.roles.length ? unit.roles.map((role) => (
-          <Fact key={role.role} name={role.role === "prefill" ? "Prefill" : "Decode"}>
-            {role.desired === null ? tb("podsReady", { ready: role.ready }) : tb("pods", { ready: role.ready, desired: role.desired })}
-            {role.per_pod > 0 && ` · ${t("perPod", { count: role.per_pod })}`}
-          </Fact>
-        )) : (
-          <Fact name="Pod"><Pods unit={unit} board={board} />{unit.per_pod > 0 && ` · ${t("perPod", { count: unit.per_pod })}`}</Fact>
-        )}
-        {board.pools.filter((pool) => unit.gpus[pool.id]).map((pool) => <Fact key={pool.id} name={poolName(pool)}>{tb("gpuCount", { count: unit.gpus[pool.id] })}</Fact>)}
-        {pods.length > 0 && (
-          <Fact name={t("troubled")}>
-            <ul className="space-y-1">
-              {pods.map((pod) => <li key={pod.name}><span className="font-mono text-xs">{pod.name}</span><span className="block text-xs text-muted-foreground">{pod.message}</span></li>)}
-              {unnamed > 0 && <li className="text-xs text-muted-foreground">{tb("more", { count: unnamed })}</li>}
-            </ul>
-          </Fact>
-        )}
-      </Facts>
+    <div className="flex flex-wrap items-start gap-x-12 gap-y-4">
+      <div className="min-w-0 max-w-xl grow basis-72 space-y-3">
+        <Facts>
+          {names.length > 0 && <Fact name={tb("called")}>{names.join(", ")}</Fact>}
+          <OnPath of="models" item={item} group={group} />
+          <Fact name={t("place")}>{unit.cluster ?? tb("portalCluster")} / {unit.ns}</Fact>
+          {unit.roles.length ? unit.roles.map((role) => (
+            <Fact key={role.role} name={role.role === "prefill" ? "Prefill" : "Decode"}>
+              {role.desired === null ? tb("podsReady", { ready: role.ready }) : tb("pods", { ready: role.ready, desired: role.desired })}
+              {role.per_pod > 0 && ` · ${t("perPod", { count: role.per_pod })}`}
+            </Fact>
+          )) : (
+            <Fact name="Pod"><Pods unit={unit} board={board} />{unit.per_pod > 0 && ` · ${t("perPod", { count: unit.per_pod })}`}</Fact>
+          )}
+          {board.pools.filter((pool) => unit.gpus[pool.id]).map((pool) => <Fact key={pool.id} name={poolName(pool)}>{tb("gpuCount", { count: unit.gpus[pool.id] })}</Fact>)}
+          {pods.length > 0 && (
+            <Fact name={t("troubled")}>
+              <ul className="space-y-1">
+                {pods.map((pod) => <li key={pod.name}><span className="font-mono text-xs">{pod.name}</span><span className="block text-xs text-muted-foreground">{pod.message}</span></li>)}
+                {unnamed > 0 && <li className="text-xs text-muted-foreground">{tb("more", { count: unnamed })}</li>}
+              </ul>
+            </Fact>
+          )}
+        </Facts>
+        <Links>
+          {unit.deployment_id && <Link href={`/admin/deployments/${unit.deployment_id}`}>{t("openDeployment")}</Link>}
+          <Link href={`/admin/models/topology?${routes}`}>{t("openRoutes")}</Link>
+        </Links>
+      </div>
       <UnitUsage unit={unit} board={board} />
-      <Links>
-        {unit.deployment_id && <Link href={`/admin/deployments/${unit.deployment_id}`}>{t("openDeployment")}</Link>}
-        <Link href={`/admin/models/topology?${routes}`}>{t("openRoutes")}</Link>
-      </Links>
-    </>
+    </div>
   );
 }

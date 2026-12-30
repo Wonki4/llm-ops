@@ -5,8 +5,9 @@ A pure function of what the worker stored and what the portal knows. The screen 
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from datetime import datetime, timedelta
+from functools import partial
 from statistics import mean
 from urllib.parse import urlsplit
 
@@ -23,8 +24,9 @@ __all__ = ["DEFAULT", "LITELLM", "build_board", "service_address"]
 MOST = 6  # cells of a kind in a group, the one for the rest included
 _NUMBERS = {"kv": max, "running": sum, "waiting": sum, "rpm": sum}  # of an engine, and how those of two are one
 _POD_TROUBLES = ("waiting", "crash", "image", "slow")
-# The worst first.
-KINDS = ("no_ready", "no_router", "queue", *_POD_TROUBLES, "dead_address", "missing_model", "no_name")
+# The worst first: nobody answers, it answers slowly, with less or otherwise than it should, and it only costs GPUs.
+_LEVELS = ("stopped", "worse", "spare")
+_ORDER = ("no_ready", "no_router", "dead_address", "queue", *_POD_TROUBLES, "missing_model", "no_name")
 _BENCHMARK_SERVER = "llmops-bench-serving"  # label "app" of the servers that a benchmark starts for itself
 
 
@@ -304,17 +306,22 @@ class _Routes:
         self.indexes = _route_indexes({(c.id, ns): data for c in clusters for ns, data in c.namespaces.items()})
         self.stacks = {(units.cluster_id(s.cluster_id), s.namespace, llmd_service_name(s)): s for s in stacks}
         self.unknown_routers: set[tuple[str, str]] = set()  # where one may lead to servers without our seeing it
-        self.seen: dict[str, tuple[list[str], int, list[str]]] = {}
+        self.seen: dict[str, tuple[list[str], int, list[tuple[str, str | None]], list[str]]] = {}
 
-    def follow(self, base: str | None) -> tuple[list[str], int, list[str]]:
-        """The deployments behind an address, in how many places it exists, and the routers there that do not answer."""
+    def follow(self, base: str | None) -> tuple[list[str], int, list[tuple[str, str | None]], list[str]]:
+        """The deployments behind an address, in how many places it exists, the routers there that do not answer, each
+        as its name and its cluster, and the deployments that can be reached all the same."""
         if not base:
-            return [], 0, []
+            return [], 0, [], []
         if base not in self.seen:
             targets = _route_targets(_endpoint(base), *self.indexes)
             places = sorted({(cid, ns, service) for cid, ns, _, service, _ in targets})
-            found = {unit: None for place in places for unit in self._behind(*place)}
-            self.seen[base] = list(found), len(places), [place[2] for place in places if self._router_is_down(*place)]
+            behind = {place: self._behind(*place) for place in places}
+            down = [place for place in places if self._router_is_down(*place)]
+            found = {unit: None for units in behind.values() for unit in units}
+            reached = {unit: None for place, units in behind.items() if place not in down for unit in units}
+            routers = [(service, self.clusters[cluster_id].name) for cluster_id, _, service in down]
+            self.seen[base] = list(found), len(places), routers, list(reached)
         return self.seen[base]
 
     def _router_is_down(self, cluster_id: str, ns: str, service: str) -> bool:
@@ -343,12 +350,17 @@ class _Routes:
 
 
 def _model(name: str, names: _Names, routes: _Routes, records: dict[str, list[str]], dead) -> dict:
-    units, providers, nowhere, places, down = {}, set(), [], 1, {}
+    units, providers, nowhere, places, down, answered = {}, set(), [], 1, {}, False
     for entry in names.entries_of(name):
-        behind, at, routers = routes.follow(entry["base"])
+        behind, at, routers, reached = routes.follow(entry["base"])
         places = max(places, at)
         down |= dict.fromkeys(routers)
         behind = [*behind, *records.get(entry["id"], [])]
+        if behind:
+            can_answer = reached if routers else behind
+            answered |= any(_answers(routes.units.all[unit]) is not False for unit in can_answer)
+        else:
+            answered |= bool(entry["provider"]) or not dead(entry["base"])
         units |= dict.fromkeys(behind)
         if not behind and entry["provider"]:
             providers.add(entry["provider"])
@@ -364,6 +376,7 @@ def _model(name: str, names: _Names, routes: _Routes, records: dict[str, list[st
         "dead": any(dead(base) for base in nowhere),
         "same_address": places,
         "routers_down": list(down),
+        "answered": answered,  # as far as anybody can tell
         "fallbacks": names.fallbacks.get(name, []),
     }
 
@@ -463,48 +476,67 @@ def _fold_in(group: dict, wrong: set[str]) -> dict:
 # ─── What to look at ────────────────────────────────────────
 
 
-def _problem(kind: str, item: str | None, name: str | None, *, more=0, count=0, target=None, via=None) -> dict:
-    return {"kind": kind, "item": item, "name": name, "more": more, "count": count, "target": target, "via": via}
+def _problem(kind: str, level: str, item: str | None, name: str | None, *, count=0, target=None, via=None,
+             models=(), clusters=()) -> dict:
+    """``item`` is the cell to open, and ``models`` are all that have the problem, if it is one of models."""
+    return {
+        "kind": kind, "level": level, "item": item, "name": name, "more": max(0, len(models) - 1), "count": count,
+        "target": target, "via": via, "models": list(models), "clusters": list(dict.fromkeys(clusters)),
+    }
+
+
+def _how_bad(problem: dict) -> tuple[int, int]:
+    return _LEVELS.index(problem["level"]), _ORDER.index(problem["kind"])
 
 
 def _in_group(group: dict, stuck: dict[str, int], can_be_nameless) -> list[dict]:
     """Of the pods, and of models that nobody answers for."""
     units = {u["id"]: u for u in group["units"]}
     found = []
-    silent: dict[tuple, list[str]] = defaultdict(list)
-    cut_off: dict[str, list[str]] = defaultdict(list)
+    silent: dict[tuple, list[dict]] = defaultdict(list)
+    cut_off: dict[str, list[tuple[dict, str | None]]] = defaultdict(list)
+
+    def of_models(kind: str, models: list[dict], **more) -> dict:
+        level = "worse" if all(model["answered"] for model in models) else "stopped"
+        names = list(dict.fromkeys(model["name"] for model in models))
+        return _problem(kind, level, f"model:{names[0]}", names[0], models=names, **more)
+
     for model in group["models"]:
-        for router in model["routers_down"]:
-            cut_off[router].append(model["name"])
+        for router, cluster in model["routers_down"]:
+            cut_off[router].append((model, cluster))
         if model["dead"]:
-            found.append(_problem("dead_address", f"model:{model['name']}", model["name"]))
+            found.append(of_models("dead_address", [model]))
         behind = [_answers(units[u]) for u in model["units"]]
         if behind and not any(b is not False for b in behind) and not model["providers"] and not model["unknown"]:
-            silent[tuple(model["units"])].append(model["name"])
-    for names in silent.values():
-        found.append(_problem("no_ready", f"model:{names[0]}", names[0], more=len(names) - 1))
-    for router, names in cut_off.items():
-        found.append(_problem("no_router", f"model:{names[0]}", names[0], more=len(names) - 1, target=router))
+            silent[tuple(model["units"])].append(model)
+    for behind, models in silent.items():
+        clusters = [unit["cluster"] for unit in group["units"] if unit["id"] in behind]
+        found.append(of_models("no_ready", models, clusters=clusters))
+    for router, cut in cut_off.items():
+        found.append(of_models("no_router", [m for m, _ in cut], target=router, clusters=[c for _, c in cut]))
     for unit in group["units"]:
-        item = f"unit:{unit['id']}"
+        told = partial(_problem, item=f"unit:{unit['id']}", name=unit["name"], clusters=[unit["cluster"]])
         if count := stuck.get(unit["id"]):
-            found.append(_problem("queue", item, unit["name"], count=count))
+            found.append(told("queue", "worse", count=count))
         if not unit["late"] and (group["models"] or unit["engine"]):
-            found += [_problem(t["kind"], item, unit["name"], count=t["count"]) for t in unit["troubles"]]
+            found += [told(t["kind"], "worse", count=t["count"]) for t in unit["troubles"]]
         if not group["models"] and can_be_nameless(unit):
-            found.append(_problem("no_name", item, unit["name"], count=_weight(unit["gpus"])))
+            found.append(told("no_name", "spare", count=_weight(unit["gpus"])))
     return found
 
 
-def _missing(names: _Names, rules: list) -> list[dict]:
-    """Rules, aliases and fallbacks that lead to a model that is not there."""
+def _missing(names: _Names, rules: list, called: Container[str]) -> list[dict]:
+    """Rules, aliases and fallbacks that lead to a model that is not there. Only of an alias nobody else answers: the
+    gateway passes over such a row of a rule, and a fallback is not needed until something else is wrong."""
     found = []
 
     def look(name: str, targets: Iterable[str], via: str, has=names.has) -> None:
-        item = None if name == "*" else f"{'called' if name in names.aliases else 'model'}:{name}"
+        kind = "called" if name in names.aliases or via == "rule" and name in called else "model"
+        item, name = (None, None) if name == "*" else (f"{kind}:{name}", name)
+        level = "stopped" if via == "alias" else "worse"
         for target in dict.fromkeys(targets):
             if not has(target):
-                found.append(_problem("missing_model", item, None if name == "*" else name, target=target, via=via))
+                found.append(_problem("missing_model", level, item, name, target=target, via=via))
 
     for rule in rules:
         look(rule.model, (s["model"] for steps in (rule.text_steps, rule.media_steps) for s in steps or []), "rule")
@@ -611,7 +643,7 @@ def build_board(
             and units.clusters[place[0]].tells(place[1], "Service", "Ingress")
         )
 
-    missing = _missing(names, rules) if sure else []
+    missing = _missing(names, rules, called) if sure else []
     problems, unfolded = [], []
     folded = {"single": [], "cloud": defaultdict(list), "unknown": [], "unlinked": []}
     for group in groups:
@@ -629,6 +661,9 @@ def build_board(
         else:
             folded["unknown"].append({"name": model["name"], "addresses": model["addresses"]})
     problems += [m | {"group": None} for m in missing if m["name"] is None]
+
+    for model in (m for group in groups for m in group["models"]):
+        del model["routers_down"], model["answered"]  # told as problems
 
     drawn = {u["id"]: g for g in groups for u in g["units"]}
     others = [u for u in units.all.values() if u["id"] not in drawn and u["gpus"]]
@@ -667,7 +702,7 @@ def build_board(
             for c in clusters if c.usage_from and (state := c.usage_from.usage_state(now))
         ],
         "idle": sorted(idle, key=lambda line: (-line["gpus"], line["name"], line["unit"], line["pool"])),
-        "problems": sorted(problems, key=lambda p: KINDS.index(p["kind"])),
+        "problems": sorted(problems, key=_how_bad),
         "groups": unfolded,
         "folded": {
             "single": folded["single"],
