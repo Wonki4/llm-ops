@@ -256,9 +256,12 @@ async def test_the_row_of_a_removed_cluster_goes_and_does_not_come_back(sessions
     await job.read_once()
     assert str(a.id) in await stored(sessions)
     a.wait = 0.5
+    a.asked.clear()
     await later(sessions)
     turn = asyncio.create_task(job.read_once())
-    await asyncio.sleep(0.2)
+    async with asyncio.timeout(10):
+        while not a.asked:  # its row is there again as soon as the reading has begun
+            await asyncio.sleep(0.01)
     async with sessions() as db:
         await db.execute(delete(Cluster))
         await db.execute(delete(Source).where(Source.source == str(a.id)))  # what the next turn does
