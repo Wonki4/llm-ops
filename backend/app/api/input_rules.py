@@ -17,6 +17,8 @@ from app.db.session import get_db, get_litellm_db
 from app.services.input_rules import (
     cautions,
     models_of,
+    models_with_a_rule,
+    most_input,
     rule_of,
     rules_that_call,
     some_server_counts,
@@ -79,6 +81,7 @@ async def _shown(db: AsyncSession, litellm_db: AsyncSession, model: str, served:
         },
         "called_by": await rules_that_call(db, model),
         "models": None if served is None else models_of(served),
+        "max_input": most_input(served or []),
         "cautions": await cautions(litellm_db, model, rule.text_steps, rule.media_steps, served, rule.count_on_server)
         if rule and served is not None
         else [],
@@ -94,6 +97,12 @@ async def read(
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
     return await _shown(db, litellm_db, model, await _served(litellm))
+
+
+@router.get("/models")
+async def with_a_rule(_admin: CustomUser = Depends(require_super_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """For the list of models. LiteLLM is not asked."""
+    return {"models": await models_with_a_rule(db)}
 
 
 @router.post("/check")

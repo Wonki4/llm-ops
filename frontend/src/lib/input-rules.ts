@@ -24,6 +24,8 @@ export type InputRules = {
   called_by: string[];
   /** All that can be chosen. null: LiteLLM did not answer. */
   models: string[] | null;
+  /** How many tokens of input a model takes, where LiteLLM knows it. An older backend does not say it. */
+  max_input?: Record<string, number>;
   cautions: Caution[];
 };
 
@@ -62,8 +64,12 @@ export function isSaved(draft: Draft, rule: Steps | null): boolean {
 }
 
 export const setRow = (rows: Row[], at: number, change: Partial<Row>) => rows.map((row, i) => (i === at ? { ...row, ...change } : row));
-export const addRow = (rows: Row[]) => (rows.length < MOST_ROWS ? [...rows.slice(0, -1), { upTo: "", model: "" }, ...rows.slice(-1)] : rows);
-export const removeRow = (rows: Row[], at: number) => (at < rows.length - 1 ? rows.filter((_, i) => i !== at) : rows);
+export const addRow = (rows: Row[]) => (rows.length < MOST_ROWS ? [...rows, { upTo: "", model: "" }] : rows);
+/** The one below takes over what the removed one took. Without one below, the one above does. */
+export const removeRow = (rows: Row[], at: number) => {
+  const left = rows.filter((_, i) => i !== at);
+  return left.length ? left.map((row, i) => (i === left.length - 1 ? { ...row, upTo: "" } : row)) : rows;
+};
 
 /** What is wrong, by the cell: "text.0.upTo". The first one is the first on the screen. "rule" is for all of it. */
 export function problemsOf(draft: Draft, models: string[] | null): Record<string, Problem> {

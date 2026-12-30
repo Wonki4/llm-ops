@@ -53,20 +53,27 @@ test("a backend from before somebody could choose guesses the length", () => {
   assert.equal(isSaved(draftOf("glm", before), before), true);
 });
 
-test("a row is added before the one for all that is longer, up to five", () => {
+test("a model is added below the others, up to five", () => {
   const rows = [row("5", "glm"), row("", "glm-long")];
-  assert.deepEqual(addRow(rows), [row("5", "glm"), row("", ""), row("", "glm-long")]);
-  assert.deepEqual(addRow([row("", "glm")]), [row("", ""), row("", "glm")]);
+  assert.deepEqual(addRow(rows), [...rows, row("", "")]);
+  assert.deepEqual(addRow([row("", "glm")]), [row("", "glm"), row("", "")]);
   const full = Array(5).fill(row("", "glm"));
   assert.equal(addRow(full), full);
   assert.deepEqual(rows, [row("5", "glm"), row("", "glm-long")], "the old rows stay as they are");
 });
 
-test("a row is changed or removed, and the last one always stays", () => {
-  const rows = [row("5", "glm"), row("9", "glm-long"), row("", "glm")];
-  assert.deepEqual(removeRow(rows, 0), rows.slice(1));
-  assert.equal(removeRow(rows, 2), rows);
-  assert.deepEqual(setRow(rows, 1, { upTo: "7" }), [rows[0], row("7", "glm-long"), rows[2]]);
+test("what a removed model took goes to the one below it, and from the lowest to the one above", () => {
+  const rows = [row("5", "glm"), row("9", "glm-long"), row("", "glm-vision")];
+  assert.deepEqual(removeRow(rows, 0), [row("9", "glm-long"), row("", "glm-vision")]);
+  assert.deepEqual(removeRow(rows, 1), [row("5", "glm"), row("", "glm-vision")]);
+  assert.deepEqual(removeRow(rows, 2), [row("5", "glm"), row("", "glm-long")]);
+  assert.deepEqual(addRow(removeRow(rows, 2)), [row("5", "glm"), row("", "glm-long"), row("", "")], "its old number does not come back");
+});
+
+test("one model always stays, and a cell is changed alone", () => {
+  const rows = [row("5", "glm"), row("", "glm-long")];
+  assert.deepEqual(removeRow([rows[1]], 0), [rows[1]]);
+  assert.deepEqual(setRow(rows, 0, { upTo: "7" }), [row("7", "glm"), rows[1]]);
 });
 
 test("nothing is wrong with a rule that can be saved", () => {
@@ -98,6 +105,15 @@ test("a rule calls at least two models, and says so once the cells are right", (
 
 test("names are not checked while nobody knows them", () => {
   assert.deepEqual(problems(text(row("9", "glm"), row("", "gone")), null), {});
+});
+
+test("the texts are there in both languages, and say no range in words", async () => {
+  const [ko, en] = await Promise.all(["ko", "en"].map(async (x) => JSON.parse(await readFile(new URL(`../messages/${x}.json`, import.meta.url), "utf8")).inputRules));
+  const keys = (x) => Object.entries(x).flatMap(([key, value]) => (typeof value === "object" ? keys(value).map((k) => `${key}.${k}`) : [key]));
+  assert.deepEqual(keys(ko), keys(en));
+  const screen = await readFile(new URL("../src/components/model-input-rules.tsx", import.meta.url), "utf8");
+  for (const [, key] of screen.matchAll(/\bt\("([\w.]+)"/g)) assert.ok(keys(ko).includes(key), key);
+  assert.doesNotMatch(JSON.stringify(ko), /토큰까지|이하|초과|그보다/);
 });
 
 test("the page of a model is found by names with slashes and other signs", () => {

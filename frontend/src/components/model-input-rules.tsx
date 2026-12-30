@@ -3,7 +3,7 @@
 // Which model answers a call to this one, by how long the input is and whether an image or a file is in it.
 // The gateway follows the rule. What a rule may cost somebody is shown before it is saved.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Loader2, Plus, TriangleAlert, X } from "lucide-react";
@@ -11,26 +11,80 @@ import { toast } from "sonner";
 
 import { Note } from "@/components/subject-limits";
 import { Button } from "@/components/ui/button";
+import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
 import { useCheckInputRule, useInputRules, useSaveInputRule } from "@/hooks/use-input-rules";
 import {
   addRow, draftOf, isSaved, modelPath, MOST_ROWS, problemsOf, removeRow, setRow, stepsOf,
-  type Caution, type Draft, type InputRules, type List, type Problem, type Row, type Steps,
+  type Caution, type Draft, type InputRules, type List, type Problem, type Row, type Step, type Steps,
 } from "@/lib/input-rules";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 
-/** For users too: "입력 24,000 토큰까지는 glm, 그보다 길면 glm-long 모델이 답합니다." */
+const STACK = "rounded-lg border bg-background";
+/** The stacks stand beside each other where there is room for two. */
+const PAIR = "grid items-start gap-x-6 gap-y-5 @2xl:grid-cols-2";
+
+type MostInput = InputRules["max_input"];
+
+/** The line between two models, with the number of tokens on it. */
+function Between({ children }: { children: ReactNode }) {
+  return (
+    <div className="relative flex px-3 before:absolute before:inset-x-0 before:top-1/2 before:border-t before:border-border">
+      <div className="relative bg-background">{children}</div>
+    </div>
+  );
+}
+
+/** The models that answer: the higher one the shorter input, the lower one the longer. Smaller where it is one thing among others. */
+function Stack({ title, steps, most }: { title: string; steps: Step[]; most?: MostInput }) {
+  const t = useTranslations("inputRules");
+  return (
+    <section className="min-w-0 space-y-2">
+      <h3 className={most ? "text-sm font-medium" : "text-xs text-muted-foreground"}>{title}</h3>
+      <ol className={STACK}>
+        {steps.map(({ up_to, model }, at) => (
+          <li key={at}>
+            <div className={`flex items-center justify-between gap-3 px-4 ${most ? "py-3" : "py-1.5"}`}>
+              <span className="min-w-0 text-sm font-medium wrap-anywhere">{model}</span>
+              {most?.[model] && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{t("most", { tokens: most[model].toLocaleString() })}</span>}
+            </div>
+            {up_to && (
+              <Between>
+                <p className="rounded-full border px-3 py-0.5 text-xs tabular-nums">{t("tokens", { tokens: up_to.toLocaleString() })}</p>
+              </Between>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Stacks({ rule, most, children }: { rule: Steps; most?: MostInput; children: ReactNode }) {
+  const t = useTranslations("inputRules");
+  return (
+    <div className="@container max-w-4xl space-y-2">
+      <div className={PAIR}>
+        <Stack title={t(rule.media ? "text" : "all")} steps={rule.text} most={most} />
+        {rule.media && <Stack title={t("media")} steps={rule.media} most={most} />}
+      </div>
+      <div className="space-y-0.5">
+        {[rule.text, rule.media].some((steps) => steps && steps.length > 1) && <Note>{t("order")}</Note>}
+        <Note>{children}</Note>
+      </div>
+    </div>
+  );
+}
+
+/** For users too. */
 export function WhoAnswers({ rule }: { rule: Steps }) {
   const t = useTranslations("inputRules");
-  const say = (steps: Steps["text"]) =>
-    steps.map(({ up_to, model }) => (up_to ? t("sayUpTo", { tokens: up_to.toLocaleString(), model }) : steps.length > 1 ? t("sayLonger", { model }) : model)).join(", ");
   return (
-    <div className="space-y-0.5 text-sm break-keep wrap-anywhere">
-      <p>{t(rule.media ? "sayText" : "sayAll", { who: say(rule.text) })}</p>
-      {rule.media && <p>{t("sayMedia", { who: say(rule.media) })}</p>}
-      <Note>
+    <div className="space-y-2 pt-2 break-keep">
+      <h2 className="text-sm font-medium">{t("who")}</h2>
+      <Stacks rule={rule}>
         {t("sayCounts")} {!rule.count_on_server && t("sayEstimated")}
-      </Note>
+      </Stacks>
     </div>
   );
 }
@@ -81,19 +135,19 @@ function Cautions({ title, cautions, called }: { title: string; cautions: Cautio
   );
 }
 
-type RowsProps = { list: List; rows: Row[]; change: (rows: Row[]) => void; problems: Record<string, Problem>; id: string; disabled: boolean };
+type StackFormProps = {
+  title: string; list: List; rows: Row[]; change: (rows: Row[]) => void; most: MostInput; problems: Record<string, Problem>; id: string; disabled: boolean;
+};
 
-function Rows({ list, rows, change, problems, id, disabled }: RowsProps) {
+/** The same stack with its cells open. */
+function StackForm({ title, list, rows, change, most, problems, id, disabled }: StackFormProps) {
   const t = useTranslations("inputRules");
-  // On a phone the button that removes a row stands beside the length, and the model below both.
-  const cells = "grid grid-cols-[minmax(0,1fr)_2.25rem] gap-x-3 gap-y-1.5 @xl:grid-cols-[13rem_minmax(0,1fr)_2.25rem]";
-
   const field = (at: number, cell: keyof Row, label: string) => {
     const name = `${list}.${at}.${cell}`;
     const problem = problems[name];
     return {
       id: `${id}-${name}`,
-      "aria-label": t("cell", { list: t(list), number: at + 1, label }),
+      "aria-label": label,
       "aria-invalid": !!problem,
       "aria-describedby": problem ? `${id}-${name}-problem` : undefined,
       autoComplete: "off",
@@ -104,88 +158,58 @@ function Rows({ list, rows, change, problems, id, disabled }: RowsProps) {
   };
   const problem = (at: number, cell: keyof Row) => {
     const name = `${list}.${at}.${cell}`;
-    return problems[name] && <p id={`${id}-${name}-problem`} className="text-xs break-keep text-destructive">{t(`problem.${problems[name]}`)}</p>;
+    return problems[name] && <p id={`${id}-${name}-problem`} className="px-3 pt-1 text-xs break-keep text-destructive">{t(`problem.${problems[name]}`)}</p>;
   };
 
   return (
     <div className="space-y-2">
-      <div aria-hidden="true" className={`${cells} hidden text-xs text-muted-foreground @xl:grid`}>
-        <span>{t("length")}</span>
-        <span>{t("calls")}</span>
-      </div>
-      <ul className="space-y-3 @xl:space-y-2">
+      <ol className={STACK}>
         {rows.map((row, at) => {
-          const last = at === rows.length - 1;
+          const takes = most?.[row.model.trim()];
           return (
-            <li key={at} className={cells}>
-              <div className="space-y-1">
-                {last ? (
-                  <p className="text-sm @xl:py-2">{t(rows.length > 1 ? "longer" : "everything")}</p>
-                ) : (
-                  <div className="flex items-center gap-2 text-sm">
-                    <Input {...field(at, "upTo", t("length"))} inputMode="numeric" className="w-32 text-right tabular-nums" />
-                    <span className="shrink-0">{t("upTo")}</span>
-                  </div>
-                )}
-                {!last && problem(at, "upTo")}
-              </div>
-              <div className="order-last col-span-2 space-y-1 @xl:order-none @xl:col-span-1">
-                <Input {...field(at, "model", t("calls"))} list={`${id}-models`} maxLength={256} placeholder={t("chooseModel")} />
+            <li key={at}>
+              <div className="py-3">
+                <div className="flex items-center gap-2 px-3">
+                  <Input {...field(at, "model", t("modelAt", { list: title, number: at + 1 }))} list={`${id}-models`} maxLength={256} placeholder={t("chooseModel")} />
+                  {takes && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{t("most", { tokens: takes.toLocaleString() })}</span>}
+                  {rows.length > 1 && (
+                    <Button type="button" variant="ghost" size="icon" className="-me-1" aria-label={t("removeModel", { list: title, number: at + 1 })} disabled={disabled} onClick={() => change(removeRow(rows, at))}>
+                      <X className="size-4" />
+                    </Button>
+                  )}
+                </div>
                 {problem(at, "model")}
               </div>
-              {!last && (
-                <Button type="button" variant="ghost" size="icon" aria-label={t("removeRow", { list: t(list), number: at + 1 })} disabled={disabled} onClick={() => change(removeRow(rows, at))}>
-                  <X className="size-4" />
-                </Button>
+              {at < rows.length - 1 && (
+                <>
+                  <Between>
+                    <div className="flex items-center gap-2 pe-2 text-sm">
+                      <Input {...field(at, "upTo", t("limitAt", { list: title, number: at + 1 }))} inputMode="numeric" className="w-28 text-right tabular-nums" />
+                      {t("unit")}
+                    </div>
+                  </Between>
+                  {problem(at, "upTo")}
+                </>
               )}
             </li>
           );
         })}
-      </ul>
+      </ol>
       {rows.length < MOST_ROWS && (
         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => change(addRow(rows))}>
           <Plus className="size-3.5" />
-          {t("addRow")}
+          {t("addModel")}
         </Button>
       )}
     </div>
   );
 }
 
-/** How the gateway finds out which row a request belongs to. */
-function LengthFrom({ onServer, change, id, disabled }: { onServer: boolean; change: (onServer: boolean) => void; id: string; disabled: boolean }) {
-  const t = useTranslations("inputRules");
-  return (
-    <fieldset className="space-y-2">
-      <legend className="mb-2 text-sm font-medium">{t("lengthFrom")}</legend>
-      {([false, true] as const).map((server) => {
-        const name = server ? "counted" : "estimated";
-        return (
-          <div key={name} className="flex items-start gap-2 text-sm">
-            <input
-              type="radio"
-              id={`${id}-${name}`}
-              name={`${id}-length`}
-              className="mt-1 shrink-0"
-              checked={onServer === server}
-              disabled={disabled}
-              aria-describedby={`${id}-${name}-hint`}
-              onChange={() => change(server)}
-            />
-            <div className="space-y-0.5">
-              <label htmlFor={`${id}-${name}`}>{t(name)}</label>
-              <p id={`${id}-${name}-hint`} className="text-xs break-keep text-muted-foreground">{t(`${name}Hint`)}</p>
-            </div>
-          </div>
-        );
-      })}
-    </fieldset>
-  );
-}
+/** What is typed, and when the rule that it began with was saved. Somebody else may save another one meanwhile. */
+type Open = { draft: Draft; seen: string | null };
 
-function RuleForm({ model, found, typed, setTyped }: { model: string; found: InputRules; typed: Draft | null; setTyped: (draft: Draft | null) => void }) {
+function RuleForm({ model, found, open, setOpen }: { model: string; found: InputRules; open: Open; setOpen: (open: Open | null) => void }) {
   const t = useTranslations("inputRules");
-  const tag = useLocaleTag();
   const id = useId();
   const check = useCheckInputRule(model);
   const save = useSaveInputRule(model);
@@ -194,16 +218,11 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
   const [told, setTold] = useState<{ draft: Draft; cautions: Caution[] } | null>(null);
 
   const { rule } = found;
+  const { draft, seen } = open;
   const known = !!found.models?.includes(model);
-  const draft = typed ?? draftOf(model, rule);
-  // The rule that this draft began with. Somebody else may save another one meanwhile.
-  const [seen, setSeen] = useState(rule?.updated_at ?? null);
-  const change = (draft: Draft) => {
-    if (!typed) setSeen(rule?.updated_at ?? null);
-    setTyped(draft);
-  };
+  const change = (cells: Partial<Draft>) => setOpen({ draft: { ...draft, ...cells }, seen });
   const problems = tried ? problemsOf(draft, found.models) : {};
-  const cautions = told && told.draft === typed ? told.cautions : null;
+  const cautions = told && told.draft === draft ? told.cautions : null;
   const busy = check.isPending || save.isPending;
   // They push the button that saves out of sight.
   const end = useRef<HTMLDivElement>(null);
@@ -212,15 +231,10 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
   }, [cautions]);
 
   const failed = (error: Error) => toast.error(error.message);
-  const close = () => {
-    setTyped(null);
-    setTried(false);
-    setTold(null);
-  };
   const store = (steps: Steps | null) =>
     save.mutate(steps && { ...steps, seen }, {
       onSuccess: () => {
-        close();
+        setOpen(null);
         toast.success(t(steps ? "saved" : "removed"));
       },
       onError: failed,
@@ -235,53 +249,60 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
     const steps = stepsOf(draft);
     if (cautions) return store(steps);
     check.mutate(steps, {
-      onSuccess: ({ cautions }) => {
-        if (!cautions.length) return store(steps);
-        change(draft);
-        setTold({ draft, cautions });
-      },
+      onSuccess: ({ cautions }) => (cautions.length ? setTold({ draft, cautions }) : store(steps)),
       onError: failed,
     });
   }
 
-  const lists = { id, problems, disabled: busy };
+  const stacks = { id, problems, disabled: busy, most: found.max_input };
+  const textTitle = t(draft.media ? "text" : "all");
   return (
-    <form onSubmit={submit} noValidate className="@container max-w-3xl space-y-5">
+    <form onSubmit={submit} noValidate className="@container max-w-4xl space-y-5">
       <datalist id={`${id}-models`}>
         {found.models?.map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>
-      <Rows {...lists} list="text" rows={draft.text} change={(text) => change({ ...draft, text })} />
-      <div className="space-y-3">
-        <div className="space-y-1">
+      <div className={PAIR}>
+        <div className="min-w-0 space-y-2">
+          <h3 className="text-sm font-medium">{textTitle}</h3>
+          <StackForm {...stacks} title={textTitle} list="text" rows={draft.text} change={(text) => change({ text })} />
+          <Note>{t("order")}</Note>
+        </div>
+        <div className="min-w-0 space-y-2">
           <label className="flex items-center gap-2 text-sm font-medium">
-            <input type="checkbox" checked={!!draft.media} disabled={busy} onChange={(e) => change({ ...draft, media: e.target.checked ? [{ upTo: "", model: "" }] : null })} />
+            <input type="checkbox" checked={!!draft.media} disabled={busy} onChange={(e) => change({ media: e.target.checked ? [{ upTo: "", model: "" }] : null })} />
             {t("mediaApart")}
           </label>
-          {!draft.media && <Note>{t("mediaSame")}</Note>}
+          {draft.media && <StackForm {...stacks} title={t("media")} list="media" rows={draft.media} change={(media) => change({ media })} />}
+          {draft.media && <Note>{t("mediaCount")}</Note>}
         </div>
-        {draft.media && <Rows {...lists} list="media" rows={draft.media} change={(media) => change({ ...draft, media })} />}
       </div>
-      <LengthFrom id={id} disabled={busy} onServer={draft.countOnServer} change={(countOnServer) => change({ ...draft, countOnServer })} />
+      <div className="space-y-1.5">
+        <label id={`${id}-from`} htmlFor={`${id}-length`} className="block text-sm font-medium">
+          {t("lengthFrom")}
+        </label>
+        <FormSelect id={`${id}-length`} className="w-64" aria-describedby={`${id}-length-hint`} disabled={busy} value={draft.countOnServer ? "counted" : "estimated"} onValueChange={(way) => change({ countOnServer: way === "counted" })}>
+          <FormSelectItem value="estimated">{t("estimated")}</FormSelectItem>
+          <FormSelectItem value="counted">{t("counted")}</FormSelectItem>
+        </FormSelect>
+        <p id={`${id}-length-hint`} className="text-xs break-keep text-muted-foreground">{t(draft.countOnServer ? "countedHint" : "estimatedHint")}</p>
+      </div>
       <div className="space-y-0.5">
-        <Note>{t("lengthHint")}</Note>
         <Note>{t("tooLongHint")}</Note>
         <Note>{t("countsHint")}</Note>
       </div>
       {problems.rule && <p role="alert" className="text-sm text-destructive">{t("problem.oneModel")}</p>}
       <div ref={end} className="space-y-5">
-        {cautions ? <Cautions title={t("mindBefore")} cautions={cautions} called={model} /> : !typed && <Cautions title={t("mind")} cautions={found.cautions} called={model} />}
+        {cautions && <Cautions title={t("mindBefore")} cautions={cautions} called={model} />}
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" disabled={busy || !known || isSaved(draft, rule)}>
             {busy && <Loader2 className="size-3.5 animate-spin" />}
             {t(cautions ? "saveAnyway" : "save")}
           </Button>
-          {typed && (
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>
-              {t("cancel")}
-            </Button>
-          )}
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(null)}>
+            {t("cancel")}
+          </Button>
           {rule && (
             <Button type="button" variant="ghost" className="text-destructive" disabled={busy} onClick={() => window.confirm(t("removeConfirm", { model })) && store(null)}>
               {t("remove")}
@@ -289,30 +310,50 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
           )}
         </div>
       </div>
-      {rule && (
-        <Note>
-          {t("savedBy", {
-            time: parseServerDate(rule.updated_at).toLocaleString(tag, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
-            user: rule.updated_by ?? "-",
-          })}
-        </Note>
-      )}
     </form>
+  );
+}
+
+function SavedRule({ model, rule, found }: { model: string; rule: NonNullable<InputRules["rule"]>; found: InputRules }) {
+  const t = useTranslations("inputRules");
+  const tag = useLocaleTag();
+  const time = parseServerDate(rule.updated_at).toLocaleString(tag, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return (
+    <div className="max-w-4xl space-y-5">
+      <Stacks rule={rule} most={found.max_input ?? {}}>
+        {t(rule.count_on_server ? "byServer" : "byEstimate")} {t("savedBy", { time, user: rule.updated_by ?? "-" })}
+      </Stacks>
+      <Cautions title={t("mind")} cautions={found.cautions} called={model} />
+    </div>
   );
 }
 
 export function ModelInputRules({ modelName }: { modelName: string }) {
   const t = useTranslations("inputRules");
   const { data: found, error } = useInputRules(modelName);
-  const [typed, setTyped] = useState<Draft | null>(null);
-  const editing = !!found?.rule || !!typed;
+  const [open, setOpen] = useState<Open | null>(null);
+  const rule = found?.rule;
   const known = !!found?.models?.includes(modelName);
+  // The button that opens or closes the form goes away with it, and the focus with the button.
+  const title = useRef<HTMLHeadingElement>(null);
+  const turn = (open: Open | null) => {
+    setOpen(open);
+    title.current?.focus();
+  };
+  const edit = () => turn({ draft: draftOf(modelName, rule ?? null), seen: rule?.updated_at ?? null });
 
   return (
     <div className="space-y-5">
       <div className="space-y-1">
-        <h2 className="font-semibold">{t("title")}</h2>
-        {found && <p className="text-sm break-keep wrap-anywhere text-muted-foreground">{t(editing ? "intro" : known || !found.models ? "none" : "problem.unknownModel", { model: modelName })}</p>}
+        <div className="flex max-w-4xl items-center justify-between gap-3">
+          <h2 ref={title} tabIndex={-1} className="font-semibold outline-none">{t("title")}</h2>
+          {rule && !open && (
+            <Button type="button" variant="outline" size="sm" onClick={edit}>
+              {t("edit")}
+            </Button>
+          )}
+        </div>
+        {found && !rule && !open && <p className="text-sm break-keep wrap-anywhere text-muted-foreground">{t(known || !found.models ? "none" : "problem.unknownModel", { model: modelName })}</p>}
         {found && found.called_by.length > 0 && (
           <p className="text-sm break-keep wrap-anywhere">
             {t("calledBy")}{" "}
@@ -334,9 +375,10 @@ export function ModelInputRules({ modelName }: { modelName: string }) {
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
       {!found && !error && <p aria-busy="true" className="text-sm text-muted-foreground">{t("loading")}</p>}
-      {found && editing && <RuleForm model={modelName} found={found} typed={typed} setTyped={setTyped} />}
-      {found && !editing && (
-        <Button type="button" disabled={!known} onClick={() => setTyped(draftOf(modelName, null))}>
+      {found && open && <RuleForm model={modelName} found={found} open={open} setOpen={(next) => (next ? setOpen(next) : turn(null))} />}
+      {found && rule && !open && <SavedRule model={modelName} rule={rule} found={found} />}
+      {found && !rule && !open && (
+        <Button type="button" disabled={!known} onClick={edit}>
           {t("create")}
         </Button>
       )}

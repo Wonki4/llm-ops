@@ -49,7 +49,8 @@ def litellm(client, db):
 
 
 async def test_a_rule_is_saved_changed_and_removed(client, db, litellm):
-    nothing = {"rule": None, "called_by": [], "models": ["glm", "glm-long", "glm-vision"], "cautions": []}
+    models = ["glm", "glm-long", "glm-vision"]
+    nothing = {"rule": None, "called_by": [], "models": models, "max_input": {}, "cautions": []}
     assert (await client.get(URL, params=OF_GLM)).json() == nothing
 
     saved = (await client.put(URL, params=OF_GLM, json=RULE)).json()
@@ -106,7 +107,9 @@ async def test_a_limit_is_a_number_of_tokens(client, litellm, up_to):
 
 
 @pytest.mark.parametrize("role", [GlobalRole.USER])
-@pytest.mark.parametrize(("method", "url"), [("GET", URL), ("PUT", URL), ("DELETE", URL), ("POST", CHECK)])
+@pytest.mark.parametrize(
+    ("method", "url"), [("GET", URL), ("GET", f"{URL}/models"), ("PUT", URL), ("DELETE", URL), ("POST", CHECK)]
+)
 async def test_only_super_admins_may_see_and_change_rules(client, db, litellm, role, method, url):
     sign_in(person("HONG", role), db)
     assert (await client.request(method, url, params=OF_GLM, json=RULE)).status_code == 403
@@ -121,7 +124,7 @@ async def test_nothing_is_saved_while_litellm_does_not_say_what_it_has(client, d
         assert refused.json()["detail"] == "LiteLLM did not say which models it has. Try again later"
     shown = (await client.get(URL, params=OF_GLM)).json()
     assert shown["rule"]["text"] == RULE["text"]
-    assert (shown["models"], shown["cautions"]) == (None, [])
+    assert (shown["models"], shown["max_input"], shown["cautions"]) == (None, {}, [])
     assert (await client.delete(URL, params=OF_GLM)).json()["rule"] is None  # a rule can always be removed
 
 
@@ -163,6 +166,41 @@ async def test_the_page_says_which_rules_call_the_model(client, litellm):
         return (await client.get(URL, params={"model": model})).json()["called_by"]
 
     assert [await called_by(m) for m in ("glm", "glm-long", "glm-vision")] == [[], ["glm", "glm-vision"], ["glm"]]
+
+
+async def test_the_page_says_how_much_each_model_takes(client, litellm):
+    """A name with several entries takes what each of them takes."""
+    litellm.get_model_info.return_value = [
+        served("glm", max_input_tokens=32768),
+        served("glm", max_input_tokens=16384),
+        served("glm"),
+        served("glm-long", max_input_tokens=None),
+        served("glm-vision", max_input_tokens=65536),
+        served("org/any/*", max_input_tokens=5),
+    ]
+    takes = {"glm": 16384, "glm-vision": 65536}
+    assert (await client.get(URL, params=OF_GLM)).json()["max_input"] == takes
+    assert (await client.put(URL, params=OF_GLM, json=RULE)).json()["max_input"] == takes
+
+
+async def test_an_odd_number_at_one_model_does_not_take_the_page_down(client, litellm):
+    """People type these into LiteLLM's config."""
+    odd = {"a": "32768", "b": 1e6, "c": "a lot", "d": [], "e": 0, "f": -1}
+    litellm.get_model_info.return_value = [served(name, max_input_tokens=most) for name, most in odd.items()]
+    assert (await client.get(URL, params=OF_GLM)).json()["max_input"] == {"a": 32768, "b": 1000000}
+
+
+async def test_the_list_of_models_says_which_have_a_rule(client, litellm):
+    async def with_a_rule():
+        litellm.get_model_info.reset_mock()
+        found = (await client.get(f"{URL}/models")).json()
+        litellm.get_model_info.assert_not_called()  # the list is open all day
+        return found
+
+    assert await with_a_rule() == {"models": []}
+    for name in ("glm-long", "glm"):
+        assert (await client.put(URL, params={"model": name}, json=RULE)).status_code == 200
+    assert await with_a_rule() == {"models": ["glm", "glm-long"]}
 
 
 async def test_checking_saves_nothing(client, litellm):
