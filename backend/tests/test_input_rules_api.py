@@ -1,5 +1,7 @@
 """Which model answers by what the input is: what a super admin saves, what they are told, and what the gateway gets."""
 
+import asyncio
+import json
 from unittest.mock import AsyncMock
 
 import httpx
@@ -11,7 +13,8 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_catalog import CustomModelCatalog
 from app.db.models.custom_user import GlobalRole
 from app.main import app
-from app.services.input_rules import in_effect
+from app.services import input_rules
+from app.services.input_rules import in_effect, where_to_count
 from tests.conftest import person, sign_in
 
 URL = "/api/admin/input-rules"
@@ -28,6 +31,8 @@ def step(up_to, model):
 
 
 RULE = {"text": [step(24000, "glm"), step(None, "glm-long")], "media": [step(None, "glm-vision")]}
+RULE |= {"count_on_server": False}
+COUNTED = RULE | {"count_on_server": True}
 
 
 @pytest.fixture
@@ -120,6 +125,14 @@ async def test_nothing_is_saved_while_litellm_does_not_say_what_it_has(client, d
     assert (await client.delete(URL, params=OF_GLM)).json()["rule"] is None  # a rule can always be removed
 
 
+async def test_the_length_is_counted_on_the_server_only_where_somebody_chose_that(client, litellm):
+    async def saved(rule):
+        return (await client.put(URL, params=OF_GLM, json=rule)).json()["rule"]["count_on_server"]
+
+    unsaid = {k: v for k, v in RULE.items() if k != "count_on_server"}
+    assert [await saved(rule) for rule in (unsaid, COUNTED, unsaid)] == [False, True, False]
+
+
 async def test_a_rule_that_somebody_else_saved_is_not_lost(client, litellm):
     other = {"text": [step(5, "glm-long"), step(None, "glm")], "media": None}
 
@@ -173,6 +186,19 @@ async def test_the_gateway_gets_the_rules(gateway, client, db, litellm):
     assert before.keys() == after.keys()
 
 
+async def test_the_gateway_gets_where_to_count(gateway, client, db, litellm):
+    async def of_glm():
+        return (await gateway.get("/api/external/rate-limits")).json()["input_rules"]["glm"]
+
+    entries = [at("https://a/v1"), at("https://b/v1/"), at("https://a/v1")]
+    litellm.get_model_info.return_value = [*entries, served("glm-long"), served("glm-vision")]
+    await client.put(URL, params=OF_GLM, json=COUNTED)
+    places = [["https://a/v1/messages/count_tokens", "GLM-4.6"], ["https://b/v1/messages/count_tokens", "GLM-4.6"]]
+    assert (await of_glm())["count_at"] == places
+    await client.put(URL, params=OF_GLM, json=RULE)
+    assert "count_at" not in await of_glm()
+
+
 async def test_users_see_who_answers(client, db, litellm, monkeypatch):
     """At once, although the rest of the page comes from a cache."""
 
@@ -182,7 +208,7 @@ async def test_users_see_who_answers(client, db, litellm, monkeypatch):
     monkeypatch.setattr(models_catalog, "cached_latency", cached)
     await (await db.connection()).run_sync(CustomModelCatalog.__table__.create, checkfirst=True)
     db.add_all(CustomModelCatalog(model_name=name, display_name=name, visible=True) for name in ("glm", "glm-long"))
-    await client.put(URL, params=OF_GLM, json=RULE)
+    await client.put(URL, params=OF_GLM, json=COUNTED)
     sign_in(person("HONG"), db)
     inventory = AsyncMock(return_value=[served(name) for name in ("glm", "glm-long", "glm-vision")])
     monkeypatch.setattr(models_catalog, "read_latency_inventory", inventory)
@@ -190,11 +216,11 @@ async def test_users_see_who_answers(client, db, litellm, monkeypatch):
     async def seen(name):
         return (await client.get(f"/api/models/{name}/summary")).json()["input_rule"]
 
-    assert (await seen("glm"), await seen("glm-long")) == (RULE, None)
+    assert (await seen("glm"), await seen("glm-long")) == (COUNTED, None)
     inventory.return_value = [served("glm"), served("glm-long")]
-    assert await seen("glm") == {"text": RULE["text"], "media": [step(None, "glm")]}
+    assert await seen("glm") == COUNTED | {"media": [step(None, "glm")]}
     inventory.side_effect = httpx.ConnectError("no route")
-    assert await seen("glm") == RULE
+    assert await seen("glm") == COUNTED
 
 
 @pytest.mark.parametrize(
@@ -378,3 +404,92 @@ async def test_a_model_that_is_gone_is_told(client, litellm):
     assert of_kind(await shown(), "gone") == [{"model": "glm-long"}]
     litellm.get_model_info.return_value = [served("glm-long"), served("glm-vision")]
     assert await shown() == [{"kind": "unused", "model": "glm"}]
+
+
+# ─── Counting on the server ───────────────────────────────────
+
+
+def at(api_base, model="hosted_vllm/GLM-4.6", name="glm", **params):
+    return served(name) | {"litellm_params": {"model": model, "api_base": api_base, **params}}
+
+
+@pytest.mark.parametrize(
+    ("entry", "place"),
+    [
+        (at("https://x/glm/v1"), ["https://x/glm/v1/messages/count_tokens", "GLM-4.6"]),
+        (at("http://x:8000/v1/", "openai/org/glm"), ["http://x:8000/v1/messages/count_tokens", "org/glm"]),
+        (at("https://x/v1", "GLM", custom_llm_provider="hosted_vllm"), ["https://x/v1/messages/count_tokens", "GLM"]),
+        (
+            at("https://x/v1", "openai/GLM", custom_llm_provider="openai"),
+            ["https://x/v1/messages/count_tokens", "GLM"],
+        ),
+        # Secrets in an address stay with LiteLLM.
+        (at("https://me:pw@x/v1?key=1"), ["https://x/v1/messages/count_tokens", "GLM-4.6"]),
+        (at("https://x/v1", "anthropic/claude"), None),
+        (at("https://x/v1", "GLM"), None),
+        (at(None), None),
+        (at("os.environ/GLM_BASE"), None),
+        (at("ftp://x/v1"), None),
+        (at("https://x/v1", name="other"), None),
+        (served("glm") | {"litellm_params": None}, None),
+    ],
+)
+def test_only_a_model_server_with_an_address_can_count(entry, place):
+    assert where_to_count("glm", [entry]) == ([place] if place else [])
+
+
+@pytest.fixture
+def servers(monkeypatch):
+    """Model servers by host: what each answers. ``asked`` is what they got."""
+    real, answers, asked = httpx.AsyncClient, {}, []
+
+    async def handler(request):
+        asked.append((str(request.url), json.loads(request.content)))
+        answer = answers[request.url.host]
+        if isinstance(answer, Exception):
+            raise answer
+        if answer is None:
+            await asyncio.sleep(60)
+        return answer
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(input_rules.httpx, "AsyncClient", lambda **more: real(**more | {"transport": transport}))
+    monkeypatch.setattr(input_rules, "_COUNT_TIMEOUT", 0.05)
+    answers["asked"] = asked
+    return answers
+
+
+@pytest.mark.parametrize(
+    ("answers", "told"),
+    [
+        ([httpx.Response(200, json={"input_tokens": 3})], False),
+        ([httpx.Response(404), httpx.Response(200, json={"input_tokens": 3})], False),
+        ([httpx.Response(401, json={"error": "Unauthorized"})], True),
+        ([httpx.Response(200, json={"detail": "ok"})], True),
+        ([httpx.Response(200, text="<html>")], True),
+        ([httpx.Response(200, json=[3])], True),
+        ([httpx.ConnectError("no route"), None], True),
+        ([], True),
+    ],
+)
+async def test_a_server_that_does_not_count_is_told_before_saving(client, litellm, servers, answers, told):
+    bases = {f"s{n}": answer for n, answer in enumerate(answers)}
+    servers |= bases
+    entries = [at(f"https://{host}/v1") for host in bases] or [served("glm")]
+    litellm.get_model_info.return_value = [*entries, served("glm-long"), served("glm-vision")]
+    assert ({"kind": "not_counted", "model": "glm"} in await cautions(client, COUNTED)) is told
+    one_word = {"model": "GLM-4.6", "messages": [{"role": "user", "content": "hi"}]}
+    assert sorted(servers["asked"]) == [(f"https://{host}/v1/messages/count_tokens", one_word) for host in bases]
+
+
+async def test_nobody_is_asked_for_a_rule_that_guesses_or_for_looking_at_one(client, litellm, servers):
+    litellm.get_model_info.return_value = [at("https://s0/v1"), served("glm-long"), served("glm-vision")]
+    assert of_kind(await cautions(client, RULE), "not_counted") == []
+    shown = (await client.put(URL, params=OF_GLM, json=COUNTED)).json()
+    assert shown["cautions"] == (await client.get(URL, params=OF_GLM)).json()["cautions"]
+    assert of_kind(shown["cautions"], "not_counted") == []
+    assert servers["asked"] == []
+
+    litellm.get_model_info.return_value[0] = served("glm")  # without an address nobody needs to ask
+    shown = (await client.get(URL, params=OF_GLM)).json()
+    assert of_kind(shown["cautions"], "not_counted") == [{"model": "glm"}]

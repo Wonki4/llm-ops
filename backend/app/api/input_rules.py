@@ -14,7 +14,15 @@ from app.clients.litellm import LiteLLMClient, get_litellm_client
 from app.db.models.custom_input_rule import CustomInputRule as Rule
 from app.db.models.custom_user import CustomUser
 from app.db.session import get_db, get_litellm_db
-from app.services.input_rules import cautions, models_of, rule_of, rules_that_call, what_is_wrong
+from app.services.input_rules import (
+    cautions,
+    models_of,
+    rule_of,
+    rules_that_call,
+    some_server_counts,
+    what_is_wrong,
+    where_to_count,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +40,7 @@ class Step(BaseModel):
 class Steps(BaseModel):
     text: list[Step]
     media: list[Step] | None = None
+    count_on_server: bool = False  # the server of the called model says how long an input is
 
 
 class Saved(Steps):
@@ -51,8 +60,8 @@ async def _checked(model: str, body: Steps, litellm: LiteLLMClient) -> tuple[dic
     served = await _served(litellm)
     if served is None:
         raise HTTPException(502, "LiteLLM did not say which models it has. Try again later")
-    rule = body.model_dump(include={"text", "media"})
-    if wrong := what_is_wrong(model, **rule, known=models_of(served)):
+    rule = body.model_dump(include=set(Steps.model_fields))
+    if wrong := what_is_wrong(model, rule["text"], rule["media"], models_of(served)):
         raise HTTPException(400, wrong)
     return rule, served
 
@@ -64,12 +73,13 @@ async def _shown(db: AsyncSession, litellm_db: AsyncSession, model: str, served:
         and {
             "text": rule.text_steps,
             "media": rule.media_steps,
+            "count_on_server": rule.count_on_server,
             "updated_by": rule.updated_by,
             "updated_at": rule.updated_at.isoformat(),
         },
         "called_by": await rules_that_call(db, model),
         "models": None if served is None else models_of(served),
-        "cautions": await cautions(litellm_db, model, rule.text_steps, rule.media_steps, served)
+        "cautions": await cautions(litellm_db, model, rule.text_steps, rule.media_steps, served, rule.count_on_server)
         if rule and served is not None
         else [],
     }
@@ -94,9 +104,13 @@ async def check(
     litellm_db: AsyncSession = Depends(get_litellm_db),
     litellm: LiteLLMClient = Depends(get_litellm_client),
 ) -> dict:
-    """What to mind about a rule before it is saved."""
+    """What to mind about a rule before it is saved. Only now the model server is asked whether it counts."""
     rule, served = await _checked(model, body, litellm)
-    return {"cautions": await cautions(litellm_db, model, **rule, served=served)}
+    found = await cautions(litellm_db, model, **rule, served=served)
+    places = where_to_count(model, served) if body.count_on_server else []
+    if places and not await some_server_counts(places):
+        found.append({"kind": "not_counted", "model": model})
+    return {"cautions": found}
 
 
 @router.put("")
@@ -118,7 +132,8 @@ async def save(
                 if now
                 else "Somebody has removed this rule meanwhile",
             )
-    values = {"text_steps": rule["text"], "media_steps": rule["media"], "updated_by": admin.user_id}
+    values = {"text_steps": rule["text"], "media_steps": rule["media"], "count_on_server": rule["count_on_server"]}
+    values["updated_by"] = admin.user_id
     values["updated_at"] = func.clock_timestamp()
     await db.execute(
         insert(Rule).values(model=model, **values).on_conflict_do_update(index_elements=[Rule.model], set_=values)
