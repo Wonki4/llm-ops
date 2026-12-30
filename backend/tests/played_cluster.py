@@ -27,7 +27,8 @@ class PlayedCluster:
         self.nodes, self.pods, self.services, self.ingresses, self.deployments = [], [], [], [], []
         self.denied = set()  # "pods" (all namespaces), "pods/ns" or "nodes"
         self.broken = {}  # the same names, with the status they answer
-        self.wait = 0.0
+        self.wait = 0.0  # until an answer begins
+        self.drip = 0.0  # from its beginning to its end
         self.asked = []  # (kind, namespace, query)
         self.url = ""
 
@@ -133,7 +134,13 @@ class PlayedCluster:
         end = start + int(request.query.get("limit") or len(items) or 1)
         more = {"continue": str(end)} if end < len(items) else {}
         body = json.dumps({"metadata": more, "items": items[start:end]})
-        return web.Response(body=body.encode(), content_type="application/json")
+        response = web.StreamResponse(headers={"Content-Type": "application/json"})
+        await response.prepare(request)
+        if self.drip:
+            await response.write(body[:1].encode())
+            await asyncio.sleep(self.drip)
+        await response.write(body[1 if self.drip else 0:].encode())
+        return response
 
     def client(self) -> K8sClient:
         config = {

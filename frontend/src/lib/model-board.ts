@@ -24,7 +24,7 @@ export type FallbackKind = "error" | "context" | "policy";
 export type Fallback = { kind: FallbackKind; to: string[] };
 export type Model = {
   name: string; listed: boolean; units: string[]; providers: string[]; unknown: number; addresses: string[]; dead: boolean;
-  same_address: number; fallbacks: Fallback[];
+  same_address: number; routers_down: string[]; fallbacks: Fallback[];
 };
 type Step = { up_to: number | null; model: string };
 /** A name that is answered by another model: an alias has `to`, a rule has `text`. */
@@ -35,7 +35,7 @@ export type Group = {
   folded: { called: string[]; models: string[]; units: string[] };
 };
 export type Problem = {
-  kind: "no_ready" | PodTrouble | "dead_address" | "missing_model" | "no_name";
+  kind: "no_ready" | "no_router" | PodTrouble | "dead_address" | "missing_model" | "no_name";
   item: string | null; name: string | null; more: number; count: number;
   target: string | null; via: "rule" | "alias" | "fallback" | null; group: string | null;
 };

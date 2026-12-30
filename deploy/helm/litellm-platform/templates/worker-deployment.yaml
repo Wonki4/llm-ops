@@ -40,6 +40,9 @@ spec:
               value: {{ default (printf "http://%s:4000" (include "litellm-platform.litellmService" .)) (index .Values.backend.env "APP_LITELLM_BASE_URL") | quote }}
             - name: APP_LITELLM_ADMIN_API_KEY
               value: {{ index .Values.backend.env "APP_LITELLM_ADMIN_API_KEY" | quote }}
+            # The kubeconfigs of registered clusters are encrypted with it.
+            - name: APP_SESSION_SECRET_KEY
+              value: {{ index .Values.backend.env "APP_SESSION_SECRET_KEY" | quote }}
             - name: APP_KEYCLOAK_SSL_VERIFY
               value: {{ index .Values.backend.env "APP_KEYCLOAK_SSL_VERIFY" | quote }}
           resources:

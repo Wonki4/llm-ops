@@ -52,7 +52,7 @@ class Cluster:
 
 
 def merge(reads: list[Read], now: datetime) -> tuple[list[Cluster], dict[str, str]]:
-    """Clusters that share a node are one: it was registered twice, or the portal's own kubeconfig is for it too.
+    """Clusters that share a node or an address are one: registered twice, or the portal's own kubeconfig is for it too.
 
     The second value tells for each source which cluster stands for it. One that was never read stands for itself.
     """

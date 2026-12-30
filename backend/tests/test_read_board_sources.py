@@ -157,13 +157,22 @@ async def test_aliases_and_fallbacks_in_every_form_litellm_has(sessions, litellm
     assert SECRET not in json.dumps(data)
 
 
-@pytest.mark.parametrize("status", [404, 500])
-async def test_a_litellm_that_does_not_tell_its_settings_still_has_models(sessions, litellm, status, caplog):
-    litellm.status["/router/settings"] = status
+async def test_an_old_litellm_that_has_no_settings_to_tell_still_has_models(sessions, litellm, caplog):
+    litellm.status["/router/settings"] = 404
     await job.read_once()
     row = (await stored(sessions))["litellm"]
     assert len(row.data["models"]) == 1 and row.data["aliases"] == {} and row.data["fallbacks"] == []
     assert row.error is None and SECRET not in caplog.text
+
+
+async def test_when_the_settings_fail_the_aliases_stay(sessions, litellm):
+    litellm.router["model_group_alias"] = {"chat": "glm"}
+    await job.read_once()
+    await later(sessions)
+    litellm.status["/router/settings"] = 500
+    await job.read_once()
+    row = (await stored(sessions))["litellm"]
+    assert row.data["aliases"] == {"chat": "glm"} and row.error == "HTTP 500"
 
 
 # ─── Clusters ───────────────────────────────────────────────
@@ -222,6 +231,20 @@ async def test_what_fails_or_is_slow_keeps_its_data(sessions, litellm, clusters,
         assert after[source].data == before[source].data and after[source].seen_at == before[source].seen_at
     assert after[str(good.id)].error is None and after[str(good.id)].data["pools"][0]["total"] == 16
     assert SECRET not in caplog.text
+
+
+async def test_answers_that_come_slowly_hold_up_only_their_own_cluster(sessions, litellm, clusters, monkeypatch):
+    slow = [await clusters(f"slow-{n}") for n in range(3)]
+    good = await clusters("good")
+    for played in (*slow, good):
+        played.node("n")
+    for played in slow:
+        played.drip = 5
+    good.wait = 0.1  # the others are on their way
+    monkeypatch.setattr(job, "_PATIENCE", 1)
+    await job.read_once()
+    rows = await stored(sessions)
+    assert [rows[str(played.id)].error for played in (*slow, good)] == ["timeout"] * 3 + [None]
 
 
 async def test_the_row_of_a_removed_cluster_goes_and_does_not_come_back(sessions, litellm, clusters):

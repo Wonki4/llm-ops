@@ -4105,7 +4105,7 @@
       "routes": "연결 경로"
     },
     "readAt": "{time}에 읽은 상태",
-    "firstReading": "처음 읽는 중입니다. 1분 안에 나옵니다.",
+    "firstReading": "처음 읽는 중입니다. 1분이 지나도 그대로이면 워커가 돌고 있는지 확인해 주세요.",
     "lateSince": "{name}: {time} 뒤로 읽지 못하고 있습니다. 그때의 상태입니다.",
     "neverRead": "{name}: 아직 한 번도 읽지 못했습니다.",
     "search": "모델, 배포 이름 검색",
@@ -4152,6 +4152,7 @@
     },
     "problem": {
       "no_ready": "답할 Pod가 없음",
+      "no_router": "라우터 {target}에 준비된 Pod가 없음",
       "waiting": "Pod {count, number}개가 자리를 기다림",
       "crash": "Pod {count, number}개가 계속 다시 시작됨",
       "image": "Pod {count, number}개가 이미지를 받지 못함",

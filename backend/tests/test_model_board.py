@@ -79,7 +79,7 @@ def deployment(name, *, mid=None, cluster=None, ns="serving", replicas=1, **more
     fields = dict(
         id=uuid.uuid4(), model_name=name, litellm_model_id=mid, cluster_id=cluster, namespace=ns, replicas=replicas,
         validation_state=None, serving_mode="aggregated", legacy_names=False, router=None, router_stack_id=None,
-        router_cutover_pending=False,
+        router_cutover_pending=False, litellm_wanted=False, updated_at=NOW - timedelta(days=1),
     )
     return SimpleNamespace(**fields | more)
 
@@ -230,7 +230,7 @@ def test_a_router_leads_to_the_servers_it_picks_and_prefill_and_decode_are_one()
         a.runs(f"glm-dep-{short}", ready * 8, labels=pool | {"llm-ops/pd-role": role, "llm-d.ai/role": role},
                ready=ready, desired=ready + 1, service=False, waiting=1)
         a.runs(f"other-{role}", 8, labels={"app": "other", "llm-d.ai/role": role}, service=False)
-    a.serves("glm-epp", selector={"app": "epp"}, host="glm.test")
+    a.runs("glm-epp", 0, engine=None, labels={"app": "epp"}, host="glm.test")
     a.serves("other", selector={"app": "other"})
     a.runs("alone-decode", 8, labels={"app": "alone", "llm-d.ai/role": "decode"})
     dep = deployment("glm", cluster="a", serving_mode="pd")
@@ -245,6 +245,53 @@ def test_a_router_leads_to_the_servers_it_picks_and_prefill_and_decode_are_one()
     assert glm["waiting"] == {f"a|{H200}": 2} and glm["id"] == "a/serving/glm-dep-dc"
     assert problems(result) == [("waiting", "glm", 2)]
     assert units["alone-decode"]["roles"] == []
+
+
+def test_a_router_without_a_ready_pod_is_told_for_the_models_behind_it():
+    def of(ready, forbidden=(), seen=NOW, service=True):
+        a = Cluster(seen=seen)
+        a.runs("glm-dep", 8, labels={"m": "glm"}, service=False)
+        a.runs("glm-epp", 0, engine=None, labels={"app": "epp"}, ready=ready, desired=1, service=service, crash=1)
+        a.ns("serving")["paths"].append(["glm-ing", "glm.test", "/", "Prefix", "glm-epp"])
+        a.ns("serving")["unavailable"] = list(forbidden)
+        lite = litellm(model("glm", "http://glm.test/v1"), model("glm-lora", "http://glm.test/v1"))
+        return board(lite, a, stacks=[stack("glm", {"m": "glm"}, cluster="a")])
+
+    down = of(0)
+    problem, = down["problems"]
+    assert (problem["kind"], problem["item"], problem["name"], problem["more"], problem["target"]) == (
+        "no_router", "model:glm", "glm", 1, "glm-epp")
+    assert names(down) == [([], ["glm", "glm-lora"], ["glm-dep"])]
+    assert problems(of(0, service=False)) == [("no_router", "glm", 0)]
+    for fine in (of(1), of(0, ["Pod"]), of(0, seen=NOW - timedelta(hours=1))):
+        assert fine["problems"] == []
+
+
+def test_a_service_for_one_pod_of_a_set_leads_to_the_set():
+    a = Cluster()
+    a.runs("ds", 16, kind="StatefulSet", ready=2, service=False)
+    a.runs("other", 8, kind="StatefulSet", labels={"app": "ds"}, service=False)
+    a.serves("by-name", selector={"statefulset.kubernetes.io/pod-name": "ds-0"})
+    a.serves("by-number", selector={"app": "ds", "apps.kubernetes.io/pod-index": "0"})
+    result = board(litellm(model("one", at("by-name")), model("two", at("by-number"))), a)
+    assert result["problems"] == []
+    group, = result["groups"]
+    assert {m["name"]: m["units"] for m in group["models"]} == {
+        "one": ["a/serving/ds"], "two": ["a/serving/ds", "a/serving/other"]}
+
+
+def test_owners_with_the_same_name_are_not_confused():
+    a = Cluster()
+    a.runs("glm", 8, ready=1, labels={"app": "new"}, service=False)
+    a.runs("glm", 8, ready=0, desired=1, labels={"app": "old"}, kind="StatefulSet", service=False)
+    a.serves("glm", selector={"app": "old"})
+    a.runs("lost", 8)
+    lost = deployment("lost", mid="id-lost", cluster="a")
+    lite = litellm(model("glm", at("glm")), model("lost", "http://lb.test"))
+    result = board(lite, a, deployments=[lost])
+    assert ("no_ready", "glm", 0) in problems(result)
+    unit = next(u for g in result["groups"] for u in g["units"] if u["deployment_id"] == str(lost.id))
+    assert unit["gone"] and ("no_ready", "lost", 0) in problems(result)
 
 
 def test_the_same_address_in_two_clusters_leads_to_both_without_a_warning():
@@ -427,6 +474,40 @@ def test_a_name_that_leads_to_a_model_litellm_does_not_have():
     assert result["problems"][-1]["group"] is None
 
 
+def test_an_alias_is_followed_once_and_never_lost():
+    aliases = {"best": "glm", "chat": "best", "by-id": "id-1"}
+    lite = litellm(model("glm", mid="id-1", provider="OpenAI"), aliases=aliases)
+    result = board(lite)
+    assert [(p["kind"], p["name"], p["target"], p["via"]) for p in result["problems"]] == [
+        ("missing_model", "chat", "best", "alias")]
+    assert sorted(names(result)) == [(["best", "by-id"], ["glm"], []), (["chat"], [], [])]
+
+
+def test_a_server_may_be_behind_an_address_nobody_can_follow():
+    a = Cluster()
+    a.runs("llama")
+    known = [model("gpt", provider="OpenAI"), model("typo", at("typo"))]
+    assert ("no_name", "llama", 8) in problems(board(litellm(*known), a))
+    result = board(litellm(*known, model("balanced", "https://lb.test/v1")), a)
+    assert problems(result) == [("dead_address", "typo", 0)]
+    assert [u["name"] for u in result["folded"]["unlinked"]] == ["llama"]
+
+
+def test_a_server_that_is_being_registered_will_have_its_name():
+    def of(**more):
+        a = Cluster()
+        a.runs("glm-dep", 8)
+        dep = deployment("glm", cluster="a", **more)
+        return problems(board(litellm(model("gpt", provider="OpenAI")), a, deployments=[dep]))
+
+    nameless = [("no_name", "glm", 8)]
+    assert of() == nameless
+    assert of(litellm_wanted=True) == []
+    # Registered after LiteLLM was read, or its entry was removed there since.
+    assert of(litellm_wanted=True, mid="id-new", updated_at=NOW) == []
+    assert of(litellm_wanted=True, mid="id-lost") == nameless
+
+
 def test_a_model_server_nobody_can_call():
     a = Cluster()
     a.runs("old-llama", 8)
@@ -442,11 +523,16 @@ def test_a_model_server_nobody_can_call():
     a.runs("dark", 8, "forbidden")
     a.ns("forbidden")["unavailable"] = ["Ingress"]
     lite = litellm(model("routed", at("nginx", "routed")), model("elsewhere", at("elsewhere", "external-name")))
-    result = board(lite, a, deployments=[deployment("tried", cluster="a", validation_state="candidate")])
+    a.runs("over-dep", 8, labels={"llm-ops/managed-by": "llm-ops-portal"})
+    tried = [deployment("tried", cluster="a", validation_state="candidate"),
+             deployment("over", cluster="a", validation_state="retired")]
+    result = board(lite, a, deployments=tried)
     assert [(p["kind"], p["name"], p["count"]) for p in result["problems"]] == [("no_name", "old-llama", 8)]
     assert names(result) == [([], [], ["old-llama"])]
     assert {u["name"] for u in result["folded"]["unlinked"]} == {
-        "idle", "starting", "tried", "bench", "clone", "behind", "behind-2", "dark"}
+        "idle", "starting", "tried", "bench", "clone", "behind", "behind-2", "dark", "over-dep"}
+    # "clone" may belong to another portal.
+    assert {u["name"] for u in result["folded"]["unlinked"] if u["temporary"]} == {"tried", "bench", "over-dep"}
     assert singles(result) == ["elsewhere", "routed"]
 
 

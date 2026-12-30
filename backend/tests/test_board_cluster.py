@@ -25,7 +25,7 @@ async def cluster():
 
 
 async def read(cluster, *namespaces, naming=NAMING):
-    return await read_cluster(cluster.client(), set(namespaces), naming, NOW, asyncio.Semaphore(2))
+    return await read_cluster(cluster.client(), set(namespaces), naming, NOW, asyncio.Lock())
 
 
 def workload(data, name):
@@ -55,7 +55,7 @@ async def test_gpus_are_counted_per_type_with_what_one_node_still_has(cluster):
     ]
     assert workload(data, "glm")["gpus"] == {H200: 12}
     assert workload(data, "ending")["gpus"] == {H200: 3}
-    assert not data["partial"] and len(data["uids"]) == 5
+    assert not data["partial"] and len(data["uids"]) == 6
 
 
 async def test_what_is_left_on_a_closed_or_broken_node_cannot_be_used(cluster):
@@ -69,7 +69,7 @@ async def test_what_is_left_on_a_closed_or_broken_node_cannot_be_used(cluster):
 
 async def test_a_type_has_the_name_of_its_profile_and_other_resources_are_apart(cluster):
     mig = "nvidia.com/mig-1g.5gb"
-    naming = GpuNaming("gpu", (("gpu", "nv-h200", "H200"), ("zone", "z1", "Z")), (GPU, mig))
+    naming = GpuNaming("gpu", (("gpu", "nv-h200", GPU, "H200"), ("zone", "z1", GPU, "Z")), (GPU, mig))
     cluster.node("a", label=None, gpu="nv-h200")
     cluster.node("b", label=None, gpu="raw-value")
     cluster.node("c", label=None, zone="z1")
@@ -80,6 +80,20 @@ async def test_a_type_has_the_name_of_its_profile_and_other_resources_are_apart(
     assert [(p["type"], p["resource"], p["total"], p["free"]) for p in data["pools"]] == [
         ("H200", GPU, 8, 8), ("H200", mig, 7, 6), ("Z", GPU, 8, 8), ("raw-value", GPU, 8, 8), (None, GPU, 8, 8),
     ]
+
+
+async def test_profiles_of_one_label_differ_by_their_resource(cluster):
+    mig = "nvidia.com/mig-1g.5gb"
+    profiles = (("gpu-type", "H200", mig, "H200 MIG"), ("gpu-type", "H200", GPU, "H200 whole"))
+    naming = GpuNaming("gpu-type", profiles, (GPU, mig))
+    cluster.node("a")
+    cluster.node("b", 7, resource=mig)
+    cluster.serve("glm", nodes=["a"], gpus=8)
+    cluster.pod("waits", gpus=1, resource=mig, reason="Unschedulable", selector={"gpu-type": "H200"})
+    data = await read(cluster, naming=naming)
+    assert [(p["type"], p["resource"]) for p in data["pools"]] == [("H200 MIG", mig), ("H200 whole", GPU)]
+    assert workload(data, "glm")["gpus"] == {f"H200 whole|{GPU}": 8}
+    assert workload(data, "waits")["waiting"] == {f"H200 MIG|{mig}": 1}
 
 
 async def test_a_pod_holds_the_most_that_its_containers_need_at_once(cluster):
@@ -132,6 +146,19 @@ async def test_other_owners_keep_their_name_and_a_job_is_no_server(cluster):
         "batch": ("Job", None, [{}], 1),
         "alone": ("Pod", None, [{}], 1),
     }
+
+
+async def test_the_leader_and_the_workers_of_a_server_on_many_nodes_are_one(cluster):
+    cluster.node("a", 64)
+    lws = "leaderworkerset.sigs.k8s.io"
+    for group in "01":
+        for n, (pod, owner) in enumerate(((f"ds-{group}", "ds"), (f"ds-{group}-1", f"ds-{group}"))):
+            own = {f"{lws}/name": "ds", f"{lws}/group-index": group, f"{lws}/worker-index": str(n), "app": "ds"}
+            cluster.pod(pod, node="a", gpus=8, labels=own, owner=("StatefulSet", owner), image="vllm:1")
+    data = await read(cluster)
+    server, = data["workloads"]
+    assert (server["name"], server["kind"], server["ready"], server["desired"]) == ("ds", "LeaderWorkerSet", 4, 4)
+    assert server["gpus"] == {H200: 32} and server["labels"] == [{f"{lws}/name": "ds", "app": "ds"}]
 
 
 async def test_only_what_the_board_can_need_is_kept(cluster):
@@ -233,7 +260,7 @@ async def test_without_the_right_to_see_nodes_the_types_are_not_known(cluster):
     cluster.serve("glm", nodes=["a"], gpus=2)
     cluster.denied = {"nodes"}
     data = await read(cluster)
-    assert data["partial"] and data["pools"] == [] and data["uids"] == []
+    assert data["partial"] and data["pools"] == []
     assert workload(data, "glm")["gpus"] == {f"|{GPU}": 2}
 
 
@@ -255,11 +282,9 @@ async def test_any_other_answer_fails_the_whole_read(cluster):
         assert failed.value.status == status
 
 
-async def test_a_waiting_answer_keeps_no_place_from_others(cluster):
-    """Only a page that is in memory counts against the two that may be there at once."""
-    cluster.wait = 0.4
-    gate = asyncio.Semaphore(1)
-    slow = asyncio.create_task(read_cluster(cluster.client(), set(), NAMING, NOW, gate))
-    await asyncio.sleep(0.2)
-    assert not gate.locked()
-    await slow
+async def test_a_reading_names_its_api_server(cluster):
+    """So that a cluster is known again by an account that may not list nodes."""
+    cluster.node("a", uid="n1")
+    assert (await read(cluster))["uids"] == ["n1", cluster.url]
+    cluster.denied = {"nodes"}
+    assert (await read(cluster))["uids"] == [cluster.url]

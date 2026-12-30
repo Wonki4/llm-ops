@@ -1,8 +1,9 @@
 "use client";
 
-// Who holds the GPUs of one type in one cluster. A place is as large as the number of GPUs in it.
+// Who holds the GPUs of one type in one cluster. A place is as large as the number of GPUs in it. Where there is no room
+// for that, it is a list.
 
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { useTranslations } from "next-intl";
 
 import { Note } from "@/components/subject-limits";
@@ -33,22 +34,23 @@ export function GpuMap({ board, pool, group, onOpen }: { board: Board; pool: Poo
     <div className="space-y-3">
       <p className="pr-8 text-sm font-medium">{poolName(pool)} <span className="font-normal tabular-nums text-muted-foreground">{t("gpuCount", { count: pool.total ?? pool.used })}</span></p>
       {pool.partial && <Note>{t("partial")}</Note>}
-      <ul className="relative h-64 w-full">
+      <ul className="space-y-1 @2xl:relative @2xl:h-64 @2xl:space-y-0">
         {areas(tiles, 3).map(({ x, y, w, h, ...tile }) => {
           const onClick = open(tile);
           const Tag = onClick ? "button" : "div";
           const most = tile.key === "free" && pool.most_free !== null && t("map.most", { count: pool.most_free });
           const says = [text(tile), t("gpuCount", { count: tile.gpus }), most].filter(Boolean).join(", ");
           return (
-            <li key={tile.key} className="absolute p-0.5" style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` }}>
+            <li key={tile.key} style={{ "--x": `${x}%`, "--y": `${y}%`, "--w": `${w}%`, "--h": `${h}%` } as CSSProperties}
+              className="@2xl:absolute @2xl:top-(--y) @2xl:left-(--x) @2xl:h-(--h) @2xl:w-(--w) @2xl:p-0.5">
               <Tag {...(onClick && { type: "button", onClick, "aria-label": says, "aria-expanded": tile.units ? listed === tile.key : undefined })} title={says}
-                className={cn("flex size-full flex-col overflow-hidden rounded-md border p-2 text-left text-xs leading-tight",
+                className={cn("flex size-full flex-wrap justify-between gap-x-3 overflow-hidden rounded-md border p-2 text-left text-xs leading-tight @2xl:flex-col @2xl:flex-nowrap @2xl:justify-start",
                   !tile.unit && !tile.units ? "border-dashed text-muted-foreground"
                     : tile.unit && mine.has(tile.unit.id) ? "border-2 border-primary bg-primary/15"
                     : "bg-muted hover:border-foreground/40")}>
                 <span className="font-medium wrap-anywhere">{text(tile)}</span>
                 <span className="tabular-nums">{t("count", { count: tile.gpus })}</span>
-                {most && <span>{most}</span>}
+                {most && <span className="w-full">{most}</span>}
               </Tag>
             </li>
           );

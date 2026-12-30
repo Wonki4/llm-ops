@@ -36,7 +36,6 @@ logger = logging.getLogger(__name__)
 
 _PATIENCE = 20  # seconds for one source
 _AGAIN = timedelta(seconds=50)  # less than a turn, so that a turn that starts a little early is not skipped
-_PAGES = 2  # in memory at once, over all clusters
 _FALLBACKS = {"error": "fallbacks", "context": "context_window_fallbacks", "policy": "content_policy_fallbacks"}
 
 
@@ -80,8 +79,10 @@ async def read_litellm(client: LiteLLMClient) -> dict:
             })
     try:
         names = await client.get_router_names()
-    except httpx.HTTPStatusError as exc:  # an old LiteLLM has no such address
-        logger.info("LiteLLM does not tell its aliases and fallbacks (HTTP %s)", exc.response.status_code)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 404:
+            raise
+        logger.info("This LiteLLM is too old to tell its aliases and fallbacks")
         names = {}
     aliases = {alias: _model_of(target) for alias, target in (names.get("model_group_alias") or {}).items()}
     return {
@@ -102,7 +103,7 @@ async def _clusters(db) -> list[_Cluster]:
         of = profiles[row and row.id]
         return _Cluster(str(row.id) if row else DEFAULT, row, GpuNaming(
             key,
-            tuple((profile_label_key(p, key), p.label_value, p.name) for p in of),
+            tuple((profile_label_key(p, key), p.label_value, p.gpu_resource_key, p.name) for p in of),
             tuple(sorted({DEFAULT_GPU_RESOURCE_KEY, *(p.gpu_resource_key for p in of)})),
         ), {(row and row.namespace) or settings.k8s_default_namespace})
 
@@ -156,12 +157,12 @@ async def read_once() -> None:
         clusters = await _clusters(db)
         await db.execute(delete(Source).where(Source.source.not_in([LITELLM, *(c.source for c in clusters)])))
         await db.commit()
-    pages = asyncio.Semaphore(_PAGES)
+    turn = asyncio.Lock()
 
     def reads(cluster: _Cluster):
         async def read() -> dict:
             now = datetime.now(UTC)
-            return await read_cluster(_client_of(cluster.row), cluster.namespaces, cluster.naming, now, pages)
+            return await read_cluster(_client_of(cluster.row), cluster.namespaces, cluster.naming, now, turn)
 
         return read
 

@@ -4105,7 +4105,7 @@
       "routes": "Routes"
     },
     "readAt": "As of {time}",
-    "firstReading": "Reading for the first time. It will be here within a minute.",
+    "firstReading": "Reading for the first time. If nothing changes within a minute, check that the worker is running.",
     "lateSince": "{name}: could not be read since {time}. This is how it was then.",
     "neverRead": "{name}: could not be read yet.",
     "search": "Search models and deployments",
@@ -4152,6 +4152,7 @@
     },
     "problem": {
       "no_ready": "No pod can answer",
+      "no_router": "Router {target} has no ready pod",
       "waiting": "{count, plural, one {# pod waits} other {# pods wait}} for a place",
       "crash": "{count, plural, one {# pod keeps} other {# pods keep}} restarting",
       "image": "{count, plural, one {# pod} other {# pods}} cannot pull the image",

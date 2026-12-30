@@ -21,17 +21,19 @@ logger = logging.getLogger(__name__)
 
 PAGE = 200  # items. Larger ones hold up the other jobs of the worker while they are parsed
 _ASKED_AT_ONCE = 8  # lists of single namespaces, per cluster
-_ANSWER = 15  # seconds until an answer begins
-_BODY = 5  # seconds for a page, while it keeps its place from others
+_PAGES = 2  # in memory at once, per cluster
+_ANSWER = 15  # seconds
 _ENDED = ("Succeeded", "Failed")
 _ACTIVE = "status.phase!=Succeeded,status.phase!=Failed"
 _TOO_LONG = timedelta(minutes=30)  # to get ready, large models included
 _SHOWN, _MESSAGE = 5, 400  # pods per trouble, characters per message
-# Labels that differ between the pods of one owner, or between its revisions only by a hash. No selector uses them.
+POD_NAME = "statefulset.kubernetes.io/pod-name"
+_LWS = "leaderworkerset.sigs.k8s.io"
+# Labels that differ between the pods of one owner, or between its revisions only by a hash.
 _PER_POD = {
-    "pod-template-hash", "controller-revision-hash", "statefulset.kubernetes.io/pod-name",
-    "apps.kubernetes.io/pod-index", "job-name", "controller-uid", "batch.kubernetes.io/job-name",
-    "batch.kubernetes.io/controller-uid",
+    "pod-template-hash", "controller-revision-hash", POD_NAME, "apps.kubernetes.io/pod-index",
+    "job-name", "controller-uid", "batch.kubernetes.io/job-name", "batch.kubernetes.io/controller-uid",
+    *(f"{_LWS}/{of}" for of in ("group-index", "group-key", "worker-index", "template-revision-hash")),
 }
 _REASONS = {"CrashLoopBackOff": "crash", "ImagePullBackOff": "image", "ErrImagePull": "image"}
 
@@ -41,11 +43,17 @@ class GpuNaming:
     """How the GPUs of a cluster are called: by profile, else by the value of the cluster's label."""
 
     label_key: str
-    names: tuple[tuple[str, str, str], ...]  # label key, label value, name of the profile
+    names: tuple[tuple[str, str, str, str], ...]  # label key, label value, resource, name of the profile
     resources: tuple[str, ...]
 
-    def type_of(self, labels: dict) -> str | None:
-        return next((name for key, value, name in self.names if labels.get(key) == value), labels.get(self.label_key))
+    def type_of(self, labels: dict, resource: str) -> str | None:
+        fit = {of == resource: name for key, value, of, name in reversed(self.names) if labels.get(key) == value}
+        return fit.get(True) or fit.get(False) or labels.get(self.label_key)
+
+
+def shared_labels(labels: dict) -> dict:
+    """Without those that tell the pods of one owner apart."""
+    return {k: v for k, v in labels.items() if k not in _PER_POD}
 
 
 def pool_key(type_: str | None, resource: str) -> str:
@@ -77,7 +85,12 @@ def _is_ready(status: dict) -> bool:
 
 
 def _owner(meta: dict) -> tuple[str, str]:
-    """A ReplicaSet is named after its Deployment and the hash of the revision, so it need not be asked for."""
+    """A ReplicaSet is named after its Deployment and the hash of the revision, so it need not be asked for.
+
+    A server on many nodes has a StatefulSet of its own for the workers of each leader. Only together they answer.
+    """
+    if name := (meta.get("labels") or {}).get(f"{_LWS}/name"):
+        return "LeaderWorkerSet", name
     ref = next((r for r in meta.get("ownerReferences") or [] if r.get("controller")), None)
     if ref is None:
         return "Pod", meta["name"]
@@ -105,10 +118,10 @@ def _trouble(pod: dict, now: datetime) -> tuple[str, str] | None:
 
 
 class _Reader:
-    def __init__(self, naming: GpuNaming, now: datetime, gate: asyncio.Semaphore):
-        self.naming, self.now, self.gate = naming, now, gate
+    def __init__(self, naming: GpuNaming, now: datetime, turn: asyncio.Lock):
+        self.naming, self.now, self.turn, self.gate = naming, now, turn, asyncio.Semaphore(_PAGES)
         self.uids: list[str] = []
-        self.type_of_node: dict[str, str | None] = {}
+        self.type_of_node: dict[tuple[str, str], str | None] = {}  # by node and resource
         self.nodes: list[tuple[str, str, int, bool]] = []  # name, resource, GPUs, takes new pods
         self.held: dict[tuple[str, str], int] = defaultdict(int)  # by node and resource
         self.workloads: dict[tuple[str, str, str], dict] = {}
@@ -122,21 +135,24 @@ class _Reader:
             async with response:
                 if response.status != 200:
                     raise ApiException(status=response.status, reason=response.reason)
-                async with self.gate, asyncio.timeout(_BODY):
-                    page = json.loads(await response.read())
-                    for item in page.get("items") or []:
-                        take(item)
-                    more = (page.get("metadata") or {}).get("continue")
-                    del page
+                async with self.gate:
+                    body = await response.read()
+                    async with self.turn:
+                        page = json.loads(body)
+                        for item in page.get("items") or []:
+                            take(item)
+                        more = (page.get("metadata") or {}).get("continue")
+                        del body, page
+                        await asyncio.sleep(0)  # so that pages that came together do not hold up the other jobs
             if not more:
                 return
 
     def take_node(self, node: dict) -> None:
         meta, status = node["metadata"], node.get("status") or {}
         self.uids.append(meta["uid"])
-        self.type_of_node[meta["name"]] = self.naming.type_of(meta.get("labels") or {})
         usable = _is_ready(status) and not (node.get("spec") or {}).get("unschedulable")
         for resource in self.naming.resources:
+            self.type_of_node[meta["name"], resource] = self.naming.type_of(meta.get("labels") or {}, resource)
             if gpus := _quantity_int((status.get("allocatable") or {}).get(resource)):
                 self.nodes.append((meta["name"], resource, gpus, usable))
 
@@ -148,7 +164,7 @@ class _Reader:
 
     def _describe(self, of: dict, labels: dict, spec: dict) -> dict[str, int]:
         """What pods of one owner have in common. A job that runs an engine serves nobody."""
-        labels = {k: v for k, v in labels.items() if k not in _PER_POD}
+        labels = shared_labels(labels)
         if labels not in of["labels"]:
             of["labels"].append(labels)
         if of["kind"] != "Job" and not of["engine"]:
@@ -166,7 +182,7 @@ class _Reader:
         gpus = self._describe(of, meta.get("labels") or {}, spec)
         node = spec.get("nodeName")
         for resource, n in gpus.items() if node else ():  # a pod that ends holds its GPUs until it is gone
-            key = pool_key(self.type_of_node.get(node), resource)
+            key = pool_key(self.type_of_node.get((node, resource)), resource)
             of["gpus"][key] = of["gpus"].get(key, 0) + n
             self.held[node, resource] += n
         if meta.get("deletionTimestamp"):
@@ -181,7 +197,7 @@ class _Reader:
         if len(seen["pods"]) < _SHOWN:
             seen["pods"].append({"name": meta["name"], "message": message[:_MESSAGE]})
         for resource in gpus if kind == "waiting" else ():
-            key = pool_key(self.naming.type_of(spec.get("nodeSelector") or {}), resource)
+            key = pool_key(self.naming.type_of(spec.get("nodeSelector") or {}, resource), resource)
             of["waiting"][key] = of["waiting"].get(key, 0) + 1
 
     def take_deployment(self, deployment: dict) -> None:
@@ -194,8 +210,9 @@ class _Reader:
     def pools(self, partial: bool) -> list[dict]:
         found: dict[tuple, dict] = {}
         for name, resource, gpus, usable in self.nodes:
-            of = found.setdefault((self.type_of_node[name], resource), {
-                "type": self.type_of_node[name], "resource": resource,
+            type_ = self.type_of_node[name, resource]
+            of = found.setdefault((type_, resource), {
+                "type": type_, "resource": resource,
                 "total": 0, "free": 0, "most_free": 0, "unusable": 0,
             })
             left = max(0, gpus - self.held[name, resource])
@@ -216,16 +233,17 @@ def _forbidden(exc: Exception) -> bool:
 
 
 async def read_cluster(
-    k8s: K8sClient, namespaces: set[str], naming: GpuNaming, now: datetime, gate: asyncio.Semaphore
+    k8s: K8sClient, namespaces: set[str], naming: GpuNaming, now: datetime, turn: asyncio.Lock
 ) -> dict:
-    """``namespaces`` are those the portal knows. ``gate`` is shared by all clusters that are read at the time."""
-    reader = _Reader(naming, now, gate)
+    """``namespaces`` are those the portal knows. ``turn`` is shared by all clusters that are read at the time."""
+    reader = _Reader(naming, now, turn)
     partial = False
     at_once = asyncio.Semaphore(_ASKED_AT_ONCE)
     unavailable: dict[str, list[str]] = defaultdict(list)
     routes: dict[str, dict] = {}
 
     async with await k8s._api_client() as api:
+        host = api.configuration.host
         core, net, apps = client.CoreV1Api(api), client.NetworkingV1Api(api), client.AppsV1Api(api)
 
         async def of_namespace(kind: str, ask, ns: str, take, **query) -> None:
@@ -286,7 +304,7 @@ async def read_cluster(
         if workload["desired"] is None:
             workload["desired"] = workload["pods"]
     return {
-        "uids": reader.uids,
+        "uids": [*reader.uids, host],  # what a cluster is known again by
         "partial": partial,
         "pools": reader.pools(partial),
         "namespaces": {ns: found | {"unavailable": sorted(unavailable[ns])} for ns, found in routes.items()},

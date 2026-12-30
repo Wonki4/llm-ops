@@ -6,12 +6,12 @@ A pure function of what the worker stored and what the portal knows. The screen 
 import re
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
+from app.services.board_cluster import POD_NAME, shared_labels
 from app.services.board_clusters import DEFAULT, LITELLM, Cluster, Read, merge, pools_of
 from app.services.input_rules import in_effect
-from app.services.llmd_links import selector_matches
 from app.services.llmd_manifests import llmd_service_name, stack_selector
 from app.services.model_deployment_manifests import LABEL_OWNER, PORTAL_OWNERS, k8s_resource_names
 from app.services.pd_serving import LABEL_PD_ROLE, LABEL_ROLE, ROLES
@@ -21,7 +21,7 @@ __all__ = ["DEFAULT", "LITELLM", "build_board", "service_address"]
 
 MOST = 6  # cells of a kind in a group, the one for the rest included
 _POD_TROUBLES = ("waiting", "crash", "image", "slow")
-KINDS = ("no_ready", *_POD_TROUBLES, "dead_address", "missing_model", "no_name")  # the worst first
+KINDS = ("no_ready", "no_router", *_POD_TROUBLES, "dead_address", "missing_model", "no_name")  # the worst first
 _BENCHMARK_SERVER = "llmops-bench-serving"  # label "app" of the servers that a benchmark starts for itself
 
 
@@ -85,12 +85,14 @@ class _Units:
     """The deployments of all clusters, and how to find them."""
 
     def __init__(self, clusters: list[Cluster], stands_for: dict[str, str], names: dict[str, str | None], deployments):
+        """``deployments`` with those that are being taken away again."""
         self.clusters = {c.id: c for c in clusters}
         self.stands_for, self.names = stands_for, names
         self.all: dict[str, dict] = {}
-        self.of_workload: dict[tuple[str, str, str], str] = {}  # cluster, namespace, name
+        self.of_workload: dict[tuple[str, str, str, str], str] = {}  # cluster, namespace, kind, name
         self.in_ns: dict[tuple[str, str], list[dict]] = defaultdict(list)
         self.of_deployment: dict[str, str] = {}
+        self.of_others: set[str] = set()  # a portal made them, but not this one, or it has forgotten them
         owner = {}
         for dep in deployments:
             place = self.cluster_id(dep.cluster_id), dep.namespace
@@ -109,7 +111,7 @@ class _Units:
         for workload in cluster.workloads.values():
             ns, name, role = workload["ns"], workload["name"], _role(workload)
             self.in_ns[cluster.id, ns].append(workload)
-            if dep := owner.get((cluster.id, ns, name)):
+            if (dep := owner.get((cluster.id, ns, name))) and dep.validation_state != "retired":
                 parts[ns, "portal", str(dep.id)].append((role, workload))
             elif role:
                 parts[ns, "pair", re.sub(rf"(^|-){role}(?=-|$)", "", name)].append((role, workload))
@@ -121,7 +123,8 @@ class _Units:
                 for _, workload in found:
                     parts[ns, workload["kind"], workload["name"]].append((None, workload))
         for (ns, kind, key), found in parts.items():
-            dep = owner.get((cluster.id, ns, found[0][1]["name"])) if kind == "portal" else None
+            made_for = owner.get((cluster.id, ns, found[0][1]["name"]))
+            dep = made_for if kind == "portal" else None
             if len(found) == 1:
                 found = [(None, found[0][1])]
             found.sort(key=lambda part: ROLES.index(part[0]) if part[0] else 0)
@@ -131,26 +134,35 @@ class _Units:
                 unit["deployment_id"] = str(dep.id)
                 self.of_deployment[str(dep.id)] = unit["id"]
             unit["temporary"] = (
-                dep.validation_state == "candidate" if dep
-                else any(one.get("app") == _BENCHMARK_SERVER or one.get(LABEL_OWNER) in PORTAL_OWNERS for one in labels)
+                made_for.validation_state in ("candidate", "retired") if made_for
+                else any(one.get("app") == _BENCHMARK_SERVER for one in labels)
             )
             if unit["id"] in self.all:  # two kinds of owner with the same name
                 unit["id"] += f"/{found[0][1]['kind']}"
             self.all[unit["id"]] = unit
+            if not made_for and any(one.get(LABEL_OWNER) in PORTAL_OWNERS for one in labels):
+                self.of_others.add(unit["id"])
             for _, workload in found:
-                self.of_workload.setdefault((cluster.id, ns, workload["name"]), unit["id"])
+                self.of_workload[cluster.id, ns, workload["kind"], workload["name"]] = unit["id"]
 
     def picked_by(self, cluster_id: str, ns: str, selector: dict) -> list[str]:
+        """A service for a single pod leads to the owner of the pod: more is not kept of it."""
+        owner, shared = selector.get(POD_NAME, "").rpartition("-")[0], shared_labels(selector)
+        if not owner and not shared:
+            return []
         found = {
-            self.of_workload[cluster_id, ns, w["name"]]: None
-            for w in self.in_ns[cluster_id, ns] if any(selector_matches(selector, one) for one in w["labels"])
+            self.of_workload[cluster_id, ns, w["kind"], w["name"]]: None
+            for w in self.in_ns[cluster_id, ns]
+            if owner in ("", w["name"]) and any(shared.items() <= one.items() for one in w["labels"])
         }
         return list(found)
 
     def recorded(self, name: str, registered, ns: str, desired: int | None, dep=None) -> str:
         """Where the portal says a model runs, whether or not its cluster has shown it."""
         cluster_id = self.cluster_id(registered)
-        found = self.of_deployment.get(str(dep.id)) if dep else self.of_workload.get((cluster_id, ns, name))
+        found = (
+            self.of_deployment.get(str(dep.id)) if dep else self.of_workload.get((cluster_id, ns, "Deployment", name))
+        )
         if found:
             return found
         cluster = self.clusters.get(cluster_id)
@@ -161,6 +173,8 @@ class _Units:
             "ready": 0 if gone else None, "desired": desired if desired is not None else (0 if gone else None),
             "deployment_id": str(dep.id) if dep else None,
         }
+        if dep:  # something else may have the name
+            unit["id"] = f"{cluster_id}/{ns}/portal/{dep.id}"
         self.all.setdefault(unit["id"], unit)
         return unit["id"]
 
@@ -185,7 +199,7 @@ class _Names:
         for entry in data["models"]:
             if entry["name"] not in self.aliases:  # LiteLLM may list an alias as a model of its own
                 self.entries[entry["name"]].append(entry)
-        self.ids = {entry["id"] for entry in data["models"]}
+        self.of_id = {entry["id"]: entry["name"] for entry in data["models"]}
         self.patterns = [
             (re.compile(".*".join(map(re.escape, name.split("*")))), name) for name in self.entries if "*" in name
         ]
@@ -201,11 +215,15 @@ class _Names:
         return next((self.entries[wild] for pattern, wild in self.patterns if pattern.fullmatch(name)), [])
 
     def answers(self, name: str) -> str:
-        """LiteLLM follows an alias once."""
-        return self.aliases.get(name, name)
+        """LiteLLM follows an alias once. It takes the id of an entry for a name, too."""
+        to = self.aliases.get(name, name)
+        return self.of_id.get(to, to)
 
     def has(self, name: str) -> bool:
-        return name in self.aliases or name in self.ids or bool(self.entries_of(name))
+        return name in self.aliases or self.is_model(name)
+
+    def is_model(self, name: str) -> bool:
+        return name in self.of_id or bool(self.entries_of(name))
 
 
 class _Routes:
@@ -216,18 +234,26 @@ class _Routes:
         self.indexes = _route_indexes({(c.id, ns): data for c in clusters for ns, data in c.namespaces.items()})
         self.stacks = {(units.cluster_id(s.cluster_id), s.namespace, llmd_service_name(s)): s for s in stacks}
         self.unknown_routers: set[tuple[str, str]] = set()  # where one may lead to servers without our seeing it
-        self.seen: dict[str, tuple[list[str], int]] = {}
+        self.seen: dict[str, tuple[list[str], int, list[str]]] = {}
 
-    def follow(self, base: str | None) -> tuple[list[str], int]:
-        """The deployments behind an address, and in how many places it exists."""
+    def follow(self, base: str | None) -> tuple[list[str], int, list[str]]:
+        """The deployments behind an address, in how many places it exists, and the routers there that do not answer."""
         if not base:
-            return [], 0
+            return [], 0, []
         if base not in self.seen:
             targets = _route_targets(_endpoint(base), *self.indexes)
             places = sorted({(cid, ns, service) for cid, ns, _, service, _ in targets})
             found = {unit: None for place in places for unit in self._behind(*place)}
-            self.seen[base] = list(found), len(places)
+            self.seen[base] = list(found), len(places), [place[2] for place in places if self._router_is_down(*place)]
         return self.seen[base]
+
+    def _router_is_down(self, cluster_id: str, ns: str, service: str) -> bool:
+        """The servers behind an llm-d stack are found without its router, but nobody reaches them without it."""
+        cluster = self.clusters[cluster_id]
+        if (cluster_id, ns, service) not in self.stacks or not cluster.tells(ns, "Pod", "Service"):
+            return False
+        routers = self.units.picked_by(cluster_id, ns, cluster.namespaces[ns]["services"].get(service) or {})
+        return not any(self.units.all[router]["ready"] for router in routers)
 
     def _behind(self, cluster_id: str, ns: str, service: str) -> list[str]:
         cluster, stack = self.clusters[cluster_id], self.stacks.get((cluster_id, ns, service))
@@ -247,10 +273,11 @@ class _Routes:
 
 
 def _model(name: str, names: _Names, routes: _Routes, records: dict[str, list[str]], dead) -> dict:
-    units, providers, nowhere, places = {}, set(), [], 1
+    units, providers, nowhere, places, down = {}, set(), [], 1, {}
     for entry in names.entries_of(name):
-        behind, at = routes.follow(entry["base"])
+        behind, at, routers = routes.follow(entry["base"])
         places = max(places, at)
+        down |= dict.fromkeys(routers)
         behind = [*behind, *records.get(entry["id"], [])]
         units |= dict.fromkeys(behind)
         if not behind and entry["provider"]:
@@ -266,6 +293,7 @@ def _model(name: str, names: _Names, routes: _Routes, records: dict[str, list[st
         "addresses": sorted({base for base in nowhere if base}),
         "dead": any(dead(base) for base in nowhere),
         "same_address": places,
+        "routers_down": list(down),
         "fallbacks": names.fallbacks.get(name, []),
     }
 
@@ -358,7 +386,10 @@ def _in_group(group: dict, can_be_nameless) -> list[dict]:
     units = {u["id"]: u for u in group["units"]}
     found = []
     silent: dict[tuple, list[str]] = defaultdict(list)
+    cut_off: dict[str, list[str]] = defaultdict(list)
     for model in group["models"]:
+        for router in model["routers_down"]:
+            cut_off[router].append(model["name"])
         if model["dead"]:
             found.append(_problem("dead_address", f"model:{model['name']}", model["name"]))
         behind = [_answers(units[u]) for u in model["units"]]
@@ -366,6 +397,8 @@ def _in_group(group: dict, can_be_nameless) -> list[dict]:
             silent[tuple(model["units"])].append(model["name"])
     for names in silent.values():
         found.append(_problem("no_ready", f"model:{names[0]}", names[0], more=len(names) - 1))
+    for router, names in cut_off.items():
+        found.append(_problem("no_router", f"model:{names[0]}", names[0], more=len(names) - 1, target=router))
     for unit in group["units"]:
         item = f"unit:{unit['id']}"
         if not unit["late"] and (group["models"] or unit["engine"]):
@@ -379,16 +412,16 @@ def _missing(names: _Names, rules: list) -> list[dict]:
     """Rules, aliases and fallbacks that lead to a model that is not there."""
     found = []
 
-    def look(name: str, targets: Iterable[str], via: str) -> None:
+    def look(name: str, targets: Iterable[str], via: str, has=names.has) -> None:
         item = None if name == "*" else f"{'called' if name in names.aliases else 'model'}:{name}"
         for target in dict.fromkeys(targets):
-            if not names.has(target):
+            if not has(target):
                 found.append(_problem("missing_model", item, None if name == "*" else name, target=target, via=via))
 
     for rule in rules:
         look(rule.model, (s["model"] for steps in (rule.text_steps, rule.media_steps) for s in steps or []), "rule")
     for alias, target in names.aliases.items():
-        look(alias, [target], "alias")
+        look(alias, [target], "alias", names.is_model)  # an alias of an alias is not followed
     for name, fallbacks in names.fallbacks.items():
         if name == "*" or name in names.aliases or name in names.entries:
             look(name, (target for one in fallbacks for target in one["to"]), "fallback")
@@ -404,8 +437,9 @@ def build_board(
 ) -> dict:
     """``rules``, ``deployments``, ``externals`` and ``stacks`` are rows of the portal's tables."""
     clusters, stands_for = merge(reads, now)
-    deployments = [d for d in deployments if d.validation_state != "retired"]
+    deployments = list(deployments)
     units = _Units(clusters, stands_for, {r.source: r.name for r in reads}, deployments)
+    deployments = [d for d in deployments if d.validation_state != "retired"]
     routes = _Routes(clusters, units, stacks)
     names = _Names(litellm.data or {"models": [], "aliases": {}, "fallbacks": []})
     sure = not litellm.late(now)
@@ -413,13 +447,19 @@ def build_board(
 
     records: dict[str, list[str]] = defaultdict(list)
     for dep in deployments:
-        if dep.litellm_model_id in names.ids:
+        if dep.litellm_model_id in names.of_id:
             unit = units.recorded(dep.model_name, dep.cluster_id, dep.namespace, dep.replicas, dep)
             records[dep.litellm_model_id].append(unit)
     for row in externals:
-        if row.litellm_model_id in names.ids:
+        if row.litellm_model_id in names.of_id:
             unit = units.recorded(row.deployment_name, row.cluster_id, row.namespace, None)
             records[row.litellm_model_id].append(unit)
+
+    # Those that LiteLLM is about to know, or knows since it was read. A reading takes less than a minute.
+    registering = {
+        str(d.id) for d in deployments if d.litellm_model_id not in names.of_id and (
+            d.updated_at > litellm.seen_at - timedelta(minutes=1) if d.litellm_model_id else d.litellm_wanted)
+    } if sure else set()
 
     all_told = {cluster.id for cluster in clusters} == set(stands_for.values()) and bool(clusters)
 
@@ -435,8 +475,8 @@ def build_board(
     def steps_of(steps: list[dict] | None) -> list[dict] | None:
         return steps and [{"up_to": s["up_to"], "model": names.answers(s["model"])} for s in steps]
 
-    for alias, target in names.aliases.items():
-        called[alias] = {"name": alias, "to": target, "text": None, "media": None}
+    for alias in names.aliases:
+        called[alias] = {"name": alias, "to": names.answers(alias), "text": None, "media": None}
     for rule in rules:
         if follows := in_effect(rule.model, rule.text_steps, rule.media_steps, known):
             text, media = steps_of(follows["text"]), steps_of(follows["media"])
@@ -447,6 +487,8 @@ def build_board(
     }
     wanted = [*names.entries, *(n for to in leads_to.values() for n in to if names.entries_of(n))]
     models = {name: _model(name, names, routes, records, dead) for name in dict.fromkeys(wanted)}
+    # An address that cannot be followed, as that of a load balancer, may lead to any server.
+    all_found = all(dead(base) for model in models.values() for base in model["addresses"])
 
     together = _Together()
     for name, targets in leads_to.items():
@@ -475,8 +517,10 @@ def build_board(
         """A server that holds GPUs and answers nobody. One that still starts will get its name when it is ready."""
         place = unit["cluster_id"], unit["ns"]
         return bool(
-            sure and unit["gpus"] and unit["ready"] and not unit["late"] and not unit["temporary"]
-            and place not in routes.unknown_routers and units.clusters[place[0]].tells(place[1], "Service", "Ingress")
+            sure and all_found and unit["gpus"] and unit["ready"] and not unit["late"] and not unit["temporary"]
+            and unit["id"] not in units.of_others and unit["deployment_id"] not in registering
+            and place not in routes.unknown_routers
+            and units.clusters[place[0]].tells(place[1], "Service", "Ingress")
         )
 
     missing = _missing(names, rules) if sure else []

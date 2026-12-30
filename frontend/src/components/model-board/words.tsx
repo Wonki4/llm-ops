@@ -25,7 +25,7 @@ export function usePoolName() {
 
 export function useProblemText() {
   const t = useTranslations("modelBoard.problem");
-  return ({ kind, count, target, via }: Problem) => (kind === "missing_model" ? t(`missing_${via!}`, { target: target! }) : t(kind, { count }));
+  return ({ kind, count, target, via }: Problem) => (kind === "missing_model" ? t(`missing_${via!}`, { target: target! }) : t(kind, { count, target: target ?? "" }));
 }
 
 export function ProblemLine({ problem }: { problem: Problem }) {
