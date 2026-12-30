@@ -26,6 +26,20 @@ def models_of(rows: list[dict]) -> list[str]:
     return sorted({row["model_name"] for row in rows if "*" not in row["model_name"]})
 
 
+def most_input(rows: list[dict]) -> dict[str, int]:
+    """How many tokens of input each model takes, where LiteLLM knows it. A name may have several entries."""
+    found = {}
+    for row in rows:
+        name = row["model_name"]
+        try:
+            most = int((row.get("model_info") or {}).get("max_input_tokens") or 0)
+        except (TypeError, ValueError):
+            continue
+        if most > 0 and "*" not in name:
+            found[name] = min(most, found.get(name, most))
+    return found
+
+
 def _wrong_steps(steps: list[dict]) -> str | None:
     if not 1 <= len(steps) <= MOST_STEPS:
         return f"Each list takes 1 to {MOST_STEPS} rows"
@@ -58,6 +72,10 @@ def what_is_wrong(model: str, text: list[dict], media: list[dict] | None, known:
 async def rule_of(db: AsyncSession, model: str) -> Rule | None:
     found = select(Rule).where(Rule.model == model).execution_options(populate_existing=True)
     return (await db.execute(found)).scalar_one_or_none()
+
+
+async def models_with_a_rule(db: AsyncSession) -> list[str]:
+    return list(await db.scalars(select(Rule.model).order_by(Rule.model)))
 
 
 async def rules_that_call(db: AsyncSession, model: str) -> list[str]:
@@ -138,15 +156,13 @@ async def cautions(
         if missing := sorted(group for group, names in groups.items() if model in names and name not in names):
             found.append({"kind": "groups", "model": name, "groups": missing})
 
-    def takes(name: str) -> int:
-        return min(known(name, "max_input_tokens"), default=0)
-
+    takes = most_input(served)
     for step in steps:
-        most = takes(step["model"])
+        most = takes.get(step["model"])
         if step["up_to"] and most and step["up_to"] > most:
             found.append({"kind": "over_limit", "model": step["model"], "up_to": step["up_to"], "max_input": most})
     for *_, before, last in (rows for rows in (text, media or []) if len(rows) > 1):
-        most = takes(last["model"])
+        most = takes.get(last["model"])
         if most and most <= before["up_to"]:
             found.append({"kind": "too_small", "model": last["model"], "above": before["up_to"], "max_input": most})
 

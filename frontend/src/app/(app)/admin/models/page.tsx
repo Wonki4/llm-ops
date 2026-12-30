@@ -5,7 +5,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useModels, useCreateCatalogEntry } from "@/hooks/use-api";
+import { useModelsWithInputRule } from "@/hooks/use-input-rules";
 import { useModelConnections } from "@/hooks/use-model-connections";
+import { modelPath } from "@/lib/input-rules";
 import { ModelConnectionDialog } from "@/components/model-connection-dialog";
 import { AdminPage } from "@/components/admin-page";
 import { RegistrationsWithoutServing, UnregisteredServings } from "@/components/cluster-serving-registrations";
@@ -19,6 +21,7 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 function Models() {
   const t = useTranslations("portalModels"); const statusLabel = useTranslations("modelStatus");
   const query = useModels(); const connections = useModelConnections();
+  const withRule = new Set(useModelsWithInputRule().data);
   const params = useSearchParams(); const router = useRouter();
   const search = params.get("q") || ""; const source = params.get("source") || "all";
   const status = params.get("status") || "all";
@@ -42,7 +45,8 @@ function Models() {
       <FormSelect aria-label={t("status")} value={status} onValueChange={selectedValue=>filter("status",selectedValue)}><FormSelectItem value="all">{t("all")}</FormSelectItem>{["testing","prerelease","lts","deprecating","deprecated"].map(s=><FormSelectItem key={s} value={s}>{statusLabel(s)}</FormSelectItem>)}</FormSelect>
     </div>
     <Table><TableHeader><TableRow>{["model","connections","catalog","source"].map(k=><TableHead key={k}>{t(k)}</TableHead>)}</TableRow></TableHeader>
-      <TableBody>{rows.map(m=><TableRow key={m.model_name}><TableCell><Link className="font-medium underline" href={`/admin/models/detail/${m.model_name.split("/").map(encodeURIComponent).join("/")}`}>{m.catalog?.display_name || m.model_name}</Link><p className="font-mono text-xs text-muted-foreground">{m.model_name}</p></TableCell>
+      <TableBody>{rows.map(m=><TableRow key={m.model_name}><TableCell><Link className="font-medium underline" href={`/admin/models/detail/${m.model_name.split("/").map(encodeURIComponent).join("/")}`}>{m.catalog?.display_name || m.model_name}</Link>
+          {withRule.has(m.model_name) && <Badge asChild className="ms-2" variant="outline"><Link href={modelPath(m.model_name, "inputs")} aria-label={`${m.model_name}: ${t("inputs")}`}>{t("inputs")}</Link></Badge>}<p className="font-mono text-xs text-muted-foreground">{m.model_name}</p></TableCell>
         <TableCell>{m.registrations?.length ?? (m.litellm_info ? 1 : 0)}</TableCell><TableCell>{m.catalog ? <Badge variant="secondary">{statusLabel(m.catalog.status)}</Badge> : t("unregistered")}</TableCell>
         <TableCell>{m.litellm_info ? [...(origins.get(m.model_name) || [])].map(o=><Badge className="mr-1" variant="outline" key={o}>{t(o)}</Badge>) : <Badge variant="outline">{t("document")}</Badge>}</TableCell></TableRow>)}</TableBody></Table>
     {!query.isPending && !rows.length && <p className="text-muted-foreground">{t("empty")}</p>}

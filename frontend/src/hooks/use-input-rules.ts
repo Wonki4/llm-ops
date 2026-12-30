@@ -11,6 +11,11 @@ export function useInputRules(model: string) {
   return useQuery({ queryKey: [KEY, model], queryFn: () => apiFetch<InputRules>(url(model)) });
 }
 
+/** For the list of models. */
+export function useModelsWithInputRule() {
+  return useQuery({ queryKey: [KEY], queryFn: () => apiFetch<{ models: string[] }>("/api/admin/input-rules/models").then((r) => r.models) });
+}
+
 /** What to mind about a rule before it is saved. */
 export function useCheckInputRule(model: string) {
   return useMutation({
