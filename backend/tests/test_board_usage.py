@@ -1,16 +1,15 @@
 """How busy the pods of a cluster are: which numbers count, whose they are, and what is not known."""
 
-import json
+import gzip
 import re
 
-import httpx
 import pytest
 
 from app.services.board_cluster import Pod
 from app.services.board_usage import UsageError, read_usage
 from app.services.cluster_prometheus import PrometheusConnection
 from tests.played_cluster import GPU
-from tests.played_prometheus import PlayedPrometheus
+from tests.played_prometheus import PlayedPrometheus, vector
 
 H200, A100 = f"H200|{GPU}", f"A100|{GPU}"
 URL = "http://prometheus.example"
@@ -168,24 +167,26 @@ async def test_one_of_many_clusters_is_asked_for_in_every_part_of_a_question(pla
     assert 4 <= len(place.prometheus.asked) <= 7
     for url, headers, query in place.prometheus.asked:
         assert url == f"{URL}/api/v1/query" and headers["authorization"] == "Bearer token-value"
+        assert headers["accept-encoding"] == "identity"
         names = re.findall(r"(?:vllm|sglang):\w+|DCGM_\w+", query)
         assert len(names) == query.count('cluster="a\\"b"') > 0
         assert "glm" not in query
     assert len({query for _, _, query in place.prometheus.asked}) == len(place.prometheus.asked)
 
 
-@pytest.mark.parametrize("answer, code", [
-    (httpx.Response(503, text="secret-value"), "HTTP 503"),
-    (httpx.Response(302, headers={"location": "http://elsewhere"}), "HTTP 302"),
-    (httpx.Response(200, text="<html>secret-value"), "unexpected answer"),
-    (httpx.Response(200, json={"status": "error", "error": "secret-value"}), "unexpected answer"),
-    (httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": [{"metric": {}}]}}),
-     "unexpected answer"),
-    (httpx.Response(200, text=json.dumps("x" * (8 * 1024 * 1024))), "answer too large"),
+@pytest.mark.parametrize("status, headers, body, code", [
+    (503, {}, b"secret-value", "HTTP 503"),
+    (302, {"location": "http://elsewhere"}, b"", "HTTP 302"),
+    (200, {}, b"<html>secret-value", "unexpected answer"),
+    (200, {}, b'{"status": "error", "error": "secret-value"}', "unexpected answer"),
+    (200, {}, vector([{"metric": {}}]), "unexpected answer"),
+    (200, {}, b"x" * (8 * 1024 * 1024 + 1), "answer too large"),
+    # Nobody asked for something packed, and it may be much larger than it looks.
+    (200, {"content-encoding": "gzip"}, gzip.compress(vector([])), "unexpected answer"),
 ])
-async def test_an_answer_that_is_none_is_told_without_its_text(place, answer, code):
+async def test_an_answer_that_is_none_is_told_without_its_text(place, status, headers, body, code):
     place.pod("glm-0")
-    place.prometheus.answer = answer
+    place.prometheus.answer = status, headers, body
     with pytest.raises(UsageError) as told:
         await place.read()
     assert str(told.value) == code

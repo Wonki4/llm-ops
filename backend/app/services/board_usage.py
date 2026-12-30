@@ -81,12 +81,13 @@ def _questions(label: tuple[str, str] | None) -> list[str]:
 async def _ask(http: httpx.AsyncClient, conn: PrometheusConnection, query: str) -> list[tuple[dict, float]]:
     async with http.stream(
         "POST", f"{conn.url}/api/v1/query", data={"query": query, "timeout": f"{_PATIENCE}s"}, timeout=_PATIENCE,
-        headers={"Authorization": f"Bearer {conn.token}"} if conn.token else {}, follow_redirects=False,
+        headers={"Accept-Encoding": "identity"} | ({"Authorization": f"Bearer {conn.token}"} if conn.token else {}),
+        follow_redirects=False,
     ) as response:
         if response.status_code != 200:
             raise UsageError(f"HTTP {response.status_code}")
         body = bytearray()
-        async for chunk in response.aiter_bytes():
+        async for chunk in response.aiter_raw():  # as sent: something packed may be much larger than it looks
             body += chunk
             if len(body) > _ANSWER:
                 raise UsageError("answer too large")

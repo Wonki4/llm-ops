@@ -8,11 +8,15 @@ from urllib.parse import parse_qs
 import httpx
 
 
+def vector(rows) -> bytes:
+    return json.dumps({"status": "success", "data": {"resultType": "vector", "result": rows}}).encode()
+
+
 class PlayedPrometheus:
     def __init__(self):
         self.values = defaultdict(list)  # kind: [(labels, value)]
         self.asked = []  # (address, headers, question)
-        self.answer = None  # instead of the values
+        self.answer = None  # instead of the values: status, headers and body
         self.before = None  # awaited before an answer
 
     def says(self, pod, ns="serving", **values):
@@ -35,13 +39,13 @@ class PlayedPrometheus:
         if self.before:
             await self.before()
         if self.answer is not None:
-            return self.answer
+            status, headers, body = self.answer
+            return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
         rows = [
             {"metric": labels | {"kind": kind}, "value": [0, str(value)]}
             for kind in re.findall(r'"kind", "(\w+)"', query) for labels, value in self.values[kind]
         ]
-        return httpx.Response(200, text=json.dumps(
-            {"status": "success", "data": {"resultType": "vector", "result": rows}}))
+        return httpx.Response(200, stream=httpx.ByteStream(vector(rows)))
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(self))
