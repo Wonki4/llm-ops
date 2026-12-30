@@ -30,8 +30,9 @@ async def get_board(_: CustomUser = Depends(require_super_user), db: AsyncSessio
     stored = {row.source: row for row in await db.scalars(select(CustomBoardSource))}
 
     def read(source: str, name: str | None) -> Read:
-        row = stored.get(source)
-        return Read(source, name, row.seen_at, row.error, row.data) if row else Read(source, name, None, None, None)
+        if not (row := stored.get(source)):
+            return Read(source, name, None, None, None)
+        return Read(source, name, row.seen_at, row.error, row.data, row.usage, row.usage_seen_at, row.usage_error)
 
     names = await db.execute(select(CustomK8sCluster.id, CustomK8sCluster.name).order_by(CustomK8sCluster.name))
     reads = [read(str(cluster_id), name) for cluster_id, name in names]

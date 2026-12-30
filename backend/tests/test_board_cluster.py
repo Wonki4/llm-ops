@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from kubernetes_asyncio.client.exceptions import ApiException
 
-from app.services.board_cluster import GpuNaming, read_cluster
+from app.services.board_cluster import GpuNaming, Pod, read_cluster
 from tests.played_cluster import GPU, PlayedCluster, _container
 
 NOW = datetime(2026, 12, 30, 12, tzinfo=UTC)
@@ -25,7 +25,11 @@ async def cluster():
 
 
 async def read(cluster, *namespaces, naming=NAMING):
-    return await read_cluster(cluster.client(), set(namespaces), naming, NOW, asyncio.Lock())
+    return (await read_cluster(cluster.client(), set(namespaces), naming, NOW, asyncio.Lock()))[0]
+
+
+async def pods_of(cluster, *namespaces):
+    return (await read_cluster(cluster.client(), set(namespaces), NAMING, NOW, asyncio.Lock()))[1]
 
 
 def workload(data, name):
@@ -103,6 +107,28 @@ async def test_a_pod_holds_the_most_that_its_containers_need_at_once(cluster):
     data = await read(cluster)
     assert workload(data, "init")["gpus"] == {H200: 3}
     assert workload(data, "sidecar")["gpus"] == {H200: 2}
+
+
+async def test_the_pods_that_may_be_busy_are_told_with_what_they_hold(cluster):
+    lws = "leaderworkerset.sigs.k8s.io"
+    cluster.node("a")
+    cluster.node("b", label="A100")
+    cluster.serve("glm", nodes=["a", "b"], gpus=2)
+    cluster.serve("tiny", nodes=["a"], gpus=0)
+    cluster.pod("web", node="a")
+    cluster.pod("waits", gpus=8, reason="Unschedulable")
+    cluster.pod("ended", node="a", gpus=1, phase="Succeeded")
+    for n in range(2):
+        labels = {f"{lws}/name": "big", f"{lws}/worker-index": str(n)}
+        cluster.pod(f"big-0-{n}", node="a", gpus=1, labels=labels, image="vllm/vllm-openai:v1")
+    a100 = f"A100|{GPU}"
+    glm, tiny, big = [("serving", *of) for of in (
+        ("Deployment", "glm"), ("Deployment", "tiny"), ("LeaderWorkerSet", "big"))]
+    assert {name: pod for (_, name), pod in (await pods_of(cluster, "serving")).items()} == {
+        "glm-5d9c-0": Pod(glm, {H200: 2}, True), "glm-5d9c-1": Pod(glm, {a100: 2}, True),
+        "tiny-5d9c-0": Pod(tiny, {}, True),
+        "big-0-0": Pod(big, {H200: 1}, True), "big-0-1": Pod(big, {H200: 1}, False),
+    }
 
 
 # ─── Deployments ────────────────────────────────────────────

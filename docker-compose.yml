@@ -157,6 +157,12 @@ services:
       APP_BENCHMARK_ACCURACY_IMAGE: "${APP_BENCHMARK_ACCURACY_IMAGE:-llmops-benchmark:portal-v1}"
       APP_LITELLM_ADMIN_API_KEY: "${LITELLM_MASTER_KEY:-sk-1234}"
       APP_CA_CERT_PATH: "${APP_CA_CERT_PATH:-}"
+      # How busy the GPUs of the portal's own cluster are, for the model board.
+      APP_PROMETHEUS_URL: "${APP_PROMETHEUS_URL:-}"
+      APP_PROMETHEUS_SHARED: "${APP_PROMETHEUS_SHARED:-false}"
+      APP_PROMETHEUS_CLUSTER_LABEL: "${APP_PROMETHEUS_CLUSTER_LABEL:-}"
+      APP_PROMETHEUS_CLUSTER_VALUE: "${APP_PROMETHEUS_CLUSTER_VALUE:-}"
+      APP_PROMETHEUS_BEARER_TOKEN: "${APP_PROMETHEUS_BEARER_TOKEN:-}"
     env_file:
       - .env
     volumes:

@@ -15,6 +15,7 @@ from app.config import settings
 from app.db.base import CustomBase
 from app.db.models.custom_benchmark_run import CustomBenchmarkRun
 from app.db.models.custom_board_source import CustomBoardSource
+from app.db.models.custom_board_usage_day import CustomBoardUsageDay
 from app.db.models.custom_input_rule import CustomInputRule
 from app.db.models.custom_member_budget_boost import CustomMemberBudgetBoost
 from app.db.models.custom_model_budget import CustomModelBudget
@@ -341,7 +342,7 @@ async def db():
             CustomModelRateLimit, CustomModelBudget, CustomModelSpend, CustomModelSpendDay, CustomModelSpendHour,
             CustomSpendBatch, CustomMemberBudgetBoost, CustomModelMinute, CustomModelCapacity,
             CustomInputRule, CustomPersonalBudgetRaise, CustomPersonalBudgetRequest,
-            CustomPersonalKeyRate, CustomBoardSource,
+            CustomPersonalKeyRate, CustomBoardSource, CustomBoardUsageDay,
         ):
             await conn.run_sync(table.__table__.create, checkfirst=True)
         for statement in (

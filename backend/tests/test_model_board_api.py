@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
 from app.api import model_board
 from app.clients.k8s import K8sClient
@@ -15,7 +15,7 @@ from app.db.models.custom_input_rule import CustomInputRule
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
 from app.db.models.custom_user import GlobalRole
 from tests.conftest import person, sign_in
-from tests.test_model_board import Cluster, at, litellm, model
+from tests.test_model_board import H200, Cluster, at, litellm, model
 
 URL = "/api/admin/serving/board"
 
@@ -34,10 +34,13 @@ async def stored(client, servings, monkeypatch):
     cluster = Cluster(str(row.id))
     for name in ("glm", "glm-long", "qwen"):
         cluster.runs(name)
+    cluster.uses("glm", {H200: [0.5, 8]}, rpm=(60, 100))
     lite = litellm(*(model(name, at(name)) for name in ("glm", "glm-long", "qwen")))
     now = datetime.now(UTC)
-    db.add_all([Source(source=str(row.id), seen_at=now, data=cluster.data), Source(
-        source="litellm", seen_at=now, data=lite.data)])
+    db.add_all([
+        Source(source=str(row.id), seen_at=now, data=cluster.data, usage=cluster.usage, usage_seen_at=now),
+        Source(source="litellm", seen_at=now, data=lite.data),
+    ])
     await db.commit()
     sign_in(person("ADMIN", GlobalRole.SUPER_USER), db)
     return db
@@ -54,6 +57,18 @@ async def test_a_rule_shows_as_soon_as_it_is_saved(client, stored):
     assert [m["name"] for m in group["models"]] == ["glm", "glm-long"]
     assert answer.json()["pools"][0]["cluster"] == "A"
     assert "secret" not in answer.text
+
+
+async def test_how_busy_the_gpus_are_comes_from_what_is_stored(client, stored):
+    result = (await client.get(URL)).json()
+    usage = next(g["units"][0]["usage"] for g in result["folded"]["single"] if g["id"] == "glm")
+    assert usage["now"]["rpm"] == 60 and [p["now"] for p in usage["pools"].values()] == [0.5]
+    assert [(one["name"], one["state"]) for one in result["usage"]] == [("A", "read")]
+    long_ago = datetime.now(UTC) - timedelta(minutes=5)
+    await stored.execute(update(Source).values(usage_seen_at=long_ago, usage_error="timeout"))
+    await stored.commit()
+    result = (await client.get(URL)).json()
+    assert [(one["state"], one["error"]) for one in result["usage"]] == [("late", "timeout")] and not result["late"]
 
 
 async def test_a_cluster_that_has_no_row_yet_is_still_to_be_read(client, stored):
