@@ -317,6 +317,23 @@ async def test_a_backend_from_before_the_rules_has_none(rules):
     assert await chosen(of_length(1500), "completions") is None
 
 
+async def test_where_to_count_stays_known_while_the_backend_does_not_know_it(rules):
+    """It has just started, and LiteLLM does not answer it."""
+
+    async def places():
+        rules.now += limit_rules._RULES_TTL + 1
+        return (await limit_rules.current_rules()).input_rules["glm"].count_at
+
+    place = ["https://glm/v1/messages/count_tokens", "GLM"]
+    rules.input_rules = {"glm": GLM | {"count_at": None}}
+    assert await places() == ()
+    for sent, known in (([place], (tuple(place),)), (None, (tuple(place),)), ([], ()), (None, ())):
+        rules.input_rules = {"glm": GLM | {"count_at": sent}}
+        assert await places() == known
+    rules.input_rules = {"glm": GLM}
+    assert await places() == ()
+
+
 async def test_without_a_backend_there_are_no_rules(rules, monkeypatch):
     monkeypatch.setattr(settings, "backend_api_key", "")
     assert await chosen(of_length(1500), "completions") is None

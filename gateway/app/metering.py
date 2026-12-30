@@ -434,6 +434,22 @@ def inside(base_url: str, target: httpx.URL) -> str | None:
     return target.path.removeprefix(prefix).rstrip("/") if target.path.startswith(prefix) else None
 
 
+def _mistake(called: Called | None, payload: Any) -> tuple[str, str] | None:
+    """Why a request is refused whatever is left of its limits: the code, and what to tell."""
+    if called is None:
+        return "ambiguous_model", "The query, the form and the body of a request must not name different models"
+    if len(set(called.models)) > _MAX_MODELS:
+        return "too_many_models", f"A request can name at most {_MAX_MODELS} models"
+    if poses_as_a_server(payload):
+        return "unsupported_parameter", "kv_transfer_params is only for model servers. Send the request without it"
+    return None
+
+
+def is_mistaken(payload: Any) -> bool:
+    """Whether a request with this body is refused before it is counted."""
+    return _mistake(called_models([], payload), payload) is not None
+
+
 async def admit(
     request: Request, base_url: str, target: httpx.URL, headers: dict[str, str], body: bytes
 ) -> tuple[Meter | None, bytes] | JSONResponse:
@@ -454,16 +470,9 @@ async def admit(
     except RecursionError:
         return _too_deep(path)
     called = called_models([*target.params.get_list("model"), *in_form], payload)
-    if called is None:
-        message = "The query, the form and the body of a request must not name different models"
-        return _error(path, 400, "invalid_request_error", "ambiguous_model", message)
+    if mistake := _mistake(called, payload):
+        return _error(path, 400, "invalid_request_error", *mistake)
     models = called.models
-    if len(set(models)) > _MAX_MODELS:
-        message = f"A request can name at most {_MAX_MODELS} models"
-        return _error(path, 400, "invalid_request_error", "too_many_models", message)
-    if poses_as_a_server(payload):
-        message = "kv_transfer_params is only for model servers. Send the request without it"
-        return _error(path, 400, "invalid_request_error", "unsupported_parameter", message)
     if not key or not models:
         return None, body
 

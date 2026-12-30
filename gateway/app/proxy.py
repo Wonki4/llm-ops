@@ -31,6 +31,8 @@ _TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
 _MODEL_HEADER = "x-gateway-model"
 # And how long the gateway took the input for. "by=server" when the model server counted it, else "by=estimate".
 _LENGTH_HEADER = "x-gateway-input-tokens"
+# What a key gets that may not call, or is over a limit or a budget.
+_REFUSED = (401, 403, 429)
 _PLAIN = "".join(map(chr, range(0x20, 0x7F))).replace("%", "")  # what a header can carry as it is
 
 # LiteLLM's name for the refusal of a model server that takes no input this long.
@@ -251,8 +253,8 @@ async def proxy_inference(request: Request, path: str) -> Response:
         if not _is_too_long(response):
             break
         too_long = model, response
-    if choice.counted and response.status_code >= 400:
-        input_rules.was_refused(key)
+    if choice.counted and response.status_code in _REFUSED:
+        input_rules.pause(key)
     response.headers[_MODEL_HEADER] = quote(model, safe=_PLAIN)
     response.headers[_LENGTH_HEADER] = f"{choice.tokens}; by={'server' if choice.counted else 'estimate'}"
     return response

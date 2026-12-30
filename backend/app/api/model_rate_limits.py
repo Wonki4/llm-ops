@@ -224,7 +224,7 @@ async def rules_for_gateway(db: AsyncSession, litellm_db: AsyncSession, litellm:
         "budget_groups": {model: by_size(found) for model, found in of_groups.items()},  # the one that counts first
         # A gateway from before that takes the first group with a value, in this order.
         "groups": (await kept_groups(db)).in_order(with_values),
-        "input_rules": await input_rules(db, served.deployments if served else []),
+        "input_rules": await input_rules(db, served.deployments if served else None),
         "names": asdict(served.names) if served else None,
         "prices": prices if served else None,
         "windows": {

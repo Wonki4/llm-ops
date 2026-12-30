@@ -427,6 +427,14 @@ async def current_rules() -> Rules | None:
     return _rules if _rules and monotonic() - _rules.read_at < _RULES_MAX_AGE else None
 
 
+def _input_rule(sent: dict, before: InputRule | None) -> InputRule:
+    steps = (rows and tuple((up_to, model) for up_to, model in rows) for rows in (sent["text"], sent["media"]))
+    count_at = sent.get("count_at", ())  # a backend older than this gateway does not send it
+    if count_at is None:  # it has just started and cannot reach LiteLLM
+        count_at = before.count_at if before else ()
+    return InputRule(*steps, tuple((url, name) for url, name in count_at))
+
+
 async def _read_rules() -> None:
     global _rules, _reading
     asked_at = monotonic()
@@ -458,13 +466,9 @@ async def _read_rules() -> None:
         if (ranked := answer.get("budget_groups")) is None:  # an older backend, where an order of the groups counts
             ranked = dict.fromkeys(budgets, answer.get("groups", []))
         places = {model: {name: place for place, name in enumerate(names)} for model, names in ranked.items()}
-        input_rules = {  # a backend older than this gateway sends none, or not where to count
-            model: InputRule(
-                *(steps and tuple((up_to, m) for up_to, m in steps) for steps in (r["text"], r["media"])),
-                tuple((url, name) for url, name in r.get("count_at", ())),
-            )
-            for model, r in answer.get("input_rules", {}).items()
-        }
+        before = _rules.input_rules if _rules else {}
+        # A backend older than this gateway sends none.
+        input_rules = {model: _input_rule(r, before.get(model)) for model, r in answer.get("input_rules", {}).items()}
         takes_costs = "budgets" in answer
         return Rules(
             dict(of_model),

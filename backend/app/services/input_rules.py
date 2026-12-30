@@ -195,8 +195,11 @@ async def _without(
     return list(row.one())
 
 
-async def rules_for_gateway(db: AsyncSession, served: list[dict]) -> dict[str, dict]:
-    """``count_at`` is only there for a rule that counts on a server. Without an address the gateway guesses."""
+async def rules_for_gateway(db: AsyncSession, served: list[dict] | None) -> dict[str, dict]:
+    """``count_at`` is only there for a rule that counts on a server. Without an address the gateway guesses.
+
+    ``served`` is None as long as LiteLLM never answered, and so is ``count_at``. The gateway then keeps what it has.
+    """
 
     def short(steps: list[dict] | None) -> list | None:
         return steps and [[step["up_to"], step["model"]] for step in steps]
@@ -204,6 +207,6 @@ async def rules_for_gateway(db: AsyncSession, served: list[dict]) -> dict[str, d
     rows = await db.execute(select(Rule.model, Rule.text_steps, Rule.media_steps, Rule.count_on_server))
     return {
         model: {"text": short(text), "media": short(media)}
-        | ({"count_at": where_to_count(model, served)} if count_on_server else {})
+        | ({"count_at": None if served is None else where_to_count(model, served)} if count_on_server else {})
         for model, text, media, count_on_server in rows
     }

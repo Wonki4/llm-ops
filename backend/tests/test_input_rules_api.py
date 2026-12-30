@@ -13,7 +13,7 @@ from app.clients.litellm import get_litellm_client
 from app.db.models.custom_model_catalog import CustomModelCatalog
 from app.db.models.custom_user import GlobalRole
 from app.main import app
-from app.services import input_rules
+from app.services import input_rules, model_rate_limits
 from app.services.input_rules import in_effect, where_to_count
 from tests.conftest import person, sign_in
 
@@ -186,7 +186,7 @@ async def test_the_gateway_gets_the_rules(gateway, client, db, litellm):
     assert before.keys() == after.keys()
 
 
-async def test_the_gateway_gets_where_to_count(gateway, client, db, litellm):
+async def test_the_gateway_gets_where_to_count(gateway, client, db, litellm, monkeypatch):
     async def of_glm():
         return (await gateway.get("/api/external/rate-limits")).json()["input_rules"]["glm"]
 
@@ -195,6 +195,11 @@ async def test_the_gateway_gets_where_to_count(gateway, client, db, litellm):
     await client.put(URL, params=OF_GLM, json=COUNTED)
     places = [["https://a/v1/messages/count_tokens", "GLM-4.6"], ["https://b/v1/messages/count_tokens", "GLM-4.6"]]
     assert (await of_glm())["count_at"] == places
+    monkeypatch.setattr(model_rate_limits, "_served", None)  # as after a start
+    monkeypatch.setattr(model_rate_limits, "_read_again_at", float("-inf"))
+    litellm.get_model_info.side_effect = httpx.ConnectError("no route")
+    assert (await of_glm())["count_at"] is None  # the gateway goes on with those it has
+    litellm.get_model_info.side_effect = None
     await client.put(URL, params=OF_GLM, json=RULE)
     assert "count_at" not in await of_glm()
 

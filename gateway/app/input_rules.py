@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 import httpx
 
-from app import limit_rules
+from app import limit_rules, metering
 from app.config import settings
 from app.usage import read_json
 
@@ -50,17 +50,19 @@ _TOKENS_PER_MESSAGE = 5  # that say who speaks, and where it ends
 # An input that seems this many times as long as the longest limit is longer for sure.
 _FAR = 4
 
-# Counting 100,000 tokens takes a model server 0.3 s. One that does not answer in time is left alone for a while.
+# Counting 100,000 tokens takes a model server 0.3 s. One that does not count is left alone for a while.
 _COUNT_TIMEOUT = 2.0
 _REST = 30.0
 # What a server says about one input, and not about itself.
 _NOT_THIS_ONE = (400, 413, 422)
+# An answer that comes too late may be the fault of a very long input. For so many keys in a row it is the server's.
+_LATE_FOR = 3
 
 # Counting comes before the limits, which are those of the model that is called in the end. So it has limits of its own:
 # a server has one thread for this and for the requests it answers, and a key over its RPM or budget shall not keep
 # that busy.
-_AT_ONCE = 8
-_REST_OF_KEY = 10.0
+_AT_ONCE = 4
+_PAUSE = 10.0
 _MAX_KEYS = 10_000
 
 # Measuring takes up to 0.1 s for 1 MB that is made for it. Larger requests do not hold up the others.
@@ -138,27 +140,32 @@ def measure(payload: dict) -> Input:
 
 # ─── Asking the model server ──────────────────────────────────
 
-_rests_until: dict[str, float] = {}  # by address, for a server that did not count
+# The address of a server and its name for the model. One address may have many models behind it.
+Place = tuple[str, str]
+
+_rests_until: dict[Place, float] = {}  # for one that did not count
+_late: dict[Place, set[str]] = {}  # the hashes of the keys that had no answer in time, since the last count
 _asked_now: Counter[str] = Counter()  # by address
-_refused_until: dict[str, float] = {}  # by the hash of a key
+_paused_until: dict[str, float] = {}  # by the hash of a key
 
 
 def forget() -> None:
     """Start over, as in a new process."""
     _rests_until.clear()
+    _late.clear()
     _asked_now.clear()
-    _refused_until.clear()
+    _paused_until.clear()
 
 
-def was_refused(key: str) -> None:
-    """To be told when a request that was counted got no answer: for a while nothing is counted for this key."""
-    if len(_refused_until) >= _MAX_KEYS:
-        _refused_until.clear()
-    _refused_until[limit_rules.hash_key(key)] = monotonic() + _REST_OF_KEY
+def pause(key: str) -> None:
+    """Count nothing for this key for a while: what was counted was refused, or took too long."""
+    if len(_paused_until) >= _MAX_KEYS:
+        _paused_until.clear()
+    _paused_until[limit_rules.hash_key(key)] = monotonic() + _PAUSE
 
 
-def _makes_work(key: str) -> bool:
-    return bool(key) and monotonic() >= _refused_until.get(limit_rules.hash_key(key), 0.0)
+def _is_paused(key: str) -> bool:
+    return monotonic() < _paused_until.get(limit_rules.hash_key(key), 0.0)
 
 
 def _is_clear(steps: tuple[tuple[int | None, str], ...], given: Input) -> bool:
@@ -173,43 +180,61 @@ def _question(name: str, text: str) -> bytes:
     return json.dumps(asked, ensure_ascii=False).encode("utf-8", "replace")
 
 
-async def _count(places: tuple[tuple[str, str], ...], text: str, key: str) -> int | None:
+async def _count(places: tuple[Place, ...], text: str, key: str) -> int | None:
     """How many tokens a server of the called model finds in ``text``. None when nobody says so in time."""
     # LiteLLM refuses a key that nobody knows, but only later.
-    if not _makes_work(key) or await limit_rules.owner_of(key) is None:
+    if not key or _is_paused(key) or await limit_rules.owner_of(key) is None:
         return None
-    free = [(url, name) for url, name in places if monotonic() >= _rests_until.get(url, 0.0)]
+    free = [place for place in places if monotonic() >= _rests_until.get(place, 0.0)]
     free = [(url, name) for url, name in free if _asked_now[url] < _AT_ONCE]
     if not free:
         return None
     url, name = random.choice(free)
     _asked_now[url] += 1
     try:
-        return await _ask(url, name, text)
+        return await _ask((url, name), text, key)
     finally:
         _asked_now[url] -= 1
 
 
-async def _ask(url: str, name: str, text: str) -> int | None:
+def _is_always_late(place: Place, key: str) -> bool:
+    keys = _late.setdefault(place, set())
+    if len(keys) < _LATE_FOR:
+        keys.add(limit_rules.hash_key(key))
+    return len(keys) >= _LATE_FOR
+
+
+async def _ask(place: Place, text: str, key: str) -> int | None:
+    url, name = place
     content = await asyncio.to_thread(_question, name, text) if len(text) > _LARGE else _question(name, text)
+    # Without a connection in half the time it is not the input that takes long.
+    timeout = httpx.Timeout(_COUNT_TIMEOUT, connect=_COUNT_TIMEOUT / 2)
     try:
         async with (
             asyncio.timeout(_COUNT_TIMEOUT),
-            httpx.AsyncClient(timeout=_COUNT_TIMEOUT, verify=settings.ssl_context) as client,
+            httpx.AsyncClient(timeout=timeout, verify=settings.ssl_context) as client,
         ):
             answer = await client.post(url, content=content, headers={"content-type": "application/json"})
         if answer.status_code in _NOT_THIS_ONE:
             return None
         counted = answer.json()["input_tokens"] if answer.status_code == 200 else None
         why = f"status {answer.status_code}"
-    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError, KeyError, TypeError) as e:
+    except (TimeoutError, httpx.ReadTimeout, httpx.WriteTimeout):
+        pause(key)
+        if not _is_always_late(place, key):
+            return None
+        counted, why = None, "no answer in time"
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError) as e:
         counted, why = None, type(e).__name__
     if type(counted) is int and counted >= 0:
-        _rests_until.pop(url, None)
+        _rests_until.pop(place, None)
+        _late.pop(place, None)
         return counted
-    if url not in _rests_until:  # said once, and not again before it has counted
-        logger.warning("%s does not count tokens (%s). The length of inputs is guessed meanwhile", url, why)
-    _rests_until[url] = monotonic() + _REST
+    if place not in _rests_until:  # said once, and not again before it has counted
+        logger.warning(
+            "%s does not count tokens for %s (%s). The length of inputs is guessed meanwhile", url, name, why
+        )
+    _rests_until[place] = monotonic() + _REST
     return None
 
 
@@ -253,7 +278,7 @@ async def choose(path: str, in_query: bool, headers: Mapping[str, str], body: by
         return None
     steps = rule.media if given.files and rule.media else rule.text
     counted = None
-    if rule.count_at and not _is_clear(steps, given):
+    if rule.count_at and not _is_clear(steps, given) and not metering.is_mistaken(payload):
         counted = await _count(rule.count_at, given.text, key)
     tokens = given.tokens if counted is None else counted + given.beside
     first = next((i for i, (up_to, _) in enumerate(steps) if up_to is None or tokens <= up_to), len(steps))
