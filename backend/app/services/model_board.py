@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from statistics import mean
 from urllib.parse import urlsplit
 
 from app.services.board_cluster import POD_NAME, shared_labels
@@ -340,20 +341,36 @@ def _too_many(items: list, keep, weight) -> list:
 
 
 def _group(called: list[dict], models: list[dict], units: list[dict]) -> dict:
-    """In the order in which they are drawn: each next to what it leads to."""
+    """In the order in which they are drawn: each in the middle of what it is linked to, so that few lines cross."""
     called.sort(key=lambda c: (c["text"] is None, c["name"]))
-    in_rules = {step["model"]: None for c in called for steps in (c["text"], c["media"]) for step in steps or []}
-    place = {name: n for n, name in enumerate(in_rules)}
-    models.sort(key=lambda m: (place.get(m["name"], len(place)), m["name"]))
-    reached = {unit: None for m in models for unit in m["units"]}
-    place = {unit: n for n, unit in enumerate(reached)}
-    units.sort(key=lambda u: (place.get(u["id"], len(place)), u["name"]))
+    cells: list[str] = []  # the models from top to bottom: once in every rule that they are in, then those in none
+    ends: dict[str, list[float]] = defaultdict(list)
+    own: dict[str, int] = {}  # where a model is in the rule of its own name: an alias leads there
+    for c in called:
+        for steps in (c["text"], c["media"]):
+            if steps:
+                ends[c["name"]].append(len(cells) + (len(steps) - 1) / 2)
+            for step in steps or []:
+                if step["model"] == c["name"]:
+                    own.setdefault(c["name"], len(cells))
+                cells.append(step["model"])
+    in_rules = {name: n for n, name in reversed(list(enumerate(cells)))}
+    models.sort(key=lambda m: (in_rules.get(m["name"], len(cells)), m["name"]))
+    cells += [m["name"] for m in models if m["name"] not in in_rules]
+    first = {name: n for n, name in reversed(list(enumerate(cells)))} | own
+    called.sort(key=lambda c: (mean(ends[c["name"]] or [first.get(c["to"], len(cells))]), c["text"] is None, c["name"]))
+    using = {m["name"]: m["units"] for m in models}
+    leads = defaultdict(list)
+    for n, name in enumerate(cells):
+        for unit in using.get(name, []):
+            leads[unit].append(n)
+    units.sort(key=lambda u: (mean(leads[u["id"]] or [len(cells)]), u["name"], u["cluster"] or "", u["id"]))
     gpus = {}
     for unit in units:
         for pool, n in unit["gpus"].items():
             gpus[pool] = gpus.get(pool, 0) + n
-    first = [*(c["name"] for c in called), *(m["name"] for m in models), *(u["id"] for u in units)][0]
-    return {"id": first, "called": called, "models": models, "units": units, "gpus": gpus}
+    id_ = [*(c["name"] for c in called), *(m["name"] for m in models), *(u["id"] for u in units)][0]
+    return {"id": id_, "called": called, "models": models, "units": units, "gpus": gpus}
 
 
 def _fold_in(group: dict, wrong: set[str]) -> dict:

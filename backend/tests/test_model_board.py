@@ -474,6 +474,33 @@ def test_a_name_that_leads_to_a_model_litellm_does_not_have():
     assert result["problems"][-1]["group"] is None
 
 
+def test_cells_stand_next_to_what_they_lead_to():
+    a = Cluster()
+    for name in ("flash", "glm", "long", "qwen", "coder"):
+        a.runs(name)
+    lite = litellm(
+        *(model(n, at(n)) for n in ("flash", "glm", "long", "qwen", "coder")), model("lora", at("qwen")),
+        aliases={"all": "lora", "chat": "qwen", "default": "glm", "code": "coder"},
+    )
+    rules = [
+        rule("qwen", [(16000, "qwen"), (None, "long")]), rule("coder", [(16000, "coder"), (None, "long")]),
+        rule("glm", [(4000, "flash"), (24000, "glm"), (None, "long")]),
+    ]
+    group, = board(lite, a, rules=rules)["groups"]
+    # The models are drawn as: coder, long; flash, glm, long; qwen, long; and lora, which is in no rule.
+    # An alias stands beside the rule that its model is drawn in, and every cell in the middle of what it is linked to.
+    assert [c["name"] for c in group["called"]] == ["code", "coder", "glm", "default", "chat", "qwen", "all"]
+    assert [u["name"] for u in group["units"]] == ["coder", "flash", "glm", "long", "qwen"]
+
+
+def test_deployments_of_one_name_stand_in_the_order_of_their_clusters():
+    clusters = [Cluster("z", "A"), Cluster("y", "B"), Cluster("x", None)]
+    for cluster in clusters:
+        cluster.runs("glm", host="glm.test")
+    single, = board(litellm(model("glm", "http://glm.test")), *clusters)["folded"]["single"]
+    assert [u["cluster"] for u in single["units"]] == [None, "A", "B"]
+
+
 def test_an_alias_is_followed_once_and_never_lost():
     aliases = {"best": "glm", "chat": "best", "by-id": "id-1"}
     lite = litellm(model("glm", mid="id-1", provider="OpenAI"), aliases=aliases)

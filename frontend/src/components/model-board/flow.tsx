@@ -48,15 +48,15 @@ export function Flow({ group, board, problems, term, opened, onOpen }: { group: 
   const models = Object.fromEntries(group.models.map((model) => [model.name, model]));
   const nobody = !group.called.length && !group.models.length;
 
-  /** What a click on a cell does, and how it looks while another path is chosen. */
-  const cell = (key: string, of: string) => ({
+  /** What a click on a cell does, and how it looks while another path is chosen. A row of a rule is on it by itself. */
+  const cell = (key: string, of: string, on = of) => ({
     type: "button" as const, "data-cell": key, "aria-expanded": item === of, onClick: () => onOpen({ item: of, group: group.id }),
-    className: cn(CELL, "hover:border-foreground/40", path && (path.has(of) ? "border-foreground" : "text-muted-foreground"), item === of && "ring-2 ring-ring/50"),
+    className: cn(CELL, "hover:border-foreground/40", path && (path.has(on) ? "border-foreground" : "text-muted-foreground"), item === of && "ring-2 ring-ring/50"),
   });
-  const more = (kind: keyof Unfolded, count: number, note?: ReactNode) => count > 0 && (
+  const more = (kind: keyof Unfolded, items: string[], note?: ReactNode) => items.length > 0 && (
     <button type="button" data-cell={`more:${kind}`} aria-expanded={false} onClick={() => setUnfolded({ ...unfolded, [kind]: true })}
-      className={cn(CELL, "border-dashed text-muted-foreground hover:border-foreground/40")}>
-      {t("more", { count })}{note}
+      className={cn(CELL, "border-dashed hover:border-foreground/40", path && items.some((of) => path.has(of)) ? "border-foreground" : "text-muted-foreground")}>
+      {t("more", { count: items.length })}{note}
     </button>
   );
   const alerts = (of: string) => problems[of]?.map((problem, at) => <ProblemLine key={at} problem={problem} />);
@@ -78,7 +78,7 @@ export function Flow({ group, board, problems, term, opened, onOpen }: { group: 
                     {alerts(`called:${called.name}`)}
                   </button>
                 ))}
-                {more("called", flow.more.called.length)}
+                {more("called", flow.more.called.map((called) => `called:${called.name}`))}
               </Column>
             ) : <div className="hidden @4xl:block" />}
             <Column title={t("models")}>
@@ -87,7 +87,7 @@ export function Flow({ group, board, problems, term, opened, onOpen }: { group: 
                   {kind !== "all" && <p className="text-xs text-muted-foreground">{t(kind)}</p>}
                   <ol data-cell={key} aria-label={`${called}${kind === "all" ? "" : ` · ${t(kind)}`}`} className="relative rounded-lg border bg-background">
                     {steps.map((step) => {
-                      const { className, ...rest } = cell(step.key, `model:${step.model}`);
+                      const { className, ...rest } = cell(step.key, `model:${step.model}`, step.key);
                       return (
                         <li key={step.key}>
                           {models[step.model]
@@ -107,7 +107,7 @@ export function Flow({ group, board, problems, term, opened, onOpen }: { group: 
                 </button>
               ))}
               {flow.gone.map((name) => <Missing key={name} cell={`gone:${name}`} name={name} className="border-dashed" />)}
-              {more("models", flow.more.models.length)}
+              {more("models", flow.more.models.map((model) => `model:${model.name}`))}
             </Column>
           </>
         )}
@@ -119,7 +119,7 @@ export function Flow({ group, board, problems, term, opened, onOpen }: { group: 
                 {alerts(`unit:${unit.id}`)}
               </button>
             ))}
-            {more("units", folded.length, folded.every((unit) => unit.ready !== null && unit.desired !== null) && (
+            {more("units", folded.map((unit) => `unit:${unit.id}`), folded.every((unit) => unit.ready !== null && unit.desired !== null) && (
               <span className="block text-xs tabular-nums">
                 {t("pods", { ready: folded.reduce((all, unit) => all + unit.ready!, 0), desired: folded.reduce((all, unit) => all + unit.desired!, 0) })}
               </span>

@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/model-board.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { areas, flowOf, narrowed, openedBy, pathOf, problemsBy, tilesOf, unfoldedFor, waitingFor, withOpened } =
+const { areas, flowOf, isOn, narrowed, openedBy, pathOf, problemsBy, tilesOf, unfoldedFor, waitingFor, withOpened } =
   await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const H200 = "a|H200|nvidia.com/gpu", A100 = "b|A100|nvidia.com/gpu";
@@ -74,11 +74,35 @@ test("a cell that is open or searched for is not left in a fold", () => {
 });
 
 test("the path of a cell is what leads to it and what it leads to", () => {
-  const path = (item) => [...pathOf(GLM, item)].sort();
+  const path = (item) => [...pathOf(GLM, item)].filter((of) => !of.startsWith("step:")).sort();
   assert.deepEqual(path("model:glm-long"), ["called:glm", "model:glm-long", `pool:${H200}`, "unit:a/ns/long"]);
   assert.deepEqual(path("unit:a/ns/prod"), ["called:chat", "called:glm", "model:glm", "model:other", `pool:${H200}`, "unit:a/ns/prod"]);
   assert.deepEqual(path(`pool:${A100}`), ["called:glm", "model:vision", `pool:${A100}`, "unit:a/ns/vision"]);
   assert.deepEqual(path("called:chat"), ["called:chat", "model:glm", `pool:${H200}`, "unit:a/ns/prod"]);
+});
+
+test("only the cells and lines that a request passes are on the path of a name", () => {
+  const rule = (...names) => names.map((name, at) => ({ up_to: at < names.length - 1 ? 1000 * (at + 1) : null, model: name }));
+  const shared = group("glm",
+    [called("glm", { text: rule("qwen", "glm", "long") }), called("chat", { to: "qwen" }), called("qwen", { text: rule("qwen", "long") }), called("best", { to: "glm" })],
+    [model("glm", "a/ns/prod"), model("long", "a/ns/long"), model("qwen", "a/ns/qwen")],
+    [unit("prod", { [H200]: 48 }), unit("long", { [H200]: 56 }), unit("qwen", { [A100]: 8 })]);
+  const flow = flowOf(shared, {});
+  const on = (item) => {
+    const path = pathOf(shared, item);
+    return [...flow.stacks.flatMap((s) => s.steps).map((s) => s.key).filter((key) => path.has(key)),
+      ...flow.lines.filter((line) => isOn(path, line)).map((line) => `${line.from} > ${line.to}`)].sort();
+  };
+  const long = "unit:a/ns/long", qwen = "unit:a/ns/qwen", prod = "unit:a/ns/prod";
+  const gpus = [`${long} > pool:${H200}`, `${qwen} > pool:${A100}`];
+  assert.deepEqual(on("called:qwen"), ["called:qwen > stack:qwen:text", "step:qwen:text:0", `step:qwen:text:0 > ${qwen}`,
+    "step:qwen:text:1", `step:qwen:text:1 > ${long}`, ...gpus].sort());
+  // An alias leads to the model in the rule of its own name.
+  assert.deepEqual(on("called:chat"), ["called:chat > step:qwen:text:0", "step:qwen:text:0", `step:qwen:text:0 > ${qwen}`, gpus[1]].sort());
+  assert.deepEqual(on("called:best"), ["called:best > step:glm:text:1", "step:glm:text:1", `step:glm:text:1 > ${prod}`, `${prod} > pool:${H200}`].sort());
+  // Every rule that a model is in leads to it.
+  assert.deepEqual(on("model:long"), ["called:glm > stack:glm:text", "called:qwen > stack:qwen:text", "step:glm:text:2", `step:glm:text:2 > ${long}`,
+    "step:qwen:text:1", `step:qwen:text:1 > ${long}`, gpus[0]].sort());
 });
 
 const single = group("embed", [], [model("embed", "a/ns/embed")], [unit("embed", { [H200]: 1 })]);

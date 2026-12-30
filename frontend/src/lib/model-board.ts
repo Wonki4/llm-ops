@@ -123,7 +123,7 @@ export function withOpened(params: URLSearchParams, opened: Opened | null): URLS
 
 // ─── The cells and lines of a group ─────────────────────────
 
-/** `a` and `b` are the items at its ends: more than one where cells are folded, or where it ends at a stack. */
+/** `a` and `b` are what is on a path at its ends: more than one where cells are folded, or where it ends at a stack. */
 export type Line = { from: string; to: string; a: string[]; b: string[] };
 export type Stack = { key: string; called: string; kind: "all" | "text" | "media"; steps: (Step & { key: string })[] };
 export type Unfolded = { called?: boolean; models?: boolean; units?: boolean };
@@ -141,6 +141,17 @@ export function unfoldedFor(group: Group, item: string | null, term: string): Re
   };
 }
 
+/** The rows of a rule, each with the key of its cell. A model has one in every rule that it is in. */
+const rowsOf = (called: Called) => ([["text", called.text], ["media", called.media]] as const).map(([kind, steps]) =>
+  ({ kind, steps: steps?.map((step, at) => ({ ...step, key: `step:${called.name}:${kind}:${at}` })) }));
+
+/** Where an alias of a model leads to: the row in the rule of the model's own name, or else in the first one. */
+function rowFor(group: Group, name: string): string | undefined {
+  const rows = group.called.flatMap((c) => rowsOf(c).flatMap(({ steps }) => (steps ?? []).map((step) => ({ ...step, own: c.name === name }))))
+    .filter((step) => step.model === name);
+  return (rows.find((step) => step.own) ?? rows[0])?.key;
+}
+
 export function flowOf(group: Group, unfolded: Unfolded) {
   const split = <T,>(kind: Column, items: T[], idOf: (item: T) => string) => {
     const folded = unfolded[kind] ? [] : group.folded[kind];
@@ -150,8 +161,8 @@ export function flowOf(group: Group, unfolded: Unfolded) {
   const models = split("models", group.models, (m) => m.name);
   const units = split("units", group.units, (u) => u.id);
 
-  const stacks: Stack[] = called.shown.flatMap((c) => ([["text", c.text], ["media", c.media]] as const).flatMap(([kind, steps]) =>
-    steps ? [{ key: `stack:${c.name}:${kind}`, called: c.name, kind: c.media ? kind : "all", steps: steps.map((step, at) => ({ ...step, key: `step:${c.name}:${kind}:${at}` })) }] : []));
+  const stacks: Stack[] = called.shown.flatMap((c) => rowsOf(c).flatMap(({ kind, steps }) =>
+    steps ? [{ key: `stack:${c.name}:${kind}`, called: c.name, kind: c.media ? kind : "all", steps }] : []));
 
   const lines = new Map<string, Line>();
   const draw = (from: string, to: string, a: string, ...b: string[]) => {
@@ -172,15 +183,15 @@ export function flowOf(group: Group, unfolded: Unfolded) {
   for (const c of group.called) {
     const from = called.more.includes(c) ? "more:called" : `called:${c.name}`;
     for (const stack of stacks.filter((s) => s.called === c.name))
-      draw(from, stack.key, `called:${c.name}`, ...stack.steps.map((step) => `model:${step.model}`));
+      draw(from, stack.key, `called:${c.name}`, ...stack.steps.map((step) => step.key));
     if (c.to && !cells[c.to]) {
       gone.add(c.to);
       cells[c.to] = [`gone:${c.to}`];
     }
-    if (c.to) draw(from, cells[c.to][0], `called:${c.name}`, `model:${c.to}`);
+    if (c.to) draw(from, rowFor(group, c.to) ?? cells[c.to][0], `called:${c.name}`, rowFor(group, c.to) ?? `model:${c.to}`);
   }
   for (const m of group.models) for (const from of cells[m.name]) for (const id of m.units)
-    draw(from, units.more.some((u) => u.id === id) ? "more:units" : `unit:${id}`, `model:${m.name}`, `unit:${id}`);
+    draw(from, units.more.some((u) => u.id === id) ? "more:units" : `unit:${id}`, from.startsWith("step:") ? from : `model:${m.name}`, `unit:${id}`);
   for (const u of group.units) for (const pool of Object.keys(u.gpus))
     draw(units.more.includes(u) ? "more:units" : `unit:${u.id}`, `pool:${pool}`, `unit:${u.id}`, `pool:${pool}`);
 
@@ -190,7 +201,10 @@ export function flowOf(group: Group, unfolded: Unfolded) {
   };
 }
 
-/** What leads to an item and what it leads to, with the item itself. */
+/**
+ * What leads to an item and what it leads to, with the item itself. Of a model that is in several rules, only the rows
+ * ("step:…") that the path passes.
+ */
 export function pathOf(group: Group, item: string): Set<string> {
   const next: Record<string, string[]> = {}, before: Record<string, string[]> = {};
   const join = (a: string, b: string) => {
@@ -210,8 +224,15 @@ export function pathOf(group: Group, item: string): Set<string> {
   };
   walk(item, next);
   walk(item, before);
+  for (const c of group.called.filter(({ name }) => found.has(`called:${name}`))) {
+    for (const step of rowsOf(c).flatMap(({ steps }) => steps ?? [])) if (found.has(`model:${step.model}`)) found.add(step.key);
+    const row = c.to && found.has(`model:${c.to}`) && rowFor(group, c.to);
+    if (row) found.add(row);
+  }
   return found;
 }
+
+export const isOn = (path: Set<string>, line: Line) => line.a.some((of) => path.has(of)) && line.b.some((of) => path.has(of));
 
 // ─── The map of the GPUs ────────────────────────────────────
 

@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useState, type RefObject } from "react";
-import type { Line } from "@/lib/model-board";
-
-const between = (path: Set<string>, line: Line) => line.a.some((item) => path.has(item)) && line.b.some((item) => path.has(item));
+import { isOn, type Line } from "@/lib/model-board";
 
 /** The lines between the cells of a group, drawn behind them from where the cells are. */
 export function Lines({ box, lines, path }: { box: RefObject<HTMLDivElement | null>; lines: Line[]; path: Set<string> | null }) {
@@ -31,7 +29,7 @@ export function Lines({ box, lines, path }: { box: RefObject<HTMLDivElement | nu
   return (
     <svg className="pointer-events-none absolute inset-0 hidden size-full fill-none @4xl:block" aria-hidden>
       {lines.map((line, at) => {
-        const strong = path && between(path, line);
+        const strong = path && isOn(path, line);
         return drawn[at] && (
           <path key={`${line.from} ${line.to}`} d={drawn[at]} strokeWidth={strong ? 2 : 1.25}
             className={strong ? "stroke-foreground" : path ? "stroke-border" : "stroke-muted-foreground/50"} />
