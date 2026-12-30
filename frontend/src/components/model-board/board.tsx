@@ -3,7 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Search } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 
 import { COLUMNS, Flow, type Shown } from "@/components/model-board/flow";
 import { Details, DETAILS } from "@/components/model-board/details";
@@ -108,7 +108,7 @@ export function ModelBoard({ board }: { board: Board }) {
   const flow = { board, problems, term, opened, onOpen, onShow, onClose };
   const nothing = !shown.groups.length && Object.values(shown.folded).every((of) => !of.length);
   return (
-    <div ref={root} onKeyDown={onKeyDown} className="@container space-y-5">
+    <div ref={root} onKeyDown={onKeyDown} className="@container space-y-5 [&_button:enabled]:cursor-pointer">
       {board.late.length + unread.length > 0 && <Sources late={board.late} unread={unread} />}
       {(!nothing || shown !== board) && <div className="flex flex-wrap items-center gap-3">
         <label className="relative min-w-0 grow basis-60 @2xl:max-w-sm"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden />
@@ -188,10 +188,13 @@ function Bar({ pool, used: { util, known, held }, open, onOpen }: { pool: Pool; 
   return (
     <button type="button" data-cell={`bar:${pool.id}`} aria-expanded={open} aria-controls={open ? DETAILS : undefined}
       onClick={(event) => onOpen({ item: `pool:${pool.id}`, group: null }, event.currentTarget)}
-      className={cn("w-full scroll-mt-6 scroll-mb-(--below) space-y-2 rounded-lg border bg-card px-4 py-3 text-left text-sm hover:border-foreground/40", FOCUS, open && "border-foreground", pool.late && "text-muted-foreground")}>
-      <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="min-w-0 font-medium wrap-anywhere">{poolName(pool)}</span>
-        <span className="tabular-nums">{t("assigned", { count: total === null ? `${used}` : `${used}/${total}` })}{says && `, ${says}`}</span>
+      className={cn("w-full scroll-mt-6 scroll-mb-(--below) space-y-2 rounded-lg border bg-card px-4 py-3 text-left text-sm hover:border-foreground/40 hover:bg-muted/50", FOCUS, open && "border-foreground", pool.late && "text-muted-foreground")}>
+      <span className="flex items-start gap-2">
+        <span className="flex min-w-0 grow flex-wrap items-baseline justify-between gap-x-3">
+          <span className="min-w-0 font-medium wrap-anywhere">{poolName(pool)}</span>
+          <span className="tabular-nums">{t("assigned", { count: total === null ? `${used}` : `${used}/${total}` })}{says && `, ${says}`}</span>
+        </span>
+        <ChevronDown className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", open && "rotate-180")} />
       </span>
       {total !== null && total > 0 && (
         <span className={cn("block h-2 overflow-hidden rounded-full", SHADES.rest, pool.late && "opacity-60")} aria-hidden>
