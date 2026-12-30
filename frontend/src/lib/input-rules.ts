@@ -3,8 +3,11 @@
 import { parseLimit } from "@/lib/model-rate-limits";
 
 export type Step = { up_to: number | null; model: string };
-/** `media` is for requests with an image or a file. null: they follow `text` like all others. */
-export type Steps = { text: Step[]; media: Step[] | null };
+/**
+ * `media` is for requests with an image or a file. null: they follow `text` like all others.
+ * `count_on_server`: the server of the called model counts the tokens. Otherwise the gateway guesses by the characters.
+ */
+export type Steps = { text: Step[]; media: Step[] | null; count_on_server: boolean };
 
 export type Caution = { model: string } & (
   | { kind: "teams" | "people"; count: number }
@@ -12,7 +15,7 @@ export type Caution = { model: string } & (
   | { kind: "over_limit"; up_to: number; max_input: number }
   | { kind: "too_small"; above: number; max_input: number }
   | { kind: "mode"; mode: string; called_mode: string }
-  | { kind: "not_for_images" | "images_lost" | "no_tools" | "gone" | "unused" }
+  | { kind: "not_for_images" | "images_lost" | "no_tools" | "gone" | "unused" | "not_counted" }
 );
 
 export type InputRules = {
@@ -26,8 +29,8 @@ export type InputRules = {
 
 /** As it is typed. The last row of a list takes all that is longer, so its number is never read. */
 export type Row = { upTo: string; model: string };
-export type List = keyof Steps;
-export type Draft = { text: Row[]; media: Row[] | null };
+export type List = "text" | "media";
+export type Draft = { text: Row[]; media: Row[] | null; countOnServer: boolean };
 export type Problem = "noNumber" | "notHigher" | "noModel" | "unknownModel" | "sameModel" | "oneModel";
 
 export const MOST_ROWS = 5;
@@ -41,13 +44,13 @@ const tokens = (typed: string) => {
 const rowsOf = (steps: Step[]): Row[] => steps.map((step) => ({ upTo: step.up_to?.toLocaleString("en-US") ?? "", model: step.model }));
 
 export function draftOf(model: string, rule: Steps | null): Draft {
-  if (!rule) return { text: [{ upTo: "", model }, { upTo: "", model: "" }], media: null };
-  return { text: rowsOf(rule.text), media: rule.media && rowsOf(rule.media) };
+  if (!rule) return { text: [{ upTo: "", model }, { upTo: "", model: "" }], media: null, countOnServer: false };
+  return { text: rowsOf(rule.text), media: rule.media && rowsOf(rule.media), countOnServer: !!rule.count_on_server };
 }
 
 export function stepsOf(draft: Draft): Steps {
   const steps = (rows: Row[]) => rows.map((row, i) => ({ up_to: i < rows.length - 1 ? tokens(row.upTo) : null, model: row.model.trim() }));
-  return { text: steps(draft.text), media: draft.media && steps(draft.media) };
+  return { text: steps(draft.text), media: draft.media && steps(draft.media), count_on_server: draft.countOnServer };
 }
 
 export function isSaved(draft: Draft, rule: Steps | null): boolean {
@@ -55,7 +58,7 @@ export function isSaved(draft: Draft, rule: Steps | null): boolean {
   const same = (a: Step[] | null, b: Step[] | null) =>
     a?.length === b?.length && (a ?? []).every((step, i) => step.up_to === b?.[i].up_to && step.model === b?.[i].model);
   const steps = stepsOf(draft);
-  return same(steps.text, rule.text) && same(steps.media, rule.media);
+  return same(steps.text, rule.text) && same(steps.media, rule.media) && steps.count_on_server === !!rule.count_on_server;
 }
 
 export const setRow = (rows: Row[], at: number, change: Partial<Row>) => rows.map((row, i) => (i === at ? { ...row, ...change } : row));

@@ -28,7 +28,9 @@ export function WhoAnswers({ rule }: { rule: Steps }) {
     <div className="space-y-0.5 text-sm break-keep wrap-anywhere">
       <p>{t(rule.media ? "sayText" : "sayAll", { who: say(rule.text) })}</p>
       {rule.media && <p>{t("sayMedia", { who: say(rule.media) })}</p>}
-      <Note>{t("sayCounts")}</Note>
+      <Note>
+        {t("sayCounts")} {!rule.count_on_server && t("sayEstimated")}
+      </Note>
     </div>
   );
 }
@@ -150,6 +152,37 @@ function Rows({ list, rows, change, problems, id, disabled }: RowsProps) {
   );
 }
 
+/** How the gateway finds out which row a request belongs to. */
+function LengthFrom({ onServer, change, id, disabled }: { onServer: boolean; change: (onServer: boolean) => void; id: string; disabled: boolean }) {
+  const t = useTranslations("inputRules");
+  return (
+    <fieldset className="space-y-2">
+      <legend className="mb-2 text-sm font-medium">{t("lengthFrom")}</legend>
+      {([false, true] as const).map((server) => {
+        const name = server ? "counted" : "estimated";
+        return (
+          <div key={name} className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              id={`${id}-${name}`}
+              name={`${id}-length`}
+              className="mt-1 shrink-0"
+              checked={onServer === server}
+              disabled={disabled}
+              aria-describedby={`${id}-${name}-hint`}
+              onChange={() => change(server)}
+            />
+            <div className="space-y-0.5">
+              <label htmlFor={`${id}-${name}`}>{t(name)}</label>
+              <p id={`${id}-${name}-hint`} className="text-xs break-keep text-muted-foreground">{t(`${name}Hint`)}</p>
+            </div>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
 function RuleForm({ model, found, typed, setTyped }: { model: string; found: InputRules; typed: Draft | null; setTyped: (draft: Draft | null) => void }) {
   const t = useTranslations("inputRules");
   const tag = useLocaleTag();
@@ -230,6 +263,7 @@ function RuleForm({ model, found, typed, setTyped }: { model: string; found: Inp
         </div>
         {draft.media && <Rows {...lists} list="media" rows={draft.media} change={(media) => change({ ...draft, media })} />}
       </div>
+      <LengthFrom id={id} disabled={busy} onServer={draft.countOnServer} change={(countOnServer) => change({ ...draft, countOnServer })} />
       <div className="space-y-0.5">
         <Note>{t("lengthHint")}</Note>
         <Note>{t("tooLongHint")}</Note>

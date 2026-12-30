@@ -1,16 +1,24 @@
 """Which model answers a call to another one, by what its input is: what a rule may say, and who reads it."""
 
+import asyncio
 from collections import defaultdict
 from collections.abc import Callable
 
+import httpx
 from sqlalchemy import or_, select
 from sqlalchemy import text as text_of
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db.models.custom_input_rule import CustomInputRule as Rule
+from app.services.model_registry import safe_api_base
 from app.services.personal_access import access_groups_from_model_info, people_with, teams_with
 
 MOST_STEPS = 5
+
+# LiteLLM's names for the servers that run a model themselves, as vLLM and SGLang do.
+_SERVERS = ("hosted_vllm", "openai")
+_COUNT_TIMEOUT = 3
 
 
 def models_of(rows: list[dict]) -> list[str]:
@@ -59,8 +67,46 @@ async def rules_that_call(db: AsyncSession, model: str) -> list[str]:
     return list(await db.scalars(select(Rule.model).where(named, Rule.model != model).order_by(Rule.model)))
 
 
+def where_to_count(model: str, served: list[dict]) -> list[list[str]]:
+    """The addresses that say how many tokens an input of ``model`` has, each with the server's name for the model.
+
+    A server that wants a key does not answer: LiteLLM keeps that one for itself.
+    """
+    places = {}
+    for row in served:
+        params = row.get("litellm_params") or {}
+        target = str(params.get("model") or "")
+        provider = params.get("custom_llm_provider") or target.partition("/")[0]
+        name = target.removeprefix(f"{provider}/")
+        base = safe_api_base(params.get("api_base")) or ""
+        if row["model_name"] == model and provider in _SERVERS and base.startswith(("http://", "https://")):
+            places[f"{base.rstrip('/')}/messages/count_tokens", name] = None
+    return [list(place) for place in places]
+
+
+async def some_server_counts(places: list[list[str]]) -> bool:
+    """Asks each of them once, for a text of one word."""
+
+    async def counts(client: httpx.AsyncClient, url: str, name: str) -> bool:
+        asked = {"model": name, "messages": [{"role": "user", "content": "hi"}]}
+        try:
+            async with asyncio.timeout(_COUNT_TIMEOUT):
+                answer = await client.post(url, json=asked)
+            return answer.status_code == 200 and type(answer.json()["input_tokens"]) is int
+        except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError, KeyError, TypeError):
+            return False
+
+    async with httpx.AsyncClient(verify=settings.ssl_verify) as client:
+        return any(await asyncio.gather(*(counts(client, *place) for place in places)))
+
+
 async def cautions(
-    litellm_db: AsyncSession, model: str, text: list[dict], media: list[dict] | None, served: list[dict]
+    litellm_db: AsyncSession,
+    model: str,
+    text: list[dict],
+    media: list[dict] | None,
+    served: list[dict],
+    count_on_server: bool = False,
 ) -> list[dict]:
     """What a super admin should know about a rule that is right in itself. LiteLLM checks each call against the
     model that is really called, so a rule can cost somebody what worked before.
@@ -80,6 +126,8 @@ async def cautions(
     steps = [*text, *(media or [])]
     called = list(dict.fromkeys(step["model"] for step in steps))
     found = [{"kind": "gone", "model": name} for name in called if name not in infos]
+    if count_on_server and not where_to_count(model, served):
+        found.append({"kind": "not_counted", "model": model})
     others = [name for name in called if name in infos and name != model]
 
     groups = access_groups_from_model_info(served)
@@ -147,9 +195,18 @@ async def _without(
     return list(row.one())
 
 
-async def rules_for_gateway(db: AsyncSession) -> dict[str, dict]:
+async def rules_for_gateway(db: AsyncSession, served: list[dict] | None) -> dict[str, dict]:
+    """``count_at`` is only there for a rule that counts on a server. Without an address the gateway guesses.
+
+    ``served`` is None as long as LiteLLM never answered, and so is ``count_at``. The gateway then keeps what it has.
+    """
+
     def short(steps: list[dict] | None) -> list | None:
         return steps and [[step["up_to"], step["model"]] for step in steps]
 
-    rows = await db.execute(select(Rule.model, Rule.text_steps, Rule.media_steps))
-    return {model: {"text": short(text), "media": short(media)} for model, text, media in rows}
+    rows = await db.execute(select(Rule.model, Rule.text_steps, Rule.media_steps, Rule.count_on_server))
+    return {
+        model: {"text": short(text), "media": short(media)}
+        | ({"count_at": None if served is None else where_to_count(model, served)} if count_on_server else {})
+        for model, text, media, count_on_server in rows
+    }

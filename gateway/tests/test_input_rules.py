@@ -97,7 +97,7 @@ def test_what_is_no_text_is_not_measured(field):
     ],
 )
 def test_an_image_or_a_file_is_found(payload):
-    length, files = measure(payload)
+    length, files, *_ = measure(payload)
     assert files == 1
     assert 1000 <= length <= 1020  # and what it is made of is no text
 
@@ -135,7 +135,7 @@ def rules(backend):
 
 async def chosen(payload, path=CHAT_PATH, in_query=False, headers=None):
     body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-    return await choose(path, in_query, headers or {"content-type": "application/json"}, body)
+    return await choose(path, in_query, headers or {"content-type": "application/json"}, body, "sk-hong")
 
 
 def of_length(count, model="glm", **more):
@@ -252,8 +252,8 @@ def test_many_prompts_do_not_hold_up_the_others(monkeypatch, prompts, expected):
 @pytest.mark.parametrize(("size", "aside"), [(1000, False), (2**20, True)])
 async def test_a_large_request_is_measured_aside(rules, monkeypatch, size, aside):
     """Made of a million empty messages it takes a third of a second, in which nobody else would be served."""
-    threads = []
-    monkeypatch.setattr(input_rules, "measure", lambda payload: threads.append(threading.current_thread()) or (5, 0))
+    threads, nothing = [], input_rules.Input(5, 0, "", 0)
+    monkeypatch.setattr(input_rules, "measure", lambda payload: threads.append(threading.current_thread()) or nothing)
     assert (await chosen({"model": "glm", "messages": [{}], "x": "a" * size})).models[0] == "glm"
     assert [thread is not threading.main_thread() for thread in threads] == [aside]
 
@@ -315,6 +315,23 @@ async def test_a_rule_of_the_model_it_goes_to_is_not_followed(rules):
 async def test_a_backend_from_before_the_rules_has_none(rules):
     rules.input_rules = None
     assert await chosen(of_length(1500), "completions") is None
+
+
+async def test_where_to_count_stays_known_while_the_backend_does_not_know_it(rules):
+    """It has just started, and LiteLLM does not answer it."""
+
+    async def places():
+        rules.now += limit_rules._RULES_TTL + 1
+        return (await limit_rules.current_rules()).input_rules["glm"].count_at
+
+    place = ["https://glm/v1/messages/count_tokens", "GLM"]
+    rules.input_rules = {"glm": GLM | {"count_at": None}}
+    assert await places() == ()
+    for sent, known in (([place], (tuple(place),)), (None, (tuple(place),)), ([], ()), (None, ())):
+        rules.input_rules = {"glm": GLM | {"count_at": sent}}
+        assert await places() == known
+    rules.input_rules = {"glm": GLM}
+    assert await places() == ()
 
 
 async def test_without_a_backend_there_are_no_rules(rules, monkeypatch):

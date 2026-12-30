@@ -567,6 +567,8 @@ async def model_summary(
             answers = in_effect(model_name, **answers, served=served)
         except (httpx.HTTPError, ValueError):
             logger.warning("LiteLLM did not list its models: the rule for the input is shown as it was saved")
+    if answers:
+        answers |= {"count_on_server": rule.count_on_server}
     return {
         "model_name": model_name, "catalog": catalog_fields, **data["runtime"], **metrics,
         "input_rule": answers,
