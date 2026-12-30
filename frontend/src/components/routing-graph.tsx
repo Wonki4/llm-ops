@@ -4,7 +4,7 @@ import { useDeferredValue, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Box, Boxes, ChevronRight, Cloud, Layers3, Network, RefreshCw, Route, Search, Server, Waypoints } from "lucide-react";
+import { Box, Boxes, ChevronRight, Cloud, Layers3, Network, RefreshCw, Route, Search, Server, Waypoints } from "lucide-react";
 
 import { apiFetch } from "@/lib/api";
 import { useK8sClusterSettings, useMe } from "@/hooks/use-api";
@@ -414,9 +414,10 @@ export function RoutingGraph() {
     return [...result].sort(([a], [b]) => a.localeCompare(b));
   }, [groups]);
   return <div className="space-y-5">
-    <Link href="/admin/models" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"><ArrowLeft className="size-4" />{t("backModels")}</Link>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="flex items-center gap-2 text-2xl font-bold"><Network className="size-5" />{t("title")}</h1>
+      <label className="relative block w-full max-w-lg"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+        <Input type="search" className="pl-9" aria-label={t("search")} placeholder={t("search")} value={search} onChange={e => setSearch(e.target.value)} />
+      </label>
       <Button variant="outline" disabled={query.isFetching || settings.isFetching} onClick={() => {
         if (settings.data) void query.refetch();
         void settings.refetch();
@@ -429,9 +430,6 @@ export function RoutingGraph() {
     {data && groups && internal && <>
       {!data.litellm_available && <p role="status">{t("unavailable")}</p>}
       {data.unavailable_scopes.length > 0 && <p role="status" className="text-sm text-muted-foreground">{t("partial")} · {data.unavailable_scopes.join(", ")}</p>}
-      <label className="relative block max-w-lg"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-        <Input type="search" className="pl-9" aria-label={t("search")} placeholder={t("search")} value={search} onChange={e => setSearch(e.target.value)} />
-      </label>
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 font-semibold"><Server className="size-4" />{t("clusterModels")}
           <span className="text-sm font-normal text-muted-foreground">{t("entryCount", { count: internal.items.length })}</span></h2>

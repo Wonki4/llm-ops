@@ -54,7 +54,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(formatDetail(error.detail) || `API Error ${res.status}`);
+    throw Object.assign(new Error(formatDetail(error.detail) || `API Error ${res.status}`), { status: res.status });
   }
   return res.json();
 }

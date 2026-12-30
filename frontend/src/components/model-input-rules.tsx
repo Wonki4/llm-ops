@@ -27,7 +27,7 @@ const PAIR = "grid items-start gap-x-6 gap-y-5 @2xl:grid-cols-2";
 type MostInput = InputRules["max_input"];
 
 /** The line between two models, with the number of tokens on it. */
-function Between({ children }: { children: ReactNode }) {
+export function Between({ children }: { children: ReactNode }) {
   return (
     <div className="relative flex px-3 before:absolute before:inset-x-0 before:top-1/2 before:border-t before:border-border">
       <div className="relative bg-background">{children}</div>
