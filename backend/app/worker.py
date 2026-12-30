@@ -10,6 +10,7 @@ from app.jobs.collect_model_minutes import collect_minutes_loop
 from app.jobs.expire_budget_boosts import budget_boost_loop
 from app.jobs.expire_memberships import membership_expiry_loop
 from app.jobs.observe_kv_capacity import observe_loop as kv_observation_loop
+from app.jobs.read_board_sources import board_loop
 from app.jobs.reconcile_benchmarks import reconcile_loop as benchmark_reconcile_loop
 from app.jobs.reconcile_deployments import reconcile_loop
 from app.jobs.reconcile_recipe_validations import reconcile_loop as recipe_validation_loop
@@ -32,6 +33,7 @@ async def main() -> None:
         benchmark_reconcile_loop(interval_seconds=30),
         recipe_validation_loop(interval_seconds=10),
         collect_minutes_loop(),
+        board_loop(interval_seconds=60),
     )
 
 
