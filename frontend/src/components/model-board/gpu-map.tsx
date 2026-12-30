@@ -56,7 +56,7 @@ export function GpuMap({ board, pool, group, onOpen }: { board: Board; pool: Poo
                     : "bg-muted hover:border-foreground/40")}>
                 {used.util !== null && (
                   <span aria-hidden style={{ "--busy": `${used.util * 100}%` } as CSSProperties}
-                    className={cn("absolute bottom-0 left-0 h-full w-(--busy) @2xl:h-(--busy) @2xl:w-full", tile.unit && mine.has(tile.unit.id) ? "bg-primary/20" : "bg-foreground/15")} />
+                    className={cn("absolute bottom-0 left-0 h-full w-(--busy) @2xl:h-(--busy) @2xl:w-full", tile.unit && mine.has(tile.unit.id) ? "bg-primary/15" : "bg-foreground/10")} />
                 )}
                 <span className="relative font-medium wrap-anywhere">{text(tile)}</span>
                 <span className="relative tabular-nums">{t("count", { count: tile.gpus })}</span>

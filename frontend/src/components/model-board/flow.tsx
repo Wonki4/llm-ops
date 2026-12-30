@@ -181,8 +181,8 @@ function UnitText({ unit, board, place }: { unit: Unit; board: Board; place: boo
     <span className="flex flex-wrap items-baseline justify-between gap-x-3">
       <span className="min-w-0 font-medium wrap-anywhere">{unit.name}</span>
       <Pods unit={unit} board={board} />
-      <UnitNumbers unit={unit} />
       {place && <span className="w-full text-xs text-muted-foreground">{unit.cluster ?? t("portalCluster")}</span>}
+      <UnitNumbers unit={unit} />
       {unit.temporary && <span className="w-full text-xs text-muted-foreground">{t("temporary")}</span>}
     </span>
   );

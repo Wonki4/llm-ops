@@ -119,7 +119,7 @@ function Sources({ late, unread }: { late: Late[]; unread: UsageSource[] }) {
   );
 }
 
-/** Of all GPUs those that are assigned, and of these as much darker as they really do. */
+/** Of all GPUs those that are assigned, and of these as much darker as they really do, if that is known. */
 function Bar({ pool, used: { util, known, held }, open, onOpen }: { pool: Pool; used: ReturnType<typeof busy>; open: boolean; onOpen: (opened: Opened) => void }) {
   const t = useTranslations("modelBoard");
   const poolName = usePoolName();
@@ -134,7 +134,7 @@ function Bar({ pool, used: { util, known, held }, open, onOpen }: { pool: Pool; 
       </span>
       {total !== null && total > 0 && (
         <span className="block h-2 overflow-hidden rounded-full bg-muted-foreground/20" aria-hidden>
-          <span className={cn("block h-full overflow-hidden rounded-full", util === null ? "bg-foreground/70" : "bg-foreground/35")} style={{ width: `${Math.min(100, (used / total) * 100)}%` }}>
+          <span className="block h-full overflow-hidden rounded-full bg-foreground/35" style={{ width: `${Math.min(100, (used / total) * 100)}%` }}>
             {util !== null && <span className="block h-full bg-foreground/90" style={{ width: `${util * 100}%` }} />}
           </span>
         </span>
