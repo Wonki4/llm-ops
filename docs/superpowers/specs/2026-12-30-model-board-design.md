@@ -188,20 +188,7 @@ Pod 목록이 가장 크다. 가짜 Pod 3,000개로 재 보았다. 워커의 메
 
 ## 두 번째 단계: 실제 사용량
 
-첫 단계가 끝난 뒤 따로 만든다. Prometheus를 연결한 클러스터에서만 나오고, 없으면 그 자리를 비운다. 워커가 1분마다 클러스터 하나에 질문 몇 개를 보낸다. 다른 숫자처럼 저장된 것을 화면이 읽는다.
-
-| 배포에 더하는 것 | vLLM | SGLang |
-|---|---|---|
-| 처리 중 | `vllm:num_requests_running` | `sglang:num_running_reqs` |
-| 기다림 | `vllm:num_requests_waiting` | `sglang:num_queue_reqs` |
-| KV 캐시, 가장 찬 Pod | `vllm:kv_cache_usage_perc`, 옛 이름 `vllm:gpu_cache_usage_perc` | `sglang:token_usage` |
-| RPM, 최근 5분 | `vllm:e2e_request_latency_seconds_count` | `sglang:e2e_request_latency_seconds_count` |
-
-- Prefill과 Decode로 나뉜 배포의 RPM은 Decode 쪽만 센다. 같은 요청이 두 번 세어지지 않게 한다.
-- GPU 사용률은 DCGM exporter의 `DCGM_FI_DEV_GPU_UTIL`이 있을 때 자원 지도의 네모에 적는다. 최근 5분 평균이다. Pod를 가리키는 라벨은 `pod`일 수도 있고 `exported_pod`일 수도 있다.
-- 살펴볼 것에 **요청이 밀림**을 더한다: 5분 내내 기다리는 요청이 있고 KV 캐시가 90%를 넘는다.
-- TPM은 넣지 않는다. 캐시에서 읽은 토큰은 TPM에서 빼야 하는데, 엔진의 판에 따라 그 수를 따로 주지 않는다. TPM은 모델의 **TPM, RPM** 탭에서 본다.
-- **부르는 이름**에는 요청 수를 적지 않는다. `glm-long`이 받은 요청이 `glm`에서 넘어온 것인지 직접 부른 것인지 나눠 세는 곳이 지금은 없다.
+[따로 쓴 설계](2026-12-31-model-board-usage-design.md)에 있다.
 
 ## 배포 순서
 
