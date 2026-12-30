@@ -13,6 +13,7 @@ from app.limit_rules import hash_key
 
 URL = "https://glm-a/v1/messages/count_tokens"
 OTHER = "https://glm-b/v1/messages/count_tokens"
+GUESSED = ("A", "375; by=estimate")
 IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 4000}}
 
 
@@ -23,6 +24,7 @@ class Servers:
         self.asked: list[httpx.Request] = []
         self.answers = {}  # by host, instead of the count
         self.now = 1000.0
+        self.takes = 0.0  # seconds for an answer
 
     @property
     def texts(self):
@@ -33,8 +35,7 @@ class Servers:
         answer = self.answers.get(request.url.host)
         if isinstance(answer, Exception):
             raise answer
-        if answer == "never":
-            await asyncio.sleep(60)
+        await asyncio.sleep(60 if answer == "never" else self.takes)
         return answer or httpx.Response(200, json={"input_tokens": len(self.texts[-1])})
 
 
@@ -176,15 +177,46 @@ async def test_a_rule_that_does_not_ask_guesses(upstreams, servers, count_at):
     del rule["count_at"]
     if count_at is not None:
         rule["count_at"] = count_at
-    assert await chosen(saying("1" * 1500)) == ("A", "375; by=estimate")
+    assert await chosen(saying("1" * 1500)) == GUESSED
     assert servers.asked == []
 
 
 async def test_a_key_that_nobody_knows_makes_no_work_for_the_server(upstreams, servers):
     """Whether it may call at all is for LiteLLM to say, later on."""
     upstreams.backend.owners[hash_key("sk-hong")] = None
-    assert await chosen(saying("1" * 1500)) == ("A", "375; by=estimate")
+    assert await chosen(saying("1" * 1500)) == GUESSED
     assert servers.asked == []
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+async def test_a_key_that_was_just_refused_makes_no_more_work(upstreams, servers, status):
+    """Otherwise somebody over their RPM could keep the server busy all the same."""
+    takes = upstreams.answer
+    upstreams.answer = lambda request: httpx.Response(status, json={"error": {"message": "no"}})
+    lengths = [(await call(body=saying("1" * 1500))).headers["x-gateway-input-tokens"] for _ in range(3)]
+    assert lengths == ["1500; by=server", "375; by=estimate", "375; by=estimate"]
+    upstreams.answer = takes
+    assert await chosen(saying("1" * 1500), headers={"x-api-key": "sk-other"}) == ("B", "1500; by=server")
+    servers.now += 9
+    assert await chosen(saying("1" * 1500)) == GUESSED
+    servers.now += 1
+    assert await chosen(saying("1" * 1500)) == ("B", "1500; by=server")
+
+
+async def test_a_server_counts_only_so_many_at_once(servers):
+    """It has one thread for this and for the requests it answers. The others do not wait."""
+    servers.takes = 0.02
+    found = await asyncio.gather(*(chosen(saying("1" * 1500)) for _ in range(20)))
+    assert (found.count(("B", "1500; by=server")), found.count(GUESSED)) == (8, 12)
+    assert len(servers.asked) == 8
+
+
+@pytest.mark.parametrize("status", [200, 400])
+async def test_whoever_has_an_answer_makes_room(servers, status):
+    servers.answers["glm-a"] = httpx.Response(status, json={"input_tokens": 5})
+    for _ in range(20):
+        await chosen(saying("1" * 1500))
+    assert len(servers.asked) == 20
 
 
 async def test_a_model_without_a_rule_has_no_length(servers):
@@ -194,8 +226,6 @@ async def test_a_model_without_a_rule_has_no_length(servers):
 
 
 # ─── When it does not answer ──────────────────────────────────
-
-GUESSED = ("A", "375; by=estimate")
 
 
 @pytest.mark.parametrize(

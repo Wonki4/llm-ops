@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import random
+from collections import Counter
 from collections.abc import Mapping
 from math import ceil
 from time import monotonic
@@ -53,7 +54,13 @@ _FAR = 4
 _COUNT_TIMEOUT = 2.0
 _REST = 30.0
 # What a server says about one input, and not about itself.
-_REFUSED = (400, 413, 422)
+_NOT_THIS_ONE = (400, 413, 422)
+
+# Counting comes before the limits, which are those of the model that is called in the end. So it has limits of its own:
+# a server has one thread for this and for the requests it answers, and a key over its RPM shall not keep that busy.
+_AT_ONCE = 8
+_REST_OF_KEY = 10.0
+_MAX_KEYS = 10_000
 
 # Measuring takes up to 0.1 s for 1 MB that is made for it. Larger requests do not hold up the others.
 _LARGE = 2**18
@@ -131,11 +138,26 @@ def measure(payload: dict) -> Input:
 # ─── Asking the model server ──────────────────────────────────
 
 _rests_until: dict[str, float] = {}  # by address, for a server that did not count
+_asked_now: Counter[str] = Counter()  # by address
+_refused_until: dict[str, float] = {}  # by the hash of a key
 
 
 def forget() -> None:
     """Start over, as in a new process."""
     _rests_until.clear()
+    _asked_now.clear()
+    _refused_until.clear()
+
+
+def was_refused(key: str) -> None:
+    """To be told when a request got no further than its limits: for a while nothing is counted for this key."""
+    if len(_refused_until) >= _MAX_KEYS:
+        _refused_until.clear()
+    _refused_until[limit_rules.hash_key(key)] = monotonic() + _REST_OF_KEY
+
+
+def _makes_work(key: str) -> bool:
+    return bool(key) and monotonic() >= _refused_until.get(limit_rules.hash_key(key), 0.0)
 
 
 def _is_clear(steps: tuple[tuple[int | None, str], ...], given: Input) -> bool:
@@ -152,11 +174,22 @@ def _question(name: str, text: str) -> bytes:
 
 async def _count(places: tuple[tuple[str, str], ...], text: str, key: str) -> int | None:
     """How many tokens a server of the called model finds in ``text``. None when nobody says so in time."""
-    awake = [place for place in places if monotonic() >= _rests_until.get(place[0], 0.0)]
-    # LiteLLM refuses a key that nobody knows, but only later. Until then it makes no work for the server.
-    if not awake or not key or await limit_rules.owner_of(key) is None:
+    # LiteLLM refuses a key that nobody knows, but only later.
+    if not _makes_work(key) or await limit_rules.owner_of(key) is None:
         return None
-    url, name = random.choice(awake)
+    free = [(url, name) for url, name in places if monotonic() >= _rests_until.get(url, 0.0)]
+    free = [(url, name) for url, name in free if _asked_now[url] < _AT_ONCE]
+    if not free:
+        return None
+    url, name = random.choice(free)
+    _asked_now[url] += 1
+    try:
+        return await _ask(url, name, text)
+    finally:
+        _asked_now[url] -= 1
+
+
+async def _ask(url: str, name: str, text: str) -> int | None:
     content = await asyncio.to_thread(_question, name, text) if len(text) > _LARGE else _question(name, text)
     try:
         async with (
@@ -164,7 +197,7 @@ async def _count(places: tuple[tuple[str, str], ...], text: str, key: str) -> in
             httpx.AsyncClient(timeout=_COUNT_TIMEOUT, verify=settings.ssl_context) as client,
         ):
             answer = await client.post(url, content=content, headers={"content-type": "application/json"})
-        if answer.status_code in _REFUSED:
+        if answer.status_code in _NOT_THIS_ONE:
             return None
         counted = answer.json()["input_tokens"] if answer.status_code == 200 else None
         why = f"status {answer.status_code}"
