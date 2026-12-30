@@ -84,6 +84,9 @@ class InputRule(NamedTuple):
 
     text: tuple[tuple[int | None, str], ...]
     media: tuple[tuple[int | None, str], ...] | None  # for images and files, where they have rows of their own
+    # The addresses of the called model that count tokens, each with the server's name for the model. Without one the
+    # length is guessed.
+    count_at: tuple[tuple[str, str], ...] = ()
 
 
 class Window(NamedTuple):
@@ -455,8 +458,11 @@ async def _read_rules() -> None:
         if (ranked := answer.get("budget_groups")) is None:  # an older backend, where an order of the groups counts
             ranked = dict.fromkeys(budgets, answer.get("groups", []))
         places = {model: {name: place for place, name in enumerate(names)} for model, names in ranked.items()}
-        input_rules = {  # a backend older than this gateway sends none
-            model: InputRule(*(steps and tuple((up_to, m) for up_to, m in steps) for steps in (r["text"], r["media"])))
+        input_rules = {  # a backend older than this gateway sends none, or not where to count
+            model: InputRule(
+                *(steps and tuple((up_to, m) for up_to, m in steps) for steps in (r["text"], r["media"])),
+                tuple((url, name) for url, name in r.get("count_at", ())),
+            )
             for model, r in answer.get("input_rules", {}).items()
         }
         takes_costs = "budgets" in answer

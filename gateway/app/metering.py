@@ -317,6 +317,11 @@ def _keep_one_key(headers: dict[str, str]) -> str:
     return value
 
 
+def key_in(headers: dict[str, str]) -> str:
+    """The key LiteLLM will read, or ''."""
+    return _keep_one_key(dict(headers))
+
+
 async def _read(request: Request, body: bytes) -> tuple[list[str], Any]:
     """The models named in form fields, and the payload. Raises RecursionError for absurd nesting."""
     if "form" in request.headers.get("content-type", "").lower():
