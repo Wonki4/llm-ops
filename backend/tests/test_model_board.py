@@ -699,8 +699,13 @@ def test_prefill_and_decode_tell_apart_what_must_not_be_added():
 def test_a_deployment_that_shrank_since_is_not_known_better_than_it_is_large():
     a = Cluster()
     a.runs("glm", 8)
-    a.uses("glm", {H200: [0.5, 16]}, {H200: 0.9})
-    assert usage_of(board(litellm(), a), "glm")["pools"] == {f"a|{H200}": {"now": 0.5, "known": 8, "high": 0.9}}
+    a.uses("glm", {H200: [0.5, 16]}, {H200: 0.9}, idle={H200: 16})
+    a.runs("moved", 4)
+    a.uses("moved", {"A100": [0.5, 4]}, {"A100": 0.9}, idle={"A100": 4}, rpm=(5, 9))  # GPUs that it has left
+    result = board(litellm(), a)
+    assert usage_of(result, "glm")["pools"] == {f"a|{H200}": {"now": 0.5, "known": 8, "high": 0.9}}
+    assert usage_of(result, "moved")["pools"] == {} and usage_of(result, "moved")["now"]["rpm"] == 5
+    assert [(line["name"], line["pool"], line["gpus"]) for line in result["idle"]] == [("glm", f"a|{H200}", 8)]
 
 
 def test_what_was_only_known_before_is_still_told():
@@ -762,6 +767,17 @@ def test_a_fallback_of_all_models_and_one_that_is_called_by_an_alias_are_spare_t
         a.uses(name, idle={H200: 8}, rpm=(0, 0))
     lite = litellm(model("one", at("one")), model("two", at("two")), aliases={"spare": "two"}, all=["one", "spare"])
     assert idle(board(lite, a)) == [("one", 8, "fallback"), ("two", 8, "fallback")]
+
+
+def test_only_what_answers_for_the_spare_model_is_spare():
+    """A rule brings both into one group."""
+    a = Cluster()
+    for name in ("glm", "glm-long"):
+        a.runs(name)
+        a.uses(name, idle={H200: 8}, rpm=(0, 0))
+    lite = litellm(model("glm", at("glm")), model("glm-long", at("glm-long")), model("qwen"), qwen=["glm-long"])
+    result = board(lite, a, rules=[rule("glm", [(4000, "glm"), (None, "glm-long")])])
+    assert idle(result) == [("glm", 8, None), ("glm-long", 8, "fallback")]
 
 
 def test_a_pair_is_idle_only_when_both_are():

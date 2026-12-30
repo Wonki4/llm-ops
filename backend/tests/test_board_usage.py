@@ -172,6 +172,9 @@ async def test_one_of_many_clusters_is_asked_for_in_every_part_of_a_question(pla
         assert len(names) == query.count('cluster="a\\"b"') > 0
         assert "glm" not in query
     assert len({query for _, _, query in place.prometheus.asked}) == len(place.prometheus.asked)
+    # Only this one tells percent. The others are shares.
+    asked = " ".join(query for _, _, query in place.prometheus.asked)
+    assert re.findall(r"(DCGM_\w+)[^()]*\)\) / 100", asked) == ["DCGM_FI_DEV_GPU_UTIL"] and asked.count("/ 100") == 1
 
 
 @pytest.mark.parametrize("status, headers, body, code", [
