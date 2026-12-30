@@ -3966,7 +3966,12 @@
     "removeRow": "{list} {number}번째 줄 삭제",
     "mediaApart": "이미지나 파일이 있는 요청은 따로 정하기",
     "mediaSame": "이런 요청도 위의 줄을 따릅니다.",
-    "lengthHint": "길이는 글자 수로 어림합니다. 답변도 모델의 최대 길이에 함께 들어가니 답변 길이만큼 낮게 정하세요.",
+    "lengthFrom": "길이 재는 방법",
+    "estimated": "글자 수로 어림",
+    "estimatedHint": "늦어지지 않습니다. 숫자가 많은 입력은 실제보다 훨씬 짧게 봅니다.",
+    "counted": "모델 서버로 세기",
+    "countedHint": "정확하지만 긴 요청이 조금 늦어집니다. 서버가 답하지 않으면 어림합니다.",
+    "lengthHint": "답변도 모델의 최대 길이에 함께 들어가니 입력 길이는 답변만큼 낮게 정하세요.",
     "tooLongHint": "모델이 입력이 너무 길다고 거절하면 다음 줄의 모델로 다시 보냅니다.",
     "countsHint": "권한, TPM, RPM, 예산, 요금은 실제로 부른 모델의 것을 따릅니다. 키에 쓸 수 있는 모델을 따로 정해 두었다면 그 모델도 있어야 합니다.",
     "save": "저장",
@@ -4000,14 +4005,16 @@
       "mode": "{model} 모델의 종류는 {mode}이고 {called} 모델의 종류는 {calledMode}입니다. 같은 요청을 받지 못할 수 있습니다.",
       "no_tools": "{called} 모델은 도구 호출을 받지만 {model} 모델은 받는다고 표시돼 있지 않습니다. 도구를 쓰는 요청이 거절될 수 있습니다.",
       "gone": "{model} 모델이 LiteLLM에 없습니다. 이 모델의 줄은 건너뜁니다.",
-      "unused": "{model} 모델이 LiteLLM에 없어 이 규칙은 쓰이지 않습니다."
+      "unused": "{model} 모델이 LiteLLM에 없어 이 규칙은 쓰이지 않습니다.",
+      "not_counted": "{model} 모델의 서버가 토큰 수를 알려 주지 않아 글자 수로 어림하게 됩니다. 클라우드 모델이거나, 서버 버전이 낮거나, 서버가 API 키를 요구하면 알려 주지 않습니다."
     },
     "sayUpTo": "{tokens} 토큰까지는 {model}",
     "sayLonger": "그보다 길면 {model}",
     "sayAll": "입력에 따라 답하는 모델: {who}",
     "sayText": "글만 있는 입력에 답하는 모델: {who}",
     "sayMedia": "이미지나 파일이 있는 입력에 답하는 모델: {who}",
-    "sayCounts": "권한, TPM, RPM, 예산, 요금은 답한 모델의 것을 따릅니다. 길이는 어림한 값입니다."
+    "sayCounts": "권한, TPM, RPM, 예산, 요금은 답한 모델의 것을 따릅니다.",
+    "sayEstimated": "길이는 어림한 값입니다."
   },
   "modelCapacity": {
     "title": "이 모델이 받을 수 있는 TPM, RPM",

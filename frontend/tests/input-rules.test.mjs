@@ -14,9 +14,11 @@ const MODELS = ["glm", "glm-long", "glm-vision"];
 const RULE = {
   text: [{ up_to: 24000, model: "glm" }, { up_to: null, model: "glm-long" }],
   media: [{ up_to: null, model: "glm-vision" }],
+  count_on_server: false,
 };
+const COUNTED = { ...RULE, count_on_server: true };
 const row = (upTo, model) => ({ upTo, model });
-const text = (...rows) => ({ text: rows, media: null });
+const text = (...rows) => ({ text: rows, media: null, countOnServer: false });
 const problems = (draft, models = MODELS) => problemsOf(draft, models);
 
 test("a new rule starts with the model itself, and asks who takes longer ones", () => {
@@ -25,13 +27,14 @@ test("a new rule starts with the model itself, and asks who takes longer ones", 
 
 test("the form starts from what is saved and gives it back", () => {
   const draft = draftOf("glm", RULE);
-  assert.deepEqual(draft, { text: [row("24,000", "glm"), row("", "glm-long")], media: [row("", "glm-vision")] });
+  assert.deepEqual(draft, { text: [row("24,000", "glm"), row("", "glm-long")], media: [row("", "glm-vision")], countOnServer: false });
   assert.deepEqual(stepsOf(draft), RULE);
+  assert.deepEqual(stepsOf(draftOf("glm", COUNTED)), COUNTED);
   assert.deepEqual(stepsOf(draftOf("glm", { ...RULE, media: null })), { ...RULE, media: null });
 });
 
 test("a number may be typed with commas and spaces, a name with spaces around it", () => {
-  assert.deepEqual(stepsOf(text(row(" 24,000 ", " glm "), row("", "glm-long"))), { text: RULE.text, media: null });
+  assert.deepEqual(stepsOf(text(row(" 24,000 ", " glm "), row("", "glm-long"))), { ...RULE, media: null });
 });
 
 test("only another rule than the saved one can be saved", () => {
@@ -39,6 +42,15 @@ test("only another rule than the saved one can be saved", () => {
   assert.equal(isSaved(text(row("24000", "glm"), row("", "glm-long")), { ...RULE, media: null }), true);
   assert.equal(isSaved(text(row("24000", "glm"), row("", "glm-long")), RULE), false);
   assert.equal(isSaved(draftOf("glm", null), null), false);
+  assert.equal(isSaved(draftOf("glm", COUNTED), COUNTED), true);
+  assert.equal(isSaved(draftOf("glm", COUNTED), RULE), false);
+  assert.equal(isSaved(draftOf("glm", RULE), COUNTED), false);
+});
+
+test("a backend from before somebody could choose guesses the length", () => {
+  const before = { text: RULE.text, media: RULE.media };
+  assert.equal(draftOf("glm", before).countOnServer, false);
+  assert.equal(isSaved(draftOf("glm", before), before), true);
 });
 
 test("a row is added before the one for all that is longer, up to five", () => {
