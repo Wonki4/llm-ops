@@ -425,6 +425,8 @@
     "adminLlmd": "llm-d",
     "adminSettings": "Portal Settings",
     "adminSectionLabel": "Admin",
+    "account": "Account",
+    "language": "Language",
     "logout": "Log out",
     "servingSectionLabel": "Serving",
     "servingHome": "Operations",
@@ -437,6 +439,7 @@
     "adminPolicies": "Default allocation policies"
   },
   "theme": {
+    "title": "Theme",
     "light": "Light",
     "dark": "Dark",
     "system": "System"

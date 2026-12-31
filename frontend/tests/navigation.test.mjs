@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/lib/navigation.ts", import.meta.url), "utf8");
 const js = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.ESNext}}).outputText;
-const { activeNavigation, visibleNavigation } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+const { activeNavigation, longNavigation, visibleNavigation } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 
 test("ordinary users keep the eight ungrouped entries", () => {
   const items = visibleNavigation("user", false);
@@ -23,6 +23,10 @@ test("the personal entry shows only to a user with a personal grant, next to the
 test("team management and serving scopes do not grant portal administration", () => {
   assert.deepEqual(visibleNavigation("team_admin", false).filter(i => i.group).map(i => i.key), ["adminRequests"]);
   assert.deepEqual(visibleNavigation("user", true).filter(i => i.group).map(i => i.key), ["servingHome"]);
+});
+test("only an administrator's menu is long enough for tight rows", () => {
+  for (const role of ["user", "team_admin"]) assert.ok(!longNavigation(visibleNavigation(role, true, true)), role);
+  assert.ok(longNavigation(visibleNavigation("super_user", false)));
 });
 test("nested and sibling routes select exactly their owning menu", () => {
   const items = visibleNavigation("super_user", false);
