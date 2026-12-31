@@ -118,7 +118,7 @@ function FromExternalDeployment({
           <ImportNotice>
             {t("importFromExternal", { namespace, name })}
             {data.source.command.length + data.source.args.length > 0 && (
-              <code className="mt-2 block whitespace-pre-wrap break-all rounded bg-muted/60 p-2 text-[11px] leading-relaxed">
+              <code className="mt-2 block whitespace-pre-wrap break-all rounded bg-muted/60 p-2 text-xs leading-relaxed">
                 {[...data.source.command, ...data.source.args].join(" ")}
               </code>
             )}
@@ -158,7 +158,7 @@ function ParserWarnings({ warnings, relocated }: { warnings: RecipeDraftWarning[
         {items.map((it) => (
           <li key={it.key} className="flex flex-wrap items-baseline gap-x-2">
             <span>{it.text}</span>
-            {it.detail && <code className="break-all text-[11px] text-muted-foreground">{it.detail}</code>}
+            {it.detail && <code className="break-all text-xs text-muted-foreground">{it.detail}</code>}
           </li>
         ))}
       </ul>

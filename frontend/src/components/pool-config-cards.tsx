@@ -173,7 +173,7 @@ export function PoolConfigCards({
             <span className={inline}>Gi · /dev/shm</span>
           </div>
           {(value.gpu_count ?? 0) >= 2 && !runtime.shm_size_gi && (
-            <p className="text-[11px] text-amber-600" data-testid={id("shm-warning")}>{t("shmMultiGpuWarning")}</p>
+            <p className="text-xs text-amber-700 dark:text-amber-400" data-testid={id("shm-warning")}>{t("shmMultiGpuWarning")}</p>
           )}
         </Field>
       </FormSection>
@@ -220,7 +220,7 @@ export function PoolConfigCards({
             />
             {t("kvEventsEnable")}
           </label>
-          {engine !== "vllm" && <p className="text-[11px] text-amber-600">{t("kvEventsVllmOnly")}</p>}
+          {engine !== "vllm" && <p className="text-xs text-amber-700 dark:text-amber-400">{t("kvEventsVllmOnly")}</p>}
           {kv != null && (
             <>
               <Field id={id("kv-endpoint")} label={t("kvEventsEndpoint")} hint={t("kvEventsEndpointHint")}>
@@ -280,7 +280,7 @@ export function PoolConfigCards({
           <input type="checkbox" checked={probes.startup != null} onChange={(e) => setOptionalProbe("startup", e.target.checked)} />
           {t("startupEnable")}
         </label>
-        {pdHints && <p className="text-[11px] text-muted-foreground">{t("startupPdHint")}</p>}
+        {pdHints && <p className="text-xs text-muted-foreground">{t("startupPdHint")}</p>}
         {probes.startup != null && (
           <ProbeFields
             idPrefix={idPrefix} kind="startup" title={t("startup")}
@@ -292,7 +292,7 @@ export function PoolConfigCards({
 
       <CollapsibleSection title={t("env")} summary={envCount ? t("summaryCount", { count: envCount }) : t("summaryNone")} hint={t("envHint")}>
         <Area
-          id={id("env")} value={envText} placeholder={"HF_HOME=/models/.cache\nVLLM_LOGGING_LEVEL=INFO"}
+          id={id("env")} aria-label={t("env")} value={envText} placeholder={"HF_HOME=/models/.cache\nVLLM_LOGGING_LEVEL=INFO"}
           onChange={(v) => { setEnvText(v); onChange({ env: linesToMap(v) }); }}
         />
       </CollapsibleSection>
@@ -348,7 +348,7 @@ export function PoolConfigCards({
                 placeholder={String(ROLLOUT_DEFAULTS.prestop_sleep_seconds)} aria-label={t("runtimePrestopSleep")}
                 value={runtime.prestop_sleep_seconds ?? ""} onChange={seconds("prestop_sleep_seconds")}
               />
-              <p className="text-[11px] text-muted-foreground">{t("runtimePrestopSleep")}</p>
+              <p className="text-xs text-muted-foreground">{t("runtimePrestopSleep")}</p>
             </div>
           </div>
         </Field>
@@ -435,20 +435,22 @@ function ProbeFields({
   return (
     <div className={ROW_GRID}>
       <div className="text-xs leading-4 text-muted-foreground sm:pt-6">{title}</div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <div className="col-span-full space-y-0.5 sm:col-span-4">
-          <Label htmlFor={id("path")} className="text-[11px] font-normal text-muted-foreground">{t("probePath")}</Label>
-          <Input
-            id={id("path")} className="font-mono" placeholder={defaults.path}
-            value={spec?.path ?? ""} onChange={(e) => onChange("path", e.target.value)}
-          />
-        </div>
-        <div className="space-y-0.5">
-          <Label htmlFor={id("port")} className="text-[11px] font-normal text-muted-foreground">{t("probePort")}</Label>
-          <Input
-            id={id("port")} type="number" min={1} max={65535} step={1} placeholder={t("probePortDefault")}
-            value={spec?.port ?? ""} onChange={(e) => onChange("port", e.target.value)}
-          />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(4.75rem,1fr))] items-end gap-2">
+        <div className="col-span-full flex gap-2">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <Label htmlFor={id("path")} className="text-xs font-normal text-muted-foreground">{t("probePath")}</Label>
+            <Input
+              id={id("path")} className="font-mono" placeholder={defaults.path}
+              value={spec?.path ?? ""} onChange={(e) => onChange("path", e.target.value)}
+            />
+          </div>
+          <div className="w-32 space-y-0.5">
+            <Label htmlFor={id("port")} className="text-xs font-normal text-muted-foreground">{t("probePort")}</Label>
+            <Input
+              id={id("port")} type="number" min={1} max={65535} step={1} placeholder={t("probePortDefault")}
+              value={spec?.port ?? ""} onChange={(e) => onChange("port", e.target.value)}
+            />
+          </div>
         </div>
         {PROBE_NUMERIC.map((k) => {
           const min = k === "initial_delay_seconds" ? 0 : 1;
@@ -458,7 +460,7 @@ function ProbeFields({
           const outOfRange = current != null && (current < min || current > max);
           return (
             <div key={k} className="space-y-0.5">
-              <Label htmlFor={id(k)} className="text-[11px] font-normal text-muted-foreground">{t(PROBE_LABEL[k])}</Label>
+              <Label htmlFor={id(k)} className="text-xs font-normal text-muted-foreground">{t(PROBE_LABEL[k])}</Label>
               <Input
                 id={id(k)} type="number" min={min} max={max} step={1}
                 aria-invalid={outOfRange || undefined} title={outOfRange ? t("probeRange", { min, max }) : undefined}

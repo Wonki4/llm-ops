@@ -37,7 +37,7 @@ export function PdRolePanel({
     <FormCard data-testid={`pd-role-${role}`}>
       <FormSection
         title={t(role === "prefill" ? "pdRolePrefill" : "pdRoleDecode")}
-        hint={<span className="font-mono text-[11px]">{t(role === "prefill" ? "pdRolePrefillHint" : "pdRoleDecodeHint")}</span>}
+        hint={<span className="font-mono text-xs">{t(role === "prefill" ? "pdRolePrefillHint" : "pdRoleDecodeHint")}</span>}
         action={onCopyFrom && (
           <Button type="button" variant="outline" size="sm" onClick={onCopyFrom} data-testid={`pd-copy-${role}`}>
             <Copy className="size-3.5" />{t("pdCopyFrom", { role: other })}

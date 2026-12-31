@@ -128,7 +128,7 @@ export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
                 <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs" data-testid="router-tags">
                   {rows.length === 0 && "-"}
                   {rows.map((r) => (
-                    <span key={r.key} className={r.moving ? "text-amber-600 dark:text-amber-400" : undefined}>
+                    <span key={r.key} className={r.moving ? "text-amber-700 dark:text-amber-400" : undefined}>
                       {r.key} {r.tag}{r.moving && ` (${t("movingTag")})`}
                     </span>
                   ))}

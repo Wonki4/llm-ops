@@ -167,7 +167,7 @@ export function GpuProfilesCard() {
                   <TableRow key={p.id} className={p.enabled ? "" : "opacity-60"}>
                     <TableCell className="font-medium">
                       {p.name}
-                      {!p.enabled && <Badge variant="secondary" className="ml-2 text-[10px]">{t("disabled")}</Badge>}
+                      {!p.enabled && <Badge variant="secondary" className="ml-2">{t("disabled")}</Badge>}
                       {p.description && <div className="text-xs text-muted-foreground">{p.description}</div>}
                     </TableCell>
                     <TableCell className="font-mono text-xs">{p.effective_label_key}={p.label_value}</TableCell>
@@ -175,8 +175,8 @@ export function GpuProfilesCard() {
                     <TableCell className="font-mono text-xs whitespace-pre-line">{tolerationsToLines(p.tolerations) || "-"}</TableCell>
                     <TableCell className="tabular-nums text-xs">{p.vram_gb != null ? `${p.vram_gb} GB` : "-"}</TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon-xs" onClick={() => openEdit(p)} title={t("edit")}><Pencil className="size-3.5" /></Button>
-                      <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" onClick={() => remove(p)} title={t("delete")}>
+                      <Button variant="ghost" size="icon-xs" onClick={() => openEdit(p)} aria-label={t("edit")}><Pencil className="size-3.5" /></Button>
+                      <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" onClick={() => remove(p)} aria-label={t("delete")}>
                         <Trash2 className="size-3.5" />
                       </Button>
                     </TableCell>
@@ -222,7 +222,7 @@ export function GpuProfilesCard() {
                             <Plus className="size-3" />{t("makeProfile")}
                           </Button>
                         ) : (
-                          <span className="text-xs text-amber-600">{t("nodesLabelMissing")}</span>
+                          <span className="text-xs text-amber-700 dark:text-amber-400">{t("nodesLabelMissing")}</span>
                         )}
                       </span>
                     </li>
@@ -259,7 +259,7 @@ export function GpuProfilesCard() {
               <textarea
                 id="gp-tolerations" rows={3} value={form.tolerations} placeholder={"nvidia.com/gpu=present:NoSchedule\ngpu-pool=a100:NoSchedule"}
                 onChange={(e) => setForm({ ...form, tolerations: e.target.value })}
-                className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm leading-relaxed placeholder:text-muted-foreground/50"
+                className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm leading-relaxed placeholder:text-muted-foreground"
               />
             </div>
             <div className="space-y-1">

@@ -59,6 +59,7 @@ export function ModelLimitEditor({
   fixedModel?: string;
 }) {
   const t = useTranslations("modelLimits");
+  const tc = useTranslations("common");
   const [rows, setRows] = useState<Row[]>(() => buildRows(initialTpm, initialRpm));
 
   // Label lookup so already-saved rows render with their display name even if
@@ -112,7 +113,7 @@ export function ModelLimitEditor({
         return (
           <div key={i} className="grid grid-cols-[minmax(0,1fr)_72px_72px_32px] sm:grid-cols-[minmax(0,1fr)_88px_88px_32px] items-center gap-2">
             <Select value={r.model} disabled={!!fixedModel} onValueChange={(v) => setRow(i, { model: v })}>
-              <SelectTrigger className="w-full">
+              <SelectTrigger className="w-full" aria-label={t("model")}>
                 <SelectValue placeholder={t("model")}>
                   {r.model ? labelOf(r.model) : undefined}
                 </SelectValue>
@@ -133,6 +134,7 @@ export function ModelLimitEditor({
               type="number"
               min={0}
               value={r.tpm}
+              aria-label={`${r.model} TPM`}
               placeholder="∞"
               onChange={(e) => setRow(i, { tpm: e.target.value })}
             />
@@ -140,6 +142,7 @@ export function ModelLimitEditor({
               type="number"
               min={0}
               value={r.rpm}
+              aria-label={`${r.model} RPM`}
               placeholder="∞"
               onChange={(e) => setRow(i, { rpm: e.target.value })}
             />
@@ -148,6 +151,7 @@ export function ModelLimitEditor({
               variant="ghost"
               size="icon"
               className="size-8"
+              aria-label={tc("remove")}
               onClick={() => removeRow(i)}
             >
               <X className="size-3.5" />

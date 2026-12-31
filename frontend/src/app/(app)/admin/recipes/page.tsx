@@ -91,8 +91,8 @@ function RecipeLibrary() {
                   <RecipeValidatedBadge mark={r.validation} />
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <Badge variant="secondary" className="font-mono text-[10px] uppercase">{r.engine}</Badge>
-                  {r.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]">P/D</Badge>}
+                  <Badge variant="secondary" className="font-mono uppercase">{r.engine}</Badge>
+                  {r.serving_mode === "pd" && <Badge variant="outline">P/D</Badge>}
                   <span className="font-mono text-xs text-muted-foreground wrap-anywhere" title={r.image} data-testid="recipe-image-name">{shortImage(r.image)}</span>
                 </div>
               </TableCell>

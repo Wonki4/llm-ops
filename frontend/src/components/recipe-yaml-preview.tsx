@@ -77,7 +77,7 @@ export function RecipeYamlPanel({
     <div className={cn("flex min-h-0 flex-col gap-3", className)}>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
         <div className="space-y-1">
-          <Label htmlFor="preview-cluster" className="text-[11px] font-normal text-muted-foreground">{t("deployCluster")}</Label>
+          <Label htmlFor="preview-cluster" className="text-xs font-normal text-muted-foreground">{t("deployCluster")}</Label>
           <FormSelect placeholder={t("deployClusterDefault")}
             id="preview-cluster"
             size="sm" className="w-full text-xs"
@@ -89,14 +89,14 @@ export function RecipeYamlPanel({
           </FormSelect>
         </div>
         <div className="space-y-1">
-          <Label htmlFor="preview-namespace" className="text-[11px] font-normal text-muted-foreground">{t("deployNamespace")}</Label>
+          <Label htmlFor="preview-namespace" className="text-xs font-normal text-muted-foreground">{t("deployNamespace")}</Label>
           <Input
             id="preview-namespace" className={small} value={namespace} placeholder={defaultNs}
             onChange={(e) => setNamespace(e.target.value)} onKeyDown={onEnter}
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="preview-model-name" className="text-[11px] font-normal text-muted-foreground">{t("previewModelName")}</Label>
+          <Label htmlFor="preview-model-name" className="break-keep text-xs font-normal text-muted-foreground">{t("previewModelName")}</Label>
           <Input
             id="preview-model-name" className={small} value={modelName} placeholder={recipe?.name.trim() || "preview"}
             onChange={(e) => setModelName(e.target.value)} onKeyDown={onEnter}
@@ -114,7 +114,7 @@ export function RecipeYamlPanel({
         <Button type="button" size="xs" variant={showCapacity ? "secondary" : "ghost"}
           aria-pressed={showCapacity} onClick={() => setShowCapacity(true)}>{tc("capacity")}</Button>
       </div>}
-      {!showCapacity && <p className="text-[11px] text-muted-foreground">
+      {!showCapacity && <p className="text-xs text-muted-foreground">
         {isPd ? <>{t("previewPdRouterNote")} {t("previewModelNameNote")}</> : t("previewIngressNote", { host: INGRESS_PLACEHOLDER })}
       </p>}
 

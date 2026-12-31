@@ -175,7 +175,7 @@ export function ModelTable({
                       onClick={() => copyName(model?.model_name ?? name)}
                       title={t("table.copyName")}
                       aria-label={t("table.copyName")}
-                      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
                       {copiedName === (model?.model_name ?? name) ? (
                         <Check className="size-3.5 text-green-600" />
@@ -187,7 +187,7 @@ export function ModelTable({
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden" data-testid="model-details">
                   {!model && (
-                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-muted-foreground">
+                    <Badge variant="outline" className="px-1.5 py-0 text-muted-foreground">
                       {t("byTeam.notDeployed")}
                     </Badge>
                   )}

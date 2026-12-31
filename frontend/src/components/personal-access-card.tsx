@@ -12,7 +12,7 @@ import { expandPersonalScope, grantEntries, grantState } from "@/lib/personal-ac
 import { money } from "@/lib/model-budgets";
 import { cycle } from "@/lib/format";
 import { useLocaleTag } from "@/lib/locale";
-import { Badge } from "@/components/ui/badge";
+import { Badge, BadgeButton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -79,7 +79,7 @@ export function PersonalAccessCard({
                 >
                   {members && <Users className="size-3" />}
                   {name}
-                  {members && <span className="text-[10px] text-muted-foreground">×{members.length}</span>}
+                  {members && <span className="text-xs text-muted-foreground">×{members.length}</span>}
                 </Badge>
               );
             })}
@@ -231,20 +231,13 @@ function PersonalAccessDialog({
                     {stale.map((name) => (
                       <Badge key={name} variant="secondary" className="gap-1 font-mono line-through decoration-muted-foreground/60">
                         {name}
-                        <button
-                          type="button"
-                          onClick={() => toggle(name, false)}
-                          aria-label={t("personalAccessStaleRemove", { name })}
-                          className="no-underline"
-                        >
-                          <X className="size-3" />
-                        </button>
+                        <BadgeButton onClick={() => toggle(name, false)} aria-label={t("personalAccessStaleRemove", { name })}><X /></BadgeButton>
                       </Badge>
                     ))}
                   </div>
                 </div>
               )}
-              <Input placeholder={t("personalAccessSearch")} value={query} onChange={(e) => setQuery(e.target.value)} />
+              <Input aria-label={t("personalAccessSearch")} placeholder={t("personalAccessSearch")} value={query} onChange={(e) => setQuery(e.target.value)} />
               {groups.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">{t("personalAccessGroups")}</div>
@@ -254,7 +247,7 @@ function PersonalAccessDialog({
                         <input type="checkbox" checked={selected.includes(g)} onChange={(e) => toggle(g, e.target.checked)} />
                         <Users className="size-3 text-muted-foreground" />
                         {g}
-                        <span className="text-[10px] text-muted-foreground">×{index.get(g)?.length ?? 0}</span>
+                        <span className="text-xs text-muted-foreground">×{index.get(g)?.length ?? 0}</span>
                       </label>
                     ))}
                   </div>

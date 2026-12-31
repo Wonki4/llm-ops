@@ -17,7 +17,7 @@ import {
 } from "@/hooks/use-api";
 import type { AccessGroup, AccessGroupCatalogModel, AccessGroupGrantResult } from "@/types";
 import { normalizeUserId, removalOf, splitPastedIds } from "@/lib/access-group-ids";
-import { Badge } from "@/components/ui/badge";
+import { Badge, BadgeButton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -126,7 +126,7 @@ function GroupModelsForm({
         <Label>{t("modelsLabel", { count: selected.size })}</Label>
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("modelFilter")} className="h-8 pl-8" />
+          <Input value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t("modelFilter")} placeholder={t("modelFilter")} className="h-8 pl-8" />
         </div>
         <div className="max-h-72 space-y-0.5 overflow-y-auto rounded-md border p-1">
           {shown.map((m) => {
@@ -148,7 +148,7 @@ function GroupModelsForm({
                 <span className="font-mono text-xs">{m.model_name}</span>
                 {(locked || !m.editable) && <Lock className="size-3 text-muted-foreground" />}
                 {m.access_groups.length > 0 && (
-                  <span className="ml-auto truncate text-[11px] text-muted-foreground">{m.access_groups.join(", ")}</span>
+                  <span className="ml-auto truncate text-xs text-muted-foreground">{m.access_groups.join(", ")}</span>
                 )}
               </label>
             );
@@ -290,6 +290,7 @@ function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) 
           <Input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
+            aria-label={t("userSearch")}
             placeholder={t("userSearch")}
             className="pl-8"
             autoFocus
@@ -349,6 +350,7 @@ function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) 
             <textarea
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
+              aria-label={t("pasteToggle")}
               placeholder={t("pastePlaceholder")}
               rows={4}
               className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
@@ -385,8 +387,8 @@ function AddUsersForm({ group, onDone }: { group: string; onDone: () => void }) 
               <Badge key={id} variant="outline" className="gap-1 font-mono">
                 {id}
                 {info.display_name && <span className="font-sans text-muted-foreground">{info.display_name}</span>}
-                {!info.logged_in && <span className="font-sans text-amber-600">{t("notSignedIn")}</span>}
-                <button type="button" onClick={() => unpick(id)} aria-label={t("unpick", { id })}><X className="size-3" /></button>
+                {!info.logged_in && <span className="font-sans text-amber-700 dark:text-amber-400">{t("notSignedIn")}</span>}
+                <BadgeButton onClick={() => unpick(id)} aria-label={t("unpick", { id })}><X /></BadgeButton>
               </Badge>
             ))}
           </div>

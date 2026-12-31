@@ -19,6 +19,7 @@ export function UsageCalendar({
   onPickDay?: (date: string) => void;
 }) {
   const t = useTranslations("adminUsage");
+  const tc = useTranslations("common");
   const localeTag = useLocaleTag();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -79,9 +80,9 @@ export function UsageCalendar({
       {/* Month nav + month totals */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={goPrev}><ChevronLeft className="size-4" /></Button>
+          <Button variant="outline" size="icon-sm" aria-label={tc("prevMonth")} onClick={goPrev}><ChevronLeft className="size-4" /></Button>
           <div className="min-w-[140px] text-center text-sm font-semibold">{monthLabel}</div>
-          <Button variant="outline" size="sm" onClick={goNext}><ChevronRight className="size-4" /></Button>
+          <Button variant="outline" size="icon-sm" aria-label={tc("nextMonth")} onClick={goNext}><ChevronRight className="size-4" /></Button>
           <Button variant="ghost" size="sm" onClick={goToday}>{t("calendarToday")}</Button>
         </div>
         {data && (

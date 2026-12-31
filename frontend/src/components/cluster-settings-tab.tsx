@@ -73,6 +73,7 @@ const EMPTY: FormState = {
 
 export function ClusterSettingsTab() {
   const t = useTranslations("settings.clusters");
+  const tc = useTranslations("common");
   const { data: clusters, isLoading } = useK8sClusters();
   const { data: storages } = useStorages();
   const createMut = useCreateK8sCluster();
@@ -275,7 +276,7 @@ export function ClusterSettingsTab() {
                   )}
                   {rowTest[c.id] && (
                     <p
-                      className={`text-xs mt-1 flex items-center gap-1 ${rowTest[c.id].ok ? "text-green-600" : "text-destructive"}`}
+                      className={`text-xs mt-1 flex items-center gap-1 ${rowTest[c.id].ok ? "text-green-700 dark:text-green-400" : "text-destructive"}`}
                     >
                       {rowTest[c.id].ok ? (
                         <CheckCircle2 className="size-3.5" />
@@ -292,7 +293,7 @@ export function ClusterSettingsTab() {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    title={t("testButton")}
+                    aria-label={t("testButton")}
                     disabled={testingId === c.id}
                     onClick={() => handleTestSaved(c)}
                   >
@@ -302,12 +303,13 @@ export function ClusterSettingsTab() {
                       <Plug className="size-3.5" />
                     )}
                   </Button>
-                  <Button variant="ghost" size="icon-xs" onClick={() => openEdit(c)}>
+                  <Button variant="ghost" size="icon-xs" aria-label={tc("edit")} onClick={() => openEdit(c)}>
                     <Pencil className="size-3.5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon-xs"
+                    aria-label={tc("delete")}
                     className="text-destructive hover:text-destructive"
                     onClick={() => handleDelete(c)}
                   >
@@ -455,6 +457,7 @@ export function ClusterSettingsTab() {
                 </FormSelect>
                 <Input
                   id="cluster-bench-mount"
+                  aria-label={t("benchMountLabel")}
                   className="font-mono"
                   placeholder="/models"
                   value={form.bench_mount_path}
@@ -502,7 +505,7 @@ export function ClusterSettingsTab() {
               </Button>
               {testResult && (
                 <span
-                  className={`text-xs flex items-center gap-1 ${testResult.ok ? "text-green-600" : "text-destructive"}`}
+                  className={`text-xs flex items-center gap-1 ${testResult.ok ? "text-green-700 dark:text-green-400" : "text-destructive"}`}
                 >
                   {testResult.ok ? (
                     <CheckCircle2 className="size-3.5" />

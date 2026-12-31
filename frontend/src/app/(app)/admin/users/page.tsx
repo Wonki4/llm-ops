@@ -66,6 +66,7 @@ export default function AdminUsersPage() {
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
           <Input
+            aria-label={t("searchPlaceholder")}
             placeholder={t("searchPlaceholder")}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
@@ -165,7 +166,7 @@ export default function AdminUsersPage() {
                     </TableCell>
                     <TableCell>
                       {u.personal_access && u.personal_access !== "none" ? (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline">
                           {u.personal_access === "all" ? t("personalStateAll") : t("personalKeyBadge")}
                         </Badge>
                       ) : (

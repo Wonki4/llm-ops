@@ -93,7 +93,7 @@ function LatencyFigure({ metric, series, start, end, step, loading, liveError, t
         <h4 className="text-sm font-semibold tracking-wide">{metric.toUpperCase()}</h4>
         {hasValues && <FormSelect value={scaleMode} aria-label={t("axisLabel", { metric: metric.toUpperCase() })}
           title={axis.kind === "log" ? t("logHint", { floor: formatLatency(axis.floor, locale) }) : t("linearHint")}
-          className="h-6 gap-1 border-0 bg-transparent px-1 text-[11px] text-muted-foreground shadow-none"
+          className="h-6 gap-1 border-0 bg-transparent px-1 text-xs text-muted-foreground shadow-none"
           onValueChange={next => { if (next === "auto" || next === "linear" || next === "log") setScaleMode(next); }}>
           <FormSelectItem value="auto">{scaleMode === "auto" ? t("autoScale", { scale: t(axis.kind === "log" ? "logScale" : "linearScale") }) : t("auto")}</FormSelectItem>
           <FormSelectItem value="linear">{t("linearScale")}</FormSelectItem>
@@ -107,7 +107,7 @@ function LatencyFigure({ metric, series, start, end, step, loading, liveError, t
         <div className="relative ms-12 h-28">
           {axis.ticks.map((value) => <div key={value} aria-hidden="true"
             className="absolute inset-x-0 border-t border-dashed border-border" style={{ top: `${y(value) / 10}%` }}>
-            <span className="absolute end-full me-1.5 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground">
+            <span className="absolute end-full me-1.5 -translate-y-1/2 whitespace-nowrap text-xs text-muted-foreground">
               {formatLatency(value, locale)}
             </span>
           </div>)}
@@ -125,7 +125,7 @@ function LatencyFigure({ metric, series, start, end, step, loading, liveError, t
           </svg>
           {bounds.map((points, i) => points.map(point => (
             <span key={`${series[i].key}-${point.at}`} aria-hidden="true" data-lower-bound={point.value}
-              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-[10px] font-bold ${color(i)}`}
+              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-xs font-bold ${color(i)}`}
               style={{ left: `${x(point.at) / 10}%`, top: `${y(point.value) / 10}%` }}>↑</span>
           )))}
           <div role="slider" tabIndex={0} aria-label={t("inspect", { metric: metric.toUpperCase() })}
@@ -159,7 +159,7 @@ function LatencyFigure({ metric, series, start, end, step, loading, liveError, t
               style={{left: `${x(point.at) / 10}%`, top: `${y(value) / 10}%`}} />;
           })}
         </div>
-        <div aria-hidden="true" className="ms-12 mt-2 flex justify-between text-[10px] tabular-nums text-muted-foreground">
+        <div aria-hidden="true" className="ms-12 mt-2 flex justify-between text-xs tabular-nums text-muted-foreground">
           {[start, (start + end) / 2, end].map((at) => <span key={at}>{clock(at)}</span>)}
         </div>
       </> : <div className="flex h-[135px] items-center justify-center rounded-md bg-muted/35 text-center text-xs text-muted-foreground">

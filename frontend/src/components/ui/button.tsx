@@ -43,6 +43,7 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  title,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
@@ -56,6 +57,8 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
+      // A picture alone does not tell what the button does, so its name shows under the mouse.
+      title={title ?? (size?.startsWith("icon") ? props["aria-label"] : undefined)}
       {...props}
     />
   )

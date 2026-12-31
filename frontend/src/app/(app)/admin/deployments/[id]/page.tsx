@@ -125,7 +125,7 @@ function MountedStorages({ dep }: { dep: ModelDeployment }) {
             <span className="text-muted-foreground">
               → {s.resolved.type === "pvc" ? `PVC ${s.resolved.claim_name} (${s.resolved.namespace})` : `NFS ${s.resolved.nfs_server}:${s.resolved.nfs_path}`}
             </span>
-            {dep.storage_stale?.includes(s.storage_id) && <span className="text-amber-600" aria-hidden>●</span>}
+            {dep.storage_stale?.includes(s.storage_id) && <span className="text-amber-700 dark:text-amber-400" aria-hidden>●</span>}
           </div>
         ))}
       </CardContent>
@@ -475,9 +475,9 @@ function AdminDeploymentDetail() {
             <h1 className="text-2xl font-bold [overflow-wrap:anywhere]">{dep.model_name}</h1>
             {dep.validation_id && <Link className="text-sm underline" href={`/admin/benchmarks/validations/${dep.validation_id}`}>{tv("parentJob")}</Link>}
             <DeploymentStatusBadge status={dep.status} />
-            <Badge variant="secondary" className="font-mono text-[10px] uppercase">{dep.engine}</Badge>
-            {dep.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]" data-testid="pd-badge">{t("pdBadge")}</Badge>}
-            {dep.gpu_type && <Badge variant="outline" className="font-mono text-[10px]">{dep.gpu_type}</Badge>}
+            <Badge variant="secondary" className="font-mono uppercase">{dep.engine}</Badge>
+            {dep.serving_mode === "pd" && <Badge variant="outline" data-testid="pd-badge">{t("pdBadge")}</Badge>}
+            {dep.gpu_type && <Badge variant="outline" className="font-mono">{dep.gpu_type}</Badge>}
             {dep.recipe_id && (
               <Badge asChild variant="outline" className="gap-1">
                 <Link href={`/admin/recipes/${dep.recipe_id}`} title={t("recipeLinkedHint")}>

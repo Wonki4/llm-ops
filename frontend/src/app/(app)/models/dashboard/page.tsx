@@ -204,7 +204,7 @@ export default function ModelDashboardPage() {
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <span className="truncate">{t("byTeam.personal")}</span>
                   </span>
-                  <Badge variant="secondary" className="shrink-0 text-[10px] px-1.5 py-0">{personalLabel}</Badge>
+                  <Badge variant="secondary" className="shrink-0 px-1.5 py-0">{personalLabel}</Badge>
                 </button>
               )}
               {(teams ?? []).map((team) => {
@@ -223,7 +223,7 @@ export default function ModelDashboardPage() {
                     <span className="truncate text-sm">{team.team_alias}</span>
                     <Badge
                       variant="secondary"
-                      className="shrink-0 text-[10px] px-1.5 py-0"
+                      className="shrink-0 px-1.5 py-0"
                     >
                       {teamModelLabel(team)}
                     </Badge>
@@ -274,6 +274,7 @@ export default function ModelDashboardPage() {
                     <div className="relative min-w-[180px] max-w-xs flex-1">
                       <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
+                        aria-label={t("filters.modelNamePlaceholder")}
                         placeholder={t("filters.modelNamePlaceholder")}
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
@@ -284,7 +285,8 @@ export default function ModelDashboardPage() {
                           type="button"
                           onClick={() => setQuery("")}
                           aria-label={t("filters.reset")}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          title={t("filters.reset")}
+                          className="absolute right-1.5 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <X className="size-3.5" />
                         </button>
@@ -295,7 +297,7 @@ export default function ModelDashboardPage() {
                       value={statusFilter || "__all__"}
                       onValueChange={(v) => setStatusFilter(v === "__all__" ? "" : v)}
                     >
-                      <SelectTrigger className="h-9 w-[150px] bg-background">
+                      <SelectTrigger className="h-9 w-[150px] bg-background" aria-label={t("filters.status")}>
                         <SelectValue placeholder={t("filters.all")} />
                       </SelectTrigger>
                       <SelectContent>

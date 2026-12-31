@@ -142,7 +142,7 @@ function Measured({ capacity }: { capacity: DeploymentCapacity }) {
     };
     return (
       <>
-        <p className="text-sm font-medium text-amber-600 dark:text-amber-500">{t("staleTitle")}</p>
+        <p className="text-sm font-medium text-amber-700 dark:text-amber-400">{t("staleTitle")}</p>
         {capacity.reason && reasons[capacity.reason] && (
           <p className="text-sm text-muted-foreground">{reasons[capacity.reason]}</p>
         )}

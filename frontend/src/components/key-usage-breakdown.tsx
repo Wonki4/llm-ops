@@ -1,12 +1,13 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
 import { money } from "@/lib/model-budgets";
 import { useAdminUserUsageByKey, useTeamMemberUsageByKey } from "@/hooks/use-api";
 import { InputTokens } from "@/components/input-tokens";
+import { RowArrow } from "@/components/row-arrow";
 import { Badge } from "@/components/ui/badge";
 import type { UsageKeyRow } from "@/types";
 
@@ -106,7 +107,7 @@ export function KeyUsageTable({
                 >
                   <td className="py-1.5">
                     <span className="inline-flex flex-wrap items-center gap-1.5">
-                      <ChevronRight className={`size-3.5 shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                      <RowArrow open={isOpen} name={k.state === "unknown" ? k.api_key.slice(0, 8) : (k.alias ?? "")} className="-ms-1" />
                       {k.state === "unknown" ? (
                         // No alias to show: a hash prefix at least tells several unknown keys apart.
                         <span className="text-muted-foreground">
@@ -118,14 +119,14 @@ export function KeyUsageTable({
                         </span>
                       )}
                       {showTeam && k.team_id && (
-                        <Badge variant="secondary" className="text-[11px]">{k.team_alias || k.team_id}</Badge>
+                        <Badge variant="secondary">{k.team_alias || k.team_id}</Badge>
                       )}
                       {showPersonal && k.state !== "unknown" && k.personal && (
-                        <Badge variant="outline" className="text-[11px]">{t("keyBadgePersonal")}</Badge>
+                        <Badge variant="outline">{t("keyBadgePersonal")}</Badge>
                       )}
-                      {k.sso && <Badge variant="outline" className="text-[11px]">{t("keyBadgeSso")}</Badge>}
+                      {k.sso && <Badge variant="outline">{t("keyBadgeSso")}</Badge>}
                       {k.state === "deleted" && (
-                        <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                        <Badge variant="outline" className="text-muted-foreground">
                           {t("keyBadgeDeleted")}
                         </Badge>
                       )}

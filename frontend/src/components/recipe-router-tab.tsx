@@ -99,7 +99,7 @@ export function RecipeRouterTab({ value, onChange, mode, engine, advancedCleared
     <FormCard data-testid="recipe-router-tab">
       <FormSection title={t("featuresTitle")} hint={t("featuresHint", { release: release.name, set: set.name })}>
         {advancedMismatch && (
-          <p role="status" className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400" data-testid="router-advanced-mismatch">
+          <p role="status" className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-testid="router-advanced-mismatch">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
             {t("advancedMismatch", { saved: router.advanced?.feature_set ?? "", current: set.name })}
           </p>
@@ -188,7 +188,7 @@ export function RecipeRouterTab({ value, onChange, mode, engine, advancedCleared
           <div className="space-y-2">
             <Badge variant="secondary" data-testid="router-advanced-badge"><Lock />{t("advancedBadge", { set: router.advanced.feature_set })}</Badge>
             <Area
-              id="router-advanced-config" rows={24} nowrap value={router.advanced.epp_config}
+              id="router-advanced-config" aria-label={t("advancedTitle")} rows={24} nowrap value={router.advanced.epp_config}
               onChange={(v) => onChange({ ...router, advanced: { feature_set: router.advanced!.feature_set, epp_config: v } })}
             />
           </div>
@@ -197,7 +197,7 @@ export function RecipeRouterTab({ value, onChange, mode, engine, advancedCleared
 
       <FormSection title={t("extraTitle")} hint={t("extraHint")}>
         <Area
-          id="router-extra-values" rows={6} nowrap value={router.extra_values ?? ""}
+          id="router-extra-values" aria-label={t("extraTitle")} rows={6} nowrap value={router.extra_values ?? ""}
           placeholder={"inferenceExtension:\n  tolerations: []"}
           onChange={(v) => onChange({ ...router, extra_values: v.trim() ? v : null })}
         />
@@ -215,9 +215,9 @@ export function RecipeRouterTab({ value, onChange, mode, engine, advancedCleared
       >
         {rendered && (
           <div className="space-y-2">
-            {rendered.key !== renderKey && <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t("previewStale")}</p>}
+            {rendered.key !== renderKey && <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{t("previewStale")}</p>}
             {rendered.result.warnings.map((w) => (
-              <p key={w} className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+              <p key={w} className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />{w}
               </p>
             ))}
@@ -336,8 +336,8 @@ function FeatureInput({ feature, field, value, gated, chartVersion, error, onCha
   return (
     <Field id={id} label={label} required={field.required && !hasDefault}>
       {control}
-      {note && <p className="text-[11px] leading-snug text-muted-foreground">{note}</p>}
-      {error && <p role="alert" className="text-[11px] leading-snug text-destructive" data-testid={`${id}-error`}>{t(`error.${error}` as never)}</p>}
+      {note && <p className="text-xs leading-snug text-muted-foreground">{note}</p>}
+      {error && <p role="alert" className="text-xs leading-snug text-destructive" data-testid={`${id}-error`}>{t(`error.${error}` as never)}</p>}
     </Field>
   );
 }

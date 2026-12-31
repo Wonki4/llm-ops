@@ -124,7 +124,7 @@ export function LlmdReleasePicker({
             </div>
           )}
           {moving.length > 0 && (
-            <p role="status" className="flex items-start gap-1.5 text-amber-600 dark:text-amber-400">
+            <p role="status" className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               {t("picker.movingWarning", { tags: moving.join(", ") })}
             </p>

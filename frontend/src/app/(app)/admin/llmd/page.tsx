@@ -119,6 +119,7 @@ function LlmdStacks() {
                   <Button
                     variant="ghost"
                     size="icon-xs"
+                    aria-label={tAll("common.delete")}
                     className="text-destructive hover:text-destructive"
                     onClick={(e) => handleDelete(e, s)}
                   >

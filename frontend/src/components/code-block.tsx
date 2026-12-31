@@ -24,6 +24,7 @@ export function CodeBlock({ code }: { code: string }) {
         type="button"
         onClick={copy}
         aria-label={tc("copy")}
+        title={tc("copy")}
         className="absolute right-2 top-2 rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
       >
         {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
