@@ -2,20 +2,11 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { useMyTeams, useMe } from "@/hooks/use-api";
-import { grantEntries, hasAllTeamModels } from "@/lib/access-groups";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { ClampedDescription } from "@/components/clamped-description";
+import { useMyTeams, useMyTeamSpend, useMe } from "@/hooks/use-api";
+import { MyTeamCard } from "@/components/my-team-card";
 import { Button } from "@/components/ui/button";
 import {
   Users,
-  Boxes,
   AlertCircle,
   RefreshCw,
   ArrowRight,
@@ -45,6 +36,7 @@ function SkeletonCards() {
 
 export default function MyTeamsPage() {
   const { data: teams, isLoading, isError, error, refetch } = useMyTeams();
+  const spend = useMyTeamSpend();
   useMe();
   const t = useTranslations("teams");
   const tc = useTranslations("common");
@@ -91,6 +83,12 @@ export default function MyTeamsPage() {
         <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
       </div>
 
+      {spend.isError && !isEmpty && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("spendError")} {spend.error.message}
+        </p>
+      )}
+
       {isEmpty ? (
         <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed p-12">
           <Users className="size-10 text-muted-foreground" />
@@ -109,32 +107,9 @@ export default function MyTeamsPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {teams.map((team) => {
-            return (
-              <Link key={team.team_id} href={`/teams/${team.team_id}`}>
-                <Card className="h-full cursor-pointer transition-shadow hover:shadow-md">
-                  <CardHeader>
-                    <CardTitle className="text-base">
-                      {team.team_alias}
-                    </CardTitle>
-                    {team.description && (
-                      <ClampedDescription text={team.description} />
-                    )}
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary" className="gap-1">
-                        <Boxes className="size-3" />
-                        {hasAllTeamModels(team)
-                          ? t("allModels")
-                          : t("modelCount", { count: grantEntries(team.models).length })}
-                      </Badge>
-                    </div>
-                  </CardContent>
-                </Card>
-              </Link>
-            );
-          })}
+          {teams.map((team) => (
+            <MyTeamCard key={team.team_id} team={team} spend={spend.data?.get(team.team_id)} isWaiting={spend.isPending} />
+          ))}
         </div>
       )}
     </div>

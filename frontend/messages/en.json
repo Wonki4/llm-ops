@@ -452,7 +452,12 @@
     "emptyHint": "Browse Discover Teams to join one.",
     "discover": "Discover teams",
     "allModels": "All models",
-    "modelCount": "{count} models"
+    "modelCount": "{count} models",
+    "myKeys": "My keys: {count}",
+    "wholeTeam": "Whole team",
+    "me": "Me",
+    "untilNow": "{spent} so far",
+    "spendError": "Could not load what was spent in your teams."
   },
   "keys": {
     "modelLimitsHint": "The numbers under a key are set for that key. TPM and RPM are limits per minute. A personal key also has your personal limits and budgets, and a team key the team's. The Personal page and the team's overview show them.",
