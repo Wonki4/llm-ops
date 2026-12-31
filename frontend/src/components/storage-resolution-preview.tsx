@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
+import { StateBadge } from "@/components/state-badge";
 import { useResolveStorages } from "@/hooks/use-api";
 import type { ServingRecipe, StorageResolution } from "@/types";
 
@@ -56,7 +57,7 @@ export function StorageResolutionPreview({
               <span className="font-medium">{r.name ?? r.storage_id}</span>
               <span className="text-muted-foreground">→ {targetOf(r, t)}</span>
               {r.pvc_phase && r.pvc_phase !== "Bound" && (
-                <span className="text-amber-600">{t.has(`status_${r.pvc_phase}`) ? t(`status_${r.pvc_phase}`) : r.pvc_phase}</span>
+                <StateBadge kind="volume" state={r.pvc_phase}>{t.has(`status_${r.pvc_phase}`) ? t(`status_${r.pvc_phase}`) : r.pvc_phase}</StateBadge>
               )}
               {!r.binding && (
                 <Link className="underline" href={`/admin/storages/${r.storage_id}`}>{t("addBindingLink")}</Link>

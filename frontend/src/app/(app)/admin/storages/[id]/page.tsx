@@ -11,6 +11,7 @@ import {
 } from "@/hooks/use-api";
 import type { StorageBinding, StorageDetail, StorageKind } from "@/types";
 import { StorageBindingDialog } from "@/components/storage-binding-dialog";
+import { StateBadge, ToneBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -144,7 +145,7 @@ function StorageDetailView({ storage }: { storage: StorageDetail }) {
                     <TableCell className="font-mono text-xs">{b.sub_path ?? "-"}</TableCell>
                     <TableCell>
                       {st ? (
-                        <Badge variant={st === "Bound" ? "secondary" : "destructive"}>{t(`status_${st}`)}</Badge>
+                        <StateBadge kind="volume" state={st} title={/^[A-Z]/.test(st) ? st : undefined}>{t(`status_${st}`)}</StateBadge>
                       ) : "—"}
                     </TableCell>
                     <TableCell className="space-x-2 text-right whitespace-nowrap">
@@ -173,7 +174,7 @@ function StorageDetailView({ storage }: { storage: StorageDetail }) {
               <span key={d.id} data-testid={`usage-deployment-${d.id}`}>
                 {i > 0 && ", "}
                 <Link className="underline" href={`/admin/deployments/${d.id}`}>{d.model_name}</Link>
-                {d.stale && <Badge variant="destructive" className="ml-1">{t("stale")}</Badge>}
+                {d.stale && <ToneBadge tone="attention" className="ml-1">{t("stale")}</ToneBadge>}
               </span>
             ))}</p>
           )}

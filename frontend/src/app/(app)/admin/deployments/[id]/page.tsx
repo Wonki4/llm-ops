@@ -26,6 +26,7 @@ import {
   useDeleteModelDeployment,
 } from "@/hooks/use-api";
 import type { ModelDeployment, ModelDeploymentEvent, ProbeDefaults, ProbeSpec } from "@/types";
+import { DeploymentStatusBadge, ToneBadge, useStateName } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -33,12 +34,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DeploymentRouterCard } from "@/components/deployment-router-card";
 import { ManifestYamlView } from "@/components/manifest-yaml-view";
 import { LIVENESS_DEFAULTS, READINESS_DEFAULTS, STARTUP_DEFAULTS, rolloutSummary } from "@/components/pool-config-cards";
-
-function StatusBadge({ status }: { status: string }) {
-  const variant =
-    status === "Ready" ? "default" : status === "Failed" || status === "Missing" ? "destructive" : "secondary";
-  return <Badge variant={variant}>{status}</Badge>;
-}
 
 function Field({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
   return (
@@ -119,7 +114,7 @@ function MountedStorages({ dep }: { dep: ModelDeployment }) {
     <Card id="storages" className="scroll-mt-20 gap-4 py-5" data-testid="deployment-storages">
       <CardHeader className="flex flex-row items-center gap-2 space-y-0">
         <CardTitle className="text-base">{ts("volumes")}</CardTitle>
-        {(dep.storage_stale?.length ?? 0) > 0 && <Badge variant="destructive">{ts("stale")}</Badge>}
+        {(dep.storage_stale?.length ?? 0) > 0 && <ToneBadge tone="attention">{ts("stale")}</ToneBadge>}
       </CardHeader>
       <CardContent className="space-y-1 font-mono text-xs">
         {dep.storages.map((s) => (
@@ -130,7 +125,7 @@ function MountedStorages({ dep }: { dep: ModelDeployment }) {
             <span className="text-muted-foreground">
               → {s.resolved.type === "pvc" ? `PVC ${s.resolved.claim_name} (${s.resolved.namespace})` : `NFS ${s.resolved.nfs_server}:${s.resolved.nfs_path}`}
             </span>
-            {dep.storage_stale?.includes(s.storage_id) && <span className="text-destructive">●</span>}
+            {dep.storage_stale?.includes(s.storage_id) && <span className="text-amber-600" aria-hidden>●</span>}
           </div>
         ))}
       </CardContent>
@@ -217,7 +212,7 @@ function Replicas({ dep }: { dep: ModelDeployment }) {
         <CardTitle className="text-base">{t("replicas")}</CardTitle>
         <span className="flex items-baseline gap-2">
           <span className="text-2xl font-bold tabular-nums">{dep.ready_replicas} / {dep.replicas}</span>
-          <span className="text-sm text-muted-foreground">Ready</span>
+          <span className="text-sm text-muted-foreground">{t("replicasReady")}</span>
         </span>
         {!fixed && <ReplicaForm dep={dep} desired={dep.replicas} name={dep.model_name} />}
         {changed}
@@ -239,7 +234,7 @@ function Replicas({ dep }: { dep: ModelDeployment }) {
             <div key={role} className="space-y-3 rounded-md border p-3" data-testid={`pd-role-${role}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{name}</span>
-                {st?.status && <StatusBadge status={st.status} />}
+                {st?.status && <DeploymentStatusBadge status={st.status} />}
                 <span className="ml-auto text-2xl font-bold tabular-nums">{st ? `${st.ready} / ${st.desired}` : `– / ${wanted}`}</span>
               </div>
               {!fixed && <ReplicaForm dep={dep} role={role} desired={wanted} name={name} />}
@@ -385,6 +380,7 @@ function Settings({ dep }: { dep: ModelDeployment }) {
 function Events({ id }: { id: string }) {
   const t = useTranslations("adminDeployments");
   const localeTag = useLocaleTag();
+  const stateName = useStateName("deployment");
   const { data: events } = useModelDeploymentEvents(id);
   return (
     <Card className="gap-4 py-5">
@@ -403,7 +399,7 @@ function Events({ id }: { id: string }) {
                   <div className="flex flex-wrap items-center gap-x-2 text-sm">
                     <span className="font-medium">{e.event_type}</span>
                     {e.from_status && e.to_status && (
-                      <span className="text-xs text-muted-foreground font-mono">{e.from_status} → {e.to_status}</span>
+                      <span className="text-xs text-muted-foreground" title={`${e.from_status} → ${e.to_status}`}>{stateName(e.from_status)} → {stateName(e.to_status)}</span>
                     )}
                     <span className="ml-auto text-xs text-muted-foreground">{e.created_at ? parseServerDate(e.created_at).toLocaleString(localeTag) : "-"}</span>
                   </div>
@@ -481,7 +477,7 @@ function AdminDeploymentDetail() {
             <Server className="size-5 shrink-0" />
             <h1 className="text-2xl font-bold [overflow-wrap:anywhere]">{dep.model_name}</h1>
             {dep.validation_id && <Link className="text-sm underline" href={`/admin/benchmarks/validations/${dep.validation_id}`}>{tv("parentJob")}</Link>}
-            <StatusBadge status={dep.status} />
+            <DeploymentStatusBadge status={dep.status} />
             <Badge variant="secondary" className="font-mono text-[10px] uppercase">{dep.engine}</Badge>
             {dep.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]" data-testid="pd-badge">{t("pdBadge")}</Badge>}
             {dep.gpu_type && <Badge variant="outline" className="font-mono text-[10px]">{dep.gpu_type}</Badge>}

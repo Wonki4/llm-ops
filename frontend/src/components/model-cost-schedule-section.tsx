@@ -11,6 +11,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { ToneBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 
 // ─── Types ──────────────────────────────────────────────────────
@@ -336,9 +337,9 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
             <span className="text-xs font-mono">
               {String(startHour).padStart(2, "0")}:00–{String(endHour).padStart(2, "0")}:00 {rule.timezone}
             </span>
-            <Badge variant={rule.enabled ? "default" : "secondary"} className="text-[10px]">
+            <ToneBadge tone={rule.enabled ? "good" : "quiet"} className="text-[10px]">
               {rule.enabled ? t("rule.active") : t("rule.inactive")}
-            </Badge>
+            </ToneBadge>
             <span className="text-[10px] text-muted-foreground">prio {rule.priority}</span>
           </div>
           <div className="flex gap-1">

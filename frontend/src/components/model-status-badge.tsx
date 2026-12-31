@@ -3,7 +3,8 @@ import { useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import type { ModelStatus } from "@/types";
 
-const STATUS_STYLES: Record<ModelStatus, string> = {
+/** The stage of a model is neither good nor bad: these are colors of its own, not those of a state. */
+export const MODEL_STAGE_STYLES: Record<ModelStatus, string> = {
   testing:
     "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
   prerelease:
@@ -24,5 +25,5 @@ export function ModelStatusBadge({
   className?: string;
 }) {
   const tms = useTranslations("modelStatus");
-  return <Badge className={`${STATUS_STYLES[status]} ${className}`}>{tms(status)}</Badge>;
+  return <Badge className={`${MODEL_STAGE_STYLES[status]} ${className}`}>{tms(status)}</Badge>;
 }

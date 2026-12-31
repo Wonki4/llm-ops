@@ -10,6 +10,7 @@ import {
   type ExternalServing,
 } from "@/hooks/use-api";
 import type { ModelDeployment } from "@/types";
+import { DeploymentStatusBadge, ToneBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -64,8 +65,8 @@ export function ModelServingRegistrations({ modelName }: { modelName: string }) 
       return <div key={dep.id} className="space-y-1">
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <Link className="font-medium underline" href={`/admin/deployments/${dep.id}`}>{dep.model_name}</Link>
-          <Badge variant="outline">{dep.status}</Badge>
-          {dep.registration_state === "none" && <Badge variant="outline" className="text-amber-600">{t("notRegistered")}</Badge>}
+          <DeploymentStatusBadge status={dep.status} />
+          {dep.registration_state === "none" && <ToneBadge tone="attention">{t("notRegistered")}</ToneBadge>}
           {note && <span className="text-xs text-muted-foreground">{t(note)}</span>}
         </p>
         <LitellmRegistrationCard dep={dep} />
@@ -85,7 +86,7 @@ export function ModelServingRegistrations({ modelName }: { modelName: string }) 
     </div>)}
     {orphans.map(row => <div key={`${row.kind}/${row.id}`} className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">
       <span className="font-medium">{row.servingName}</span>
-      <Badge variant="outline" className="text-amber-600">{t(STATE_LABEL[row.state])}</Badge>
+      <ToneBadge tone="attention">{t(STATE_LABEL[row.state])}</ToneBadge>
       <span className="font-mono text-xs text-muted-foreground">{place(row.cluster, row.namespace)}</span>
       <span className="ml-auto"><UnregisterRowButton row={row} /></span>
     </div>)}
@@ -103,7 +104,7 @@ function UnregisteredDeploymentRow({ dep, onRegister }: { dep: ModelDeployment; 
       <p className="font-mono text-xs text-muted-foreground">{callName(dep)}</p>
     </TableCell>
     <TableCell><Badge variant="outline">{t("portalDeployment")}</Badge></TableCell>
-    <TableCell>{dep.status}</TableCell>
+    <TableCell><DeploymentStatusBadge status={dep.status} /></TableCell>
     <TableCell className="font-mono text-xs">{place(dep.cluster_id, dep.namespace)}</TableCell>
     <TableCell>
       {note ? <div className="flex flex-wrap items-center gap-2">
@@ -145,7 +146,7 @@ export function UnregisteredServings() {
         {servings.map(s => <TableRow key={`${s.cluster_id}/${s.namespace}/${s.deployment_name}`}>
           <TableCell className="font-medium">{s.deployment_name}</TableCell>
           <TableCell><Badge variant="outline">{t("externalServing")}</Badge></TableCell>
-          <TableCell>{s.status}</TableCell>
+          <TableCell><DeploymentStatusBadge status={s.status} /></TableCell>
           <TableCell className="font-mono text-xs">{place(s.cluster_name, s.namespace)}</TableCell>
           <TableCell><Button variant="outline" size="sm" onClick={() => setTarget(s)}>{t("registerNow")}</Button></TableCell>
         </TableRow>)}
@@ -176,7 +177,7 @@ export function RegistrationsWithoutServing() {
           <TableCell className="font-medium">{row.servingName}</TableCell>
           <TableCell><Badge variant="outline">{t(row.kind === "deployment" ? "portalDeployment" : "externalServing")}</Badge></TableCell>
           <TableCell className="font-mono text-xs">{place(row.cluster, row.namespace)}</TableCell>
-          <TableCell><Badge variant="outline" className="text-amber-600">{t(STATE_LABEL[row.state])}</Badge></TableCell>
+          <TableCell><ToneBadge tone="attention">{t(STATE_LABEL[row.state])}</ToneBadge></TableCell>
           <TableCell><UnregisterRowButton row={row} /></TableCell>
         </TableRow>)}
       </TableBody>

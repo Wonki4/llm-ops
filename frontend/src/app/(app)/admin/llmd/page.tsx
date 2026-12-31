@@ -100,8 +100,8 @@ function LlmdStacks() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-medium truncate">{s.name}</span>
-                    <SyncBadge label={t("syncLabel")} status={s.sync_status} />
-                    <HealthBadge label={t("healthLabel")} status={s.health_status} />
+                    <SyncBadge status={s.sync_status} />
+                    <HealthBadge status={s.health_status} />
                   </div>
                   <div className="text-xs text-muted-foreground mt-0.5 space-x-2 font-mono">
                     <span>→ {s.target_model_name}</span><span>{clusterName(s.cluster_id)} / {s.namespace}</span>

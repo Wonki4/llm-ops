@@ -16,7 +16,7 @@ import { BenchmarkPresetManager } from "@/components/benchmark-preset-manager";
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
 import { experimentOf, ResultSummary } from "@/components/benchmark-cache";
 import type { BenchmarkRun } from "@/types";
-import { Badge } from "@/components/ui/badge";
+import { BenchmarkStatusBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/search-input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -24,14 +24,6 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
 const COMPARE_MAX = 5;
 const PAGE_SIZE = 25;
-const STATUS_STYLES: Record<BenchmarkRun["status"], string> = {
-  provisioning: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-  pending: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
-  running: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
-  succeeded: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  failed: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  cancelled: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-};
 const EXPERIMENTS = ["prefix_cache", "performance", "accuracy"] as const;
 const STATUS_OPTIONS: BenchmarkRun["status"][] = ["provisioning", "pending", "running", "succeeded", "failed", "cancelled"];
 
@@ -195,7 +187,7 @@ function BenchmarkLibrary() {
                       </p>
                       <div className="mt-2"><BenchmarkWorkloadSummary run={run} /></div>
                     </TableCell>
-                    <TableCell><Badge className={STATUS_STYLES[run.status]}>{ts(run.status)}</Badge></TableCell>
+                    <TableCell><BenchmarkStatusBadge status={run.status} /></TableCell>
                     <TableCell className={cn("tabular-nums", experimentOf(run) === "accuracy" && "whitespace-normal")}><ResultSummary run={run} /></TableCell>
                     <TableCell>
                       {run.created_at ? <time dateTime={run.created_at} title={formatDateTime(run.created_at, localeTag)}>{shortTime(parseServerDate(run.created_at), localeTag)}</time> : "-"}

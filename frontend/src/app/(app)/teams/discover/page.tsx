@@ -10,7 +10,7 @@ import { grantEntries, hasAllTeamModels } from "@/lib/access-groups";
 import { Input } from "@/components/ui/input";
 import { ClampedDescription } from "@/components/clamped-description";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { ToneBadge } from "@/components/state-badge";
 import {
   Card,
   CardContent,
@@ -178,13 +178,9 @@ export default function TeamDiscoveryPage() {
                   </CardContent>
                   <CardFooter>
                     {team.is_member ? (
-                      <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                        {t("filterJoined")}
-                      </Badge>
+                      <ToneBadge tone="good">{t("filterJoined")}</ToneBadge>
                     ) : team.has_pending_request ? (
-                      <Badge className="bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400">
-                        {t("filterPending")}
-                      </Badge>
+                      <ToneBadge tone="attention">{t("filterPending")}</ToneBadge>
                     ) : (
                       <Button
                         size="sm"

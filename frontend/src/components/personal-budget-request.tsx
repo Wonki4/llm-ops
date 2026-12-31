@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { usePeriodText } from "@/components/budget-period";
 import { Note, OnceOrForGood } from "@/components/subject-limits";
-import { Badge } from "@/components/ui/badge";
+import { StateBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -22,17 +22,9 @@ import { amountOf, leastOf, waitingOf, type RequestStatus, type TypedAmount } fr
 export const TEXTAREA =
   "w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
 
-const COLORS: Record<RequestStatus, string> = {
-  pending: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-  approved: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  rejected: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  cancelled: "bg-muted text-muted-foreground",
-  expired: "bg-muted text-muted-foreground",
-};
-
 export function RequestStatusBadge({ status }: { status: RequestStatus }) {
   const t = useTranslations("personalRequests");
-  return <Badge className={COLORS[status]}>{t(`status_${status}`)}</Badge>;
+  return <StateBadge kind="request" state={status}>{t(`status_${status}`)}</StateBadge>;
 }
 
 /** "$20.00 · this period only" */

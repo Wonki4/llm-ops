@@ -8,7 +8,7 @@ import { useLocaleTag } from "@/lib/locale";
 
 import { useModelCatalog } from "@/hooks/use-api";
 import { ModelIcon } from "@/components/model-icon";
-import { Badge } from "@/components/ui/badge";
+import { MODEL_STAGE_STYLES, ModelStatusBadge } from "@/components/model-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -44,14 +44,6 @@ const STATUS_OPTIONS: { value: ModelStatus }[] = [
   { value: "deprecated" },
 ];
 
-const STATUS_STYLES: Record<ModelStatus, string> = {
-  testing: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
-  prerelease: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400",
-  lts: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  deprecating: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-  deprecated: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-};
-
 const STATUS_DOT_COLORS: Record<ModelStatus, string> = {
   testing: "bg-blue-400",
   prerelease: "bg-purple-400",
@@ -73,11 +65,6 @@ interface ScheduleEvent {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: ModelStatus }) {
-  const tms = useTranslations("modelStatus");
-  return <Badge className={STATUS_STYLES[status]}>{tms(status)}</Badge>;
-}
 
 function extractEvents(catalog: ModelCatalog[]): ScheduleEvent[] {
   const today = new Date();
@@ -190,7 +177,7 @@ function CalendarGrid({
                   <Link
                     key={j}
                     href={modelHref(ev.modelName)}
-                    className={`flex items-center gap-1 rounded px-1 py-0.5 text-[10px] leading-tight transition-opacity hover:opacity-80 ${STATUS_STYLES[ev.targetStatus]}`}
+                    className={`flex items-center gap-1 rounded px-1 py-0.5 text-[10px] leading-tight transition-opacity hover:opacity-80 ${MODEL_STAGE_STYLES[ev.targetStatus]}`}
                     title={`${ev.displayName} → ${tms(ev.targetStatus)}`}
                   >
                     <ModelIcon iconUrl={ev.iconUrl} modelName={ev.modelName} size={12} />
@@ -422,10 +409,10 @@ export default function ModelCalendarPage() {
                           </Link>
                         </TableCell>
                         <TableCell>
-                          <StatusBadge status={ev.currentStatus} />
+                          <ModelStatusBadge status={ev.currentStatus} />
                         </TableCell>
                         <TableCell>
-                          <StatusBadge status={ev.targetStatus} />
+                          <ModelStatusBadge status={ev.targetStatus} />
                         </TableCell>
                         <TableCell>
                           <span

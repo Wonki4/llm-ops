@@ -14,6 +14,8 @@ import {
   useBulkReview,
 } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
+import { RequestStatusBadge } from "@/components/personal-budget-request";
+import { StateBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { SearchInput } from "@/components/search-input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,30 +36,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import type { TeamJoinRequest, JoinRequestStatus, RequestType } from "@/types";
+import type { TeamJoinRequest, RequestType } from "@/types";
 import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { PersonalBudgetRequests } from "@/components/personal-budget-requests-admin";
 import { usePersonalRequests } from "@/hooks/use-personal-budget-requests";
-
-function StatusBadge({ status }: { status: JoinRequestStatus }) {
-  const t = useTranslations("adminRequests");
-  const styles: Record<JoinRequestStatus, string> = {
-    pending:
-      "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-    approved:
-      "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-    rejected: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  };
-  const STATUS_LABELS: Record<JoinRequestStatus, string> = {
-    pending: t("statusPending"),
-    approved: t("statusApproved"),
-    rejected: t("statusRejected"),
-  };
-  return <Badge className={styles[status]}>{STATUS_LABELS[status]}</Badge>;
-}
 
 function TypeBadge({ type }: { type: RequestType }) {
   const t = useTranslations("adminRequests");
@@ -132,7 +117,7 @@ function RequesterHistorySection({ requestId }: { requestId: string | null }) {
               </span>
               <span className="flex items-center gap-2 text-muted-foreground">
                 {r.created_at ? formatDate(r.created_at, localeTag) : "-"}
-                <StatusBadge status={r.status} />
+                <RequestStatusBadge status={r.status} />
               </span>
             </div>
           ))}
@@ -146,10 +131,9 @@ function RequesterHistorySection({ requestId }: { requestId: string | null }) {
               <span className="font-mono">
                 ${b.original_max_budget} → ${b.boost_max_budget}
               </span>
-              <span className="text-muted-foreground">
+              <span className="flex items-center gap-2 text-muted-foreground">
                 {b.created_at ? formatDate(b.created_at, localeTag) : "-"}
-                {" · "}
-                {boostStatus[b.status] ?? b.status}
+                <StateBadge kind="boost" state={b.status}>{boostStatus[b.status] ?? b.status}</StateBadge>
               </span>
             </div>
           ))}
@@ -184,6 +168,7 @@ function AdminRequestsPage() {
   const approveRequest = useApproveRequest();
   const rejectRequest = useRejectRequest();
   const t = useTranslations("adminRequests");
+  const tp = useTranslations("personalRequests");
   const tc = useTranslations("common");
 
   const params=useSearchParams();
@@ -440,7 +425,7 @@ function AdminRequestsPage() {
       {/* Status tabs + Table */}
       <div>
         <FormSelect aria-label={t("colStatus")} value={statusTab} onValueChange={selectedValue=>setStatusTab(selectedValue)}>
-          <FormSelectItem value="all">{t("tabAll")}</FormSelectItem><FormSelectItem value="pending">{t("statusPending")}</FormSelectItem><FormSelectItem value="approved">{t("statusApproved")}</FormSelectItem><FormSelectItem value="rejected">{t("statusRejected")}</FormSelectItem>
+          <FormSelectItem value="all">{t("tabAll")}</FormSelectItem>{(["pending", "approved", "rejected"] as const).map((x) => <FormSelectItem key={x} value={x}>{tp(`status_${x}`)}</FormSelectItem>)}
         </FormSelect>
         <div className="mt-4">
           {isLoading ? (
@@ -519,7 +504,7 @@ function AdminRequestsPage() {
                         </button>
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={req.status} />
+                        <RequestStatusBadge status={req.status} />
                       </TableCell>
                       <TableCell>{formatDate(req.created_at, localeTag)}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">
@@ -614,7 +599,7 @@ function AdminRequestsPage() {
                 <span className="text-muted-foreground">{t("colTeam")}</span>
                 <span className="font-medium">{detailRequest.team_alias || detailRequest.team_id}</span>
                 <span className="text-muted-foreground">{t("colStatus")}</span>
-                <span><StatusBadge status={detailRequest.status} /></span>
+                <span><RequestStatusBadge status={detailRequest.status} /></span>
                 <span className="text-muted-foreground">{t("colRequestedAt")}</span>
                 <span>{formatDate(detailRequest.created_at, localeTag)}</span>
                 {(detailRequest.request_type ?? "join") === "budget" && (
