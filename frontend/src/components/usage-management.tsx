@@ -7,6 +7,7 @@ import { useLocaleTag } from "@/lib/locale";
 
 import { useAdminUsage } from "@/hooks/use-api";
 import { InputTokens } from "@/components/input-tokens";
+import { UsageTotals } from "@/components/usage-range";
 import { AdminUserKeyUsage } from "@/components/key-usage-breakdown";
 import { UsageCalendar } from "@/components/usage-calendar";
 import { presetRange, type UsagePreset } from "@/lib/usage";
@@ -218,29 +219,7 @@ export function UsageManagement() {
         <UsageCalendar teamId={teamId} onPickDay={handlePickDay} />
       ) : (
       <>
-      {/* Totals */}
-      {data && (
-        <div className="grid grid-cols-4 gap-3">
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colRequests")}</div>
-            <div className="text-xl font-bold tabular-nums">{data.totals.api_requests.toLocaleString(localeTag)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colInput")}</div>
-            <div className="text-xl font-bold">
-              <InputTokens input={data.totals.input_tokens} cacheRead={data.totals.cache_read_tokens} />
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colOutput")}</div>
-            <div className="text-xl font-bold tabular-nums">{data.totals.output_tokens.toLocaleString(localeTag)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colUsage")}</div>
-            <div className="text-xl font-bold tabular-nums">${data.totals.spend.toFixed(2)}</div>
-          </div>
-        </div>
-      )}
+      {data && <UsageTotals totals={data.totals} />}
 
       {/* Per-user table (expand: keys → model groups) */}
       {isLoading ? (

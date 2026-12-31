@@ -13,6 +13,8 @@ import { useTeamDetail, useTeamMembers, useTeamUsage, useRevealKey, useTeamModel
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
 import { InputTokens } from "@/components/input-tokens";
+import { NumberStrip } from "@/components/number-strip";
+import { UsageTotals } from "@/components/usage-range";
 import { TeamMemberKeyUsage } from "@/components/key-usage-breakdown";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { ModelDetailSheet } from "@/components/model-detail-sheet";
@@ -63,7 +65,6 @@ import {
   RefreshCw,
   Loader2,
   Boxes,
-  Key,
   Users,
   DollarSign,
   Eye,
@@ -334,28 +335,12 @@ function OverviewTab({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardMyKeys")}</CardTitle>
-            <Key className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{t("keyCount", { count: myKeys.length })}</div>
-            <p className="text-xs text-muted-foreground">{t("createdApiKeys")}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardModels")}</CardTitle>
-            <Boxes className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{hasAllProxyModels ? t("allModels") : modelsMessage ? "—" : t("modelCount", { count: countModels(modelRows).usable })}</div>
-            <p className="text-xs text-muted-foreground">{t("availableModels")}</p>
-          </CardContent>
-        </Card>
-      </div>
+      <NumberStrip
+        cells={[
+          { label: t("cardMyKeys"), value: t("keyCount", { count: myKeys.length }) },
+          { label: t("availableModels"), value: hasAllProxyModels ? t("allModels") : modelsMessage ? "—" : t("modelCount", { count: countModels(modelRows).usable }) },
+        ]}
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <TeamLimits team={team} scope="team" litellm={team} litellmBudget={<LitellmBudget of={team} />} />
@@ -774,29 +759,7 @@ export function UsageTab({ teamId }: { teamId: string }) {
         </div>
       </div>
 
-      {/* Totals */}
-      {data && (
-        <div className="grid grid-cols-4 gap-3">
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colRequests")}</div>
-            <div className="text-xl font-bold tabular-nums">{data.totals.api_requests.toLocaleString(localeTag)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colInput")}</div>
-            <div className="text-xl font-bold">
-              <InputTokens input={data.totals.input_tokens} cacheRead={data.totals.cache_read_tokens} />
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colOutput")}</div>
-            <div className="text-xl font-bold tabular-nums">{data.totals.output_tokens.toLocaleString(localeTag)}</div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">{t("colUsage")}</div>
-            <div className="text-xl font-bold tabular-nums">${data.totals.spend.toFixed(2)}</div>
-          </div>
-        </div>
-      )}
+      {data && <UsageTotals totals={data.totals} />}
 
       {/* Per-user table */}
       {isLoading ? (

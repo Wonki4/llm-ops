@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Calendar, ChevronLeft, ChevronRight, Loader2, Boxes } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Boxes } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
 
 import { useModelCatalog } from "@/hooks/use-api";
 import { ModelIcon } from "@/components/model-icon";
 import { MODEL_STAGE_STYLES, ModelStatusBadge } from "@/components/model-status-badge";
+import { NumberStrip } from "@/components/number-strip";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -277,36 +278,13 @@ export default function ModelCalendarPage() {
         </p>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">{t("stats.upcoming")}</CardTitle>
-            <Calendar className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{t("stats.upcomingValue", { count: upcomingCount })}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">{t("stats.thisMonth")}</CardTitle>
-            <Calendar className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{t("stats.thisMonthValue", { count: thisMonthEvents.length })}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">{t("stats.retiring")}</CardTitle>
-            <Calendar className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-red-600">{t("stats.retiringValue", { count: deprecatingCount })}</div>
-          </CardContent>
-        </Card>
-      </div>
+      <NumberStrip
+        cells={[
+          { label: t("stats.upcoming"), value: t("stats.upcomingValue", { count: upcomingCount }) },
+          { label: t("stats.thisMonth"), value: t("stats.thisMonthValue", { count: thisMonthEvents.length }) },
+          { label: t("stats.retiring"), value: t("stats.retiringValue", { count: deprecatingCount }), tone: deprecatingCount > 0 && "danger" },
+        ]}
+      />
 
       {/* Calendar */}
       <Card>

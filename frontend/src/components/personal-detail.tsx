@@ -4,7 +4,7 @@ import { Fragment, useMemo } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { AlertCircle, ArrowRight, Boxes, DollarSign, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRight, Boxes, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useMe, useModels, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
@@ -16,6 +16,7 @@ import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow }
 import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
+import { NumberStrip } from "@/components/number-strip";
 import { ModelTable } from "@/components/model-table";
 import { UsageRangeFilter, UsageTotals, useUsageRange } from "@/components/usage-range";
 import { Badge } from "@/components/ui/badge";
@@ -110,46 +111,28 @@ function OverviewTab({ me, keys, onShowModels }: { me: User; keys: ApiKey[]; onS
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
-        {old !== "hidden" && (
-          <Card data-testid="personal-budget-card">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{old === "beside" ? tb("old") : t("cardBudget")}</CardTitle>
-              <DollarSign className="size-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent className="space-y-2">
-              <div className="text-2xl font-bold tabular-nums">
-                {money(budget.spend)} / {limit}
-              </div>
-              <p className="text-xs text-muted-foreground">{t("includesTeamKeys")}</p>
-              <Bar percent={budget.percent} alert={budget.exceeded} />
-            </CardContent>
-          </Card>
-        )}
-        <Card data-testid="personal-key-spend-card">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardKeySpend")}</CardTitle>
-            <Key className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{money(sumSpend(keys))}</div>
-            <p className="text-xs text-muted-foreground">{t("keySpendHint", { count: keys.length })}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t("cardModels")}</CardTitle>
-            <Boxes className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{models}</div>
-            <button type="button" onClick={onShowModels} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
-              {t("modelsLink")}
-              <ArrowRight className="size-3" />
-            </button>
-          </CardContent>
-        </Card>
-      </div>
+      <NumberStrip
+        testId="personal-numbers"
+        cells={[
+          ...(old === "hidden" ? [] : [{
+            label: old === "beside" ? tb("old") : t("cardBudget"),
+            value: `${money(budget.spend)} / ${limit}`,
+            note: t("includesTeamKeys"),
+            tone: budget.exceeded && ("danger" as const),
+          }]),
+          { label: t("cardKeySpend"), value: money(sumSpend(keys)), note: t("keySpendHint", { count: keys.length }) },
+          {
+            label: t("cardModels"),
+            value: models,
+            note: (
+              <button type="button" onClick={onShowModels} className="inline-flex items-center gap-1 text-primary hover:underline">
+                {t("modelsLink")}
+                <ArrowRight className="size-3" />
+              </button>
+            ),
+          },
+        ]}
+      />
 
       <MyBudgets />
 

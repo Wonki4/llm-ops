@@ -18,6 +18,7 @@ import { ModelIcon } from "@/components/model-icon";
 import { WhoAnswers } from "@/components/model-input-rules";
 import { ModalityValue } from "@/components/model-modality";
 import { ModelStatusBadge } from "@/components/model-status-badge";
+import { NumberStrip } from "@/components/number-strip";
 import type { ModelStatus } from "@/types";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -35,18 +36,6 @@ function fmt(v: unknown, digits = 2, suffix = ""): string {
 
 function get(obj: unknown, key: string): unknown {
   return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined;
-}
-
-function StatCard({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) {
-  return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="text-xs font-medium text-muted-foreground">{label}</div>
-        <div className="mt-1 flex min-h-8 items-center text-xl font-semibold tabular-nums">{value}</div>
-        <div className="mt-0.5 min-h-4 text-xs text-muted-foreground">{sub}</div>
-      </CardContent>
-    </Card>
-  );
 }
 
 function EmptyTab({ text }: { text: string }) {
@@ -285,16 +274,18 @@ function ModelDetailPage() {
         {summary.input_rule && <WhoAnswers rule={summary.input_rule} />}
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="모달리티" value={<ModalityValue info={info} />} />
-        <StatCard label="Input price" value={priceLabel("input_cost_per_token")} />
-        <StatCard label="Output price" value={priceLabel("output_cost_per_token")} />
-        <StatCard
-          label="Context"
-          value={ctx !== null ? `${ctx.toLocaleString()} tok` : "—"}
-          sub={maxOut !== null ? `Max output ${maxOut.toLocaleString()} tok` : undefined}
-        />
-      </div>
+      <NumberStrip
+        cells={[
+          { label: "모달리티", value: <ModalityValue info={info} /> },
+          { label: "Input price", value: priceLabel("input_cost_per_token") },
+          { label: "Output price", value: priceLabel("output_cost_per_token") },
+          {
+            label: "Context",
+            value: ctx !== null ? `${ctx.toLocaleString()} tok` : "—",
+            note: maxOut !== null && `Max output ${maxOut.toLocaleString()} tok`,
+          },
+        ]}
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="w-full">
         <TabsList variant="line" className="w-full justify-start gap-3 overflow-x-auto rounded-none border-b sm:gap-6">

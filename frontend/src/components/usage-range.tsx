@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
-import { presetRange, type UsagePreset } from "@/lib/usage";
-import { InputTokens } from "@/components/input-tokens";
+import { formatInputTokens, presetRange, type UsagePreset } from "@/lib/usage";
+import { NumberStrip } from "@/components/number-strip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { UsageTokenBreakdown } from "@/types";
@@ -94,26 +94,16 @@ export function UsageTotals({
   const t = useTranslations("teamDetail");
   const localeTag = useLocaleTag();
 
+  const { input, cache } = formatInputTokens(totals.input_tokens, totals.cache_read_tokens, localeTag);
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="usage-totals">
-      <div className="rounded-lg border p-3">
-        <div className="text-xs text-muted-foreground">{t("colRequests")}</div>
-        <div className="text-xl font-bold tabular-nums">{totals.api_requests.toLocaleString(localeTag)}</div>
-      </div>
-      <div className="rounded-lg border p-3">
-        <div className="text-xs text-muted-foreground">{t("colInput")}</div>
-        <div className="text-xl font-bold">
-          <InputTokens input={totals.input_tokens} cacheRead={totals.cache_read_tokens} />
-        </div>
-      </div>
-      <div className="rounded-lg border p-3">
-        <div className="text-xs text-muted-foreground">{t("colOutput")}</div>
-        <div className="text-xl font-bold tabular-nums">{totals.output_tokens.toLocaleString(localeTag)}</div>
-      </div>
-      <div className="rounded-lg border p-3">
-        <div className="text-xs text-muted-foreground">{t("colUsage")}</div>
-        <div className="text-xl font-bold tabular-nums">${totals.spend.toFixed(2)}</div>
-      </div>
-    </div>
+    <NumberStrip
+      testId="usage-totals"
+      cells={[
+        { label: t("colRequests"), value: totals.api_requests.toLocaleString(localeTag) },
+        { label: t("totalInput"), value: input, note: cache && t("totalCache", { tokens: cache }) },
+        { label: t("colOutput"), value: totals.output_tokens.toLocaleString(localeTag) },
+        { label: t("colUsage"), value: `$${totals.spend.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+      ]}
+    />
   );
 }

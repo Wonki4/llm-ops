@@ -10,6 +10,7 @@ import { useModelConnections } from "@/hooks/use-model-connections";
 import { modelPath } from "@/lib/input-rules";
 import { pageOf } from "@/lib/model-rows";
 import { ModelConnectionDialog } from "@/components/model-connection-dialog";
+import { NumberStrip } from "@/components/number-strip";
 import { AdminPage } from "@/components/admin-page";
 import { RegistrationsWithoutServing, UnregisteredServings } from "@/components/cluster-serving-registrations";
 import { Pager } from "@/components/subject-limits";
@@ -43,7 +44,12 @@ function Models() {
   const { page, items } = pageOf(rows, Number(params.get("page") ?? 1), PAGE_SIZE);
   return <div className="space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">{t("title")}</h1><div className="flex gap-2"><Button onClick={()=>setConnecting(true)}>{t("newConnection")}</Button><Button variant="outline" onClick={() => setCreating(true)}>{t("newDocument")}</Button></div></div>
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[["total",models.length],["registered",models.filter(m=>m.litellm_info).length],["catalog",models.filter(m=>m.catalog).length],["connections",connections.data?.length ?? "—"]].map(([label,value]) => <div key={label} className="rounded-lg border bg-background p-4"><p className="text-sm text-muted-foreground">{t(String(label))}</p><p className="text-2xl font-semibold">{query.isPending ? "—" : value}</p></div>)}</div>
+    <NumberStrip cells={([
+      ["total", models.length],
+      ["registered", models.filter(m=>m.litellm_info).length],
+      ["catalog", models.filter(m=>m.catalog).length],
+      ["connections", connections.data?.length ?? "—"],
+    ] as const).map(([label, value]) => ({label: t(label), value: query.isPending ? "—" : value}))} />
     {(query.isError || connections.isError) && <p role="alert">{query.error?.message || connections.error?.message}</p>}
     <UnregisteredServings />
     <RegistrationsWithoutServing />
