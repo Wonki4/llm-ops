@@ -7,7 +7,7 @@ import { Copy } from "lucide-react";
 import type { GpuTypeOption, PdExtras, PdRoleOverride, PoolConfig, SidecarSpec } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Area, Field } from "@/components/engine-args-fields";
+import { Area, Field, type FieldErrors } from "@/components/engine-args-fields";
 import { FormCard, FormSection } from "@/components/form-section";
 import { PoolConfigCards } from "@/components/pool-config-cards";
 import { DEFAULT_PD_SECURITY_CONTEXT, multiConnectorExample, poolOf, type PdRole } from "@/lib/pd-serving";
@@ -20,13 +20,14 @@ import { linesToList, linesToMap, listToLines, mapToLines } from "@/lib/placemen
  * other pool's settings in so the text areas re-read their values.
  */
 export function PdRolePanel({
-  role, value, onChange, gpuTypes, onCopyFrom,
+  role, value, onChange, gpuTypes, onCopyFrom, errors,
 }: {
   role: PdRole;
   value: PdRoleOverride;
   onChange: (next: PdRoleOverride) => void;
   gpuTypes: GpuTypeOption[];
   onCopyFrom?: () => void;
+  errors?: FieldErrors;
 }) {
   const t = useTranslations("servingRecipes");
   const other: PdRole = role === "prefill" ? "decode" : "prefill";
@@ -65,6 +66,7 @@ export function PdRolePanel({
         value={pool}
         gpuTypes={gpuTypes}
         pdHints
+        errors={errors}
         onChange={(patch) => onChange({ ...value, ...patch })}
       />
     </FormCard>

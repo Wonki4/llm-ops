@@ -14,7 +14,7 @@ import { DEFAULT_NIXL_PORT } from "@/lib/pd-serving";
  * image come from the llm-d release chosen at deploy time.
  */
 export function PdTransferSettings({
-  value, onChange, kvExtraText, onKvExtraChange, poolsHaveSettings,
+  value, onChange, kvExtraText, onKvExtraChange, poolsHaveSettings, kvExtraError,
 }: {
   value: PdConfig;
   onChange: (patch: Partial<PdConfig>) => void;
@@ -22,6 +22,7 @@ export function PdTransferSettings({
   onKvExtraChange: (v: string) => void;
   /** Both pools carry P/D settings: their own --kv-transfer-config / NIXL port win over the shared ones here. */
   poolsHaveSettings?: boolean;
+  kvExtraError?: string;
 }) {
   const t = useTranslations("servingRecipes");
   return (
@@ -44,8 +45,8 @@ export function PdTransferSettings({
                 onChange={(e) => onChange({ nixl_port: e.target.value === "" ? DEFAULT_NIXL_PORT : Number(e.target.value) })}
               />
             </Field>
-            <Field id="pd-kv-extra" label={t("pdKvExtra")} hint={t("pdKvExtraHint")}>
-              <Area id="pd-kv-extra" rows={3} value={kvExtraText} onChange={onKvExtraChange} placeholder={'{"kv_buffer_device": "cuda"}'} />
+            <Field id="pd-kv-extra" label={t("pdKvExtra")} hint={t("pdKvExtraHint")} error={kvExtraError}>
+              <Area id="pd-kv-extra" error={kvExtraError} rows={3} value={kvExtraText} onChange={onKvExtraChange} placeholder={'{"kv_buffer_device": "cuda"}'} />
             </Field>
           </>
         )}

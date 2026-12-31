@@ -353,6 +353,12 @@
     "unregisterDeployment": "등록 해제",
     "unregisterConfirm": "{name}의 LiteLLM 등록을 해제할까요?"
   },
+  "leaveGuard": {
+    "title": "저장하지 않은 내용이 있습니다",
+    "description": "지금 나가면 입력한 내용이 사라집니다.",
+    "stay": "계속 작성",
+    "leave": "나가기"
+  },
   "common": {
     "loading": "로딩 중…",
     "retry": "다시 시도",
@@ -2442,7 +2448,9 @@
     "createTitle": "새 레시피",
     "editTitle": "레시피 수정",
     "saveError": "레시피 저장에 실패했습니다",
-    "requiredError": "이름, 모델 경로, 이미지는 필수입니다",
+    "nameMissing": "레시피 이름을 입력하세요.",
+    "imageMissing": "이미지를 입력하세요.",
+    "modelPathMissing": "모델 경로를 입력하세요.",
     "deployTitle": "\"{name}\" 배포",
     "deployModelName": "배포 모델명",
     "deployNamespace": "네임스페이스",

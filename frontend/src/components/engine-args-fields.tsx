@@ -13,10 +13,22 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 export const ROW_GRID = "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[8.5rem_minmax(0,1fr)] sm:items-start";
 const ROW_LABEL = "text-xs font-normal leading-4 text-muted-foreground sm:pt-2";
 
+/** What is wrong with a field, by the id of its control. */
+export type FieldErrors = Record<string, string | undefined>;
+
+/** Marks a control as wrong and ties it to the text under it. */
+export function invalidProps(id: string, error: string | undefined) {
+  return error ? { "aria-invalid": true, "aria-describedby": `${id}-error` } as const : {};
+}
+
+export function FieldError({ id, error }: { id: string; error: string | undefined }) {
+  return error ? <p id={`${id}-error`} className="text-xs text-destructive">{error}</p> : null;
+}
+
 /** Labelled form row: label on the left, control (+ hint) on the right; `span2` spans both columns of a 2-col grid. */
 export function Field({
-  id, label, required, span2, hint, children,
-}: { id: string; label: string; required?: boolean; span2?: boolean; hint?: string; children: React.ReactNode }) {
+  id, label, required, span2, hint, error, children,
+}: { id: string; label: string; required?: boolean; span2?: boolean; hint?: string; error?: string; children: React.ReactNode }) {
   return (
     <div className={cn(ROW_GRID, span2 && "sm:col-span-2")}>
       <Label htmlFor={id} className={ROW_LABEL}>
@@ -27,6 +39,7 @@ export function Field({
       </Label>
       <div className="min-w-0 space-y-1">
         {children}
+        <FieldError id={id} error={error} />
         {hint && <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>}
       </div>
     </div>
@@ -35,22 +48,24 @@ export function Field({
 
 /** Monospace multi-line input for line-oriented lists (args, env, labels). */
 export function Area({
-  id, value, onChange, placeholder, rows = 3, nowrap,
+  id, value, onChange, placeholder, rows = 3, nowrap, error,
 }: {
   id: string; value: string; onChange: (v: string) => void; placeholder?: string; rows?: number;
   /** Keep lines unwrapped (scroll sideways) — for indentation-sensitive text like YAML. */
   nowrap?: boolean;
+  error?: string;
 }) {
   return (
     <textarea
       id={id}
+      {...invalidProps(id, error)}
       rows={rows}
       wrap={nowrap ? "off" : undefined}
       spellCheck={nowrap ? false : undefined}
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-md border border-input bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed placeholder:text-muted-foreground/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+      className="w-full rounded-md border border-input bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed placeholder:text-muted-foreground/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40"
     />
   );
 }
@@ -67,12 +82,13 @@ export function withEngineArg(values: EngineArgs | null | undefined, key: string
 
 /** The engine's structured flags as typed inputs + checkboxes. */
 export function EngineArgsFields({
-  engine, values, extraArgs, onChange, idPrefix = "recipe-arg",
+  engine, values, extraArgs, onChange, errors, idPrefix = "recipe-arg",
 }: {
   engine: ServingEngine;
   values: EngineArgs | null;
   extraArgs?: string[] | null;
   onChange: (key: string, value: EngineArgValue) => void;
+  errors?: FieldErrors;
   idPrefix?: string;
 }) {
   const t = useTranslations("servingRecipes");
@@ -106,7 +122,7 @@ export function EngineArgsFields({
         );
       case "text":
         return (
-          <Input id={id} placeholder={f.placeholder} value={String(get(f.key) ?? "")} onChange={(e) => onChange(f.key, e.target.value)} />
+          <Input id={id} {...invalidProps(id, errors?.[id])} placeholder={f.placeholder} value={String(get(f.key) ?? "")} onChange={(e) => onChange(f.key, e.target.value)} />
         );
       case "select":
         return (
@@ -134,6 +150,7 @@ export function EngineArgsFields({
               <span className="ml-1.5 font-mono text-[10px] text-muted-foreground/70">--{f.key}</span>
             </Label>
             {inputFor(f)}
+            <FieldError id={`${idPrefix}-${f.key}`} error={errors?.[`${idPrefix}-${f.key}`]} />
           </div>
         ))}
       </div>

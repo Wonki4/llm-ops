@@ -9,7 +9,7 @@ import type {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StorageMountsEditor } from "@/components/storage-mounts-editor";
-import { Area, EngineArgsFields, Field, ROW_GRID, withEngineArg } from "@/components/engine-args-fields";
+import { Area, EngineArgsFields, Field, invalidProps, ROW_GRID, withEngineArg, type FieldErrors } from "@/components/engine-args-fields";
 import { CollapsibleSection, FormSection } from "@/components/form-section";
 import { linesToList, linesToMap, linesToTolerations, listToLines, mapToLines, tolerationsToLines } from "@/lib/placement";
 import { accessLogExcludePaths } from "@/lib/serving-engines";
@@ -28,7 +28,7 @@ type OptionalProbe = "liveness" | "startup";
  * and emit the parsed value on every change.
  */
 export function PoolConfigCards({
-  idPrefix, engine, value, onChange, gpuTypes, pdHints,
+  idPrefix, engine, value, onChange, gpuTypes, pdHints, errors,
 }: {
   idPrefix: string;
   engine: ServingEngine;
@@ -37,6 +37,7 @@ export function PoolConfigCards({
   gpuTypes: GpuTypeOption[];
   /** P/D: show the startup-probe default note. */
   pdHints?: boolean;
+  errors?: FieldErrors;
 }) {
   const t = useTranslations("servingRecipes");
   const id = (s: string) => `${idPrefix}-${s}`;
@@ -114,11 +115,11 @@ export function PoolConfigCards({
   return (
     <>
       <FormSection title={t("sectionImage")}>
-        <Field id={id("image")} label={t("image")} required>
-          <Input id={id("image")} className="font-mono" value={value.image} onChange={text("image")} />
+        <Field id={id("image")} label={t("image")} error={errors?.[id("image")]} required>
+          <Input id={id("image")} {...invalidProps(id("image"), errors?.[id("image")])} className="font-mono" value={value.image} onChange={text("image")} />
         </Field>
-        <Field id={id("model-path")} label={t("modelPath")} required>
-          <Input id={id("model-path")} className="font-mono" value={value.model_path} onChange={text("model_path")} />
+        <Field id={id("model-path")} label={t("modelPath")} error={errors?.[id("model-path")]} required>
+          <Input id={id("model-path")} {...invalidProps(id("model-path"), errors?.[id("model-path")])} className="font-mono" value={value.model_path} onChange={text("model_path")} />
         </Field>
       </FormSection>
 
@@ -188,7 +189,7 @@ export function PoolConfigCards({
 
       <FormSection title={t("sectionEngineArgs")} hint={t("engineArgsHint")}>
         <EngineArgsFields
-          engine={engine} values={value.engine_args} extraArgs={value.vllm_extra_args} idPrefix={id("arg")}
+          engine={engine} values={value.engine_args} extraArgs={value.vllm_extra_args} idPrefix={id("arg")} errors={errors}
           onChange={(key, v) => onChange({ engine_args: withEngineArg(value.engine_args, key, v) })}
         />
         <Field id={id("args")} label={t("extraArgs")} hint={pdHints ? t("pdHint") : t("extraArgsPortHint")}>
