@@ -336,7 +336,7 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
             <ToneBadge tone={rule.enabled ? "good" : "quiet"} className="text-[10px]">
               {rule.enabled ? t("rule.active") : t("rule.inactive")}
             </ToneBadge>
-            <span className="text-[10px] text-muted-foreground">prio {rule.priority}</span>
+            <span className="text-[10px] text-muted-foreground">{t("rule.priority", { priority: rule.priority })}</span>
           </div>
           <div className="flex gap-1">
             <Button variant="ghost" size="icon-xs" onClick={() => setEditing(true)} title={tc("edit")}>
@@ -354,9 +354,11 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
           </div>
         </div>
         <div className="text-[11px] font-mono text-muted-foreground">
-          in {pricePerMillion(rule.input_cost_per_token)} · out {pricePerMillion(rule.output_cost_per_token)}
-          {rule.cache_read_cost_per_token != null && ` · cache ${pricePerMillion(rule.cache_read_cost_per_token)}`}{" "}
-          / 1M
+          {t(rule.cache_read_cost_per_token == null ? "rule.prices" : "rule.pricesCached", {
+            input: pricePerMillion(rule.input_cost_per_token),
+            output: pricePerMillion(rule.output_cost_per_token),
+            cached: pricePerMillion(rule.cache_read_cost_per_token ?? 0),
+          })}
         </div>
       </CardContent>
     </Card>

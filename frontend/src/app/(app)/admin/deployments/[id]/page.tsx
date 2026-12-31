@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { deploymentProblems, isValidationAttempt } from "@/lib/deployment-detail";
 import { stopsPods } from "@/lib/deployment-effects";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { minute } from "@/lib/format";
 import { accessLogFilterArgs, configuredEngineFlags } from "@/lib/serving-engines";
 import { type PdRole, PD_ROLES, PD_VLLM_PORT, effectiveRole, roleLaunchArgs } from "@/lib/pd-serving";
 
@@ -198,12 +198,11 @@ const PROBLEM_TEXT = { router: "problemRouter", noRouter: "pdRouterNone", live: 
 /** How many replicas are ready and how many are wanted, for the deployment or for each of its two pools. */
 function Replicas({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("adminDeployments");
-  const localeTag = useLocaleTag();
   const fixed = isValidationAttempt(dep);
   // The time is written when something about the deployment changes, not on every look at the cluster.
   const changed = dep.last_synced_at && (
     <span className="text-xs text-muted-foreground sm:ml-auto">
-      {t("lastChanged")} {parseServerDate(dep.last_synced_at).toLocaleString(localeTag)}
+      {t("lastChanged")} {minute(dep.last_synced_at)}
     </span>
   );
   if (dep.serving_mode !== "pd") return (
@@ -235,7 +234,7 @@ function Replicas({ dep }: { dep: ModelDeployment }) {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{name}</span>
                 {st?.status && <DeploymentStatusBadge status={st.status} />}
-                <span className="ml-auto text-2xl font-bold tabular-nums">{st ? `${st.ready} / ${st.desired}` : `– / ${wanted}`}</span>
+                <span className="ml-auto text-2xl font-bold tabular-nums">{st ? `${st.ready} / ${st.desired}` : `- / ${wanted}`}</span>
               </div>
               {!fixed && <ReplicaForm dep={dep} role={role} desired={wanted} name={name} />}
               {st?.message && !dep.status_message?.includes(st.message) && <p className="text-xs text-muted-foreground">{st.message}</p>}
@@ -318,7 +317,6 @@ function LaunchArgs({ label, args }: { label: string; args: string[] }) {
 
 function Settings({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("adminDeployments");
-  const localeTag = useLocaleTag();
   const pd = dep.serving_mode === "pd";
   const single = !pd && !isValidationAttempt(dep);
   const configured = configuredEngineFlags(dep.engine, dep.engine_args, dep.vllm_extra_args);
@@ -355,7 +353,7 @@ function Settings({ dep }: { dep: ModelDeployment }) {
             {pd && dep.pd_config?.router?.ingress_class && <Field label={t("pdIngressClass")} mono>{dep.pd_config.router.ingress_class}</Field>}
             <Field label={t("rollout")} mono>{rolloutSummary(dep.runtime)}</Field>
             <Field label={t("createdBy")}>{dep.created_by ?? "-"}</Field>
-            <Field label={t("createdAt")}>{dep.created_at ? parseServerDate(dep.created_at).toLocaleString(localeTag) : "-"}</Field>
+            <Field label={t("createdAt")}>{minute(dep.created_at)}</Field>
           </div>
           {single && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -379,7 +377,6 @@ function Settings({ dep }: { dep: ModelDeployment }) {
 
 function Events({ id }: { id: string }) {
   const t = useTranslations("adminDeployments");
-  const localeTag = useLocaleTag();
   const stateName = useStateName("deployment");
   const { data: events } = useModelDeploymentEvents(id);
   return (
@@ -401,7 +398,7 @@ function Events({ id }: { id: string }) {
                     {e.from_status && e.to_status && (
                       <span className="text-xs text-muted-foreground" title={`${e.from_status} → ${e.to_status}`}>{stateName(e.from_status)} → {stateName(e.to_status)}</span>
                     )}
-                    <span className="ml-auto text-xs text-muted-foreground">{e.created_at ? parseServerDate(e.created_at).toLocaleString(localeTag) : "-"}</span>
+                    <span className="ml-auto text-xs text-muted-foreground">{minute(e.created_at)}</span>
                   </div>
                   {e.message && <p className="text-xs text-muted-foreground mt-0.5 break-words">{e.message}</p>}
                 </div>

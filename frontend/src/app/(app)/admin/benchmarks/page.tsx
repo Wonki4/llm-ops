@@ -7,8 +7,7 @@ import { Search, Loader2, FlaskConical, X, Plus, GitCompare, Trash2, ChevronLeft
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
-import { shortTime } from "@/lib/short-text";
+import { minute, second } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useAsk } from "@/components/confirm-dialog";
 import { BenchmarkModelNavigation, benchmarkModelTitle } from "@/components/benchmark-model-navigation";
@@ -28,13 +27,6 @@ const PAGE_SIZE = 25;
 const EXPERIMENTS = ["prefix_cache", "performance", "accuracy"] as const;
 const STATUS_OPTIONS: BenchmarkRun["status"][] = ["provisioning", "pending", "running", "succeeded", "failed", "cancelled"];
 
-function formatDateTime(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleString(localeTag, {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  });
-}
-
 export default function AdminBenchmarksPage() {
   return <Suspense fallback={<div className="h-32 animate-pulse rounded-lg bg-muted" />}><BenchmarkLibrary /></Suspense>;
 }
@@ -43,7 +35,6 @@ function BenchmarkLibrary() {
   const t = useTranslations("adminBenchmarks");
   const ts = useTranslations("benchmarkStatus");
   const te = useTranslations("benchExperiment");
-  const localeTag = useLocaleTag();
   const searchParams = useSearchParams();
   const search = searchParams.get("q") || "";
   const experiment = searchParams.get("experiment") || "";
@@ -189,7 +180,7 @@ function BenchmarkLibrary() {
                     <TableCell><BenchmarkStatusBadge status={run.status} /></TableCell>
                     <TableCell className={cn("tabular-nums", experimentOf(run) === "accuracy" && "whitespace-normal")}><ResultSummary run={run} /></TableCell>
                     <TableCell>
-                      {run.created_at ? <time dateTime={run.created_at} title={formatDateTime(run.created_at, localeTag)}>{shortTime(parseServerDate(run.created_at), localeTag)}</time> : "-"}
+                      {run.created_at ? <time dateTime={run.created_at} title={second(run.created_at)}>{minute(run.created_at)}</time> : "-"}
                       <p className="mt-1 font-mono text-xs text-muted-foreground" title={run.id}>#{run.id.slice(0, 8)}</p>
                     </TableCell>
                     <TableCell className="text-right"><Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive"

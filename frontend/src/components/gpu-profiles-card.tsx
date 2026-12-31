@@ -172,8 +172,8 @@ export function GpuProfilesCard() {
                     </TableCell>
                     <TableCell className="font-mono text-xs">{p.effective_label_key}={p.label_value}</TableCell>
                     <TableCell className="font-mono text-xs">{p.gpu_resource_key}</TableCell>
-                    <TableCell className="font-mono text-xs whitespace-pre-line">{tolerationsToLines(p.tolerations) || "—"}</TableCell>
-                    <TableCell className="tabular-nums text-xs">{p.vram_gb != null ? `${p.vram_gb} GB` : "—"}</TableCell>
+                    <TableCell className="font-mono text-xs whitespace-pre-line">{tolerationsToLines(p.tolerations) || "-"}</TableCell>
+                    <TableCell className="tabular-nums text-xs">{p.vram_gb != null ? `${p.vram_gb} GB` : "-"}</TableCell>
                     <TableCell className="text-right">
                       <Button variant="ghost" size="icon-xs" onClick={() => openEdit(p)} title={t("edit")}><Pencil className="size-3.5" /></Button>
                       <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" onClick={() => remove(p)} title={t("delete")}>

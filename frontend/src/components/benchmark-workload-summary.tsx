@@ -28,17 +28,17 @@ export function BenchmarkWorkloadSummary({ run }: { run: Pick<BenchmarkRun, "kin
     || (run.result?.input as { length_mode?: string } | undefined)?.length_mode === "text_estimate";
   const fmt = (value: unknown) => {
     const parsed = number(value);
-    return parsed == null ? "—" : parsed.toLocaleString(locale, { maximumFractionDigits: 2 });
+    return parsed == null ? "-" : parsed.toLocaleString(locale, { maximumFractionDigits: 2 });
   };
   const output = number(params.random_output_len);
   const items = [
     { label: t("summaryInput"), value: agentic ? t("summaryVariableInput")
       : estimated && input != null ? t("summaryEstimated", { value: fmt(input) }) : fmt(input) },
-    { label: t("summaryOutput"), value: output == null ? "—"
+    { label: t("summaryOutput"), value: output == null ? "-"
       : t(agentic ? "summaryOutputPerTurn" : "summaryMax", { value: fmt(output) }) },
     { label: t(agentic ? "summarySessionConcurrency" : "summaryConcurrency"), value: fmt(params.max_concurrency) },
     { label: t("summaryCache"), value: agentic ? t("summaryScenarioCache")
-      : ratio == null || ratio > 100 ? "—" : `${pairedCache ? "0% → " : ""}${fmt(ratio)}%`, hint: t("ratioHint") },
+      : ratio == null || ratio > 100 ? "-" : `${pairedCache ? "0% → " : ""}${fmt(ratio)}%`, hint: t("ratioHint") },
   ];
 
   return <dl aria-label={t("summaryConditions")} className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-normal text-muted-foreground">

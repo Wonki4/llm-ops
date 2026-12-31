@@ -12,7 +12,8 @@ import {
   X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { day } from "@/lib/format";
+import { money } from "@/lib/model-budgets";
 
 import { useAdminUsers } from "@/hooks/use-api";
 import { Badge } from "@/components/ui/badge";
@@ -31,18 +32,8 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 const PAGE_SIZE_OPTIONS = [10, 30, 50, 100, 300] as const;
 const DEFAULT_PAGE_SIZE = 50;
 
-function formatDate(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-}
-
 export default function AdminUsersPage() {
   const t = useTranslations("adminUsers");
-  const localeTag = useLocaleTag();
   const tc = useTranslations("common");
 
   const [page, setPage] = useState(1);
@@ -182,10 +173,10 @@ export default function AdminUsersPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      ${u.spend.toFixed(2)}
+                      {money(u.spend)}
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {formatDate(u.created_at, localeTag)}
+                      {day(u.created_at)}
                     </TableCell>
                   </TableRow>
                 ))}

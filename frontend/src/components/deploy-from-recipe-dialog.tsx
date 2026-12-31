@@ -324,9 +324,9 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
             <div className="sm:col-span-2 rounded-md border bg-muted/30 p-3 text-xs">
               <div className="mb-1 font-medium">{t("resolvedPlacement")}</div>
               <div className="grid grid-cols-1 gap-1 font-mono sm:grid-cols-3">
-                <div><span className="text-muted-foreground">nodeSelector</span><br />{mapToLines(preview.node_selector) || "—"}</div>
-                <div><span className="text-muted-foreground">tolerations</span><br />{tolerationsToLines(preview.tolerations) || "—"}</div>
-                <div><span className="text-muted-foreground">resource</span><br />{recipe.gpu_count} × {preview.gpu_resource_key}</div>
+                <div><span className="text-muted-foreground">nodeSelector</span><br />{mapToLines(preview.node_selector) || "-"}</div>
+                <div><span className="text-muted-foreground">tolerations</span><br />{tolerationsToLines(preview.tolerations) || "-"}</div>
+                <div><span className="text-muted-foreground">resources</span><br />{recipe.gpu_count} × {preview.gpu_resource_key}</div>
               </div>
             </div>
           )}

@@ -43,6 +43,7 @@ import {
 import { toast } from "sonner";
 import type { CreateKeyRequest, Team } from "@/types";
 import { copyText } from "@/lib/clipboard";
+import { money } from "@/lib/model-budgets";
 import { useTranslations } from "next-intl";
 
 function SuccessKeyDialog({
@@ -279,7 +280,7 @@ export default function CreateKeyPage({
                 )}
                 <p className="text-xs text-muted-foreground">{t("personalScopeHint")}</p>
                 {me?.max_budget != null && (
-                  <p className="text-xs text-muted-foreground">{t("personalBudgetHint", { budget: `$${me.max_budget}` })}</p>
+                  <p className="text-xs text-muted-foreground">{t("personalBudgetHint", { budget: money(me.max_budget) })}</p>
                 )}
               </div>
             )}
@@ -401,7 +402,7 @@ export default function CreateKeyPage({
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>
-                    TPM (Tokens Per Minute){" "}
+                    {tc("tpmLong")}{" "}
                     {(personal || selectedTeamId) && (
                       <span className="text-xs text-muted-foreground font-normal">({tpmSource})</span>
                     )}
@@ -413,7 +414,7 @@ export default function CreateKeyPage({
                 </div>
                 <div className="space-y-2">
                   <Label>
-                    RPM (Requests Per Minute){" "}
+                    {tc("rpmLong")}{" "}
                     {(personal || selectedTeamId) && (
                       <span className="text-xs text-muted-foreground font-normal">({rpmSource})</span>
                     )}

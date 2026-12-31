@@ -4,7 +4,7 @@ import { formatModelPrice } from "@/lib/model-pricing";
 import { useTranslations } from "next-intl";
 
 import { useMe } from "@/hooks/use-api";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { minute } from "@/lib/format";
 import { ModelStatusHistorySection } from "@/components/model-status-history-section";
 import { ModelIcon } from "@/components/model-icon";
 import Link from "next/link";
@@ -36,24 +36,12 @@ const STATUS_ORDER: ModelStatus[] = [
   "deprecated",
 ];
 
-function formatDateTime(dateStr: string | null | undefined, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 function renderBoolean(value: boolean | null | undefined): string {
   if (value == null) return "-";
   return value ? "✓" : "✗";
 }
 
 export function ModelDetailSheet({ model, open, onOpenChange }: ModelDetailSheetProps) {
-  const localeTag = useLocaleTag();
   const t = useTranslations("modelDetail");
   const tms = useTranslations("modelStatus");
   const { data: me } = useMe();
@@ -67,13 +55,13 @@ export function ModelDetailSheet({ model, open, onOpenChange }: ModelDetailSheet
   const formatTokens = (n: number): string => n.toLocaleString();
   const limitRows: { label: string; value: string }[] = [];
   if (litellmInfo?.model_info.max_tokens != null) {
-    limitRows.push({ label: "Max Tokens", value: formatTokens(litellmInfo.model_info.max_tokens) });
+    limitRows.push({ label: t("info.maxTokens"), value: formatTokens(litellmInfo.model_info.max_tokens) });
   }
   if (litellmInfo?.model_info.max_input_tokens != null) {
-    limitRows.push({ label: "Max Input Tokens", value: formatTokens(litellmInfo.model_info.max_input_tokens) });
+    limitRows.push({ label: t("info.maxInputTokens"), value: formatTokens(litellmInfo.model_info.max_input_tokens) });
   }
   if (litellmInfo?.model_info.max_output_tokens != null) {
-    limitRows.push({ label: "Max Output Tokens", value: formatTokens(litellmInfo.model_info.max_output_tokens) });
+    limitRows.push({ label: t("info.maxOutputTokens"), value: formatTokens(litellmInfo.model_info.max_output_tokens) });
   }
   if (litellmInfo?.litellm_params.rpm != null) {
     limitRows.push({ label: "RPM", value: formatTokens(litellmInfo.litellm_params.rpm) });
@@ -106,7 +94,7 @@ export function ModelDetailSheet({ model, open, onOpenChange }: ModelDetailSheet
               <SheetTitle>{catalog?.display_name ?? model?.model_name ?? t("defaultTitle")}</SheetTitle>
               {catalog && <ModelStatusBadge status={catalog.status} />}
             </div>
-            <SheetDescription>Provider: {provider}</SheetDescription>
+            <SheetDescription>{t("info.provider")}: {provider}</SheetDescription>
             {accessGroupsOf(model).length > 0 && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span>{t("features.accessGroups")}</span>
@@ -132,15 +120,15 @@ export function ModelDetailSheet({ model, open, onOpenChange }: ModelDetailSheet
                 <Card>
                   <CardContent className="pt-4 space-y-2">
                     <div className="flex justify-between text-sm">
-                      <span className="text-muted-foreground">Input Cost</span>
+                      <span className="text-muted-foreground">{t("prices.input")}</span>
                       <span>{formatModelPrice(litellmInfo.model_info.input_cost_per_token)}</span>
                     </div>
                     <div className="flex justify-between text-sm">
-                      <span className="text-muted-foreground">Output Cost</span>
+                      <span className="text-muted-foreground">{t("prices.output")}</span>
                       <span>{formatModelPrice(litellmInfo.model_info.output_cost_per_token)}</span>
                     </div>
                     <div className="flex justify-between text-sm">
-                      <span className="text-muted-foreground">Cache Read Cost</span>
+                      <span className="text-muted-foreground">{t("prices.cacheRead")}</span>
                       <span>{formatModelPrice(litellmInfo.model_info.cache_read_input_token_cost)}</span>
                     </div>
                   </CardContent>
@@ -233,11 +221,11 @@ export function ModelDetailSheet({ model, open, onOpenChange }: ModelDetailSheet
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">{t("catalog.createdAt")}</span>
-                      <span>{formatDateTime(catalog.created_at, localeTag)}</span>
+                      <span>{minute(catalog.created_at)}</span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">{t("catalog.updatedAt")}</span>
-                      <span>{formatDateTime(catalog.updated_at, localeTag)}</span>
+                      <span>{minute(catalog.updated_at)}</span>
                     </div>
                   </CardContent>
                 </Card>

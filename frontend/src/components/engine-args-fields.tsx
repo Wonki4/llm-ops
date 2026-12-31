@@ -132,7 +132,7 @@ export function EngineArgsFields({
             onValueChange={(selectedValue) => onChange(f.key, selectedValue)}
             className="w-full"
           >
-            {f.options.map((o) => <FormSelectItem key={o} value={o}>{o === "" ? "—" : o}</FormSelectItem>)}
+            {f.options.map((o) => <FormSelectItem key={o} value={o}>{o === "" ? "-" : o}</FormSelectItem>)}
           </FormSelect>
         );
       default:

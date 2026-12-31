@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
 import { useAdminUsageDaily } from "@/hooks/use-api";
 import { formatInputTokens, toDateInput } from "@/lib/usage";
+import { money } from "@/lib/model-budgets";
 import { Button } from "@/components/ui/button";
 
 /** Monthly spend heatmap for the admin usage page. Scoped by `teamId` (empty =
@@ -85,7 +86,7 @@ export function UsageCalendar({
         </div>
         {data && (
           <div className="text-sm text-muted-foreground tabular-nums">
-            {t("calendarMonthTotal")}: <span className="font-semibold text-foreground">${data.totals.spend.toFixed(2)}</span>
+            {t("calendarMonthTotal")}: <span className="font-semibold text-foreground">{money(data.totals.spend)}</span>
             {" · "}{data.totals.api_requests.toLocaleString(localeTag)} {t("colRequests")}
           </div>
         )}
@@ -114,7 +115,7 @@ export function UsageCalendar({
               const clickable = !!entry && !!onPickDay;
               const inp = entry ? formatInputTokens(entry.input_tokens, entry.cache_read_tokens, localeTag) : null;
               const tooltip = entry && inp
-                ? `$${spend.toFixed(4)} · ${entry.api_requests.toLocaleString(localeTag)} ${t("colRequests")} · ` +
+                ? `${money(spend)} · ${entry.api_requests.toLocaleString(localeTag)} ${t("colRequests")} · ` +
                   `${t("tooltipInput")} ${inp.input}${inp.cache ? ` (${t("cacheShort")} ${inp.cache})` : ""} · ` +
                   `${t("colOutput")} ${entry.output_tokens.toLocaleString(localeTag)}`
                 : undefined;
@@ -132,7 +133,7 @@ export function UsageCalendar({
                 >
                   <span className={`text-xs ${isToday ? "font-bold text-primary" : "text-muted-foreground"}`}>{day}</span>
                   {spend > 0 && (
-                    <span className="mt-auto text-right text-xs font-semibold tabular-nums">${spend.toFixed(2)}</span>
+                    <span className="mt-auto text-right text-xs font-semibold tabular-nums">{money(spend)}</span>
                   )}
                 </button>
               );

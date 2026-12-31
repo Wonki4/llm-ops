@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
+import { money } from "@/lib/model-budgets";
 import { useAdminUserUsageByKey, useTeamMemberUsageByKey } from "@/hooks/use-api";
 import { InputTokens } from "@/components/input-tokens";
 import { Badge } from "@/components/ui/badge";
@@ -135,7 +136,7 @@ export function KeyUsageTable({
                     <InputTokens input={k.input_tokens} cacheRead={k.cache_read_tokens} />
                   </td>
                   <td className="py-1.5 text-right tabular-nums">{k.output_tokens.toLocaleString(localeTag)}</td>
-                  <td className="py-1.5 text-right tabular-nums">${k.spend.toFixed(2)}</td>
+                  <td className="py-1.5 text-right tabular-nums">{money(k.spend)}</td>
                 </tr>
                 {isOpen &&
                   k.models.map((m) => (
@@ -146,7 +147,7 @@ export function KeyUsageTable({
                         <InputTokens input={m.input_tokens} cacheRead={m.cache_read_tokens} />
                       </td>
                       <td className="py-1 text-right tabular-nums">{m.output_tokens.toLocaleString(localeTag)}</td>
-                      <td className="py-1 text-right tabular-nums">${m.spend.toFixed(2)}</td>
+                      <td className="py-1 text-right tabular-nums">{money(m.spend)}</td>
                     </tr>
                   ))}
               </Fragment>

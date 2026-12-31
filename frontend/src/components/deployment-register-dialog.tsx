@@ -97,11 +97,11 @@ export function DeploymentRegisterDialog({
           {info && <dl className="space-y-2 text-sm">
             <div>
               <dt className="text-xs text-muted-foreground">{t("deploymentRegisterModel")}</dt>
-              <dd className="font-mono break-all">{info.litellm_model ?? "—"}</dd>
+              <dd className="font-mono break-all">{info.litellm_model ?? "-"}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">{t("deploymentRegisterBase")}</dt>
-              <dd className="font-mono break-all">{info.api_base ?? "—"}</dd>
+              <dd className="font-mono break-all">{info.api_base ?? "-"}</dd>
             </div>
           </dl>}
           {!!info?.same_name_connections && info.same_name_connections > 0 && (

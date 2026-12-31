@@ -143,7 +143,7 @@ function StorageDetailView({ storage }: { storage: StorageDetail }) {
                     <TableCell>
                       {st ? (
                         <StateBadge kind="volume" state={st} title={/^[A-Z]/.test(st) ? st : undefined}>{t(`status_${st}`)}</StateBadge>
-                      ) : "—"}
+                      ) : "-"}
                     </TableCell>
                     <TableCell className="space-x-2 text-right whitespace-nowrap">
                       <Button size="xs" variant="outline" onClick={() => setDialog({ binding: b })}>{t("edit")}</Button>

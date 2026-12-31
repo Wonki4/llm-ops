@@ -11,6 +11,7 @@ import { UsageTotals } from "@/components/usage-range";
 import { AdminUserKeyUsage } from "@/components/key-usage-breakdown";
 import { UsageCalendar } from "@/components/usage-calendar";
 import { presetRange, type UsagePreset } from "@/lib/usage";
+import { money } from "@/lib/model-budgets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -294,7 +295,7 @@ export function UsageManagement() {
                           <InputTokens input={r.input_tokens} cacheRead={r.cache_read_tokens} />
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{r.output_tokens.toLocaleString(localeTag)}</TableCell>
-                        <TableCell className="text-right tabular-nums">${r.spend.toFixed(2)}</TableCell>
+                        <TableCell className="text-right tabular-nums">{money(r.spend)}</TableCell>
                       </TableRow>
                       {isOpen && (
                         <TableRow className="hover:bg-transparent">

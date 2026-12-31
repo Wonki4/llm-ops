@@ -7,12 +7,13 @@ import { useTranslations } from "next-intl";
 import { AlertCircle, ArrowRight, Boxes, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useMe, useModels, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { cycle, day, minute } from "@/lib/format";
 import { buildAccessGroupIndex } from "@/lib/access-groups";
-import { oldBudget } from "@/lib/model-budgets";
+import { money, oldBudget } from "@/lib/model-budgets";
 import { countModels, usableFirst } from "@/lib/model-rows";
 import { expandPersonalScope } from "@/lib/personal-access";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
+import { useLocaleTag } from "@/lib/locale";
 import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
@@ -29,43 +30,17 @@ import type { ApiKey, User } from "@/types";
 
 const TABS = ["overview", "keys", "models", "usage"] as const;
 
-const money = (value: number) => `$${value.toFixed(2)}`;
-
-function formatDay(dateStr: string, localeTag: string): string {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, { year: "numeric", month: "short", day: "numeric" });
-}
-
-function formatReset(dateStr: string, localeTag: string): string {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-/** `30d` → `30일`. */
-function useDurationLabel() {
-  const t = useTranslations("teamDetail");
-  const units: Record<string, string> = { d: t("unitDay"), h: t("unitHour"), m: t("unitMinute"), s: t("unitSecond") };
-  return (duration: string) => {
-    const match = duration.match(/^(\d+)([dhms])$/);
-    return match ? `${match[1]}${units[match[2]]}` : duration;
-  };
-}
-
 /** When a spend number goes back to zero, in words: the reset time, or that it never does. */
 function ResetLabel({ reset }: { reset: SpendWindow }) {
   const t = useTranslations("personal");
   const localeTag = useLocaleTag();
-  const duration = useDurationLabel();
   if (reset.kind === "cumulative") {
     return <span title={t("cumulativeHint")}>{t("cumulative")}</span>;
   }
   return (
     <span>
-      {reset.resetAt ? formatReset(reset.resetAt, localeTag) : "-"}
-      <span className="ml-1 text-xs text-muted-foreground">({t("cycle", { duration: duration(reset.duration) })})</span>
+      {minute(reset.resetAt)}
+      <span className="ml-1 text-xs text-muted-foreground">({t("cycle", { duration: cycle(reset.duration, localeTag) })})</span>
     </span>
   );
 }
@@ -106,7 +81,7 @@ function OverviewTab({ me, keys, onShowModels }: { me: User; keys: ApiKey[]; onS
     me.personal_access === "all"
       ? t("modelsAll")
       : me.personal_access === "custom"
-        ? known ? t("modelsCustom", { count: countModels(rows).usable }) : "—"
+        ? known ? t("modelsCustom", { count: countModels(rows).usable }) : "-"
         : t("modelsNone");
 
   return (
@@ -190,7 +165,6 @@ function OverviewTab({ me, keys, onShowModels }: { me: User; keys: ApiKey[]; onS
 function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   const t = useTranslations("personal");
   const tb = useTranslations("modelBudgets");
-  const localeTag = useLocaleTag();
   const limitsOf = useKeyLimits();
   const rows = keys.map((key) => {
     const limits = limitsOf(key);
@@ -262,7 +236,7 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
                       </Badge>
                     </TableCell>
                     <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                      {formatDay(key.created_at, localeTag)}
+                      {day(key.created_at)}
                     </TableCell>
                     <TableCell>
                       <DeleteKeyButton apiKey={key} />

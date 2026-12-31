@@ -34,22 +34,11 @@ import {
   Search,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
-
-/* ── helpers (same as team detail page) ── */
-
-function formatDate(dateStr: string, localeTag: string): string {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
+import { day } from "@/lib/format";
 
 /* ── Page ── */
 
 export default function AllKeysPage() {
-  const localeTag = useLocaleTag();
   const { data: keys, isLoading, isError, error, refetch } = useMyKeys();
   const { data: teams } = useMyTeams();
   const limitsOf = useKeyLimits();
@@ -244,7 +233,7 @@ export default function AllKeysPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {formatDate(key.created_at, localeTag)}
+                      {day(key.created_at)}
                     </TableCell>
                     <TableCell>
                       <DeleteKeyButton apiKey={key} />

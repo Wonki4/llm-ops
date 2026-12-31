@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
 import { formatInputTokens, presetRange, type UsagePreset } from "@/lib/usage";
+import { money } from "@/lib/model-budgets";
 import { NumberStrip } from "@/components/number-strip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -102,7 +103,7 @@ export function UsageTotals({
         { label: t("colRequests"), value: totals.api_requests.toLocaleString(localeTag) },
         { label: t("totalInput"), value: input, note: cache && t("totalCache", { tokens: cache }) },
         { label: t("colOutput"), value: totals.output_tokens.toLocaleString(localeTag) },
-        { label: t("colUsage"), value: `$${totals.spend.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` },
+        { label: t("colUsage"), value: money(totals.spend) },
       ]}
     />
   );

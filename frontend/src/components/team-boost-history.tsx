@@ -1,5 +1,7 @@
 "use client";
 
+import { minute } from "@/lib/format";
+import { money } from "@/lib/model-budgets";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 
@@ -86,10 +88,10 @@ export function TeamBoostHistory({ teamId }: { teamId: string }) {
                       <TableRow key={b.id}>
                         <TableCell className="font-medium">{b.user_id}</TableCell>
                         <TableCell className="font-mono text-xs">
-                          ${b.original_max_budget} → ${b.boost_max_budget}
+                          {money(b.original_max_budget)} → {money(b.boost_max_budget)}
                         </TableCell>
                         <TableCell className="hidden sm:table-cell text-xs">
-                          {b.expires_at ? new Date(b.expires_at).toLocaleString() : "-"}
+                          {minute(b.expires_at)}
                         </TableCell>
                         <TableCell>
                           <StateBadge kind="boost" state={st}>{statusLabel[st]}</StateBadge>

@@ -4,7 +4,6 @@ import { useState } from "react";
 import { Copy, Check } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { useLocaleTag } from "@/lib/locale";
 import { copyText } from "@/lib/clipboard";
 import { ModelIcon } from "@/components/model-icon";
 import { ModalityValue } from "@/components/model-modality";
@@ -45,19 +44,9 @@ const STATUS_INDEX: Record<ModelStatus, number> = {
 };
 
 /** Context window = max input tokens (falling back to max tokens), as "N tok". */
-function formatContext(model: ModelWithCatalog | null): string {
+function contextOf(model: ModelWithCatalog | null): number | null {
   const info = model?.litellm_info?.model_info;
-  const ctx = info?.max_input_tokens ?? info?.max_tokens ?? null;
-  return ctx != null ? `${ctx.toLocaleString()} tok` : "-";
-}
-
-function formatDate(dateStr: string | null | undefined, localeTag: string): string {
-  if (!dateStr) return "-";
-  return new Date(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  return info?.max_input_tokens ?? info?.max_tokens ?? null;
 }
 
 function getNextTransition(catalog: ModelCatalog | null): { date: string; status: ModelStatus } | null {
@@ -104,7 +93,7 @@ export function NotCallableBadge() {
 function PriceCell({ perToken }: { perToken: number | null | undefined }) {
   return (
     <TableCell className="text-right font-mono text-xs text-muted-foreground">
-      {perToken == null ? "—" : pricePerMillion(perToken)}
+      {perToken == null ? "-" : pricePerMillion(perToken)}
     </TableCell>
   );
 }
@@ -122,7 +111,7 @@ export function ModelTable({
 }) {
   const t = useTranslations("modelsDashboard");
   const tms = useTranslations("modelStatus");
-  const localeTag = useLocaleTag();
+  const tc = useTranslations("common");
   const [copiedName, setCopiedName] = useState<string | null>(null);
 
   async function copyName(value: string) {
@@ -152,6 +141,7 @@ export function ModelTable({
       <TableBody>
         {rows.map(({ name, model, groups = accessGroupsOf(model) }) => {
           const info = model?.litellm_info?.model_info;
+          const context = contextOf(model);
           const next = getNextTransition(model?.catalog ?? null);
           return (
             <TableRow key={name}>
@@ -214,7 +204,7 @@ export function ModelTable({
                 )}
                 {next && (
                   <div className="mt-1 text-xs text-muted-foreground" title={t("table.nextTransition")} data-testid="next-transition">
-                    {formatDate(next.date, localeTag)} {tms(next.status)}
+                    {next.date} {tms(next.status)}
                   </div>
                 )}
               </TableCell>
@@ -222,7 +212,7 @@ export function ModelTable({
               <PriceCell perToken={info?.output_cost_per_token} />
               <PriceCell perToken={info?.cache_read_input_token_cost} />
               <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                {formatContext(model)}
+                {context == null ? "-" : tc("tokens", { tokens: context.toLocaleString() })}
               </TableCell>
             </TableRow>
           );

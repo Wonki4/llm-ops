@@ -15,7 +15,8 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { day, minute } from "@/lib/format";
+import { money } from "@/lib/model-budgets";
 
 import {
   useAdminUserDetail,
@@ -54,26 +55,6 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-function formatDate(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatDateShort(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-}
-
 function AdminUserDetailPage({
   params,
 }: {
@@ -83,7 +64,6 @@ function AdminUserDetailPage({
   const t = useTranslations("adminUsers");
   const tc = useTranslations("common");
   const tl = useTranslations("subjectLimits");
-  const localeTag = useLocaleTag();
 
   const { userId: rawUserId } = use(params);
   const userId = decodeURIComponent(rawUserId);
@@ -194,10 +174,10 @@ function AdminUserDetailPage({
 
       <NumberStrip
         cells={[
-          { label: t("statTotalUsage"), value: `$${user.spend.toFixed(2)}` },
+          { label: t("statTotalUsage"), value: money(user.spend) },
           { label: t("statKeys"), value: t("countUnit", { count: keys.length }) },
           { label: t("statTeams"), value: t("countUnit", { count: teams.length }) },
-          { label: t("statJoinedAt"), value: formatDateShort(user.created_at, localeTag) },
+          { label: t("statJoinedAt"), value: day(user.created_at) },
         ]}
       />
 
@@ -238,7 +218,7 @@ function AdminUserDetailPage({
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Alias</TableHead>
+                    <TableHead>{t("colAlias")}</TableHead>
                     <TableHead>{t("colTeam")}</TableHead>
                     <TableHead>{t("colModel")}</TableHead>
                     <TableHead className="text-right">{t("colUsage")}</TableHead>
@@ -291,10 +271,10 @@ function AdminUserDetailPage({
                         )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        ${k.spend.toFixed(2)}
+                        {money(k.spend)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {k.max_budget == null ? "-" : `$${k.max_budget.toFixed(2)}`}
+                        {k.max_budget == null ? "-" : money(k.max_budget)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
                         {k.tpm_limit?.toLocaleString() ?? "-"}
@@ -305,7 +285,7 @@ function AdminUserDetailPage({
                         <ModelLimitOverrides limits={k.model_rpm_limit} inherited={k.model_rpm_inherited} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {formatDate(k.created_at, localeTag)}
+                        {minute(k.created_at)}
                       </TableCell>
                       <TableCell className="text-right">
                         <Button

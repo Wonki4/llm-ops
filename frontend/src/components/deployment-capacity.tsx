@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 
 import { useDeploymentCapacity, useDeploymentCapacityEstimate } from "@/hooks/use-api";
 import { countsMessage, scalingNotes } from "@/lib/capacity-scaling";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { day } from "@/lib/format";
 import type { CapacityRates, CapacityScaling, DeploymentCapacity, DeploymentCapacityEstimate } from "@/types";
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
 import { Badge } from "@/components/ui/badge";
@@ -102,14 +102,13 @@ export function CapacityBasis({ scaling }: { scaling: CapacityScaling | null }) 
 
 function Measured({ capacity }: { capacity: DeploymentCapacity }) {
   const t = useTranslations("deploymentCapacity");
-  const locale = useLocaleTag();
   const measurement = capacity.run_id && (
     <Link href={`/admin/benchmarks/${capacity.run_id}`} className={linkClass}>{t("viewMeasurement")}</Link>
   );
   const validation = <Link href="/admin/benchmarks/validations/new" className={linkClass}>{t("startValidation")}</Link>;
 
   if (capacity.rates && capacity.measured_rates) {
-    const date = capacity.measured_at ? parseServerDate(capacity.measured_at).toLocaleDateString(locale) : "-";
+    const date = day(capacity.measured_at);
     const { scaling, llmd_release: release } = capacity;
     return (
       <>

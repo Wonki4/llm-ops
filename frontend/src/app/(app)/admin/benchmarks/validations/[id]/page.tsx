@@ -6,6 +6,8 @@ import { useTranslations, useNow } from "next-intl";
 import { ArrowUpDown, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useRecipeValidation, useValidationAction } from "@/hooks/use-recipe-validations";
+import { elapsed } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 import { VALIDATIONS, publishesWinner, validationTerminal, type ValidationCandidate, type ValidationAttempt } from "@/lib/recipe-validation";
 import { useClusterName } from "@/components/serving-scope-filter";
 import { scopeQuery, clusterKey } from "@/lib/serving-scope";
@@ -18,7 +20,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "
 export default function ValidationDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params), query = useRecipeValidation(id), cancel = useValidationAction(id, "cancel");
   const finish = useValidationAction(id, "finish-search");
-  const t = useTranslations("recipeValidation"), clusterName = useClusterName();
+  const t = useTranslations("recipeValidation"), clusterName = useClusterName(), tag = useLocaleTag();
   const currentTime = useNow({ updateInterval: 1000 });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [diagnostic, setDiagnostic] = useState<{ candidate: ValidationCandidate; attempt: ValidationAttempt } | null>(null);
@@ -52,15 +54,15 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
       {!validationTerminal(job.status) && <Button variant="outline" disabled={cancel.isPending || job.status === "cancelling"} onClick={() => cancel.mutate({}, { onError: e => toast.error(e.message) })}>{t("cancel")}</Button>}</header>
     <section className="rounded-lg border bg-card p-5" aria-live="polite"><dl className="grid gap-5 sm:grid-cols-4">
       <div><dt className="text-xs text-muted-foreground">{t("stage")}</dt><dd className="mt-1 font-semibold">{displayStatus(job.phase)}</dd></div>
-      <div><dt className="text-xs text-muted-foreground">{t("activeCandidate")}</dt><dd className="mt-1">{active?.c.name ?? "—"}</dd></div>
-      <div><dt className="text-xs text-muted-foreground">{t("elapsed")}</dt><dd className="mt-1 tabular-nums">{seconds.toLocaleString()} s / {job.conditions.time_limits.total.toLocaleString()} s</dd></div>
+      <div><dt className="text-xs text-muted-foreground">{t("activeCandidate")}</dt><dd className="mt-1">{active?.c.name ?? "-"}</dd></div>
+      <div><dt className="text-xs text-muted-foreground">{t("elapsed")}</dt><dd className="mt-1 tabular-nums">{elapsed(seconds, tag)} / {elapsed(job.conditions.time_limits.total, tag)}</dd></div>
       <div><dt className="text-xs text-muted-foreground">{t("selectionMetric")}</dt><dd className="mt-1">{t(`metric_${job.conditions.selection_metric}`)}</dd></div>
-    </dl>{active && limitKey && <p className="mt-4 text-sm tabular-nums">{t("stageTime")}: {stageSeconds.toLocaleString()} s / {job.conditions.time_limits[limitKey].toLocaleString()} s</p>}{job.message && <p className="mt-4 border-t pt-3 text-sm">{job.message}</p>}
+    </dl>{active && limitKey && <p className="mt-4 text-sm tabular-nums">{t("stageTime")}: {elapsed(stageSeconds, tag)} / {elapsed(job.conditions.time_limits[limitKey], tag)}</p>}{job.message && <p className="mt-4 border-t pt-3 text-sm">{job.message}</p>}
       {job.status === "awaiting_input" && <p className="mt-3 text-sm">{t(job.conditions.search ? "searchAwaiting" : "awaitingHint")}</p>}
     </section>
     {job.conditions.search && job.search_progress && <section className="space-y-4 rounded-lg border p-5">
       <h2 className="font-semibold">{t("searchMode")}</h2>
-      <dl className="grid gap-4 sm:grid-cols-3"><div><dt className="text-xs text-muted-foreground">{t("searchTrials")}</dt><dd>{job.search_progress.candidate_count - job.search_progress.not_started_candidates} / {job.conditions.search.max_candidates}{job.search_progress.not_started_candidates > 0 && <> · {t("searchNotStarted", { count: job.search_progress.not_started_candidates })}</>}</dd></div><div><dt className="text-xs text-muted-foreground">{t("searchBest")}</dt><dd>{job.candidates.find(c => c.id === job.search_progress?.best_candidate_id)?.name ?? "—"} · {format(job.search_progress.best_value ?? undefined)}</dd></div><div><dt className="text-xs text-muted-foreground">{t("searchRemaining")}</dt><dd>{job.search_progress.remaining_search_seconds.toLocaleString()} s · {job.search_progress.stale_candidates} / {job.conditions.search.patience} {t("searchStale")}</dd></div></dl>
+      <dl className="grid gap-4 sm:grid-cols-3"><div><dt className="text-xs text-muted-foreground">{t("searchTrials")}</dt><dd>{job.search_progress.candidate_count - job.search_progress.not_started_candidates} / {job.conditions.search.max_candidates}{job.search_progress.not_started_candidates > 0 && <> · {t("searchNotStarted", { count: job.search_progress.not_started_candidates })}</>}</dd></div><div><dt className="text-xs text-muted-foreground">{t("searchBest")}</dt><dd>{job.candidates.find(c => c.id === job.search_progress?.best_candidate_id)?.name ?? "-"} · {format(job.search_progress.best_value ?? undefined)}</dd></div><div><dt className="text-xs text-muted-foreground">{t("searchRemaining")}</dt><dd>{elapsed(job.search_progress.remaining_search_seconds, tag)} · {job.search_progress.stale_candidates} / {job.conditions.search.patience} {t("searchStale")}</dd></div></dl>
       {job.search_progress.closed && job.search_progress.stop_reason && <p className="text-sm">{t.has(`stop_${job.search_progress.stop_reason}`) ? t(`stop_${job.search_progress.stop_reason}`) : job.search_progress.stop_reason}</p>}
       {job.search_state?.explanation && <p className="whitespace-pre-wrap text-sm">{job.search_state.explanation}</p>}
       {!job.search_progress.closed && !validationTerminal(job.status) && <><p className="text-sm text-muted-foreground">{t("searchClientHint")}</p><div className="flex flex-wrap gap-3"><Button variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(t("searchPrompt", { id })); toast.success(t("searchCopied")); } catch { toast.error(t("searchCopyFailed")); } }}>{t("searchCopy")}</Button>
@@ -86,7 +88,7 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
         <TableCell><StateBadge kind="validation" state={c.status}>{displayStatus(c.status)}</StateBadge>{last(c)?.error_code && <button className="mt-2 block text-xs underline" onClick={() => setDiagnostic({ candidate: c, attempt: last(c)! })}>{t("failure")}</button>}</TableCell>
         <TableCell>{format(last(c)?.state.startup_seconds, " s")}</TableCell><TableCell>{format(c.assessment?.metrics.p99_ttft_ms, " ms")}</TableCell><TableCell>{format(c.assessment?.metrics.output_throughput, " tok/s")}</TableCell>{job.conditions.capacity_search && ["target_arrivals_per_sec", "slo_rpm", "slo_input_tpm", "slo_output_tpm", "error_percent"].map(key => <TableCell key={key}>{format(c.assessment?.metrics[key], key === "error_percent" ? "%" : "")}</TableCell>)}
         {(job.conditions.version ?? 1) === 1 && <TableCell>{c.assessment?.quality.length ? t(c.assessment.quality.every(q => q.passed) ? "passed" : "rejected") : t("unmeasured")}</TableCell>}
-        <TableCell>{c.status === "selected" ? t("selected") : c.status === "failed" || c.status === "not_started" ? t("rejected") : c.assessment ? t(c.assessment.passed ? "eligible" : "rejected") : "—"}</TableCell>
+        <TableCell>{c.status === "selected" ? t("selected") : c.status === "failed" || c.status === "not_started" ? t("rejected") : c.assessment ? t(c.assessment.passed ? "eligible" : "rejected") : "-"}</TableCell>
       </TableRow>
       {expanded.has(c.id) && <TableRow><TableCell colSpan={job.conditions.capacity_search ? 11 : (job.conditions.version ?? 1) === 1 ? 7 : 6} className="bg-muted/20 p-5"><div className="space-y-5">
         <div className="flex flex-wrap gap-3 text-sm">{job.status === "awaiting_input" && <Link className="underline" href={`${VALIDATIONS}/${id}/candidates/new?source=${c.id}`}>{t("addCorrection")}</Link>}{c.recipe_id && <Link className="underline" href={`/admin/recipes/${c.recipe_id}`}>{t("sharedRecipe")}</Link>}</div>
@@ -98,7 +100,7 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
           <div className="flex flex-wrap items-center gap-3"><h3 className="font-semibold">{t("attempt", { number: a.number })} · {t(a.purpose === "final" ? "finalCheck" : "comparison")}</h3><StateBadge kind="validation" state={a.status}>{displayStatus(a.status)}</StateBadge>{a.deployment_id && <Link className="text-sm underline" href={`/admin/deployments/${a.deployment_id}`}>{t("deployment")}</Link>}<button className="text-sm underline" onClick={() => setDiagnostic({ candidate: c, attempt: a })}>{t("diagnostics")}</button></div>
           <KVObservations rows={a.kv_observations} />
           {a.error_message && <p className="text-sm text-destructive">{a.error_message}</p>}
-          {a.state.assessment && <div className="text-sm"><p>{t(a.state.assessment.passed ? "passed" : "rejected")} · TTFT P99 {format(a.state.assessment.metrics.p99_ttft_ms, " ms")} · {format(a.state.assessment.metrics.output_throughput, " tok/s")}</p>{a.state.assessment.quality.map(q => <p key={`${q.task}:${q.metric}`}>{q.task} / {q.metric}: {q.value ?? "—"} ≥ {q.minimum} · {t(q.passed ? "passed" : "rejected")}</p>)}</div>}
+          {a.state.assessment && <div className="text-sm"><p>{t(a.state.assessment.passed ? "passed" : "rejected")} · TTFT P99 {format(a.state.assessment.metrics.p99_ttft_ms, " ms")} · {format(a.state.assessment.metrics.output_throughput, " tok/s")}</p>{a.state.assessment.quality.map(q => <p key={`${q.task}:${q.metric}`}>{q.task} / {q.metric}: {q.value ?? "-"} ≥ {q.minimum} · {t(q.passed ? "passed" : "rejected")}</p>)}</div>}
           <div className="divide-y">{a.benchmarks.map(run => <details key={run.id} className="py-2"><summary className="cursor-pointer text-sm">{run.label} · <BenchmarkStatusBadge status={run.status} /> · <ResultSummary run={run} /></summary><div className="space-y-3 py-3"><Link className="text-sm underline" href={`/admin/benchmarks/${run.id}`}>{t("measurement")}</Link>{run.params.experiment === "prefix_cache" ? <CacheResults run={run} /> : run.kind === "performance" ? <PerformanceResults run={run} /> : <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify(run.result, null, 2)}</pre>}</div></details>)}</div>
           {a.benchmarks.length > 1 && <Link className="inline-block text-sm underline" href={`/admin/benchmarks/compare?ids=${a.benchmarks.filter(r => r.kind === "performance" && !r.label?.endsWith(": smoke")).slice(0, 5).map(r => r.id).join(",")}`}>{t("compareMeasurements")}</Link>}
         </section>)}

@@ -11,5 +11,5 @@ export function pricePerMillion(perToken: number): string {
 }
 
 export function formatModelPrice(perToken: number | null | undefined): string {
-  return perToken == null ? "—" : `${pricePerMillion(perToken)} / 1M`;
+  return perToken == null ? "-" : `${pricePerMillion(perToken)} / 1M`;
 }

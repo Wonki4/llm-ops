@@ -7,7 +7,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { useBenchmarkBulk } from "@/hooks/use-api";
-import { useLocaleTag } from "@/lib/locale";
+import { minute } from "@/lib/format";
 import type { BenchmarkRun, ServingSnapshot } from "@/types";
 import { BenchmarkStatusBadge } from "@/components/state-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,23 +51,11 @@ export default function CompareBenchmarksPage() {
 function CompareInner() {
   const t = useTranslations("benchmarkCompare");
   const rates = useTranslations("capacityBenchmark");
-  const localeTag = useLocaleTag();
   const sp = useSearchParams();
   const idsParam = sp.get("ids") ?? "";
   const ids = idsParam.split(",").map((s) => s.trim()).filter(Boolean);
 
   const { runs, isLoading } = useBenchmarkBulk(ids);
-
-  const formatDateTime = (s: string | null) =>
-    s
-      ? new Date(s).toLocaleString(localeTag, {
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "-";
 
   if (ids.length < 2) {
     return (
@@ -202,7 +190,7 @@ function CompareInner() {
               </Row>
               <Row label={t("createdAt")}>
                 {ordered.map((r) => (
-                  <Cell key={r.id}>{formatDateTime(r.created_at)}</Cell>
+                  <Cell key={r.id}>{minute(r.created_at)}</Cell>
                 ))}
               </Row>
               <Row label={t("createdBy")}>

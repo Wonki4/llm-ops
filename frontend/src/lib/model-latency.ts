@@ -19,7 +19,7 @@ export type LatencySample = {
 export const LATENCY_HISTORY_MS = 30 * 60 * 1000;
 
 export function formatLatency(milliseconds: number, locale: string) {
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "—";
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "-";
   // Histogram interpolation can land a few floating-point steps below an exact boundary.
   const nearestMs = Math.round(milliseconds);
   const value = Math.abs(milliseconds - nearestMs) <= 4 * Number.EPSILON * milliseconds ? nearestMs : milliseconds;

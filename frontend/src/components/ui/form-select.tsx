@@ -20,7 +20,7 @@ type FormSelectProps = Omit<ComponentProps<typeof SelectTrigger>, "value" | "def
 };
 
 export function FormSelect({
-  value, onValueChange, placeholder = "—", children, disabled, required, name, form, className, ...props
+  value, onValueChange, placeholder = "-", children, disabled, required, name, form, className, ...props
 }: FormSelectProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [invalid, setInvalid] = useState(false);
@@ -48,7 +48,7 @@ export function FormSelectItem({ value, children, className, ...props }: Omit<Co
   value: string | number;
 }) {
   return <SelectItem {...props} className={cn("[overflow-wrap:anywhere] [&>span:last-child]:min-w-0", className)}
-    value={OPTION_PREFIX + value}>{children ?? "—"}</SelectItem>;
+    value={OPTION_PREFIX + value}>{children ?? "-"}</SelectItem>;
 }
 
 export function FormSelectGroup({ label, children }: { label: ReactNode; children: ReactNode }) {

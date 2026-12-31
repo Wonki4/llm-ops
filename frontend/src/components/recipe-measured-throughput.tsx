@@ -7,7 +7,7 @@ import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summar
 import { useClusterName } from "@/components/serving-scope-filter";
 import { Badge } from "@/components/ui/badge";
 import { useRecipeMeasuredThroughput } from "@/hooks/use-api";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { day } from "@/lib/format";
 import type { CapacityRates, RecipeMeasurement, ServingRecipe } from "@/types";
 
 const LINK = "text-sm text-primary underline-offset-4 hover:underline";
@@ -16,7 +16,6 @@ const OBJECTIVES = ["ttft_ms", "tpot_ms", "e2el_ms", "min_slo_percent"] as const
 function Measurement({ entry, defaultRelease }: { entry: RecipeMeasurement; defaultRelease: string | null }) {
   const t = useTranslations("recipeMeasured");
   const format = useFormatter();
-  const locale = useLocaleTag();
   const clusterName = useClusterName();
   const gpu = (pool: RecipeMeasurement["pools"][number]) => pool.gpu_type
     ? t("gpu", { gpu: pool.gpu_type, count: pool.gpu_count }) : t("gpuUnnamed", { count: pool.gpu_count });
@@ -64,7 +63,7 @@ function Measurement({ entry, defaultRelease }: { entry: RecipeMeasurement; defa
       <p>{t("objectives")} · {OBJECTIVES.filter(key => entry.slo[key] != null)
         .map(key => t(`slo_${key}`, { value: entry.slo[key]! })).join(" · ")}</p>
       <p>{[
-        t("measuredAt", { date: parseServerDate(entry.measured_at).toLocaleDateString(locale) }),
+        t("measuredAt", { date: day(entry.measured_at) }),
         ...hardware,
         clusterName(entry.cluster_id),
         release ? t("release", { name: release.name }) : t("releaseUnknown"),

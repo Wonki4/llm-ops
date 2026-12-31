@@ -8,7 +8,8 @@ import { Fragment, use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { cycle, day, minute } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 import { useTeamDetail, useTeamMembers, useTeamUsage, useRevealKey, useTeamModelCatalog, useChangeMemberRole, useChangeMemberBudget, useSetMemberExpiry, useRemoveTeamMember, useCreateBudgetRequest, useUpdateTeamSettings, useUpdateMemberKeyLimits, usePortalSettings, useCreateBudgetBoost, useCancelBudgetBoost, useMe } from "@/hooks/use-api";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
@@ -27,6 +28,7 @@ import { buildAccessGroupIndex, hasAllTeamModels, teamModelScope } from "@/lib/a
 import { countModels, notCallable, usableFirst } from "@/lib/model-rows";
 import { aboveMost, changedRate, lowerRate } from "@/lib/subject-limits";
 import { cn } from "@/lib/utils";
+import { money } from "@/lib/model-budgets";
 import { TeamBoostHistory } from "@/components/team-boost-history";
 import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
@@ -82,39 +84,12 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 const BUDGET_PRESETS = ["7", "30", "90", "365", "permanent"] as const;
 
 function formatBudget(spend: number, maxBudget: number | null, unlimitedLabel: string): string {
-  const spendStr = `$${spend.toFixed(2)}`;
-  if (maxBudget === null) return `${spendStr} / ${unlimitedLabel}`;
-  return `${spendStr} / $${maxBudget.toFixed(2)}`;
+  return `${money(spend)} / ${maxBudget === null ? unlimitedLabel : money(maxBudget)}`;
 }
 
 function budgetPercent(spend: number, maxBudget: number | null): number {
   if (maxBudget === null || maxBudget === 0) return 0;
   return Math.min((spend / maxBudget) * 100, 100);
-}
-
-function formatDate(dateStr: string, localeTag: string): string {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
-
-function formatResetDate(dateStr: string, localeTag: string): string {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatBudgetDuration(duration: string | null, unitLabels: Record<string, string>): string {
-  if (!duration) return "";
-  const match = duration.match(/^(\d+)([dhms])$/);
-  if (!match) return duration;
-  const [, num, unit] = match;
-  return `${num}${unitLabels[unit] || unit}`;
 }
 
 function maskKey(token: string): string {
@@ -127,7 +102,7 @@ function BudgetNow({ budget, period }: { budget: number | null; period: string |
   const t = useTranslations("teamDetail");
   const text = usePeriodText();
   if (budget === null) return t("unlimited");
-  return period ? text.budget(budget, period) : `$${budget.toFixed(2)}`;
+  return period ? text.budget(budget, period) : money(budget);
 }
 
 function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, allowedDays }: {
@@ -271,9 +246,8 @@ function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, 
 /** What LiteLLM counts and limits, for a team or for one member of it. */
 function LitellmBudget({ of }: { of: { spend: number; max_budget: number | null; budget_duration: string | null; budget_reset_at: string | null } }) {
   const t = useTranslations("teamDetail");
-  const localeTag = useLocaleTag();
   const pct = budgetPercent(of.spend, of.max_budget);
-  const unitLabels: Record<string, string> = { d: t("unitDay"), h: t("unitHour"), m: t("unitMinute"), s: t("unitSecond") };
+  const localeTag = useLocaleTag();
   return (
     <div className="space-y-3">
       <div className="flex items-end justify-between gap-3">
@@ -285,10 +259,10 @@ function LitellmBudget({ of }: { of: { spend: number; max_budget: number | null;
       </div>
       <div className="space-y-1 text-xs text-muted-foreground">
         <p>
-          {t("budgetCycle")}: {of.budget_duration ? t("budgetCycleValue", { duration: formatBudgetDuration(of.budget_duration, unitLabels) }) : "-"}
+          {t("budgetCycle")}: {of.budget_duration ? t("budgetCycleValue", { duration: cycle(of.budget_duration, localeTag) }) : "-"}
         </p>
         <p>
-          {t("budgetReset")}: {of.budget_reset_at ? formatResetDate(of.budget_reset_at, localeTag) : "-"}
+          {t("budgetReset")}: {minute(of.budget_reset_at)}
         </p>
       </div>
     </div>
@@ -338,7 +312,7 @@ function OverviewTab({
       <NumberStrip
         cells={[
           { label: t("cardMyKeys"), value: t("keyCount", { count: myKeys.length }) },
-          { label: t("availableModels"), value: hasAllProxyModels ? t("allModels") : modelsMessage ? "—" : t("modelCount", { count: countModels(modelRows).usable }) },
+          { label: t("availableModels"), value: hasAllProxyModels ? t("allModels") : modelsMessage ? "-" : t("modelCount", { count: countModels(modelRows).usable }) },
         ]}
       />
 
@@ -605,7 +579,7 @@ export function TeamSettingsTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">TPM (tokens/min)</label>
+              <label className="text-sm font-medium">{tc("tpmLong")}</label>
               <input
                 type="number"
                 min="0"
@@ -617,7 +591,7 @@ export function TeamSettingsTab({
               />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-medium">RPM (requests/min)</label>
+              <label className="text-sm font-medium">{tc("rpmLong")}</label>
               <input
                 type="number"
                 min="0"
@@ -814,7 +788,7 @@ export function UsageTab({ teamId }: { teamId: string }) {
                         <InputTokens input={m.input_tokens} cacheRead={m.cache_read_tokens} />
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{m.output_tokens.toLocaleString(localeTag)}</TableCell>
-                      <TableCell className="text-right tabular-nums">${m.spend.toFixed(2)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(m.spend)}</TableCell>
                     </TableRow>
                     {isOpen && (
                       <TableRow className="hover:bg-transparent">
@@ -842,7 +816,6 @@ export function UsageTab({ teamId }: { teamId: string }) {
 export function MembersTab({ teamId, teamName }: { teamId: string; teamName: string }) {
   const t = useTranslations("teamDetail");
   const tc = useTranslations("common");
-  const localeTag = useLocaleTag();
   const [page, setPage] = useState(1);
   const pageSize = 50;
   const [searchInput, setSearchInput] = useState("");
@@ -1063,9 +1036,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                             {member.active_boost ? (
                               <Badge variant="outline" className="gap-1">
                                 {t("boostActiveBadge", {
-                                  date: new Date(
-                                    member.active_boost.expires_at ?? "",
-                                  ).toLocaleDateString(),
+                                  date: day(member.active_boost.expires_at),
                                 })}
                                 <button
                                   type="button"
@@ -1118,7 +1089,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                           <div className="flex items-center gap-2">
                             <span className="text-sm text-muted-foreground">
                               {member.expires_at
-                                ? new Date(member.expires_at).toLocaleDateString(localeTag)
+                                ? day(member.expires_at)
                                 : t("indefinite")}
                             </span>
                             <Button
@@ -1211,9 +1182,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
               {t("pagination", {
-                total: data.total.toLocaleString(),
-                from: ((page - 1) * pageSize + 1).toLocaleString(),
-                to: Math.min(page * pageSize, data.total).toLocaleString(),
+                total: data.total,
+                from: (page - 1) * pageSize + 1,
+                to: Math.min(page * pageSize, data.total),
               })}
             </p>
             <div className="flex items-center gap-2">
@@ -1462,7 +1433,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
               <div className="rounded-md bg-muted p-3 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">{t("currentExpiry")}</span>
-                  <span className="font-medium">{new Date(expiryTarget.currentExpiry).toLocaleDateString(localeTag)}</span>
+                  <span className="font-medium">{day(expiryTarget.currentExpiry)}</span>
                 </div>
               </div>
             )}
@@ -1562,7 +1533,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-sm font-medium">TPM (tokens/min)</label>
+                <label className="text-sm font-medium">{tc("tpmLong")}</label>
                 <Input
                   type="number"
                   min="0"
@@ -1574,7 +1545,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                 />
               </div>
               <div>
-                <label className="text-sm font-medium">RPM (requests/min)</label>
+                <label className="text-sm font-medium">{tc("rpmLong")}</label>
                 <Input
                   type="number"
                   min="0"
@@ -1650,7 +1621,6 @@ export default function TeamDetailPage({
 }) {
   const t = useTranslations("teamDetail");
   const tc = useTranslations("common");
-  const localeTag = useLocaleTag();
   const { teamId } = use(params);
   const requestedTab = useSearchParams().get("tab") ?? "overview";
   function setActiveTab(tab: string) {
@@ -1846,7 +1816,7 @@ export default function TeamDetailPage({
                             </div>
                           </TableCell>
                           <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                            {key.expires ? formatDate(key.expires, localeTag) : "-"}
+                            {day(key.expires)}
                           </TableCell>
                           <TableCell>
                             {key.models.length > 0 ? (
@@ -1859,7 +1829,7 @@ export default function TeamDetailPage({
                             )}
                           </TableCell>
                           <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                            {formatDate(key.created_at, localeTag)}
+                            {day(key.created_at)}
                           </TableCell>
                           <TableCell>
                             <DeleteKeyButton apiKey={key} />

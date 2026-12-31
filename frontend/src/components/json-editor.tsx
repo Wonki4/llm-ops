@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -43,6 +44,7 @@ export function JsonEditor({
   minHeight = "min-h-28",
   requireObject = true,
 }: Props) {
+  const tc = useTranslations("common");
   const error = useMemo(() => jsonError(value, requireObject), [value, requireObject]);
   const canFormat = !!value.trim() && !error;
 
@@ -78,7 +80,7 @@ export function JsonEditor({
             onClick={format}
             className="absolute right-2 top-2 rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
           >
-            format
+            {tc("format")}
           </button>
         )}
       </div>

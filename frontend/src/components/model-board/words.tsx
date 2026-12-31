@@ -7,7 +7,8 @@ import { useTranslations } from "next-intl";
 import { CircleMinus, CircleX, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { parseServerDate } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 import type { Board, Pool, Problem, Unit } from "@/lib/model-board";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +22,7 @@ export function useTime() {
   return (at: string) => {
     const date = parseServerDate(at);
     const today = date.toDateString() === new Date().toDateString();
-    return date.toLocaleString(tag, { ...(today ? {} : { month: "numeric", day: "numeric" }), hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleString(tag, { ...(today ? {} : { month: "numeric", day: "numeric" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   };
 }
 

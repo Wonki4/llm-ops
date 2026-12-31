@@ -31,6 +31,7 @@ import { buildAccessGroupIndex, expandTeamModels, hasAllTeamModels } from "@/lib
 import { countModels, usableFirst } from "@/lib/model-rows";
 import { rateText } from "@/lib/model-rate-limits";
 import { expandPersonalScope, grantState } from "@/lib/personal-access";
+import { money } from "@/lib/model-budgets";
 
 // ─── Constants ────────────────────────────────────────────────
 
@@ -244,7 +245,7 @@ export default function ModelDashboardPage() {
                       <span className="text-sm text-muted-foreground">· {headerLabel}</span>
                       {isPersonal && (me?.max_budget != null || myRate) && (
                         <span className="hidden truncate text-xs text-muted-foreground sm:inline" data-testid="personal-limits">
-                          {me?.max_budget != null ? `· $${me.max_budget}` : ""}
+                          {me?.max_budget != null ? `· ${money(me.max_budget)}` : ""}
                           {myRate && ` · ${myRate}`}
                         </span>
                       )}
