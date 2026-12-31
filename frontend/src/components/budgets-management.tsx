@@ -24,12 +24,7 @@ import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { NumberStrip } from "@/components/number-strip";
 import {
   Table,
   TableBody,
@@ -305,43 +300,34 @@ export function BudgetManagement() {
         </p>
       </div>
 
-      {/* Stats + Orphan cleanup */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {data && (
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">{t("totalBudgets")}</CardTitle>
-              <DollarSign className="size-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{t("countUnit", { count: data.total })}</div>
-            </CardContent>
-          </Card>
-        )}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">{t("orphanBudgets")}</CardTitle>
-            <AlertTriangle className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="text-2xl font-bold text-amber-600">{t("countUnit", { count: orphanData?.count ?? 0 })}</div>
-            {orphanData && orphanData.count > 0 && (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={deleteOrphansMutation.isPending}
-                onClick={() => ask("deleteUnusedBudgets", { count: orphanData.count }, async () => {
-                  const { deleted } = await deleteOrphansMutation.mutateAsync();
-                  toast.success(t("deleteOrphansSuccess", { count: deleted.toLocaleString() }));
-                })}
-              >
-                <Trash2 className="size-3.5 mr-1" />
-                {deleteOrphansMutation.isPending ? t("deletingWithWait") : t("batchDelete", { count: orphanData.count.toLocaleString() })}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      <NumberStrip
+        cells={[
+          { label: t("totalBudgets"), value: data ? t("countUnit", { count: data.total }) : "-" },
+          {
+            label: t("orphanBudgets"),
+            tone: !!orphanData?.count && "warning",
+            value: orphanData ? (
+              <>
+                {t("countUnit", { count: orphanData.count })}
+                {orphanData.count > 0 && (
+                  <Button
+                    variant="destructive"
+                    size="xs"
+                    disabled={deleteOrphansMutation.isPending}
+                    onClick={() => ask("deleteUnusedBudgets", { count: orphanData.count }, async () => {
+                      const { deleted } = await deleteOrphansMutation.mutateAsync();
+                      toast.success(t("deleteOrphansSuccess", { count: deleted.toLocaleString() }));
+                    })}
+                  >
+                    <Trash2 />
+                    {deleteOrphansMutation.isPending ? t("deletingWithWait") : t("batchDelete", { count: orphanData.count.toLocaleString() })}
+                  </Button>
+                )}
+              </>
+            ) : "-",
+          },
+        ]}
+      />
 
       {/* Search */}
       <div className="flex items-center gap-3">

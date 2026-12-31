@@ -11,10 +11,6 @@ import {
   Loader2,
   ShieldCheck,
   Mail,
-  Calendar,
-  Key as KeyIcon,
-  Users as UsersIcon,
-  DollarSign,
   Pencil,
   UserPlus,
 } from "lucide-react";
@@ -32,16 +28,11 @@ import { Badge } from "@/components/ui/badge";
 import { ModelLimitOverrides } from "@/components/model-limit-overrides";
 import { AdminPage } from "@/components/admin-page";
 import { usePageTab } from "@/components/page-tabs";
+import { NumberStrip } from "@/components/number-strip";
 import { PersonalAccessCard } from "@/components/personal-access-card";
 import { SubjectLimits } from "@/components/subject-limits";
 import { KeyLimitsDialog, UserTeams } from "@/components/user-limits";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Dialog,
   DialogClose,
@@ -201,58 +192,14 @@ function AdminUserDetailPage({
 
       <ModelDemandPanel scope="user" subject={user.litellm_user_id ?? userId} admin keys={keys}/>
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {t("statTotalUsage")}
-            </CardTitle>
-            <DollarSign className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">
-              ${user.spend.toFixed(2)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {t("statKeys")}
-            </CardTitle>
-            <KeyIcon className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{t("countUnit", { count: keys.length })}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {t("statTeams")}
-            </CardTitle>
-            <UsersIcon className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{t("countUnit", { count: teams.length })}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {t("statJoinedAt")}
-            </CardTitle>
-            <Calendar className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-lg font-semibold">
-              {formatDateShort(user.created_at, localeTag)}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-
+      <NumberStrip
+        cells={[
+          { label: t("statTotalUsage"), value: `$${user.spend.toFixed(2)}` },
+          { label: t("statKeys"), value: t("countUnit", { count: keys.length }) },
+          { label: t("statTeams"), value: t("countUnit", { count: teams.length }) },
+          { label: t("statJoinedAt"), value: formatDateShort(user.created_at, localeTag) },
+        ]}
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

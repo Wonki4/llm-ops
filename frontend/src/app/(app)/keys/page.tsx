@@ -5,14 +5,9 @@ import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams } from "@/hooks/use-api";
 import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
+import { NumberStrip } from "@/components/number-strip";
 import { KeyLimitsHint, KeyLimitsRow, useKeyLimits, useMyTotalRate } from "@/components/my-limits";
 import { rateText } from "@/lib/model-rate-limits";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -158,25 +153,7 @@ export default function AllKeysPage() {
         </Button>
       </div>
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">{t("allKeys")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold">{allKeys.length}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">{t("teamCount")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold">{keyTeamIds.length}</p>
-          </CardContent>
-        </Card>
-      </div>
+      <NumberStrip cells={[{ label: t("allKeys"), value: allKeys.length }, { label: t("teamCount"), value: keyTeamIds.length }]} />
 
       {/* Filters */}
       <div className="flex items-center gap-3">

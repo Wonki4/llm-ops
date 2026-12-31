@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { WorkloadPods } from "@/components/workload-pods";
 import { shortImage } from "@/lib/short-text";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { NumberStrip } from "@/components/number-strip";
 import {
   Table,
   TableBody,
@@ -158,16 +159,14 @@ function DeploymentsList() {
         <ServingScopeFilter scope={scope} onChange={setScope} items={scopeItems} settings={settings.data} />
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="workload-stats">
-        {(["workloads", "ready", "pods", "gpus"] as const).map((k) => (
-          <Card key={k}>
-            <CardContent className="pt-6">
-              <div className="text-sm text-muted-foreground" title={k === "gpus" ? ts("groupGpuHint") : undefined}>{t(`stat.${k}`)}</div>
-              <div className="text-2xl font-bold tabular-nums">{loading ? "–" : stats[k]}</div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <NumberStrip
+        testId="workload-stats"
+        cells={(["workloads", "ready", "pods", "gpus"] as const).map((k) => ({
+          label: t(`stat.${k}`),
+          value: loading ? "–" : stats[k],
+          title: k === "gpus" ? ts("groupGpuHint") : undefined,
+        }))}
+      />
 
       <Card>
         <CardHeader>
