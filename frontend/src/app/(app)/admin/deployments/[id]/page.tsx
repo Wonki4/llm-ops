@@ -1,6 +1,7 @@
 "use client";
 
 import { DeploymentCapacityCard } from "@/components/deployment-capacity";
+import { DeleteDeploymentDialog, StopPodsDialog } from "@/components/deployment-confirm";
 import { LiveChangedBadge, LiveChangesCard } from "@/components/deployment-live-changes";
 import { KVObservations } from "@/components/kv-observations";
 import { useState } from "react";
@@ -10,6 +11,7 @@ import Link from "next/link";
 import { ArrowLeft, Loader2, RefreshCw, ScrollText, Trash2, Server, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
+import { stopsPods } from "@/lib/deployment-effects";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import { accessLogFilterArgs, configuredEngineFlags } from "@/lib/serving-engines";
 import { type PdRole, PD_ROLES, PD_VLLM_PORT, effectiveRole, roleLaunchArgs } from "@/lib/pd-serving";
@@ -45,26 +47,30 @@ function Field({ label, children, mono }: { label: string; children: React.React
   );
 }
 
-function ReplicaForm({ id, role, desired, name }: { id: string; role?: PdRole; desired: number; name: string }) {
+function ReplicaForm({ dep, role, desired, name }: { dep: ModelDeployment; role?: PdRole; desired: number; name: string }) {
   const t = useTranslations("adminDeployments");
   const [draft, setDraft] = useState<string | null>(null);
-  const scale = useScaleDeployment(id, role);
+  const [stopping, setStopping] = useState(false);
+  const scale = useScaleDeployment(dep.id, role);
   const value = draft ?? String(desired);
   const replicas = Number(value);
   const valid = /^\d+$/.test(value) && Number.isInteger(replicas) && replicas <= 2147483647;
   const disabled = scale.isPending || !valid || replicas === desired;
 
+  const apply = () => scale.mutate(replicas, {
+    onSuccess: () => {
+      setDraft(null);
+      toast.success(t("replicasUpdated", { name, count: replicas }));
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
   return (
-    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+    <><form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
       event.preventDefault();
       if (disabled) return;
-      scale.mutate(replicas, {
-        onSuccess: () => {
-          setDraft(null);
-          toast.success(t("replicasUpdated", { name, count: replicas }));
-        },
-        onError: (error) => toast.error(error.message),
-      });
+      if (stopsPods(desired, replicas)) setStopping(true);
+      else apply();
     }}>
       <label className="space-y-1 text-xs text-muted-foreground">
         <span>{t("desiredReplicas")}</span>
@@ -77,6 +83,8 @@ function ReplicaForm({ id, role, desired, name }: { id: string; role?: PdRole; d
         {t("applyReplicas")}
       </Button>
     </form>
+    {stopping && <StopPodsDialog dep={dep} pool={role && name} onClose={() => setStopping(false)}
+      onConfirm={() => { setStopping(false); apply(); }} />}</>
   );
 }
 
@@ -171,15 +179,14 @@ function AdminDeploymentDetail() {
   const { data: dep, isLoading } = useModelDeployment(id);
   const { data: events } = useModelDeploymentEvents(id);
   const deleteMut = useDeleteModelDeployment();
+  const [deleting, setDeleting] = useState(false);
 
   const fmt = (d: string | null) => (d ? parseServerDate(d).toLocaleString(localeTag) : "-");
 
   const handleDelete = () => {
     if (!dep) return;
-    if (!window.confirm(t("deleteConfirm", { name: dep.model_name }))) return;
     deleteMut.mutate(dep.id, {
       onSuccess: () => { toast.success(t("deleteSuccess")); router.push("/admin/deployments"); },
-      onError: (e) => toast.error(e instanceof Error ? e.message : t("deleteFailed")),
     });
   };
 
@@ -236,9 +243,11 @@ function AdminDeploymentDetail() {
                 <ScrollText className="size-3.5" />{t("saveAsRecipe")}
               </Link>
             </Button>
-            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={handleDelete} disabled={deleteMut.isPending || dep.validation_state === "candidate" || dep.validation_state === "retired"}>
+            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => { deleteMut.reset(); setDeleting(true); }} disabled={deleteMut.isPending || dep.validation_state === "candidate" || dep.validation_state === "retired"}>
               {deleteMut.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}{t("deleteButton")}
             </Button>
+            {deleting && <DeleteDeploymentDialog dep={dep} pending={deleteMut.isPending || deleteMut.isSuccess} error={deleteMut.error}
+              onConfirm={handleDelete} onClose={() => setDeleting(false)} />}
           </div>
         </div>
         {dep.status_message && (
@@ -261,7 +270,7 @@ function AdminDeploymentDetail() {
             <Field label={t("serviceIp")} mono>{dep.service_cluster_ip || "-"}</Field>
             <Field label={t("lastSynced")}>{fmt(dep.last_synced_at)}</Field>
             {dep.serving_mode !== "pd" && !["candidate", "retired"].includes(dep.validation_state ?? "") && (
-              <ReplicaForm id={dep.id} desired={dep.replicas} name={dep.model_name} />
+              <ReplicaForm dep={dep} desired={dep.replicas} name={dep.model_name} />
             )}
           </div>
         </CardContent>
@@ -292,7 +301,7 @@ function AdminDeploymentDetail() {
                       </span>
                       <span className="ml-auto font-mono text-[11px] text-muted-foreground">{t("pdPort")} {PD_VLLM_PORT[role]}</span>
                     </div>
-                    {!["candidate", "retired"].includes(dep.validation_state ?? "") && <ReplicaForm id={dep.id} role={role} desired={eff.replicas ?? 1} name={t(role === "prefill" ? "pdPrefill" : "pdDecode")} />}
+                    {!["candidate", "retired"].includes(dep.validation_state ?? "") && <ReplicaForm dep={dep} role={role} desired={eff.replicas ?? 1} name={t(role === "prefill" ? "pdPrefill" : "pdDecode")} />}
                     {st?.message && <p className="text-xs text-muted-foreground">{st.message}</p>}
                     <details>
                       <summary className="cursor-pointer text-sm text-muted-foreground">{t("configSection")}</summary>

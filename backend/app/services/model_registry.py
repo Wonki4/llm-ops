@@ -1,5 +1,6 @@
 """Logical model names group multiple LiteLLM registrations without copying their state."""
 
+import re
 from urllib.parse import urlsplit, urlunsplit
 
 from app.clients.litellm import deployment_base_prices
@@ -70,12 +71,14 @@ def registration_view(row: dict, managed: dict[str, dict] | None = None) -> dict
     }
 
 
-def merge_models(rows: list[dict], catalog: dict[str, dict], *, admin: bool, sanitize) -> list[dict]:
+def merge_models(rows: list[dict] | None, catalog: dict[str, dict], *, admin: bool, sanitize) -> list[dict]:
+    """One entry per model name. ``rows`` is None while LiteLLM does not answer: what can be called is unknown then."""
     grouped: dict[str, list[dict]] = {}
-    for row in rows:
+    for row in rows or []:
         name = row.get("model_name")
         if name:
             grouped.setdefault(name, []).append(sanitize(row))
+    wildcards = [re.compile(".*".join(map(re.escape, name.split("*")))) for name in grouped if "*" in name]
     models = []
     for name in dict.fromkeys([*grouped, *catalog]):
         entry, registrations = catalog.get(name), grouped.get(name, [])
@@ -86,7 +89,14 @@ def merge_models(rows: list[dict], catalog: dict[str, dict], *, admin: bool, san
         if representative:
             groups = sorted({g for r in registrations for g in (r.get("model_info", {}).get("access_groups") or [])})
             representative = {**representative, "model_info": {**representative["model_info"], "access_groups": groups}}
+        served = bool(registrations) or any(pattern.fullmatch(name) for pattern in wildcards)
         models.append(
-            {"model_name": name, "catalog": entry, "litellm_info": representative, "registrations": registrations}
+            {
+                "model_name": name,
+                "catalog": entry,
+                "litellm_info": representative,
+                "registrations": registrations,
+                "callable": None if rows is None else served,
+            }
         )
     return models

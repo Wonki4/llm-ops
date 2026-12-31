@@ -12,6 +12,8 @@ import { ModelStatusBadge } from "@/components/model-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { accessGroupsOf } from "@/lib/access-groups";
+import { notCallable } from "@/lib/model-rows";
+import { cn } from "@/lib/utils";
 import {
   Table,
   TableBody,
@@ -89,6 +91,16 @@ function getNextTransition(catalog: ModelCatalog | null): { date: string; status
   return nextDate && nextStatus ? { date: nextDate, status: nextStatus } : null;
 }
 
+/** The model is announced in the catalog, and calls to it fail until it is registered in LiteLLM. */
+export function NotCallableBadge() {
+  const t = useTranslations("modelsDashboard");
+  return (
+    <Badge variant="outline" className="text-muted-foreground">
+      {t("byTeam.notCallable")}
+    </Badge>
+  );
+}
+
 /** Shared model table: name (icon + link), status, modality, costs, context, next transition. */
 export function ModelTable({
   rows,
@@ -138,7 +150,7 @@ export function ModelTable({
                       provider={model.litellm_info?.model_info?.litellm_provider}
                       modelName={model.model_name}
                     />
-                    <div className="max-w-[280px] truncate text-sm font-medium">
+                    <div className={cn("max-w-[280px] truncate text-sm font-medium", notCallable({ model }) && "text-muted-foreground")}>
                       {model.catalog?.display_name ?? model.model_name}
                     </div>
                   </Link>
@@ -168,6 +180,7 @@ export function ModelTable({
                     )}
                   </button>
                 )}
+                {notCallable({ model }) && <NotCallableBadge />}
               </div>
             </TableCell>
             <TableCell>

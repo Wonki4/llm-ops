@@ -27,6 +27,9 @@ interface Props {
   autoSelectDefault?: boolean;
   /** The release and tags a deployment already runs: while that release stays selected, its stored tags show instead of the release's. */
   stored?: { releaseId: string | null; tags: LlmdImageTags | null };
+  required?: boolean;
+  /** Said at the field when it was left open. */
+  missing?: string;
 }
 
 type TagKey = "epp" | "envoy" | "sidecar";
@@ -39,7 +42,7 @@ function releaseTag(release: LlmdRelease, key: TagKey): string | null {
 
 export function LlmdReleasePicker({
   value, onChange, tags, onTagsChange, showSidecar, showTags = false,
-  preferredReleaseId, preferredLabel, autoSelectDefault = true, stored,
+  preferredReleaseId, preferredLabel, autoSelectDefault = true, stored, required, missing,
 }: Props) {
   const t = useTranslations("llmd.releases");
   const { data: releases, isError, error } = useLlmdReleases();
@@ -82,12 +85,13 @@ export function LlmdReleasePicker({
   return (
     <div className="space-y-3">
       <div className="space-y-2">
-        <Label htmlFor="llmd-release">{t("picker.label")}</Label>
-        <FormSelect id="llmd-release" value={value ?? ""} onValueChange={choose} placeholder={t("picker.placeholder")} className="w-full">
+        <Label htmlFor="llmd-release">{t("picker.label")}{required && <span aria-hidden className="text-destructive"> *</span>}</Label>
+        <FormSelect id="llmd-release" required={required} aria-invalid={!!missing} value={value ?? ""} onValueChange={choose} placeholder={t("picker.placeholder")} className="w-full">
           {options.map((r) => (
             <FormSelectItem key={r.id} value={r.id} disabled={r.archived}>{optionLabel(r)}</FormSelectItem>
           ))}
         </FormSelect>
+        {missing && <p role="alert" className="text-xs text-destructive">{missing}</p>}
       </div>
 
       {selected && (

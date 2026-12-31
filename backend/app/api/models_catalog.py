@@ -107,7 +107,7 @@ async def list_models(
         logger.error("Failed to fetch LiteLLM model info", exc_info=True)
         if team_id is not None:
             raise HTTPException(status_code=503, detail="Team model groups are unavailable") from exc
-        litellm_models = []
+        litellm_models = None
 
     response = {"models": merge_models(litellm_models, catalog_map, admin=is_admin, sanitize=_sanitize_litellm_info)}
     if team_id is not None:

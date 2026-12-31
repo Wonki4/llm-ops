@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
@@ -25,6 +25,7 @@ import { LlmdReleasePicker } from "@/components/llmd-release-picker";
 import { RouterFeatureBadges, useFeatureLabel } from "@/components/llmd-router-features";
 import { useWarningText } from "@/hooks/use-warning-text";
 import { cleanTags, deployBlockers } from "@/lib/llmd-router";
+import { holdOf, toFix, type DeployField } from "@/lib/deploy-form";
 
 export function AdminDeployFromRecipeButton({ scope }: { scope: ServingScope }) {
   const t = useTranslations("teamServing");
@@ -72,6 +73,11 @@ export function DeployFromRecipeDialog({
   </Dialog>;
 }
 
+/** The elements to go to when a field has to be filled in. */
+const FIELD_IDS: Record<DeployField, string> = {
+  release: "llmd-release", model: "deploy-model-name", namespace: "deploy-namespace", gpu: "deploy-gpu-type", host: "deploy-host",
+};
+
 function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose }: {
   recipe: ServingRecipe;
   initialScope?: ServingScope;
@@ -91,6 +97,7 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
   const [releaseId, setReleaseId] = useState<string | null>(null);
   const [imageTags, setImageTags] = useState<Record<string, string>>({});
   const [choosingRecipe, setChoosingRecipe] = useState(false);
+  const [tried, setTried] = useState(false); // what is missing is told after the first try
 
   const isPd = recipe.serving_mode === "pd";
   const [modelName, setModelName] = useState("");
@@ -192,18 +199,21 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
     body.model_name && body.ingress_host && !nsInvalid ? body : null,
   );
 
-  function submit() {
-    if (!registration.data || blockers.length > 0 || !releaseId) return;
-    if (!modelName.trim() || !ingressHost.trim()) {
-      toast.error(t("deployRequired"));
-      return;
-    }
-    if (nsInvalid) {
-      toast.error(t("deployNamespaceInvalid"));
-      return;
-    }
-    if (gpuTypeMissing) {
-      toast.error(t("deployGpuTypeRequired"));
+  const open = toFix({ releaseId, modelName, namespaceInvalid: nsInvalid, gpuTypeMissing, ingressHost });
+  const hold = open.length > 0 ? null : holdOf({
+    featuresMissing: blockers.length > 0,
+    storageBlocked,
+    previewFailed: !!registration.error,
+    checking: featureSets.isPending || !registration.data,
+  });
+  const missing = (field: DeployField) => (tried && open.includes(field) ? t("deployFieldRequired") : undefined);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (createDep.isPending || hold) return;
+    if (open.length > 0) {
+      setTried(true);
+      document.getElementById(FIELD_IDS[open[0]])?.focus();
       return;
     }
     createDep.mutate(body, {
@@ -229,11 +239,13 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
           <DialogDescription>{recipe.model_path}</DialogDescription>
         </DialogHeader>
         {onSelectRecipe && <SelectedRecipe recipe={recipe} onChange={() => setChoosingRecipe(true)} disabled={createDep.isPending} />}
+        <form className="grid min-w-0 gap-4" noValidate onSubmit={submit}>
         <div className="space-y-3 rounded-md border p-3" data-testid="deploy-release">
           <LlmdReleasePicker
             value={releaseId} onChange={setReleaseId} tags={imageTags} onTagsChange={setImageTags}
             showSidecar={isPd} showTags
             preferredReleaseId={recipe.validation?.llmd_release_id} preferredLabel={tl("validatedRelease")}
+            required missing={missing("release")}
           />
           <div className="space-y-1">
             <div className="text-xs text-muted-foreground">{tl("recipeFeatures")}</div>
@@ -256,16 +268,18 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
         </div>
         {isPd && <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="deploy-pd-note">{t("deployPdNote")}</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t("deployModelName")} span2><Input value={modelName} onChange={(e) => setModelName(e.target.value)} /></Field>
+          <Field label={t("deployModelName")} id={FIELD_IDS.model} required error={missing("model")} span2>
+            <Input id={FIELD_IDS.model} aria-required aria-invalid={!!missing("model")} value={modelName} onChange={(e) => setModelName(e.target.value)} />
+          </Field>
           <div className="sm:col-span-2"><DeploymentScopeFields clusterId={clusterId} namespace={namespace}
             onClusterChange={id => { setClusterId(id); setGpuTypeChoice(null); }} onNamespaceChange={setNamespace} />
             {nsInvalid && <p className="text-xs text-destructive">{t("deployNamespaceInvalid")}</p>}
           </div>
-          <Field label={t("deployGpuType")} span2>
+          <Field label={t("deployGpuType")} id={hasProfiles ? FIELD_IDS.gpu : undefined} required={needsGpu && hasProfiles} span2>
             {hasProfiles ? (
               <>
                 <FormSelect placeholder={t("deployGpuTypeNone")}
-                  id="deploy-gpu-type"
+                  id={FIELD_IDS.gpu}
                   className="w-full"
                   value={selected ? gpuType : ""}
                   onValueChange={(selectedValue) => setGpuType(selectedValue)}
@@ -285,8 +299,8 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
           </Field>
           {isPd ? (
             <>
-              <Field label={t("deployRouterHost")} span2>
-                <Input id="deploy-router-host" value={ingressHost} onChange={(e) => setIngressHost(e.target.value)} />
+              <Field label={t("deployRouterHost")} id={FIELD_IDS.host} required error={missing("host")} span2>
+                <Input id={FIELD_IDS.host} aria-required aria-invalid={!!missing("host")} value={ingressHost} onChange={(e) => setIngressHost(e.target.value)} />
                 <p className="text-xs text-muted-foreground">{t("deployRouterHostHint", { name: modelName.trim() || "<model>" })}</p>
               </Field>
               <Field label={t("deployPrefillReplicas")}>
@@ -298,7 +312,9 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
             </>
           ) : (
             <>
-              <Field label={t("deployIngressHost")} span2><Input id="deploy-ingress-host" value={ingressHost} onChange={(e) => setIngressHost(e.target.value)} /></Field>
+              <Field label={t("deployIngressHost")} id={FIELD_IDS.host} required error={missing("host")} span2>
+                <Input id={FIELD_IDS.host} aria-required aria-invalid={!!missing("host")} value={ingressHost} onChange={(e) => setIngressHost(e.target.value)} />
+              </Field>
               <Field label={t("deployIngressPath")}><Input id="deploy-ingress-path" value={ingressPath} onChange={(e) => setIngressPath(e.target.value)} /></Field>
               <Field label={t("deployIngressClass")}><Input value={ingressClass} onChange={(e) => setIngressClass(e.target.value)} /></Field>
               <Field label={t("deployReplicas")}><Input id="deploy-replicas" type="number" min={0} value={replicas} onChange={(e) => setReplicas(Number(e.target.value))} /></Field>
@@ -325,19 +341,24 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
           <RegistrationPreview preview={registration} clusterOnly />
           <p className="text-xs text-muted-foreground" data-testid="deploy-registration-note">{tr("deployRegistrationNote")}</p>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={createDep.isPending}>{tc("cancel")}</Button>
-          <Button onClick={submit} disabled={createDep.isPending || gpuTypeMissing || storageBlocked || nsInvalid || !registration.data || !releaseId || featureSets.isPending || blockers.length > 0}>{t("deploySubmit")}</Button>
+        <DialogFooter className="sm:items-center">
+          <p role="status" className="text-xs text-muted-foreground sm:mr-auto">{hold && t(`deployHold_${hold}`)}</p>
+          <Button type="button" variant="outline" onClick={onClose} disabled={createDep.isPending}>{tc("cancel")}</Button>
+          <Button type="submit" disabled={createDep.isPending || !!hold}>{t("deploySubmit")}</Button>
         </DialogFooter>
+        </form>
       </DialogContent>
   );
 }
 
-function Field({ label, span2, children }: { label: string; span2?: boolean; children: React.ReactNode }) {
+function Field({ label, id, required, error, span2, children }: {
+  label: string; id?: string; required?: boolean; error?: string; span2?: boolean; children: React.ReactNode;
+}) {
   return (
     <div className={span2 ? "space-y-1 sm:col-span-2" : "space-y-1"}>
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}{required && <span aria-hidden className="text-destructive"> *</span>}</Label>
       {children}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }

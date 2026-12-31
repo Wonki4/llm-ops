@@ -55,5 +55,11 @@ test("what the list is asked for stands in the address, and the rest of the addr
   assert.deepEqual(requestsAsked(new URLSearchParams("status=all&page=x")), { status: "", search: "", page: 1 });
   assert.equal(withRequestsAsked("type=personal&page=3", { status: "pending" }), "type=personal&status=pending");
   assert.equal(withRequestsAsked("type=personal&status=pending", { page: 2 }), "type=personal&status=pending&page=2");
-  assert.equal(withRequestsAsked("type=personal&status=pending&q=a", { status: "", search: "" }), "type=personal");
+  assert.equal(withRequestsAsked("type=personal&status=pending&q=a", { status: "", search: "" }), "type=personal&status=all");
+  assert.equal(withRequestsAsked("type=personal&status=all", { page: 2 }), "type=personal&status=all&page=2");
+});
+
+test("the list starts with the requests that wait for an answer", () => {
+  assert.equal(requestsAsked(new URLSearchParams("type=personal")).status, "pending");
+  assert.equal(requestsAsked(new URLSearchParams("status=nonsense")).status, "pending");
 });

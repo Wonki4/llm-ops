@@ -66,17 +66,19 @@ export function changedPeriod({ period, now }: Pick<AskedRequest, "period" | "no
   return counts && now.period !== period ? now.period : null;
 }
 
-/** What the list is asked for. It is kept in the address. */
+/** What the list is asked for. It is kept in the address. An empty status asks for every one. */
 export interface RequestsAsked {
   status: RequestStatus | "";
   search: string;
   page: number;
 }
 
+/** Without a status in the address, those that wait for an answer. */
 export function requestsAsked(address: URLSearchParams): RequestsAsked {
   const page = Number(address.get("page"));
+  const status = address.get("status");
   return {
-    status: STATUSES.find((x) => x === address.get("status")) ?? "",
+    status: status === "all" ? "" : (STATUSES.find((x) => x === status) ?? "pending"),
     search: address.get("q")?.trim() ?? "",
     page: Number.isInteger(page) && page > 0 ? page : 1,
   };
@@ -86,7 +88,7 @@ export function requestsAsked(address: URLSearchParams): RequestsAsked {
 export function withRequestsAsked(address: string, change: Partial<RequestsAsked>): string {
   const query = new URLSearchParams(address);
   const { status, search, page } = { ...requestsAsked(query), page: 1, ...change };
-  for (const [name, value] of Object.entries({ status, q: search, page: page > 1 ? String(page) : "" })) {
+  for (const [name, value] of Object.entries({ status: status || "all", q: search, page: page > 1 ? String(page) : "" })) {
     if (value) query.set(name, value);
     else query.delete(name);
   }

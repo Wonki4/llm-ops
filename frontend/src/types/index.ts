@@ -164,6 +164,8 @@ export interface LiteLLMModelInfo {
 
 export interface ModelWithCatalog {
   registrations?: LiteLLMModelInfo[];
+  /** Whether LiteLLM serves the name. null = LiteLLM did not answer. */
+  callable?: boolean | null;
   model_name: string;
   litellm_info: LiteLLMModelInfo | null;
   catalog: ModelCatalog | null;

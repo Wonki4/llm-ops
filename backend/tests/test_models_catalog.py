@@ -90,6 +90,23 @@ async def test_team_catalog_does_not_report_empty_grants_when_litellm_is_unavail
 
 
 @pytest.mark.asyncio
+async def test_list_models_says_which_can_be_called(user_client, mock_db, mock_litellm):
+    catalog = MagicMock()
+    catalog.scalars.return_value.all.return_value = [
+        CustomModelCatalog(model_name=name, status=ModelStatus.LTS, visible=True) for name in ("glm", "soon")
+    ]
+    mock_db.execute = AsyncMock(return_value=catalog)
+
+    async def seen():
+        return {m["model_name"]: m["callable"] for m in (await user_client.get("/api/models")).json()["models"]}
+
+    mock_litellm.get_model_info.return_value = [{"model_name": "glm", "model_info": {"id": "1"}}]
+    assert await seen() == {"glm": True, "soon": False}
+    mock_litellm.get_model_info.side_effect = RuntimeError("offline")
+    assert await seen() == {"glm": None, "soon": None}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("body", [
     {"default_input_cost_per_token": 0},
     {"follow_litellm_pricing": True},
