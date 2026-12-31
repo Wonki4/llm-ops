@@ -10,6 +10,7 @@ import type { PricesPerMillion, SavedPrices } from "@/lib/registration-prices";
 import type { RegistrationState } from "@/lib/serving-registrations";
 import { runSequential } from "@/lib/bulk-review";
 import { LIMITS } from "@/hooks/use-subject-limits";
+import type { TeamSpend } from "@/lib/team-budgets";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
 import type {
   User,
@@ -104,6 +105,7 @@ import type {
 export const queryKeys = {
   me: ["me"] as const,
   myTeams: ["teams", "mine"] as const,
+  myTeamSpend: ["teams", "mine", "spend"] as const,
   teamDetail: (teamId: string) => ["teams", teamId] as const,
   discoverTeams: ["teams", "discover"] as const,
   myKeys: (teamId?: string) => ["keys", { teamId }] as const,
@@ -147,6 +149,14 @@ export function useMyTeams() {
   return useQuery({
     queryKey: queryKeys.myTeams,
     queryFn: () => apiFetch<{ teams: Team[] }>("/api/teams").then((r) => r.teams),
+  });
+}
+
+/** What was spent in each of them, by team. */
+export function useMyTeamSpend() {
+  return useQuery({
+    queryKey: queryKeys.myTeamSpend,
+    queryFn: () => apiFetch<{ teams: TeamSpend[] }>("/api/teams/budgets").then((r) => new Map(r.teams.map((x) => [x.team_id, x]))),
   });
 }
 
@@ -436,6 +446,8 @@ export function useCreateKey() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.myKeys(variables.team_id ?? undefined) });
       qc.invalidateQueries({ queryKey: queryKeys.myKeys() });
+      // The card of the team says how many keys there are.
+      qc.invalidateQueries({ queryKey: queryKeys.myTeamSpend });
     },
   });
 }

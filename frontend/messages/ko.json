@@ -449,7 +449,12 @@
     "emptyHint": "팀 탐색에서 팀에 가입해보세요.",
     "discover": "팀 탐색하기",
     "allModels": "모든 모델",
-    "modelCount": "{count}개 모델"
+    "modelCount": "{count}개 모델",
+    "myKeys": "내 키 {count}개",
+    "wholeTeam": "팀 전체",
+    "me": "나",
+    "untilNow": "지금까지 {spent}",
+    "spendError": "팀에서 쓴 금액을 불러오지 못했습니다."
   },
   "keys": {
     "modelLimitsHint": "키 아래 숫자는 그 키에 정한 것입니다. TPM과 RPM은 1분 한도입니다. 개인 키에는 개인의 한도와 예산이, 팀 키에는 팀의 한도와 예산이 함께 적용됩니다. 개인 것은 개인 메뉴에, 팀 것은 팀 개요에 있습니다.",
