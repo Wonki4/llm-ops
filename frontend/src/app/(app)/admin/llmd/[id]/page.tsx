@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-api";
 import type { LlmdAppliedResource } from "@/types";
 import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
+import { DeploymentStatusBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -175,8 +176,8 @@ export default function LlmdDetailPage() {
           <div className="flex items-center gap-2">
             <Network className="size-5" />
             <h1 className="text-2xl font-bold">{stack.name}</h1>
-            <SyncBadge label={t("syncLabel")} status={stack.sync_status} />
-            <HealthBadge label={t("healthLabel")} status={stack.health_status} />
+            <SyncBadge status={stack.sync_status} />
+            <HealthBadge status={stack.health_status} />
           </div>
           <div className="flex items-center gap-2">
             {!editing && (
@@ -342,7 +343,7 @@ export default function LlmdDetailPage() {
                         <span className="font-medium">{srv.name}</span>
                       )}
                       <span className="font-mono text-xs text-muted-foreground">{srv.namespace}</span>
-                      {srv.status && <Badge variant={srv.status === "Ready" ? "default" : "secondary"}>{srv.status}</Badge>}
+                      {srv.status && <DeploymentStatusBadge status={srv.status} />}
                     </div>
                   ))}
                 </div>

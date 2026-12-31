@@ -13,6 +13,7 @@ import { useWarningText } from "@/hooks/use-warning-text";
 import { isValidationAttempt, otherRouters, routerFault } from "@/lib/deployment-detail";
 import { cleanTags, releaseEditChanges, routerTagRows } from "@/lib/llmd-router";
 import type { LinkedLlmdStack, ModelDeployment, RouterStackSummary } from "@/types";
+import { ToneBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -102,7 +103,7 @@ export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
           {!routed && !pd && !locked && <p className="text-xs text-muted-foreground" data-testid="router-none">{t("noneHint")}</p>}
           {dep.router_cutover_pending && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Badge data-testid="router-cutover-badge">{t("cutoverBadge")}</Badge>
+              <ToneBadge tone="busy" data-testid="router-cutover-badge">{t("cutoverBadge")}</ToneBadge>
               {own && <RouterName router={own} />}
               {!dep.router_apply_error && <span className="text-xs text-muted-foreground" data-testid="router-cutover-hint">{t("cutoverHint")}</span>}
             </div>

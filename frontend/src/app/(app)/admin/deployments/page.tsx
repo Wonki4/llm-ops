@@ -17,6 +17,7 @@ import type { DeploymentCapacity, ModelDeployment } from "@/types";
 import { ServingScopeFilter, useClusterName, useServingScope } from "@/components/serving-scope-filter";
 import { clusterKey, inScope, isScoped } from "@/lib/serving-scope";
 import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dialog";
+import { DeploymentStatusBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { LiveChangedBadge } from "@/components/deployment-live-changes";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
@@ -33,13 +34,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-
-/** Status → badge style. Ready=green, Failed/Missing=red, others=neutral. */
-function StatusBadge({ status }: { status: string }) {
-  const variant =
-    status === "Ready" ? "default" : status === "Failed" || status === "Missing" ? "destructive" : "secondary";
-  return <Badge variant={variant}>{status}</Badge>;
-}
 
 /** Cluster and namespace have no column: the head row of each group names them. */
 const COLUMNS = 5;
@@ -276,7 +270,7 @@ function DeploymentsList() {
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col items-start gap-1">
-                          <StatusBadge status={d.status} />
+                          <DeploymentStatusBadge status={d.status} />
                           {d.live_changes && <LiveChangedBadge label={t("liveChangedBadge")} className="text-[10px]" />}
                         </div>
                       </TableCell>
@@ -320,7 +314,7 @@ function DeploymentsList() {
                             </div>
                             <div className="mt-1 font-mono text-xs font-normal text-muted-foreground"><ImageName image={s.image} /></div>
                           </TableCell>
-                          <TableCell><StatusBadge status={s.status} /></TableCell>
+                          <TableCell><DeploymentStatusBadge status={s.status} /></TableCell>
                           <TableCell className="text-right tabular-nums">{s.ready_replicas}/{s.replicas}</TableCell>
                           <CapacityCell />
                           <TableCell>

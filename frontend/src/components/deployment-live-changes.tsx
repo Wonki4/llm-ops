@@ -8,7 +8,7 @@ import { useDiscardLiveChanges, useImportLiveChanges } from "@/hooks/use-api";
 import { diffRows } from "@/lib/live-changes";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import type { LiveChangeDiff, ModelDeployment } from "@/types";
-import { Badge } from "@/components/ui/badge";
+import { ToneBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -16,13 +16,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 /** Marks a deployment whose engine was changed in the cluster. The text is the caller's: admin and team word it alike. */
 export function LiveChangedBadge({ label, className }: { label: string; className?: string }) {
   return (
-    <Badge
-      variant="outline"
-      className={`border-amber-500/50 text-amber-700 dark:text-amber-400 ${className ?? ""}`}
-      data-testid="live-changed-badge"
-    >
+    <ToneBadge tone="attention" className={className} data-testid="live-changed-badge">
       {label}
-    </Badge>
+    </ToneBadge>
   );
 }
 

@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 
 import { apiFetch } from "@/lib/api";
-import { Badge } from "@/components/ui/badge";
+import { podTone } from "@/lib/state-tone";
+import { ToneBadge } from "@/components/state-badge";
 
 export interface WorkloadPod {
   workload: string; name: string; status: string; ready: number; containers: number;
@@ -61,9 +62,7 @@ export function WorkloadPods({ target }: { target: PodTarget }) {
             </td>
             <td className="py-1 pr-4 tabular-nums">{p.ready}/{p.containers}</td>
             <td className="py-1 pr-4">
-              <Badge variant={p.status === "Running" && p.ready === p.containers ? "default" : p.status === "Running" || p.status === "Pending" || p.status === "ContainerCreating" || p.status === "PodInitializing" || p.status === "Terminating" ? "secondary" : "destructive"}>
-                {p.status}
-              </Badge>
+              <ToneBadge tone={podTone(p.status, p.ready, p.containers)}>{p.status}</ToneBadge>
             </td>
             <td className="py-1 pr-4 tabular-nums">{p.restarts}</td>
             <td className="py-1 pr-4">{age(p.started_at)}</td>

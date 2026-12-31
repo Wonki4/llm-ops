@@ -9,22 +9,13 @@ import { useTranslations } from "next-intl";
 
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import { useBenchmark, useCancelBenchmark, useDeleteBenchmark } from "@/hooks/use-api";
-import type { BenchmarkRun } from "@/types";
 import { CacheResults, PerformanceResults, experimentOf } from "@/components/benchmark-cache";
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
-import { Badge } from "@/components/ui/badge";
+import { BenchmarkStatusBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 
-const STATUS_STYLES: Record<BenchmarkRun["status"], string> = {
-  provisioning: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-  pending: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
-  running: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
-  succeeded: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  failed: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  cancelled: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-};
 
 function formatDateTime(dateStr: string | null, localeTag: string): string {
   if (!dateStr) return "-";
@@ -71,7 +62,6 @@ export default function AdminBenchmarkDetailPage({
   const listState = use(searchParams);
   const t = useTranslations("adminBenchmarks");
   const te = useTranslations("benchExperiment");
-  const ts = useTranslations("benchmarkStatus");
   const localeTag = useLocaleTag();
 
   const { data: run, isLoading, dataUpdatedAt } = useBenchmark(id);
@@ -132,7 +122,7 @@ export default function AdminBenchmarkDetailPage({
           </Link>
           <h1 className="text-2xl font-bold mt-2 flex items-center gap-3">
             {run.model_name}
-            <Badge className={STATUS_STYLES[run.status]}>{ts(run.status)}</Badge>
+            <BenchmarkStatusBadge status={run.status} />
           </h1>
           {run.label && (
             <p className="text-sm text-muted-foreground mt-1">

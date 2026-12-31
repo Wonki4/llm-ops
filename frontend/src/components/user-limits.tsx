@@ -11,6 +11,7 @@ import { toast } from "sonner";
 
 import { ModelLimitEditor } from "@/components/model-limit-editor";
 import { SubjectLimits } from "@/components/subject-limits";
+import { ToneBadge, useStateName } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,6 +26,7 @@ import { cn } from "@/lib/utils";
 function TeamRow({ team, userId, onRemove }: { team: AdminUserTeam; userId: string; onRemove: () => void }) {
   const t = useTranslations("adminUsers");
   const tl = useTranslations("subjectLimits");
+  const membershipName = useStateName("membership");
   const tag = useLocaleTag();
   const [open, setOpen] = useState(false);
   const path = `/api/teams/${team.team_id}/limits/members/${encodeURIComponent(userId)}`;
@@ -55,9 +57,7 @@ function TeamRow({ team, userId, onRemove }: { team: AdminUserTeam; userId: stri
         <TableCell className="text-sm text-muted-foreground">
           {team.expires_at ? parseServerDate(team.expires_at).toLocaleDateString(tag, { year: "numeric", month: "2-digit", day: "2-digit" }) : "-"}
           {team.expiry_status && team.expiry_status !== "active" && (
-            <Badge variant="outline" className="ml-2 text-xs">
-              {team.expiry_status}
-            </Badge>
+            <ToneBadge tone="quiet" className="ml-2">{membershipName(team.expiry_status)}</ToneBadge>
           )}
         </TableCell>
         <TableCell className="text-right">

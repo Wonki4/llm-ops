@@ -108,7 +108,7 @@ export function StorageBindingDialog({
                   <FormSelectItem value="" />
                   {pvcList.map((p) => (
                     <FormSelectItem key={p.name} value={p.name}>
-                      {p.name} · {p.phase ?? "?"}{p.capacity ? ` · ${p.capacity}` : ""}
+                      {p.name} · {!p.phase ? "?" : t.has(`status_${p.phase}`) ? t(`status_${p.phase}`) : p.phase}{p.capacity ? ` · ${p.capacity}` : ""}
                     </FormSelectItem>
                   ))}
                   <FormSelectItem value={MANUAL}>{t("claimManual")}</FormSelectItem>

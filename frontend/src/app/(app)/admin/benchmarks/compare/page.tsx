@@ -9,20 +9,12 @@ import { useTranslations } from "next-intl";
 import { useBenchmarkBulk } from "@/hooks/use-api";
 import { useLocaleTag } from "@/lib/locale";
 import type { BenchmarkRun, ServingSnapshot } from "@/types";
-import { Badge } from "@/components/ui/badge";
+import { BenchmarkStatusBadge } from "@/components/state-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { CacheResults, experimentOf } from "@/components/benchmark-cache";
 import { PERF_METRICS, getAt, fmt, pickBestWorst } from "@/lib/bench-metrics";
 
-const STATUS_STYLES: Record<BenchmarkRun["status"], string> = {
-  provisioning: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-  pending: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
-  running: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
-  succeeded: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  failed: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  cancelled: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-};
 
 // Serving config attributes shown side-by-side (the "same resources" axis).
 const SERVING_ATTRS: { key: string; get: (s: ServingSnapshot) => string }[] = [
@@ -58,7 +50,6 @@ export default function CompareBenchmarksPage() {
 
 function CompareInner() {
   const t = useTranslations("benchmarkCompare");
-  const ts = useTranslations("benchmarkStatus");
   const rates = useTranslations("capacityBenchmark");
   const localeTag = useLocaleTag();
   const sp = useSearchParams();
@@ -193,7 +184,7 @@ function CompareInner() {
               <Row label={t("status")}>
                 {ordered.map((r) => (
                   <Cell key={r.id}>
-                    <Badge className={STATUS_STYLES[r.status]}>{ts(r.status)}</Badge>
+                    <BenchmarkStatusBadge status={r.status} />
                   </Cell>
                 ))}
               </Row>

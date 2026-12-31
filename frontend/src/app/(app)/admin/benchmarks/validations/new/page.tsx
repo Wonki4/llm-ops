@@ -13,6 +13,7 @@ import { createRequestKey } from "@/lib/request-key";
 import { DeployRecipeBrowser } from "@/components/deploy-recipe-browser";
 import { DeploymentScopeFields } from "@/components/deployment-scope-fields";
 import { useClusterName } from "@/components/serving-scope-filter";
+import { NamedStateBadge } from "@/components/state-badge";
 import { StorageResolutionPreview, recipeStorageIds } from "@/components/storage-resolution-preview";
 import { DEFAULT_PERF_PARAMS, PerfWorkloadFields, AdvancedWorkloadFields, ObjectiveFields } from "@/components/benchmark-workload-fields";
 import { applyPreset, workloadParams, requestCount } from "@/lib/benchmark-workload";
@@ -130,7 +131,7 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
       {automatic && <p className="rounded-md border p-3 text-sm">{targetModel} · {t("searchConfirm", { count: searchLimits.max_candidates, seconds: searchLimits.max_search_seconds })}</p>}
       <ol className="list-inside list-decimal space-y-2">{preview.data.candidates.map((c, i) => <li key={i}>{c.recipe.name} · {c.recipe.hf_repo_id || c.recipe.model_path} · {c.gpu_count} GPU</li>)}</ol>
       <p className="rounded-md bg-muted p-3 text-sm">{t(publish ? "confirmHint" : "confirmHintMeasureOnly")}</p>
-      {preview.data.candidates.map((c, i) => <details key={i} className="rounded-md border p-3"><summary className="cursor-pointer text-sm">{c.recipe.name} — {t("assetsAndConfig")}</summary><ul className="my-3 space-y-2 text-xs">{c.checks.map(check => <li key={check.kind}>{check.status}: {check.message}</li>)}</ul><pre className="max-h-80 overflow-auto text-xs">{JSON.stringify(c.manifests, null, 2)}</pre></details>)}
+      {preview.data.candidates.map((c, i) => <details key={i} className="rounded-md border p-3"><summary className="cursor-pointer text-sm">{c.recipe.name} — {t("assetsAndConfig")}</summary><ul className="my-3 space-y-2 text-xs">{c.checks.map(check => <li key={check.kind} className="flex flex-wrap items-center gap-2"><NamedStateBadge kind="check" state={check.status} />{check.message}</li>)}</ul><pre className="max-h-80 overflow-auto text-xs">{JSON.stringify(c.manifests, null, 2)}</pre></details>)}
       <details><summary className="cursor-pointer text-sm">{t("requirements")}</summary><pre className="max-h-80 overflow-auto text-xs">{JSON.stringify(conditions, null, 2)}</pre></details>
     </CardContent></Card>}
     {(preview.error || create.error) && <p role="alert" className="text-sm text-destructive">{preview.error?.message || create.error?.message}</p>}

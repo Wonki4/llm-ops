@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 
 import { useTeamBudgetBoosts } from "@/hooks/use-api";
 import type { MemberBudgetBoost } from "@/types";
-import { Badge } from "@/components/ui/badge";
+import { StateBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -92,9 +92,7 @@ export function TeamBoostHistory({ teamId }: { teamId: string }) {
                           {b.expires_at ? new Date(b.expires_at).toLocaleString() : "-"}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={st === "active" ? "default" : "secondary"}>
-                            {statusLabel[st]}
-                          </Badge>
+                          <StateBadge kind="boost" state={st}>{statusLabel[st]}</StateBadge>
                         </TableCell>
                         <TableCell className="hidden md:table-cell text-xs text-muted-foreground">
                           {b.created_by ?? "-"}

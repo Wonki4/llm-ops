@@ -11,7 +11,7 @@ import { PORTAL_CLUSTER, scopeQuery } from "@/lib/serving-scope";
 import { VALIDATIONS } from "@/lib/recipe-validation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { StateBadge } from "@/components/state-badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
@@ -48,7 +48,7 @@ function List() {
       {rows.map(row => <TableRow key={row.id} className="cursor-pointer" onClick={() => router.push(`${VALIDATIONS}/${row.id}`)}>
         <TableCell><Link className="font-medium hover:underline" href={`${VALIDATIONS}/${row.id}`}>{row.name}</Link><p className="text-xs text-muted-foreground">{row.model_name}</p></TableCell>
         <TableCell>{clusterName(row.cluster_id)}<p className="text-xs text-muted-foreground">{row.namespace}</p></TableCell>
-        <TableCell><Badge variant="outline">{t.has(`status_${row.status}`) ? t(`status_${row.status}`) : row.status}</Badge><p className="mt-1 text-xs">{t.has(`phase_${row.phase}`) ? t(`phase_${row.phase}`) : row.phase}</p></TableCell>
+        <TableCell><StateBadge kind="validation" state={row.status}>{t.has(`status_${row.status}`) ? t(`status_${row.status}`) : row.status}</StateBadge><p className="mt-1 text-xs">{t.has(`phase_${row.phase}`) ? t(`phase_${row.phase}`) : row.phase}</p></TableCell>
         <TableCell>{row.completed_count} / {row.candidate_count}</TableCell><TableCell>{row.selected_candidate ?? "—"}</TableCell>
         <TableCell className="whitespace-nowrap text-xs">{new Date(row.created_at).toLocaleString()}</TableCell>
       </TableRow>)}

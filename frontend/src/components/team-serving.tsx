@@ -10,6 +10,7 @@ import { scopeKey, teamScopeParams, teamServingScope, useTeamScopes, type TeamSc
 import { useServingScope } from "@/components/serving-scope-filter";
 import { scopeQuery } from "@/lib/serving-scope";
 import { apiFetch } from "@/lib/api";
+import { DeploymentStatusBadge, useStateName } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { LiveChangedBadge } from "@/components/deployment-live-changes";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -97,7 +98,7 @@ function DeploymentTable({ deployments }: { deployments: Deployment[] }) {
       <TableCell><Link className="font-medium underline" href={`/admin/deployments/${d.id}`}>{d.model_name}</Link></TableCell>
       <TableCell>{d.litellm_model_name ?? d.model_name}</TableCell>
       <TableCell>{t(registrationLabels[d.registration_state])}</TableCell>
-      <TableCell>{d.status}{d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-2 text-[10px]" />}</TableCell>
+      <TableCell><DeploymentStatusBadge status={d.status} />{d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-2 text-[10px]" />}</TableCell>
       <TableCell>{readiness(d)}</TableCell>
     </TableRow>)}</TableBody>
   </Table>;
@@ -148,6 +149,7 @@ export function TeamServingHome() {
 
 export function TeamDeploymentDetail({ id }: { id: string }) {
   const t = useTranslations("teamServing");
+  const stateName = useStateName("deployment");
   const me = useMe();
   const detail = useQuery({
     queryKey: ["team-deployment", me.data?.user_id, id],
@@ -168,7 +170,7 @@ export function TeamDeploymentDetail({ id }: { id: string }) {
     <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-8 gap-y-3 rounded-lg border bg-card p-5">
       {Object.entries({scope: (scope.cluster_name ?? t("portal")) + " / " + scope.namespace, alias: d.litellm_model_name ?? d.model_name,
         registration: t(registrationLabels[d.registration_state]),
-        status: d.status, ready: readiness(d), engine: d.engine, mode: d.serving_mode, image: d.image,
+        status: <DeploymentStatusBadge status={d.status} />, ready: readiness(d), engine: d.engine, mode: d.serving_mode, image: d.image,
         gpu: [d.gpu_count, d.gpu_type].filter(v => v != null).join(" × ")}).map(([k,v]) =>
         <div key={k} className="contents"><dt className="text-muted-foreground">{t(k)}</dt><dd className="break-all">{v}</dd></div>)}
       <dt className="text-muted-foreground">Ingress</dt><dd className="break-all">{d.ingress_host}</dd>
@@ -178,7 +180,7 @@ export function TeamDeploymentDetail({ id }: { id: string }) {
     {!!d.events.length && <section className="max-w-2xl space-y-2"><h2 className="font-semibold">{t("events")}</h2>
       <ul className="divide-y">{d.events.map((e, i) => <li key={i} className="flex flex-wrap gap-x-3 py-2 text-sm">
         <time dateTime={e.created_at} className="text-muted-foreground">{new Date(e.created_at).toLocaleString()}</time>
-        <span>{e.event_type}</span><span>{[e.from_status, e.to_status].filter(Boolean).join(" → ")}</span>
+        <span>{e.event_type}</span><span>{[e.from_status, e.to_status].filter((x) => x !== null).map(stateName).join(" → ")}</span>
       </li>)}</ul></section>}
   </div>;
 }

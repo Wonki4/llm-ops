@@ -28,6 +28,7 @@ import { TeamBoostHistory } from "@/components/team-boost-history";
 import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ModelStatusBadge } from "@/components/model-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,28 +74,10 @@ import {
   Check,
   X,
 } from "lucide-react";
-import type { ApiKey, Team, TeamMember, TeamMembership, ModelWithCatalog, ModelStatus } from "@/types";
+import type { ApiKey, Team, TeamMember, TeamMembership, ModelWithCatalog } from "@/types";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
 const BUDGET_PRESETS = ["7", "30", "90", "365", "permanent"] as const;
-
-const STATUS_STYLES: Record<ModelStatus, string> = {
-  testing: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
-  prerelease: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400",
-  lts: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  deprecating: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-  deprecated: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-};
-
-function StatusBadge({ status }: { status: ModelStatus }) {
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${STATUS_STYLES[status]}`}
-    >
-      {status}
-    </span>
-  );
-}
 
 function formatBudget(spend: number, maxBudget: number | null, unlimitedLabel: string): string {
   const spendStr = `$${spend.toFixed(2)}`;
@@ -551,7 +534,7 @@ function OverviewTab({
                         <AccessGroupBadges groups={groups ?? []} />
                       </div>
                     </div>
-                    {model?.catalog ? <StatusBadge status={model.catalog.status} /> : null}
+                    {model?.catalog ? <ModelStatusBadge status={model.catalog.status} className="text-[10px]" /> : null}
                   </div>
                 ))
               )}

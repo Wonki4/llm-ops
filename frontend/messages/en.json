@@ -1211,6 +1211,7 @@
   "adminDeployments": {
     "k8sObjectHint": "Name of the Kubernetes Deployment created in the cluster",
     "podsLoading": "Loading pods…",
+    "replicasReady": "Ready",
     "podsEmpty": "This workload has no pods.",
     "podName": "Pod",
     "podReady": "Ready",
@@ -2044,8 +2045,6 @@
     "saveFailed": "Save failed",
     "deleteFailed": "Delete failed",
     "nameModelRequired": "Name, model and served name are required",
-    "syncLabel": "Sync",
-    "healthLabel": "Health",
     "notFound": "Stack not found.",
     "editButton": "Edit",
     "deleteButton": "Delete",
@@ -2196,6 +2195,37 @@
     "pageSummary": "Page {page} / {pages} · {count} runs",
     "previousPage": "Previous",
     "nextPage": "Next"
+  },
+  "states": {
+    "deployment": {
+      "Ready": "Ready",
+      "Updating": "Updating",
+      "Pending": "Pending",
+      "Stopped": "Stopped",
+      "Failed": "Failed",
+      "Unhealthy": "Unhealthy",
+      "Missing": "Missing"
+    },
+    "health": {
+      "Healthy": "Healthy",
+      "Progressing": "Progressing",
+      "Suspended": "Suspended",
+      "Degraded": "Degraded",
+      "Missing": "Missing",
+      "Unknown": "Health unknown"
+    },
+    "sync": {
+      "Synced": "Synced",
+      "OutOfSync": "Out of sync",
+      "Unknown": "Sync unknown"
+    },
+    "check": {
+      "ready": "Checked",
+      "pending": "Checked when it runs"
+    },
+    "membership": {
+      "expired": "Expired"
+    }
   },
   "benchmarkStatus": {
     "pending": "Pending",
