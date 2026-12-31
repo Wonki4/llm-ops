@@ -18,6 +18,7 @@ import {
   useLlmdReleases,
 } from "@/hooks/use-api";
 import type { LlmdAppliedResource } from "@/types";
+import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,8 +67,8 @@ function ResourceRow({ r }: { r: LlmdAppliedResource }) {
         {r.kind}<span className="text-muted-foreground">/{r.name}</span>
       </span>
       <span className="flex items-center gap-1.5 shrink-0">
-        {r.status && <Badge variant="secondary">{r.status}</Badge>}
-        {r.health && <Badge variant={r.health === "Healthy" ? "default" : "secondary"}>{r.health}</Badge>}
+        {r.status && <SyncBadge status={r.status} />}
+        {r.health && <HealthBadge status={r.health} />}
       </span>
     </div>
   );
@@ -174,10 +175,8 @@ export default function LlmdDetailPage() {
           <div className="flex items-center gap-2">
             <Network className="size-5" />
             <h1 className="text-2xl font-bold">{stack.name}</h1>
-            <Badge variant="secondary">{t("syncLabel")}: {stack.sync_status}</Badge>
-            <Badge variant={stack.health_status === "Healthy" ? "default" : "secondary"}>
-              {t("healthLabel")}: {stack.health_status}
-            </Badge>
+            <SyncBadge label={t("syncLabel")} status={stack.sync_status} />
+            <HealthBadge label={t("healthLabel")} status={stack.health_status} />
           </div>
           <div className="flex items-center gap-2">
             {!editing && (
@@ -188,7 +187,7 @@ export default function LlmdDetailPage() {
             </Button>
           </div>
         </div>
-        {stack.status_message && <p className="text-sm text-muted-foreground">{stack.status_message}</p>}
+        {stack.status_message && <RouterMessage health={stack.health_status} sync={stack.sync_status} className="text-sm">{stack.status_message}</RouterMessage>}
       </div>
 
       {/* Configuration */}

@@ -16,7 +16,7 @@ import { experimentOf, ResultSummary } from "@/components/benchmark-cache";
 import type { BenchmarkRun } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/search-input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 
@@ -117,8 +117,8 @@ function BenchmarkLibrary() {
     <div className="flex flex-wrap items-center gap-3">
       <div className="relative min-w-[240px] max-w-sm flex-1">
         <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input aria-label={t("searchPlaceholder")} placeholder={t("searchPlaceholder")} value={search}
-          onChange={event => updateQuery({ q: event.target.value, model: null, page: null }, true)} className="h-9 pl-8" />
+        <SearchInput aria-label={t("searchPlaceholder")} placeholder={t("searchPlaceholder")} value={search}
+          onSearch={q => updateQuery({ q, model: null, page: null }, true)} className="h-9 pl-8" />
       </div>
       <FormSelect placeholder={te("allExperiments")} aria-label={te("experiment")} value={experiment}
         onValueChange={value => updateQuery({ experiment: value, model: null, page: null })}>

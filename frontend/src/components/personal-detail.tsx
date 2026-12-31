@@ -1,11 +1,11 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { AlertCircle, ArrowRight, Boxes, DollarSign, Info, Key, Loader2, Plus, RefreshCw } from "lucide-react";
-import { useDeleteKey, useMe, useModels, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
+import { useMe, useModels, useMyKeys, usePersonalUsage } from "@/hooks/use-api";
 import { useMyBudgets } from "@/hooks/use-model-budgets";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import { buildAccessGroupIndex } from "@/lib/access-groups";
@@ -13,7 +13,7 @@ import { oldBudget } from "@/lib/model-budgets";
 import { countModels, usableFirst } from "@/lib/model-rows";
 import { expandPersonalScope } from "@/lib/personal-access";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
-import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
+import { CopyKeyButton, DeleteKeyDialog, maskKey, useRemoveKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
 import { ModelTable } from "@/components/model-table";
@@ -208,18 +208,12 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   const t = useTranslations("personal");
   const tb = useTranslations("modelBudgets");
   const localeTag = useLocaleTag();
-  const deleteKey = useDeleteKey();
+  const { remove, deleting } = useRemoveKey();
   const limitsOf = useKeyLimits();
   const rows = keys.map((key) => {
     const limits = limitsOf(key);
     return { key, limits, old: oldBudget(key, limits?.budgets) };
   });
-  const [deleting, setDeleting] = useState<string | null>(null);
-
-  const remove = (token: string) => {
-    setDeleting(token);
-    deleteKey.mutate(token, { onSettled: () => setDeleting(null) });
-  };
   const create = (label: string, outline?: boolean) => (
     <Button asChild size="sm" variant={outline ? "outline" : "default"}>
       <Link href="/keys/new?type=personal">

@@ -3,8 +3,8 @@
 
 import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
-import { useMyKeys, useMyTeams, useDeleteKey } from "@/hooks/use-api";
-import { CopyKeyButton, DeleteKeyDialog, maskKey } from "@/components/key-actions";
+import { useMyKeys, useMyTeams } from "@/hooks/use-api";
+import { CopyKeyButton, DeleteKeyDialog, maskKey, useRemoveKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, useKeyLimits, useMyTotalRate } from "@/components/my-limits";
 import { rateText } from "@/lib/model-rate-limits";
 import {
@@ -57,9 +57,8 @@ export default function AllKeysPage() {
   const localeTag = useLocaleTag();
   const { data: keys, isLoading, isError, error, refetch } = useMyKeys();
   const { data: teams } = useMyTeams();
-  const deleteKeyMutation = useDeleteKey();
+  const { remove, deleting } = useRemoveKey();
   const limitsOf = useKeyLimits();
-  const [deletingKeyId, setDeletingKeyId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [teamFilter, setTeamFilter] = useState<string>("all");
   const t = useTranslations("keys");
@@ -101,13 +100,6 @@ export default function AllKeysPage() {
       return true;
     });
   }, [keys, teamFilter, searchQuery]);
-
-  const handleDeleteKey = (keyHash: string) => {
-    setDeletingKeyId(keyHash);
-    deleteKeyMutation.mutate(keyHash, {
-      onSettled: () => setDeletingKeyId(null),
-    });
-  };
 
   if (isLoading) {
     return (
@@ -281,8 +273,8 @@ export default function AllKeysPage() {
                     <TableCell>
                       <DeleteKeyDialog
                         keyItem={key}
-                        onDelete={handleDeleteKey}
-                        isDeleting={deletingKeyId === key.token}
+                        onDelete={remove}
+                        isDeleting={deleting === key.token}
                       />
                     </TableCell>
                   </TableRow>

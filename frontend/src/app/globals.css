@@ -124,6 +124,10 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Tailwind leaves the arrow on buttons, so nothing told that they can be pressed. */
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), summary {
+    cursor: pointer;
+  }
   /* Tighten display/heading text slightly — Inter reads better with negative
      tracking at larger sizes. Applies on top of size utilities. */
   h1, h2, h3, h4 {

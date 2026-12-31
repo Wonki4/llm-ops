@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { LlmdReleasePicker } from "@/components/llmd-release-picker";
 import { RouterFeatureBadges } from "@/components/llmd-router-features";
+import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 
 type Action = "convert" | "edit" | null;
 
@@ -38,10 +39,8 @@ function RouterName({ router }: { router: RouterStackSummary | LinkedLlmdStack }
   return (
     <>
       <Link href={`/admin/llmd/${router.id}`} className="font-medium text-primary underline-offset-4 hover:underline">{router.name}</Link>
-      {router.health_status && (
-        <Badge variant={router.health_status === "Healthy" ? "default" : "secondary"}>{router.health_status}</Badge>
-      )}
-      {router.sync_status && <Badge variant="secondary">{router.sync_status}</Badge>}
+      {router.health_status && <HealthBadge status={router.health_status} />}
+      {router.sync_status && <SyncBadge status={router.sync_status} />}
     </>
   );
 }
@@ -153,7 +152,7 @@ export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
                   </code>
                 </div>
                 {stack.status_message && (
-                  <p className="whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">{stack.status_message}</p>
+                  <RouterMessage health={stack.health_status} sync={stack.sync_status} className="whitespace-pre-wrap text-xs">{stack.status_message}</RouterMessage>
                 )}
               </div>
             ))}

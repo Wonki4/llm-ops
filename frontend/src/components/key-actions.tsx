@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, Copy, Loader2, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { useRevealKey } from "@/hooks/use-api";
+import { useDeleteKey, useRevealKey } from "@/hooks/use-api";
 import { copyText } from "@/lib/clipboard";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,6 +58,25 @@ export function CopyKeyButton({ token }: { token: string }) {
       {copied ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
     </Button>
   );
+}
+
+/** Deletes a key, and tells when it is still there. `deleting` is the key that is being deleted. */
+export function useRemoveKey() {
+  const t = useTranslations("keys");
+  const { mutateAsync } = useDeleteKey();
+  const [deleting, setDeleting] = useState<string | null>(null);
+
+  async function remove(token: string) {
+    setDeleting(token);
+    try {
+      await mutateAsync(token);
+    } catch (error) {
+      toast.error(t("deleteFailed"), { description: error instanceof Error ? error.message : undefined });
+    } finally {
+      setDeleting((now) => (now === token ? null : now));
+    }
+  }
+  return { remove, deleting };
 }
 
 export function DeleteKeyDialog({

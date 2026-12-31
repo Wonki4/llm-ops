@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 
 import { useLlmdStacks, useDeleteLlmdStack, useK8sClusterSettings, useLlmdReleases, useLlmdFeatureSets } from "@/hooks/use-api";
 import type { LlmdStackSummary } from "@/types";
+import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
@@ -99,10 +100,8 @@ function LlmdStacks() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-medium truncate">{s.name}</span>
-                    <Badge variant="secondary">{t("syncLabel")}: {s.sync_status}</Badge>
-                    <Badge variant={s.health_status === "Healthy" ? "default" : "secondary"}>
-                      {t("healthLabel")}: {s.health_status}
-                    </Badge>
+                    <SyncBadge label={t("syncLabel")} status={s.sync_status} />
+                    <HealthBadge label={t("healthLabel")} status={s.health_status} />
                   </div>
                   <div className="text-xs text-muted-foreground mt-0.5 space-x-2 font-mono">
                     <span>→ {s.target_model_name}</span><span>{clusterName(s.cluster_id)} / {s.namespace}</span>
@@ -113,7 +112,7 @@ function LlmdStacks() {
                       <Badge key={f} variant="outline">{featureLabel(f)}</Badge>
                     ))}
                   </div>
-                  {s.status_message && <p className="text-xs text-muted-foreground mt-1">{s.status_message}</p>}
+                  {s.status_message && <RouterMessage health={s.health_status} sync={s.sync_status} className="mt-1 text-xs">{s.status_message}</RouterMessage>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <Button
