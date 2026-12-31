@@ -77,7 +77,7 @@ def dollars(nanos: int | None) -> float | None:
     return None if nanos is None else nanos / DOLLAR
 
 
-async def raises(db: AsyncSession, team_id: str | None = None) -> dict[Subject, int]:
+async def raises(db: AsyncSession, team_id: str | None = None, user_id: str | None = None) -> dict[Subject, int]:
     """The members whose budget over all models is raised for a time, with the raised amount.
 
     A raise only lifts a budget: nobody gets one through it, and a higher one stays.
@@ -89,6 +89,8 @@ async def raises(db: AsyncSession, team_id: str | None = None) -> dict[Subject, 
     ]
     if team_id is not None:
         where.append(Boost.team_id == team_id)
+    if user_id is not None:
+        where.append(Boost.user_id == user_id)
     rows = await db.execute(select(Boost.team_id, Boost.user_id, Boost.boost_max_budget).where(*where))
     return {Subject("team_user", team, user): round(amount * DOLLAR) for team, user, amount in rows}
 

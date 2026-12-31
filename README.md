@@ -260,6 +260,7 @@ litellm-ops/
 | Method | Path | 설명 |
 |--------|------|------|
 | GET | `/api/teams` | 내 팀 목록 |
+| GET | `/api/teams/budgets` | 내 팀마다 팀 전체와 내가 쓴 금액, 예산, 내 키 개수 |
 | GET | `/api/teams/discover` | 전체 팀 탐색 |
 | GET | `/api/teams/{id}` | 팀 상세 (키, 모델, 멤버십) |
 | GET | `/api/teams/{id}/members` | 멤버 목록 (페이지네이션) |

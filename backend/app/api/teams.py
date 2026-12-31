@@ -30,6 +30,7 @@ from app.services.member_budget_boost import (
 from app.services.model_budgets import Subject
 from app.services.subject_limits import change_member_budget as set_member_budget
 from app.services.subject_limits import follow_rate, rates_of_keys
+from app.services.team_budgets import budgets_in_teams
 from app.services.team_membership import remove_member_from_team
 from app.services.usage_breakdown import key_directory, nest_by_key, usage_by_key_and_model
 
@@ -231,6 +232,17 @@ async def list_my_teams(
         t["unified_access_groups"] = unified.get(t["team_id"], [])
 
     return {"teams": teams}
+
+
+@router.get("/budgets")
+async def list_my_team_budgets(
+    user: CustomUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    litellm_db: AsyncSession = Depends(get_litellm_db),
+) -> dict:
+    """What each team of ``list_my_teams`` spent and the user in it, with the budgets, and how many keys they have."""
+    hidden = set() if user.global_role == GlobalRole.SUPER_USER else (await _get_hidden_team_settings(db))[1]
+    return {"teams": await budgets_in_teams(db, litellm_db, user.litellm_user_id or user.user_id, hidden)}
 
 
 @router.get("/discover")

@@ -12,7 +12,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 from sqlalchemy import text
@@ -214,6 +214,69 @@ async def _members(litellm_db: AsyncSession, team_id: str, user_ids: list[str], 
             duration=row.budget_duration if own else None,
             resets_at=row.budget_reset_at if own else None,
         )
+    return found
+
+
+class InTeam(NamedTuple):
+    """A team of a person: what applies to it and to them in it, and how many keys of it they have."""
+
+    team_id: str
+    team: Totals
+    member: Totals
+    keys: int
+
+
+async def teams_of_person(litellm_db: AsyncSession, user_id: str) -> list[InTeam]:
+    """The budgets in all their teams, in one question. Models, TPM and RPM are left out."""
+    rows = await litellm_db.execute(
+        text(
+            """
+            SELECT t.team_id, t.max_budget, t.spend, t.budget_duration, t.budget_reset_at,
+                   m.spend AS my_spend, m.budget_id IS DISTINCT FROM t.metadata->>'team_member_budget_id' AS is_own,
+                   o.budget_id AS own_id, o.max_budget AS own_budget,
+                   o.budget_duration AS own_duration, o.budget_reset_at AS own_reset_at,
+                   e.max_budget AS each_budget, e.budget_duration AS each_duration, e.budget_reset_at AS each_reset_at,
+                   coalesce(k.keys, 0) AS keys
+            FROM "LiteLLM_UserTable" u
+            JOIN "LiteLLM_TeamTable" t ON t.team_id = ANY(u.teams)
+            LEFT JOIN "LiteLLM_TeamMembership" m ON m.team_id = t.team_id AND m.user_id = u.user_id
+            LEFT JOIN "LiteLLM_BudgetTable" o ON o.budget_id = m.budget_id
+            LEFT JOIN "LiteLLM_BudgetTable" e ON e.budget_id = t.metadata->>'team_member_budget_id'
+            LEFT JOIN (
+                SELECT team_id, count(*) AS keys FROM "LiteLLM_VerificationToken" WHERE user_id = :user GROUP BY team_id
+            ) k ON k.team_id = t.team_id
+            WHERE u.user_id = :user
+            """
+        ),
+        {"user": user_id},
+    )
+    found = []
+    for row in rows:
+        own = row.own_id is not None and row.is_own
+        each = Totals(
+            name=row.team_id,
+            budget=limit_or_none(row.each_budget, NO_BUDGET),
+            duration=row.each_duration,
+            resets_at=row.each_reset_at,
+        )
+        member = Totals(
+            name=user_id,
+            budget=limit_or_none(row.own_budget, NO_BUDGET) if own else None,
+            spent=row.my_spend or 0.0,
+            own=own,
+            unlimited=own and row.own_budget is not None and row.own_budget >= NO_BUDGET,
+            common=each,
+            duration=row.own_duration if own else None,
+            resets_at=row.own_reset_at if own else None,
+        )
+        team = Totals(
+            name=row.team_id,
+            budget=row.max_budget,
+            spent=row.spend or 0.0,
+            duration=row.budget_duration,
+            resets_at=row.budget_reset_at,
+        )
+        found.append(InTeam(row.team_id, team, member, row.keys))
     return found
 
 
