@@ -13,7 +13,7 @@ import { oldBudget } from "@/lib/model-budgets";
 import { countModels, usableFirst } from "@/lib/model-rows";
 import { expandPersonalScope } from "@/lib/personal-access";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
-import { CopyKeyButton, DeleteKeyDialog, maskKey, useRemoveKey } from "@/components/key-actions";
+import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
 import { ModelTable } from "@/components/model-table";
@@ -208,7 +208,6 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
   const t = useTranslations("personal");
   const tb = useTranslations("modelBudgets");
   const localeTag = useLocaleTag();
-  const { remove, deleting } = useRemoveKey();
   const limitsOf = useKeyLimits();
   const rows = keys.map((key) => {
     const limits = limitsOf(key);
@@ -283,7 +282,7 @@ function KeysTab({ keys, canCreate }: { keys: ApiKey[]; canCreate: boolean }) {
                       {formatDay(key.created_at, localeTag)}
                     </TableCell>
                     <TableCell>
-                      <DeleteKeyDialog keyItem={key} onDelete={remove} isDeleting={deleting === key.token} />
+                      <DeleteKeyButton apiKey={key} />
                     </TableCell>
                   </TableRow>
                   <KeyLimitsRow limits={limits} colSpan={7} />

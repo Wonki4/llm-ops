@@ -10,6 +10,7 @@ import {
   type ExternalServing,
 } from "@/hooks/use-api";
 import type { ModelDeployment } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { DeploymentStatusBadge, ToneBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,13 +31,11 @@ function UnregisterRowButton({ row }: { row: RegistrationRow }) {
   const t = useTranslations("portalModels");
   const unregisterDeployment = useUnregisterDeployment(row.id);
   const unregisterExternal = useUnregisterExternalServing();
+  const ask = useAsk();
   return <Button
     variant="outline" size="sm" disabled={unregisterDeployment.isPending || unregisterExternal.isPending}
-    onClick={() => {
-      if (!window.confirm(t(row.state === "unknown" ? "unregisterUnknownConfirm" : "unregisterConfirm", { name: row.callName }))) return;
-      if (row.kind === "deployment") unregisterDeployment.mutate(undefined, { onError: showError });
-      else unregisterExternal.mutate(row.id, { onError: showError });
-    }}
+    onClick={() => ask("unregisterOrphan", { name: row.callName, checked: row.state === "unknown" ? "no" : "yes" }, () =>
+      row.kind === "deployment" ? unregisterDeployment.mutateAsync() : unregisterExternal.mutateAsync(row.id))}
   >{t("unregisterServing")}</Button>;
 }
 
@@ -51,6 +50,7 @@ export function ModelServingRegistrations({ modelName }: { modelName: string }) 
   const deployments = useModelDeployments();
   const externals = useExternalServings();
   const unregister = useUnregisterExternalServing();
+  const ask = useAsk();
   const deps = (deployments.data ?? []).filter(d => registrable(d) && callName(d) === modelName);
   const servings = (externals.data?.servings ?? []).filter(s => s.registration?.model_name === modelName);
   const orphans = orphanRows(
@@ -78,10 +78,7 @@ export function ModelServingRegistrations({ modelName }: { modelName: string }) 
       <span className="font-mono text-xs text-muted-foreground">{place(s.cluster_name, s.namespace)}</span>
       <Button
         className="ml-auto" variant="outline" size="sm" disabled={unregister.isPending}
-        onClick={() => {
-          if (!window.confirm(t("unregisterConfirm", { name: s.deployment_name }))) return;
-          unregister.mutate(s.registration!.id, { onError: showError });
-        }}
+        onClick={() => ask("unregisterServing", { name: s.deployment_name }, () => unregister.mutateAsync(s.registration!.id))}
       >{t("unregisterServing")}</Button>
     </div>)}
     {orphans.map(row => <div key={`${row.kind}/${row.id}`} className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm">

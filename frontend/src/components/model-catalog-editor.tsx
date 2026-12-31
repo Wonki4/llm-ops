@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useCreateCatalogEntry, useUpdateCatalogEntry, useDeleteCatalogEntry } from "@/hooks/use-api";
+import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ModelWithCatalog, ModelStatus } from "@/types";
@@ -12,6 +13,7 @@ const statuses: ModelStatus[] = ["testing", "prerelease", "lts", "deprecating", 
 export function ModelCatalogEditor({model}: {model: ModelWithCatalog}) {
   const t = useTranslations("portalModels");
   const statusLabel = useTranslations("modelStatus");
+  const ask = useAsk();
   const c = model.catalog;
   const [name, setName] = useState(c?.display_name || model.model_name);
   const [description, setDescription] = useState(c?.description || "");
@@ -38,7 +40,7 @@ export function ModelCatalogEditor({model}: {model: ModelWithCatalog}) {
     <label className="flex items-center gap-2"><input type="checkbox" checked={visible} onChange={e => setVisible(e.target.checked)} />{t("visible")}</label>
     <fieldset className="grid gap-2"><legend className="mb-2 font-medium">{t("schedule")}</legend>{statuses.map(s => <label key={s} className="flex items-center justify-between gap-3">{statusLabel(s)}<Input className="w-48" type="date" value={schedule[s] || ""} onChange={e => setSchedule({...schedule, [s]:e.target.value})} /></label>)}</fieldset>
     <div className="flex gap-3"><Button disabled={busy || !name.trim()} onClick={save}>{t("save")}</Button>
-      {c && <Button variant="destructive" disabled={busy} onClick={async () => { if (confirm(t("removeCatalogConfirm"))) { try {await remove.mutateAsync(c.id); toast.success(t("saved"));} catch(e) {toast.error((e as Error).message);} } }}>{t("removeCatalog")}</Button>}
+      {c && <Button variant="destructive" disabled={busy} onClick={() => ask("deleteCatalog", {name: c.display_name}, async () => { await remove.mutateAsync(c.id); toast.success(t("catalogRemoved")); })}>{t("removeCatalog")}</Button>}
     </div>
   </div>;
 }

@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 import { Layers, Lock, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useAsk } from "@/components/confirm-dialog";
 import { GroupModelsDialog } from "@/components/access-group-dialogs";
 import { AccessGroupList } from "@/components/access-group-list";
 import { AccessGroupUsers } from "@/components/access-group-users";
@@ -77,6 +78,7 @@ function GroupDetail({ group, models, onDeleted }: { group: AccessGroup; models:
   const params = useSearchParams();
   const [tab] = usePageTab(TABS, "models");
   const del = useDeleteAccessGroup();
+  const ask = useAsk();
   const [editing, setEditing] = useState(false);
   const href = (id: string) => {
     const q = new URLSearchParams(params.toString());
@@ -86,14 +88,10 @@ function GroupDetail({ group, models, onDeleted }: { group: AccessGroup; models:
   };
 
   function deleteGroup() {
-    const question = t("deleteConfirm", { name: group.name, users: group.user_count });
-    if (!window.confirm(group.has_limits ? `${question} ${t("deleteLimitsToo")}` : question)) return;
-    del.mutate(group.name, {
-      onSuccess: (r) => {
-        toast.success(t("deleted", { name: group.name, users: r.revoked_users }));
-        onDeleted();
-      },
-      onError: (e) => toast.error(e instanceof Error ? e.message : t("deleteFailed")),
+    ask("deleteGroup", { name: group.name, users: group.user_count, limits: group.has_limits ? "yes" : "no" }, async () => {
+      const { revoked_users } = await del.mutateAsync(group.name);
+      toast.success(t("deleted", { name: group.name, users: revoked_users }));
+      onDeleted();
     });
   }
 

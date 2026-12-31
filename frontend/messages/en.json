@@ -350,8 +350,190 @@
     "registrationRegistered": "Registered",
     "registerDeployment": "Register in LiteLLM",
     "cancelRegistration": "Cancel request",
-    "unregisterDeployment": "Unregister",
-    "unregisterConfirm": "Unregister {name} from LiteLLM?"
+    "unregisterDeployment": "Unregister"
+  },
+  "ask": {
+    "forGood": "This cannot be undone.",
+    "deleteStorage": {
+      "title": "Delete the storage “{name}”?",
+      "line1": "Its bindings are deleted too.",
+      "line2": "The files on the volumes stay.",
+      "action": "Delete storage"
+    },
+    "deleteBinding": {
+      "title": "Delete this binding?",
+      "line1": "{count, plural, =0 {} one {# running deployment uses this binding: {names}} other {# running deployments use this binding: {names}}}",
+      "line2": "{count, plural, =0 {} other {What runs now keeps running, but redeploying will fail.}}",
+      "line3": "The files on the volume stay.",
+      "action": "Delete binding"
+    },
+    "deleteStack": {
+      "title": "Delete the stack “{name}”?",
+      "line1": "ArgoCD removes the pods and K8s resources of this stack.",
+      "line2": "Requests to the address of this stack will fail.",
+      "action": "Delete stack"
+    },
+    "deleteCluster": {
+      "title": "Delete the cluster “{name}”?",
+      "line1": "Only its registration in the portal is deleted. What runs in the cluster stays.",
+      "line2": "Its GPU profiles, its storage bindings and the serving access of teams are deleted too.",
+      "line3": "It is not deleted while deployments, stacks, benchmarks or validations of it are left.",
+      "action": "Delete cluster"
+    },
+    "deleteGpuProfile": {
+      "title": "Delete the GPU profile “{name}”?",
+      "line1": "Existing deployments keep their placement.",
+      "action": "Delete profile"
+    },
+    "deleteRecipe": {
+      "title": "Delete the recipe “{name}”?",
+      "line1": "Deployments made from this recipe keep running.",
+      "action": "Delete recipe"
+    },
+    "deleteBenchmark": {
+      "title": "Delete the benchmark “{name}”?",
+      "line1": "Its results are deleted.",
+      "line2": "Its K8s Job and the serving started for it are deleted too.",
+      "action": "Delete benchmark"
+    },
+    "cancelBenchmark": {
+      "title": "Cancel this benchmark?",
+      "line1": "Its K8s Job and the serving started for it are deleted.",
+      "action": "Cancel benchmark",
+      "stay": "Keep running"
+    },
+    "importLiveChanges": {
+      "title": "Import the values changed in the cluster?",
+      "line1": "This changes only this deployment, not its recipe.",
+      "line2": "Pods do not restart.",
+      "action": "Import"
+    },
+    "discardLiveChanges": {
+      "title": "Restore the portal's values?",
+      "line1": "The values changed in the cluster are lost.",
+      "line2": "Pods restart.",
+      "action": "Restore portal values"
+    },
+    "renameEntry": {
+      "title": "Change the name in LiteLLM?",
+      "line1": "New name: {name}",
+      "line2": "The current LiteLLM entry is removed now. The new name is registered once the deployment is Ready, usually within a minute.",
+      "line3": "Keys and teams that use the old name need updating.",
+      "line4": "Prices and access groups move to the new name.",
+      "line5": "Time-of-day prices stay with the old name. Set them again for the new one.",
+      "action": "Change name"
+    },
+    "registerAgain": {
+      "title": "Register in LiteLLM again?",
+      "line1": "A new entry with the current settings is created first, then the old one is removed.",
+      "line2": "Prices and access groups are kept.",
+      "action": "Register again"
+    },
+    "unregisterDeployment": {
+      "title": "Unregister “{name}” from LiteLLM?",
+      "line1": "Requests no longer reach this deployment.",
+      "line2": "Its pods keep running.",
+      "line3": "Prices and access groups are saved for the next registration.",
+      "action": "Unregister"
+    },
+    "unregisterServing": {
+      "title": "Unregister “{name}” from LiteLLM?",
+      "line1": "Requests no longer reach this serving.",
+      "line2": "Its pods keep running.",
+      "action": "Unregister"
+    },
+    "unregisterOrphan": {
+      "title": "Unregister “{name}” from LiteLLM?",
+      "line1": "{checked, select, yes {The serving of this registration is already gone.} other {The cluster could not be checked, so the serving may still be running.}}",
+      "line2": "Requests no longer go through this registration.",
+      "action": "Unregister"
+    },
+    "deleteConnection": {
+      "title": "Delete this connection?",
+      "line1": "Connection ID: {id}",
+      "line2": "Requests no longer go through this connection.",
+      "line3": "Kubernetes deployments and other connections stay.",
+      "action": "Delete connection"
+    },
+    "deleteCatalog": {
+      "title": "Delete the catalog entry “{name}”?",
+      "line1": "Its display name, description, stage and the history of its stages are deleted.",
+      "line2": "LiteLLM connections stay.",
+      "action": "Delete catalog entry"
+    },
+    "deletePriceRule": {
+      "title": "Delete this time-of-day price?",
+      "line1": "{when}",
+      "line2": "The base prices, or those of another rule, apply at this time.",
+      "action": "Delete rule"
+    },
+    "removeInputRule": {
+      "title": "Remove the rule of “{model}”?",
+      "line1": "A call to this model is then answered by this model, whatever its input is.",
+      "action": "Remove rule"
+    },
+    "deleteBudget": {
+      "title": "Delete this budget?",
+      "line1": "Budget ID: {id}",
+      "action": "Delete budget"
+    },
+    "deleteBudgets": {
+      "title": "Delete {count, plural, one {# selected budget} other {# selected budgets}}?",
+      "line1": "Budgets with linked items are skipped.",
+      "action": "Delete budgets"
+    },
+    "deleteUnusedBudgets": {
+      "title": "Delete {count, plural, one {# unlinked budget} other {all # unlinked budgets}}?",
+      "line1": "Only budgets that nothing is linked to are deleted.",
+      "line2": "This may take a while when there are many.",
+      "action": "Delete all"
+    },
+    "endRaise": {
+      "title": "End the raise?",
+      "line1": "The budget is {budget} again from now on.",
+      "action": "Cancel raise",
+      "stay": "Keep it"
+    },
+    "endBoost": {
+      "title": "End the boost of {user}?",
+      "line1": "The budget without the boost applies again from now on.",
+      "action": "Cancel boost",
+      "stay": "Keep it"
+    },
+    "deleteGroup": {
+      "title": "Delete the group “{name}”?",
+      "line1": "It is removed from its models.",
+      "line2": "{users, plural, =0 {} one {It is removed from the personal-key access of # person.} other {It is removed from the personal-key access of # people.}}",
+      "line3": "{limits, select, yes {Its budgets and limits are deleted too.} other {}}",
+      "action": "Delete group"
+    },
+    "removeFromGroup": {
+      "title": "Remove {user} from the group “{group}”?",
+      "line1": "With no other access left, their personal keys can call no model.",
+      "action": "Remove from group"
+    },
+    "removeMember": {
+      "title": "Remove {user} from the team “{team}”?",
+      "line1": "All of their keys in this team are deleted and stop working.",
+      "line2": "Their budgets and limits in this team are deleted too.",
+      "line3": "Their keys do not come back if they are added again.",
+      "action": "Remove member"
+    },
+    "deleteKey": {
+      "title": "Delete the key “{name}”?",
+      "line1": "Calls with this key will fail.",
+      "action": "Delete key"
+    },
+    "deleteAnnouncement": {
+      "title": "Delete the announcement “{title}”?",
+      "action": "Delete announcement"
+    },
+    "discardEdit": {
+      "title": "Discard what you wrote?",
+      "line1": "What you have not saved is lost.",
+      "action": "Discard",
+      "stay": "Keep editing"
+    }
   },
   "leaveGuard": {
     "title": "You have unsaved changes",
@@ -486,9 +668,6 @@
     "copyTitle": "Copy key",
     "copySuccess": "Key copied to clipboard.",
     "copyError": "Failed to copy key",
-    "deleteTitle": "Delete Key",
-    "deleteDescription": "key will be permanently deleted. This action cannot be undone.",
-    "deleteFailed": "The key was not deleted.",
     "successTitle": "API Key Created",
     "successDescription": "You can view and copy this key anytime from the My Keys tab.",
     "back": "Go back",
@@ -1070,16 +1249,12 @@
       "invalidOutputCost": "Output cost must be 0 or greater.",
       "invalidCacheReadCost": "Cache read cost must be 0 or greater."
     },
-    "confirm": {
-      "deleteRule": "Delete this rule?"
-    },
     "toast": {
       "ruleSaved": "Rule saved.",
       "ruleAdded": "Rule added.",
       "ruleDeleted": "Rule deleted.",
       "saveFailed": "Save failed",
-      "addFailed": "Add failed",
-      "deleteFailed": "Delete failed"
+      "addFailed": "Add failed"
     },
     "mon": "Mon",
     "tue": "Tue",
@@ -1104,8 +1279,6 @@
     "countUnit": "{count}",
     "unlimited": "Unlimited",
     "loading": "Loading...",
-    "deleteOrphansConfirm": "Delete all {count} unlinked budgets?\nThis may take a while for large datasets.",
-    "deleteOrphansStarting": "Starting deletion of unlinked budgets. Please wait...",
     "deleteOrphansSuccess": "{count} unlinked budgets deleted.",
     "deletingWithWait": "Deleting... (this may take a while)",
     "batchDelete": "Bulk Delete ({count})",
@@ -1114,7 +1287,6 @@
     "orphansOnly": "Unlinked only",
     "reset": "Reset",
     "selectedCount": "{count} selected",
-    "deleteBatchConfirm": "Delete {count} selected budgets?\nBudgets with linked items will be skipped.",
     "deleteBatchSuccess": "{deleted} deleted{skipped, plural, =0 {} other { ({skipped} skipped due to links)}}",
     "deleting": "Deleting...",
     "deleteSelected": "Delete Selected",
@@ -1128,7 +1300,6 @@
     "colOrgs": "Orgs",
     "colCreatedAt": "Created",
     "deleteLinkedError": "Cannot delete — this budget has {count} linked items.",
-    "deleteConfirm": "Delete budget {id}...?",
     "deleteSuccess": "Budget deleted.",
     "pagination": "{start}–{end} of {total}",
     "perPage": "{size} / page",
@@ -1244,13 +1415,13 @@
     "backToList": "Deployments",
     "notFound": "Deployment not found.",
     "deleteButton": "Delete",
-    "deleteTitle": "Delete the deployment \"{name}\"?",
+    "deleteTitle": "Delete the deployment “{name}”?",
+    "deleteAction": "Delete deployment",
     "deleteLosesPods": "All of its pods stop and its K8s resources are removed.",
     "deleteLosesRegistration": "Its LiteLLM registration is removed too. Calls to <call></call> fail unless another server is registered under that name.",
     "deleteLosesRouter": "The router the portal created for it is removed too.",
-    "deleteForGood": "This cannot be undone.",
     "deleteType": "To delete it, type the name of the deployment.",
-    "stopTitle": "Set the desired replicas of \"{name}\" to 0?",
+    "stopTitle": "Set the desired replicas of “{name}” to 0?",
     "stopPods": "All of its pods stop. It answers no requests until you raise the replicas again.",
     "stopPool": "All pods of this pool stop. Requests may go unanswered until you raise the replicas again.",
     "stopRegistered": "The LiteLLM registration stays. Calls to <call></call> fail unless another server is registered under that name.",
@@ -1334,15 +1505,12 @@
     "litellmName": "LiteLLM model name",
     "litellmNameHint": "The name callers use in LiteLLM. Blank = the deployment model name. Deployments sharing a name are load-balanced by LiteLLM.",
     "litellmNameSave": "Save",
-    "litellmRenameConfirm": "Register this deployment in LiteLLM as \"{name}\"? The current LiteLLM entry is removed now and the new name is registered once the deployment is Ready again (usually within a minute). Keys and teams that reference the old name need updating. Its prices and access groups move to the new name. Time-of-day prices stay with the old name, so set them again for the new one.",
     "litellmRenameSuccess": "Saved. The new name is registered when the deployment is Ready.",
     "litellmServedAs": "LiteLLM sends the server",
     "litellmRegister": "Register in LiteLLM",
     "litellmUnregister": "Unregister",
-    "litellmUnregisterConfirm": "Unregister {name} from LiteLLM? Requests will no longer reach this deployment. Its prices and access groups are saved for the next registration.",
     "litellmUnregisterSuccess": "Unregistered.",
     "litellmReregister": "Re-register in LiteLLM",
-    "litellmReregisterConfirm": "Register this deployment in LiteLLM again with its current settings? A new entry is created first, then the old one is removed. Its prices and access groups are kept.",
     "litellmReregisterSuccess": "Re-registered in LiteLLM.",
     "litellmRenameSaved": "Saved. This name is used when the deployment is registered.",
     "litellmReregisterNeedsReady": "Only a Ready deployment can be registered.",
@@ -1378,9 +1546,7 @@
     "liveChangesKind_removed": "Removed",
     "liveChangesKind_others": "Other arguments",
     "liveChangesImport": "Import",
-    "liveChangesImportConfirm": "This changes only this deployment, not its recipe. Pods do not restart.",
     "liveChangesDiscard": "Restore portal values",
-    "liveChangesDiscardConfirm": "This replaces the cluster's values with the portal's. Pods restart.",
     "liveChangesImported": "Imported",
     "liveChangesDiscarded": "Portal values restored",
     "liveChangesReapplyBlocked": "This deployment was changed in the cluster. Import or discard those changes on its detail page first."
@@ -1434,7 +1600,6 @@
     "keyLimitsUpdated": "Key limits updated.",
     "updateFailed": "Update failed",
     "removedFromTeam": "Removed from team.",
-    "removeFromTeamFailed": "Remove from team failed",
     "selectTeamError": "Please select a team.",
     "addedToTeam": "Added to team.",
     "addToTeamFailed": "Add to team failed",
@@ -1445,10 +1610,6 @@
     "noAvailableTeams": "No available teams.",
     "roleLabel": "Role",
     "addButton": "Add",
-    "forceRemoveTitle": "Force Remove from Team",
-    "forceRemoveDescriptionPre": "will be removed from",
-    "forceRemoveDescriptionPost": "team. This action cannot be undone.",
-    "forceRemoveButton": "Remove",
     "colPersonal": "Personal keys",
     "personalAccessCard": "Personal-key access",
     "personalAccessDescription": "The models this user can call with personal keys, which belong to no team.",
@@ -1616,9 +1777,7 @@
       "kubeconfigRequired": "Please enter a kubeconfig.",
       "createSuccess": "Cluster added.",
       "updateSuccess": "Cluster updated.",
-      "deleteConfirm": "Delete cluster ''{name}''?",
       "deleteSuccess": "Cluster deleted.",
-      "deleteFailed": "Delete failed",
       "saveFailed": "Save failed",
       "save": "Save",
       "cancel": "Cancel",
@@ -1640,10 +1799,7 @@
     "createFail": "Failed to create",
     "updateSuccess": "Announcement updated.",
     "updateFail": "Failed to update",
-    "confirmDelete": "Delete announcement \"{title}\"?",
     "deleteSuccess": "Deleted.",
-    "deleteFail": "Failed to delete",
-    "confirmDiscardEdit": "You have unsaved changes. Discard and navigate away?",
     "confirmPublishTitle": "Featured announcements must be published",
     "confirmPublishDesc": "An unpublished announcement cannot be set as featured. Switch to published and save?",
     "publishAndSave": "Publish and save",
@@ -1776,9 +1932,7 @@
     "colCost": "Cost",
     "demoteToMember": "Change to member",
     "promoteToAdmin": "Change to admin",
-    "confirmRemoveMember": "Remove {userId} from the team?",
     "removeMemberSuccess": "{userId} has been removed.",
-    "removeMemberFail": "Failed to remove",
     "actionChange": "Change",
     "actionSet": "Set",
     "actionEdit": "Edit",
@@ -1807,7 +1961,6 @@
     "boostFail": "Failed to start the boost.",
     "boostCancelBtn": "Cancel boost",
     "boostCancelSuccess": "Boost cancelled and budget restored.",
-    "boostCancelFail": "Failed to cancel the boost.",
     "boostActiveBadge": "Boosted until {date}",
     "boostUnlimitedDisabled": "Set a budget for this member before boosting.",
     "boostHistoryTitle": "Budget boost history",
@@ -1841,8 +1994,6 @@
     "currentRpm": "Current RPM",
     "keyLimitsSuccess": "Key limits updated.",
     "keyLimitsFail": "Failed to update key limits",
-    "deleteKeyTitle": "Delete key",
-    "deleteKeyDesc": "key will be deleted. This action cannot be undone.",
     "copyKey": "Copy key",
     "keyCopied": "Key copied to clipboard.",
     "keyCopyFail": "Failed to copy key",
@@ -2038,12 +2189,10 @@
     "editTitle": "Edit llm-d stack",
     "save": "Save",
     "cancel": "Cancel",
-    "deleteConfirm": "Delete stack \"{name}\"? ArgoCD will prune its workloads.",
     "createSuccess": "Stack created",
     "updateSuccess": "Stack updated",
     "deleteSuccess": "Stack deleted",
     "saveFailed": "Save failed",
-    "deleteFailed": "Delete failed",
     "nameModelRequired": "Name, model and served name are required",
     "notFound": "Stack not found.",
     "editButton": "Edit",
@@ -2171,14 +2320,10 @@
     "error": "Error",
     "pendingResult": "Waiting for the runner to finish...",
     "cancel": "Cancel run",
-    "confirmCancel": "Cancel this benchmark run? The K8s Job will be deleted.",
     "cancelSuccess": "Benchmark cancelled.",
-    "cancelFail": "Failed to cancel benchmark",
     "delete": "Delete",
     "deleteAction": "Delete run",
-    "confirmDelete": "Delete benchmark run \"{name}\"? Its K8s Job and any ephemeral serving will be removed.",
     "deleteSuccess": "Benchmark run deleted",
-    "deleteFail": "Failed to delete the benchmark run",
     "serving": "Serving config",
     "note": "Note",
     "modelLibrary": "Runs by model",
@@ -2471,7 +2616,6 @@
     "edit": "Edit",
     "delete": "Delete",
     "deploy": "Deploy",
-    "deleteConfirm": "Delete recipe \"{name}\"?",
     "createTitle": "New recipe",
     "editTitle": "Edit recipe",
     "saveError": "Failed to save recipe",
@@ -2917,9 +3061,7 @@
     "requiredError": "Name and label value are required",
     "createSuccess": "Profile created",
     "updateSuccess": "Profile saved",
-    "deleteConfirm": "Delete GPU profile \"{name}\"? Deployments keep their resolved placement.",
     "deleteSuccess": "Profile deleted",
-    "deleteFailed": "Delete failed",
     "saveFailed": "Save failed",
     "save": "Save",
     "cancel": "Cancel"
@@ -2983,7 +3125,6 @@
     "edit": "Edit",
     "saved": "Saved.",
     "saveError": "Could not save.",
-    "deleteConfirm": "Delete storage '{name}'?",
     "inUse": "In use, so it cannot be deleted. Remove it from recipes, deployments and the cluster benchmark settings first.",
     "bindings": "Bindings",
     "bindingsHint": "On deploy, the binding matching the exact (cluster, namespace) wins; otherwise the namespace-wide (*) binding is used.",
@@ -3014,8 +3155,6 @@
     "nfsPath": "Export path",
     "subPath": "Sub path (optional)",
     "subPathHint": "Relative sub-directory inside the storage",
-    "deleteBindingConfirm": "Delete this binding?",
-    "deleteBindingAffected": "{count} running deployment(s) use this binding ({names}). They keep running, but redeploying will fail. Delete anyway?",
     "usage": "Usage",
     "usageRecipes": "Recipes",
     "usageDeployments": "Deployments",
@@ -3062,9 +3201,7 @@
     "configModelHint": "Only in config.yaml: its groups cannot be changed here.",
     "personalOnlyNote": "Model access groups assigned to teams and individual users.",
     "deleteGroup": "Delete group",
-    "deleteConfirm": "Delete the group “{name}”? It is removed from its models and from the personal-key access of {users, plural, one {# person} other {# people}}.",
     "deleted": "Deleted “{name}” and took it from {users, plural, one {# person} other {# people}}",
-    "deleteFailed": "Could not delete the group",
     "modelsSection": "Models ({count})",
     "editModels": "Edit models",
     "usersSection": "Users with access ({count, number})",
@@ -3077,7 +3214,6 @@
     "allAccessHint": "Already has every model, so this group changes nothing. If all access is revoked, the group stays.",
     "personalKeys": "{count} personal keys",
     "remove": "Remove",
-    "removeConfirm": "Remove the group “{name}” from {user}? With nothing left, their personal keys can call no model.",
     "removed": "Removed the group from {user}",
     "removeFailed": "Could not remove the group",
     "createTitle": "New model access group",
@@ -3121,7 +3257,6 @@
     "defaultBadge": "Default",
     "defaultBadgeHint": "Everyone gets this group.",
     "defaultNote": "Everyone gets this group, so it cannot be deleted. Choose another one in the <link>default assignment policy</link> first.",
-    "deleteLimitsToo": "Its budgets and limits are deleted too.",
     "lostModels": "LiteLLM has no models of this group any more. Add models again or delete the group.",
     "andMore": "and {count, number} more",
     "removeMany": "Remove many",
@@ -3406,7 +3541,6 @@
     "externalServing": "External serving",
     "portalDeployment": "Portal deployment",
     "unregisterServing": "Unregister",
-    "unregisterConfirm": "Remove the LiteLLM registration of {name}?",
     "unregisteredServings": "Cluster servings not registered in LiteLLM",
     "unregisteredServingsHint": "Cluster servings not registered in LiteLLM yet. Press Register to choose the call name.",
     "servingName": "Serving",
@@ -3425,7 +3559,6 @@
     "stateMissing": "No serving",
     "stateNotFound": "Not in the cluster",
     "stateUnknown": "Could not check",
-    "unregisterUnknownConfirm": "The cluster could not be checked, so the serving may still be running. Unregister {name} from LiteLLM?",
     "deploymentRegisterTitle": "Register in LiteLLM",
     "deploymentRegisterDesc": "Registers the deployment {name} in LiteLLM. You can change the call name.",
     "deploymentRegisterName": "Call name",
@@ -3467,7 +3600,7 @@
     "visible": "Show in catalog",
     "schedule": "Release & retirement schedule",
     "removeCatalog": "Delete catalog entry",
-    "removeCatalogConfirm": "Delete catalog documentation? LiteLLM connections will be retained.",
+    "catalogRemoved": "Catalog entry deleted.",
     "connectionId": "Connection ID",
     "provider": "Provider",
     "upstream": "Upstream model",
@@ -3488,7 +3621,6 @@
     "newConnection": "Add external connection",
     "editConnection": "Edit connection",
     "deleteConnection": "Delete connection",
-    "deleteConnectionConfirm": "Delete connection {id}? Kubernetes workloads and other connections are preserved.",
     "readOnly": "Read only",
     "actions": "Actions",
     "credentialHint": "Existing credentials are never displayed. Blank keys and unspecified settings are preserved. Manage base pricing in LiteLLM.",
@@ -3869,7 +4001,6 @@
     "raiseMore": "Enter more than {budget}.",
     "raiseSaved": "Budget raised for this period.",
     "endRaise": "Cancel raise",
-    "endRaiseConfirm": "{budget} applies again right away. Cancel the raise?",
     "raiseEnded": "Raise cancelled."
   },
   "peopleLimits": {
@@ -4049,7 +4180,6 @@
     "saveAnyway": "Save anyway",
     "cancel": "Cancel",
     "remove": "Remove the rule",
-    "removeConfirm": "Remove the rule? A call to {model} will then be answered by this model, whatever its input is.",
     "saved": "Saved. The gateway follows it within a minute.",
     "removed": "The rule is removed. The gateway follows within a minute.",
     "savedBy": "Saved by {user}, {time}",

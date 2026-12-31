@@ -10,6 +10,7 @@ import {
   useCreateGpuProfile, useDeleteGpuProfile, useGpuNodes, useGpuProfiles, useK8sClusters, useUpdateGpuProfile,
 } from "@/hooks/use-api";
 import type { GpuNodeGroup, GpuProfile, GpuProfileInput } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -72,6 +73,7 @@ export function GpuProfilesCard() {
   const createMut = useCreateGpuProfile(clusterId);
   const updateMut = useUpdateGpuProfile(clusterId);
   const deleteMut = useDeleteGpuProfile(clusterId);
+  const ask = useAsk();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<GpuProfile | null>(null);
@@ -104,10 +106,9 @@ export function GpuProfilesCard() {
     else createMut.mutate(body, opts);
   }
   function remove(p: GpuProfile) {
-    if (!window.confirm(t("deleteConfirm", { name: p.name }))) return;
-    deleteMut.mutate(p.id, {
-      onSuccess: () => toast.success(t("deleteSuccess")),
-      onError: (e) => toast.error(e instanceof Error ? e.message : t("deleteFailed")),
+    ask("deleteGpuProfile", { name: p.name }, async () => {
+      await deleteMut.mutateAsync(p.id);
+      toast.success(t("deleteSuccess"));
     });
   }
 

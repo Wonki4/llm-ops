@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 
 import { useLlmdStacks, useDeleteLlmdStack, useK8sClusterSettings, useLlmdReleases, useLlmdFeatureSets } from "@/hooks/use-api";
 import type { LlmdStackSummary } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,7 @@ function LlmdStacks() {
   const clusterName = useClusterName();
   const stacks = allStacks?.filter((s) => inScope(scope, s));
   const deleteMut = useDeleteLlmdStack();
+  const ask = useAsk();
 
   if (!settings.data) {
     return settings.isError ? <p role="alert">{settings.error.message}</p>
@@ -55,10 +57,9 @@ function LlmdStacks() {
   const handleDelete = (e: React.MouseEvent, s: LlmdStackSummary) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!window.confirm(t("deleteConfirm", { name: s.name }))) return;
-    deleteMut.mutate(s.id, {
-      onSuccess: () => toast.success(t("deleteSuccess")),
-      onError: (err) => toast.error(err instanceof Error ? err.message : t("deleteFailed")),
+    ask("deleteStack", { name: s.name }, async () => {
+      await deleteMut.mutateAsync(s.id);
+      toast.success(t("deleteSuccess"));
     });
   };
 

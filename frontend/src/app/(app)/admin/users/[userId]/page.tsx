@@ -1,5 +1,6 @@
 "use client";
 
+import { useAsk } from "@/components/confirm-dialog";
 import { ModelDemandPanel } from "@/components/model-demand";
 
 import { Suspense, use, useState } from "react";
@@ -97,9 +98,9 @@ function AdminUserDetailPage({
   const userId = decodeURIComponent(rawUserId);
   const { data, isLoading, error } = useAdminUserDetail(userId);
   const removeFromTeamMutation = useAdminRemoveUserFromTeam();
+  const ask = useAsk();
 
   const [editingKey, setEditingKey] = useState<AdminUserKey | null>(null);
-  const [removingTeam, setRemovingTeam] = useState<AdminUserTeam | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTeamId, setAssignTeamId] = useState("");
   const [assignRole, setAssignRole] = useState<"user" | "admin">("user");
@@ -107,20 +108,11 @@ function AdminUserDetailPage({
   const assignMutation = useAdminAssignUserToTeam();
   const { data: allTeams } = useDiscoverTeams();
 
-  const handleRemoveFromTeam = () => {
-    if (!removingTeam) return;
-    removeFromTeamMutation.mutate(
-      { userId, teamId: removingTeam.team_id },
-      {
-        onSuccess: () => {
-          toast.success(t("removedFromTeam"));
-          setRemovingTeam(null);
-        },
-        onError: (err) =>
-          toast.error(err instanceof Error ? err.message : t("removeFromTeamFailed")),
-      },
-    );
-  };
+  const removeFromTeam = (team: AdminUserTeam) =>
+    ask("removeMember", { user: userId, team: team.team_alias || team.team_id }, async () => {
+      await removeFromTeamMutation.mutateAsync({ userId, teamId: team.team_id });
+      toast.success(t("removedFromTeam"));
+    });
 
   const handleAssignToTeam = () => {
     if (!assignTeamId) {
@@ -285,7 +277,7 @@ function AdminUserDetailPage({
               <p className="text-sm text-muted-foreground">{t("noTeams")}</p>
             </div>
           ) : (
-            <UserTeams teams={teams} userId={user.litellm_user_id ?? user.user_id} onRemove={setRemovingTeam} />
+            <UserTeams teams={teams} userId={user.litellm_user_id ?? user.user_id} onRemove={removeFromTeam} />
           )}
         </TabsContent>
 
@@ -492,40 +484,6 @@ function AdminUserDetailPage({
                 <Loader2 className="size-4 mr-1 animate-spin" />
               )}
               {t("addButton")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={!!removingTeam}
-        onOpenChange={(open) => !open && setRemovingTeam(null)}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("forceRemoveTitle")}</DialogTitle>
-            <DialogDescription>
-              <span className="font-medium">{user.user_id}</span>
-              {" "}{t("forceRemoveDescriptionPre")}{" "}
-              <span className="font-medium">
-                {removingTeam?.team_alias || removingTeam?.team_id}
-              </span>
-              {" "}{t("forceRemoveDescriptionPost")}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">{tc("cancel")}</Button>
-            </DialogClose>
-            <Button
-              variant="destructive"
-              onClick={handleRemoveFromTeam}
-              disabled={removeFromTeamMutation.isPending}
-            >
-              {removeFromTeamMutation.isPending && (
-                <Loader2 className="size-4 mr-1 animate-spin" />
-              )}
-              {t("forceRemoveButton")}
             </Button>
           </DialogFooter>
         </DialogContent>

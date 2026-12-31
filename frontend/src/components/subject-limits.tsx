@@ -9,6 +9,7 @@ import { Loader2, Pencil, Plus } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 
+import { useAsk } from "@/components/confirm-dialog";
 import { PeriodInput, useDay, usePeriodText } from "@/components/budget-period";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -113,12 +114,9 @@ function EndRaise({ row, path, onEnded }: { row: LimitRow; path: string; onEnded
     toast.success(t("raiseEnded"));
     onEnded?.();
   });
-  function ask() {
-    if (!window.confirm(t("endRaiseConfirm", { budget: money(row.budget ?? 0) }))) return;
-    end.mutate(row.model, { onError: (e) => toast.error(e.message) });
-  }
+  const ask = useAsk();
   return (
-    <Button type="button" variant="ghost" size="sm" disabled={end.isPending} className="h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${row.model === ALL_MODELS ? t("allModels") : row.model} ${t("endRaise")}`} onClick={ask}>
+    <Button type="button" variant="ghost" size="sm" disabled={end.isPending} className="h-6 px-2 text-xs font-normal text-muted-foreground" aria-label={`${row.model === ALL_MODELS ? t("allModels") : row.model} ${t("endRaise")}`} onClick={() => ask("endRaise", { budget: money(row.budget ?? 0) }, () => end.mutateAsync(row.model))}>
       {t("endRaise")}
     </Button>
   );

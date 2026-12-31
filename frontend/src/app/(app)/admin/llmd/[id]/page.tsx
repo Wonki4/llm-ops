@@ -18,6 +18,7 @@ import {
   useLlmdReleases,
 } from "@/hooks/use-api";
 import type { LlmdAppliedResource } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 import { DeploymentStatusBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
@@ -91,6 +92,7 @@ export default function LlmdDetailPage() {
   const releaseName = stack?.llmd_release_id ? releases?.find((r) => r.id === stack.llmd_release_id)?.name : undefined;
   const updateMut = useUpdateLlmdStack();
   const deleteMut = useDeleteLlmdStack();
+  const ask = useAsk();
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<EditState | null>(null);
@@ -138,10 +140,10 @@ export default function LlmdDetailPage() {
 
   const handleDelete = () => {
     if (!stack) return;
-    if (!window.confirm(t("deleteConfirm", { name: stack.name }))) return;
-    deleteMut.mutate(stack.id, {
-      onSuccess: () => { toast.success(t("deleteSuccess")); router.push("/admin/llmd"); },
-      onError: (e) => toast.error(e instanceof Error ? e.message : t("deleteFailed")),
+    ask("deleteStack", { name: stack.name }, async () => {
+      await deleteMut.mutateAsync(stack.id);
+      toast.success(t("deleteSuccess"));
+      router.push("/admin/llmd");
     });
   };
 

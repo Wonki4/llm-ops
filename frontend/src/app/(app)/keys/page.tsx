@@ -4,7 +4,7 @@
 import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams } from "@/hooks/use-api";
-import { CopyKeyButton, DeleteKeyDialog, maskKey, useRemoveKey } from "@/components/key-actions";
+import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, useKeyLimits, useMyTotalRate } from "@/components/my-limits";
 import { rateText } from "@/lib/model-rate-limits";
 import {
@@ -57,7 +57,6 @@ export default function AllKeysPage() {
   const localeTag = useLocaleTag();
   const { data: keys, isLoading, isError, error, refetch } = useMyKeys();
   const { data: teams } = useMyTeams();
-  const { remove, deleting } = useRemoveKey();
   const limitsOf = useKeyLimits();
   const [searchQuery, setSearchQuery] = useState("");
   const [teamFilter, setTeamFilter] = useState<string>("all");
@@ -271,11 +270,7 @@ export default function AllKeysPage() {
                       {formatDate(key.created_at, localeTag)}
                     </TableCell>
                     <TableCell>
-                      <DeleteKeyDialog
-                        keyItem={key}
-                        onDelete={remove}
-                        isDeleting={deleting === key.token}
-                      />
+                      <DeleteKeyButton apiKey={key} />
                     </TableCell>
                   </TableRow>
                   <KeyLimitsRow limits={limits} colSpan={5} />

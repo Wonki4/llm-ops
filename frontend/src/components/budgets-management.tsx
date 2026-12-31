@@ -20,6 +20,7 @@ import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 
 import { useBudgets, useBudgetDetails, useOrphanBudgets, useDeleteOrphanBudgets, useDeleteBudget, useDeleteBudgetsBatch } from "@/hooks/use-api";
+import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -228,7 +229,6 @@ function BudgetDetailPanel({ budgetId }: { budgetId: string }) {
 
 export function BudgetManagement() {
   const t = useTranslations("budgets");
-  const tc = useTranslations("common");
   const localeTag = useLocaleTag();
 
   const [page, setPage] = useState(1);
@@ -255,6 +255,7 @@ export function BudgetManagement() {
   const deleteOrphansMutation = useDeleteOrphanBudgets();
   const deleteBudgetMutation = useDeleteBudget();
   const deleteBatchMutation = useDeleteBudgetsBatch();
+  const ask = useAsk();
 
   const toggleExpand = (budgetId: string) => {
     setExpanded((prev) => {
@@ -329,14 +330,10 @@ export function BudgetManagement() {
                 variant="destructive"
                 size="sm"
                 disabled={deleteOrphansMutation.isPending}
-                onClick={() => {
-                  if (!confirm(t("deleteOrphansConfirm", { count: orphanData.count.toLocaleString() }))) return;
-                  toast.info(t("deleteOrphansStarting"));
-                  deleteOrphansMutation.mutate(undefined, {
-                    onSuccess: (res) => toast.success(t("deleteOrphansSuccess", { count: res.deleted.toLocaleString() })),
-                    onError: (err) => toast.error(err instanceof Error ? err.message : tc("unknownError")),
-                  });
-                }}
+                onClick={() => ask("deleteUnusedBudgets", { count: orphanData.count }, async () => {
+                  const { deleted } = await deleteOrphansMutation.mutateAsync();
+                  toast.success(t("deleteOrphansSuccess", { count: deleted.toLocaleString() }));
+                })}
               >
                 <Trash2 className="size-3.5 mr-1" />
                 {deleteOrphansMutation.isPending ? t("deletingWithWait") : t("batchDelete", { count: orphanData.count.toLocaleString() })}
@@ -392,16 +389,11 @@ export function BudgetManagement() {
             variant="destructive"
             size="sm"
             disabled={deleteBatchMutation.isPending}
-            onClick={() => {
-              if (!confirm(t("deleteBatchConfirm", { count: selected.size }))) return;
-              deleteBatchMutation.mutate([...selected], {
-                onSuccess: (res) => {
-                  toast.success(t("deleteBatchSuccess", { deleted: res.deleted, skipped: res.skipped }));
-                  setSelected(new Set());
-                },
-                onError: (err) => toast.error(err instanceof Error ? err.message : tc("unknownError")),
-              });
-            }}
+            onClick={() => ask("deleteBudgets", { count: selected.size }, async () => {
+              const { deleted, skipped } = await deleteBatchMutation.mutateAsync([...selected]);
+              toast.success(t("deleteBatchSuccess", { deleted, skipped }));
+              setSelected(new Set());
+            })}
           >
             <Trash2 className="size-3.5 mr-1" />
             {deleteBatchMutation.isPending ? t("deleting") : t("deleteSelected")}
@@ -518,12 +510,10 @@ export function BudgetManagement() {
                                 toast.error(t("deleteLinkedError", { count: linkedTotal }));
                                 return;
                               }
-                              if (confirm(t("deleteConfirm", { id: b.budget_id.slice(0, 8) }))) {
-                                deleteBudgetMutation.mutate(b.budget_id, {
-                                  onSuccess: () => toast.success(t("deleteSuccess")),
-                                  onError: (err) => toast.error(err instanceof Error ? err.message : tc("unknownError")),
-                                });
-                              }
+                              ask("deleteBudget", { id: b.budget_id }, async () => {
+                                await deleteBudgetMutation.mutateAsync(b.budget_id);
+                                toast.success(t("deleteSuccess"));
+                              });
                             }}
                           >
                             <Trash2 className="size-3.5" />

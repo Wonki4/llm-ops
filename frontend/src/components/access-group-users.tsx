@@ -9,6 +9,7 @@ import Link from "next/link";
 import { Loader2, Search, UserMinus, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
+import { useAsk } from "@/components/confirm-dialog";
 import { AddUsersDialog, RemoveUsersDialog } from "@/components/access-group-dialogs";
 import { Pager } from "@/components/subject-limits";
 import { Badge } from "@/components/ui/badge";
@@ -88,18 +89,16 @@ export function AccessGroupUsers({ group }: { group: AccessGroup }) {
   const asked = useSearchedPage();
   const query = useAccessGroupMembers(group.name, asked.settled, asked.page);
   const remove = useRemoveAccessGroupUsers();
+  const ask = useAsk();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
 
   function removeUser(userId: string) {
-    if (!window.confirm(t("removeConfirm", { user: userId, name: group.name }))) return;
-    remove.mutate(
-      { group: group.name, user_ids: [userId] },
-      {
-        onSuccess: (rows) => (rows[0]?.status === "removed" ? toast.success(t("removed", { user: userId })) : toast.error(t("removeFailed"))),
-        onError: (e) => toast.error(e instanceof Error ? e.message : t("removeFailed")),
-      },
-    );
+    ask("removeFromGroup", { user: userId, group: group.name }, async () => {
+      const [row] = await remove.mutateAsync({ group: group.name, user_ids: [userId] });
+      if (row?.status !== "removed") throw new Error(t("removeFailed"));
+      toast.success(t("removed", { user: userId }));
+    });
   }
 
   return (

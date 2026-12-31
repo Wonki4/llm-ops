@@ -9,6 +9,7 @@ import { useTranslations } from "next-intl";
 
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import { useBenchmark, useCancelBenchmark, useDeleteBenchmark } from "@/hooks/use-api";
+import { useAsk } from "@/components/confirm-dialog";
 import { CacheResults, PerformanceResults, experimentOf } from "@/components/benchmark-cache";
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
 import { BenchmarkStatusBadge } from "@/components/state-badge";
@@ -73,16 +74,15 @@ export default function AdminBenchmarkDetailPage({
   const listHref = `/admin/benchmarks?${listParams}`;
   const tv = useTranslations("recipeValidation");
   const cancelMutation = useCancelBenchmark();
+  const ask = useAsk();
 
   const canCancel = run && !run.validation_id && (run.status === "pending" || run.status === "running");
 
   const handleCancel = () => {
     if (!run) return;
-    if (!confirm(t("confirmCancel"))) return;
-    cancelMutation.mutate(run.id, {
-      onSuccess: () => toast.success(t("cancelSuccess")),
-      onError: (err) =>
-        toast.error(err instanceof Error ? err.message : t("cancelFail")),
+    ask("cancelBenchmark", {}, async () => {
+      await cancelMutation.mutateAsync(run.id);
+      toast.success(t("cancelSuccess"));
     });
   };
 
@@ -90,14 +90,10 @@ export default function AdminBenchmarkDetailPage({
   const deleteMutation = useDeleteBenchmark();
   const handleDelete = () => {
     if (!run) return;
-    if (!confirm(t("confirmDelete", { name: run.label || run.model_name }))) return;
-    deleteMutation.mutate(run.id, {
-      onSuccess: () => {
-        toast.success(t("deleteSuccess"));
-        router.push(listHref);
-      },
-      onError: (err) =>
-        toast.error(err instanceof Error ? err.message : t("deleteFail")),
+    ask("deleteBenchmark", { name: run.label || run.model_name }, async () => {
+      await deleteMutation.mutateAsync(run.id);
+      toast.success(t("deleteSuccess"));
+      router.push(listHref);
     });
   };
 
