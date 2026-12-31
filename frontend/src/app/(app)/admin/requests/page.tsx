@@ -15,7 +15,7 @@ import {
 } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/search-input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
@@ -192,10 +192,10 @@ function AdminRequestsPage() {
   const isSuperUser=useMe().data?.role==="super_user";
   const typeTab=params.get("type")==="personal"&&isSuperUser?"personal":params.get("type")==="budget"?"budget":"join";
   const searchQuery=params.get("q")||"";
-  function change(updates:Record<string,string>){const url=new URL(window.location.href);Object.entries(updates).forEach(([k,v])=>url.searchParams.set(k,v));window.history.pushState(null,"",url);}
+  // Typing replaces the address, a choice can be taken back.
+  function change(updates:Record<string,string>,replace=false){const url=new URL(window.location.href);Object.entries(updates).forEach(([k,v])=>url.searchParams.set(k,v));window.history[replace?"replaceState":"pushState"](null,"",url);}
   const setStatusTab=(status:string)=>change({status,page:"1"});
   const setTypeTab=(type:string)=>change({type,page:"1"});
-  const setSearchQuery=(q:string)=>change({q,page:"1"});
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogAction, setDialogAction] = useState<"approve" | "reject">(
     "approve",
@@ -389,16 +389,16 @@ function AdminRequestsPage() {
       <div className="flex items-center gap-4 flex-wrap">
         <div className="relative min-w-48 flex-1 max-w-xs">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-          <Input
+          <SearchInput
             placeholder={t("searchPlaceholder")}
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onSearch={(q) => change({ q, page: "1" }, true)}
             className="pl-8 h-9"
           />
         </div>
         {typeTabs}
         {(searchQuery || typeTab !== "join") && (
-          <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(""); setTypeTab("join"); }}>
+          <Button variant="ghost" size="sm" onClick={() => change({ q: "", type: "join", page: "1" })}>
             <X className="size-3.5 mr-1" />
             {t("clearSearch")}
           </Button>
@@ -418,7 +418,7 @@ function AdminRequestsPage() {
           <div className="ml-auto flex items-center gap-2">
             <Button
               size="sm"
-              className="bg-green-600 text-white hover:bg-green-700"
+              className="bg-green-700 text-white hover:bg-green-800"
               onClick={() => openBulk("approve")}
             >
               {t("bulkApprove")}
@@ -526,7 +526,7 @@ function AdminRequestsPage() {
                         {req.status !== "pending" && req.reviewed_by ? (
                           <span>
                             {req.reviewed_by}
-                            <span className="text-muted-foreground/60"> · {formatDate(req.updated_at, localeTag)}</span>
+                            <span> · {formatDate(req.updated_at, localeTag)}</span>
                           </span>
                         ) : (
                           "-"
@@ -537,7 +537,7 @@ function AdminRequestsPage() {
                           <div className="flex gap-2">
                             <Button
                               size="xs"
-                              className="bg-green-600 text-white hover:bg-green-700"
+                              className="bg-green-700 text-white hover:bg-green-800"
                               onClick={() =>
                                 openActionDialog(req, "approve")
                               }
@@ -727,7 +727,7 @@ function AdminRequestsPage() {
               disabled={isPending}
               className={
                 dialogAction === "approve"
-                  ? "bg-green-600 text-white hover:bg-green-700"
+                  ? "bg-green-700 text-white hover:bg-green-800"
                   : undefined
               }
             >
@@ -892,7 +892,7 @@ function AdminRequestsPage() {
                   disabled={bulkRunning || selectedIds.size === 0}
                   className={
                     bulkAction === "approve"
-                      ? "bg-green-600 text-white hover:bg-green-700"
+                      ? "bg-green-700 text-white hover:bg-green-800"
                       : undefined
                   }
                 >

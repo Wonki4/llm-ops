@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 const css = await readFile(new URL("../src/app/globals.css", import.meta.url), "utf8");
@@ -39,3 +39,21 @@ for (const [theme, selector] of [["light", ":root"], ["dark", "\\.dark"]]) {
     for (const [what, value] of Object.entries(pairs)) assert.ok(value >= 4.5, `${what}: ${value.toFixed(2)}`);
   });
 }
+
+test("white text on a painted button can be read", async () => {
+  const theme = await readFile(new URL("../node_modules/tailwindcss/theme.css", import.meta.url), "utf8");
+  const paint = (name) => rgb(...theme.match(new RegExp(`--color-${name}: oklch\\(([\\d.]+)% ([\\d.]+) ([\\d.]+)\\);`)).slice(1).map((x, i) => (i ? +x : x / 100)));
+  const src = new URL("../src/", import.meta.url);
+  let seen = 0;
+  for (const file of (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".tsx"))) {
+    const code = await readFile(new URL(file, src), "utf8");
+    for (const [classes] of code.matchAll(/"[^"\n]*\btext-white\b[^"\n]*"/g)) {
+      for (const [, name] of classes.matchAll(/(?<![\w-])(?:hover:)?bg-([a-z]+-\d+)(?![\w/])/g)) {
+        const value = contrast([1, 1, 1], paint(name));
+        assert.ok(value >= 4.5, `${file}: ${name} ${value.toFixed(2)}`);
+        seen += 1;
+      }
+    }
+  }
+  assert.ok(seen > 0);
+});

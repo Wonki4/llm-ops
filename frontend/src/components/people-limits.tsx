@@ -16,10 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/search-input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAccessGroups } from "@/hooks/use-api";
-import { useDebounced } from "@/hooks/use-debounced";
 import { usePersonalRequests } from "@/hooks/use-personal-budget-requests";
 import { usePeople, usePeopleCounts } from "@/hooks/use-subject-limits";
 import { ALL_MODELS, money } from "@/lib/model-budgets";
@@ -180,23 +179,10 @@ function Person({ person, onEdit }: { person: PersonRow; onEdit: () => void }) {
 /** Finds by name or id. What is typed goes into the address once it is settled. */
 export function SearchPeople({ value, onSearch }: { value: string; onSearch: (text: string) => void }) {
   const t = useTranslations("subjectLimits");
-  const [text, setText] = useState(value);
-  const [known, setKnown] = useState(value);
-  const settled = useDebounced(text.trim(), 300);
-  // The address was changed by something else, such as a click on a number above.
-  if (value !== known) {
-    setKnown(value);
-    if (value !== settled) setText(value);
-  }
-  useEffect(() => {
-    if (settled !== peopleAsked(new URLSearchParams(window.location.search)).search) onSearch(settled);
-    // Only what is typed counts here. Another address must not bring an old text back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settled]);
   return (
     <div className="relative w-64 max-sm:w-full">
       <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-      <Input type="search" className="h-9 pl-8" value={text} onChange={(e) => setText(e.target.value)} placeholder={t("searchMember")} aria-label={t("searchMember")} />
+      <SearchInput type="search" className="h-9 pl-8" value={value} onSearch={onSearch} placeholder={t("searchMember")} aria-label={t("searchMember")} />
     </div>
   );
 }

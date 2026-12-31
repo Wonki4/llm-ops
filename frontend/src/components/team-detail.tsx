@@ -1,5 +1,6 @@
 "use client";
 
+import { useRemoveKey } from "@/components/key-actions";
 import { ModelDemandPanel } from "@/components/model-demand";
 
 import { Fragment, use, useEffect, useMemo, useState } from "react";
@@ -7,7 +8,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
-import { useTeamDetail, useTeamMembers, useTeamUsage, useDeleteKey, useRevealKey, useTeamModelCatalog, useChangeMemberRole, useChangeMemberBudget, useSetMemberExpiry, useRemoveTeamMember, useCreateBudgetRequest, useUpdateTeamSettings, useUpdateMemberKeyLimits, usePortalSettings, useCreateBudgetBoost, useCancelBudgetBoost, useMe } from "@/hooks/use-api";
+import { useTeamDetail, useTeamMembers, useTeamUsage, useRevealKey, useTeamModelCatalog, useChangeMemberRole, useChangeMemberBudget, useSetMemberExpiry, useRemoveTeamMember, useCreateBudgetRequest, useUpdateTeamSettings, useUpdateMemberKeyLimits, usePortalSettings, useCreateBudgetBoost, useCancelBudgetBoost, useMe } from "@/hooks/use-api";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
 import { InputTokens } from "@/components/input-tokens";
@@ -1759,13 +1760,12 @@ export default function TeamDetailPage({
     else url.searchParams.set("tab", tab);
     window.history.pushState(null, "", url);
   }
-  const [deletingKeyId, setDeletingKeyId] = useState<string | null>(null);
   const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
   const [detailModel, setDetailModel] = useState<ModelWithCatalog | null>(null);
   const { data, isLoading, isError, error, refetch } = useTeamDetail(teamId);
   const catalog = useTeamModelCatalog(teamId);
   const allModels = catalog.data?.models;
-  const deleteKeyMutation = useDeleteKey();
+  const { remove, deleting } = useRemoveKey();
   const revealKeyMutation = useRevealKey();
   const limitsOf = useKeyLimits();
   const modelsByName = useMemo(
@@ -1776,13 +1776,6 @@ export default function TeamDetailPage({
     () => buildAccessGroupIndex(allModels, catalog.data?.referenced_access_groups),
     [allModels, catalog.data?.referenced_access_groups],
   );
-
-  const handleDeleteKey = (keyHash: string) => {
-    setDeletingKeyId(keyHash);
-    deleteKeyMutation.mutate(keyHash, {
-      onSettled: () => setDeletingKeyId(null),
-    });
-  };
 
   if (isLoading) {
     return (
@@ -1973,8 +1966,8 @@ export default function TeamDetailPage({
                           <TableCell>
                             <DeleteKeyDialog
                               keyItem={key}
-                              onDelete={handleDeleteKey}
-                              isDeleting={deletingKeyId === key.token}
+                              onDelete={remove}
+                              isDeleting={deleting === key.token}
                             />
                           </TableCell>
                         </TableRow>

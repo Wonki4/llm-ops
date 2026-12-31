@@ -224,7 +224,7 @@ function MyRequestsPage() {
                         {req.status !== "pending" && req.reviewed_by ? (
                           <span>
                             {req.reviewed_by}
-                            <span className="text-muted-foreground/60"> · {formatDate(req.updated_at, localeTag)}</span>
+                            <span> · {formatDate(req.updated_at, localeTag)}</span>
                           </span>
                         ) : (
                           "-"

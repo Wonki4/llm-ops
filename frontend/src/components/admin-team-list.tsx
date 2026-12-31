@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useAdminTeams } from "@/hooks/use-admin-teams";
 import { useHiddenTeams, useUpdateTeamVisibility, type TeamVisibility } from "@/hooks/use-api";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/search-input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -18,7 +18,6 @@ export function AdminTeamList({ modelName, accessGroup, manageVisibility = false
   const t = useTranslations("portalTeams");
   const tv = useTranslations("teamVisibility");
   const params = useSearchParams();
-  const router = useRouter();
   const prefix = modelName || accessGroup ? "teams_" : "";
   const q = params.get(prefix + "q") || "";
   const page = Math.max(1, Number(params.get(prefix + "page")) || 1);
@@ -27,10 +26,10 @@ export function AdminTeamList({ modelName, accessGroup, manageVisibility = false
   const updateVisibility = useUpdateTeamVisibility();
 
   function change(key: string, value: string) {
-    const next = new URLSearchParams(params.toString());
-    next.set(prefix + key, value);
-    if (key === "q") next.delete(prefix + "page");
-    router.replace(`?${next}`, { scroll: false });
+    const url = new URL(window.location.href);
+    url.searchParams.set(prefix + key, value);
+    if (key === "q") url.searchParams.delete(prefix + "page");
+    window.history.replaceState(null, "", url);
   }
   function setVisibility(teamId: string, label: string, mode: TeamVisibility) {
     updateVisibility.mutate({ teamId, mode }, {
@@ -44,7 +43,7 @@ export function AdminTeamList({ modelName, accessGroup, manageVisibility = false
 
   return <div className="space-y-4">
     <div className="flex gap-3">
-      <Input className="max-w-sm" aria-label={t("search")} placeholder={t("search")} value={q} onChange={e => change("q", e.target.value)} />
+      <SearchInput className="max-w-sm" aria-label={t("search")} placeholder={t("search")} value={q} onSearch={text => change("q", text)} />
       {(modelName || accessGroup) && <Button variant="outline" asChild><Link href="/admin/teams">{t("assignTeam")}</Link></Button>}
     </div>
     {manageVisibility && <p className="text-sm text-muted-foreground">{tv("hint")}</p>}

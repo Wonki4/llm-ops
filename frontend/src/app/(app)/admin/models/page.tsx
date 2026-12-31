@@ -13,6 +13,7 @@ import { ModelConnectionDialog } from "@/components/model-connection-dialog";
 import { AdminPage } from "@/components/admin-page";
 import { RegistrationsWithoutServing, UnregisteredServings } from "@/components/cluster-serving-registrations";
 import { Pager } from "@/components/subject-limits";
+import { SearchInput } from "@/components/search-input";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +34,7 @@ function Models() {
   const [creating, setCreating] = useState(false); const [name, setName] = useState("");
   const create = useCreateCatalogEntry();
   const list = useRef<HTMLDivElement>(null);
-  function ask(key: string, value: string) {const q = new URLSearchParams(params.toString());q.delete("page");q.set(key,value);router.replace(`?${q}`, {scroll:false});}
+  function ask(key: string, value: string) {const url = new URL(window.location.href);url.searchParams.delete("page");url.searchParams.set(key,value);window.history.replaceState(null,"",url);}
   const origins = new Map<string, Set<string>>();
   for (const c of connections.data || []) {const values = origins.get(c.model_name) || new Set<string>(); values.add(c.origin);origins.set(c.model_name, values);}
   const models = query.data || [];
@@ -46,7 +47,7 @@ function Models() {
     {(query.isError || connections.isError) && <p role="alert">{query.error?.message || connections.error?.message}</p>}
     <UnregisteredServings />
     <RegistrationsWithoutServing />
-    <div ref={list} className="flex scroll-mt-6 flex-wrap items-center gap-3"><Input className="max-w-sm" aria-label={t("search")} placeholder={t("search")} value={search} onChange={e=>ask("q",e.target.value)} />
+    <div ref={list} className="flex scroll-mt-6 flex-wrap items-center gap-3"><SearchInput className="max-w-sm" aria-label={t("search")} placeholder={t("search")} value={search} onSearch={text=>ask("q",text)} />
       <FormSelect aria-label={t("source")} value={source} onValueChange={selectedValue=>ask("source",selectedValue)}>{["all","cluster","cloud","unknown","document"].map(s=><FormSelectItem key={s} value={s}>{t(s)}</FormSelectItem>)}</FormSelect>
       <FormSelect aria-label={t("status")} value={status} onValueChange={selectedValue=>ask("status",selectedValue)}><FormSelectItem value="all">{t("all")}</FormSelectItem>{["testing","prerelease","lts","deprecating","deprecated"].map(s=><FormSelectItem key={s} value={s}>{statusLabel(s)}</FormSelectItem>)}</FormSelect>
       {rows.length > 0 && <span className="ml-auto text-sm text-muted-foreground tabular-nums">{t("shown", {total: rows.length, from: (page - 1) * PAGE_SIZE + 1, to: (page - 1) * PAGE_SIZE + items.length})}</span>}

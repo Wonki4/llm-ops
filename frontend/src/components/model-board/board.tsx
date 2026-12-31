@@ -108,7 +108,7 @@ export function ModelBoard({ board }: { board: Board }) {
   const flow = { board, problems, term, opened, onOpen, onShow, onClose };
   const nothing = !shown.groups.length && Object.values(shown.folded).every((of) => !of.length);
   return (
-    <div ref={root} onKeyDown={onKeyDown} className="@container space-y-5 [&_button:enabled]:cursor-pointer">
+    <div ref={root} onKeyDown={onKeyDown} className="@container space-y-5">
       {board.late.length + unread.length > 0 && <Sources late={board.late} unread={unread} />}
       {(!nothing || shown !== board) && <div className="flex flex-wrap items-center gap-3">
         <label className="relative min-w-0 grow basis-60 @2xl:max-w-sm"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden />
