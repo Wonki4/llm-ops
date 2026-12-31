@@ -23,6 +23,7 @@ import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
 import { Button } from "@/components/ui/button";
 import { WorkloadPods } from "@/components/workload-pods";
+import { shortImage } from "@/lib/short-text";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
   Table,
@@ -38,6 +39,14 @@ function StatusBadge({ status }: { status: string }) {
   const variant =
     status === "Ready" ? "default" : status === "Failed" || status === "Missing" ? "destructive" : "secondary";
   return <Badge variant={variant}>{status}</Badge>;
+}
+
+/** Cluster and namespace have no column: the head row of each group names them. */
+const COLUMNS = 5;
+
+/** The image under a workload's name; the full address with its registry on hover. */
+function ImageName({ image }: { image: string }) {
+  return <span className="wrap-anywhere" title={image} data-testid="workload-image">{shortImage(image)}</span>;
 }
 
 function externalKey(s: ExternalServing) {
@@ -203,9 +212,6 @@ function DeploymentsList() {
                     <TableHead>{t("colStatus")}</TableHead>
                     <TableHead className="text-right">{t("colReplicas")}</TableHead>
                     <TableHead className="text-right">{tc("colCapacity")}</TableHead>
-                    <TableHead>{t("colCluster")}</TableHead>
-                    <TableHead>{t("colNamespace")}</TableHead>
-                    <TableHead>{t("colImage")}</TableHead>
                     <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>
@@ -216,7 +222,7 @@ function DeploymentsList() {
                     return (
                       <Fragment key={g.key}>
                         <TableRow className="bg-muted/40 hover:bg-muted/40" data-testid="scope-group">
-                          <TableCell colSpan={8} className="py-1.5">
+                          <TableCell colSpan={COLUMNS} className="py-1.5">
                             <span className="font-mono text-xs font-medium">{clusterName(g.clusterId)} / {g.namespace}</span>
                             <span className="ml-3 text-xs text-muted-foreground" title={ts("groupGpuHint")}>
                               {ts("groupSummary", { count: g.deployments.length + g.servings.length, ready, gpus })}
@@ -233,47 +239,51 @@ function DeploymentsList() {
                       aria-expanded={open}
                       onClick={() => setExpandedKey(open ? null : d.id)}
                     >
-                      <TableCell className="font-medium">
-                        <Link
-                          href={`/admin/deployments/${d.id}`}
-                          className="hover:underline"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {d.model_name}
-                        </Link>
-                        <Badge variant="secondary" className="ml-2 font-mono text-[10px] uppercase">{d.engine}</Badge>
-                        {d.serving_mode === "pd" && <Badge variant="outline" className="ml-1 text-[10px]" data-testid="pd-badge">{t("pdBadge")}</Badge>}
-                        {d.gpu_type && <Badge variant="outline" className="ml-1 font-mono text-[10px]">{d.gpu_type}</Badge>}
-                        {(d.llmd_stack_count ?? 0) > 0 && (
-                          <Badge variant="outline" className="ml-1 text-[10px]" title={t("llmdLinkedHint", { count: d.llmd_stack_count ?? 0 })}>llm-d ×{d.llmd_stack_count}</Badge>
-                        )}
-                        {releaseName(d.llmd_release_id) && (
-                          <Badge variant="outline" className="ml-1 text-[10px]" data-testid="llmd-release-badge" title={t("llmdReleaseHint")}>{releaseName(d.llmd_release_id)}</Badge>
-                        )}
-                        {d.recipe_id && (
-                          <Badge asChild variant="outline" className="ml-1 gap-1 text-[10px]">
-                            <Link href={`/admin/recipes/${d.recipe_id}`} onClick={(e) => e.stopPropagation()} title={t("recipeLinkedHint")}>
-                              <ScrollText className="size-3" />{d.recipe_name ?? t("recipeLabel")}
-                            </Link>
-                          </Badge>
-                        )}
-                        {objects.length > 0 && (
-                          <div className="font-mono text-xs font-normal text-muted-foreground" data-testid="k8s-object-names" title={t("k8sObjectHint")}>
-                            {objects.map((name) => `deploy/${name}`).join(" · ")}
-                          </div>
-                        )}
+                      <TableCell className="min-w-64 font-medium whitespace-normal">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Link
+                            href={`/admin/deployments/${d.id}`}
+                            className="mr-1 wrap-anywhere hover:underline"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {d.model_name}
+                          </Link>
+                          <Badge variant="secondary" className="font-mono text-[10px] uppercase">{d.engine}</Badge>
+                          {d.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]" data-testid="pd-badge">{t("pdBadge")}</Badge>}
+                          {d.gpu_type && <Badge variant="outline" className="font-mono text-[10px]">{d.gpu_type}</Badge>}
+                          {(d.llmd_stack_count ?? 0) > 0 && (
+                            <Badge variant="outline" className="text-[10px]" title={t("llmdLinkedHint", { count: d.llmd_stack_count ?? 0 })}>llm-d ×{d.llmd_stack_count}</Badge>
+                          )}
+                          {releaseName(d.llmd_release_id) && (
+                            <Badge variant="outline" className="text-[10px]" data-testid="llmd-release-badge" title={t("llmdReleaseHint")}>{releaseName(d.llmd_release_id)}</Badge>
+                          )}
+                          {d.recipe_id && (
+                            <Badge asChild variant="outline" className="gap-1 text-[10px]">
+                              <Link href={`/admin/recipes/${d.recipe_id}`} onClick={(e) => e.stopPropagation()} title={t("recipeLinkedHint")}>
+                                <ScrollText className="size-3" />{d.recipe_name ?? t("recipeLabel")}
+                              </Link>
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-xs font-normal text-muted-foreground">
+                          {objects.length > 0 && (
+                            <span className="wrap-anywhere" data-testid="k8s-object-names" title={t("k8sObjectHint")}>
+                              {objects.map((name) => `deploy/${name}`).join(" · ")}
+                            </span>
+                          )}
+                          <ImageName image={d.image} />
+                        </div>
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={d.status} />
-                        {d.live_changes && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-1 text-[10px]" />}
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge status={d.status} />
+                          {d.live_changes && <LiveChangedBadge label={t("liveChangedBadge")} className="text-[10px]" />}
+                        </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {d.serving_mode === "pd" && d.pd_summary ? d.pd_summary : `${d.ready_replicas}/${d.replicas}`}
                       </TableCell>
                       <CapacityCell capacity={capacities?.[d.id]} />
-                      <TableCell className="font-mono text-xs">{clusterName(d.cluster_id)}</TableCell>
-                      <TableCell className="font-mono text-xs">{d.namespace}</TableCell>
-                      <TableCell className="font-mono text-xs max-w-[200px] truncate" title={d.image}>{d.image}</TableCell>
                       <TableCell>
                         <span className="flex items-center justify-end gap-1">
                           <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
@@ -287,7 +297,7 @@ function DeploymentsList() {
                     </TableRow>
                     {open && (
                       <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={8}><div className="py-2"><WorkloadPods target={{ id: d.id }} /></div></TableCell>
+                        <TableCell colSpan={COLUMNS} className="whitespace-normal"><div className="py-2"><WorkloadPods target={{ id: d.id }} /></div></TableCell>
                       </TableRow>
                     )}
                     </Fragment>
@@ -302,19 +312,17 @@ function DeploymentsList() {
                           className="cursor-pointer hover:bg-muted/50"
                           onClick={() => setExpandedKey(expanded ? null : key)}
                         >
-                          <TableCell className="font-medium">
-                            <span className="flex items-center gap-2">
-                              {s.deployment_name}
-                              <Badge variant="outline">{t("externalBadge")}</Badge>
-                              <Badge variant="secondary">{s.engine}</Badge>
-                            </span>
+                          <TableCell className="min-w-64 font-medium whitespace-normal">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="mr-1 wrap-anywhere">{s.deployment_name}</span>
+                              <Badge variant="outline" className="text-[10px]">{t("externalBadge")}</Badge>
+                              <Badge variant="secondary" className="font-mono text-[10px] uppercase">{s.engine}</Badge>
+                            </div>
+                            <div className="mt-1 font-mono text-xs font-normal text-muted-foreground"><ImageName image={s.image} /></div>
                           </TableCell>
                           <TableCell><StatusBadge status={s.status} /></TableCell>
                           <TableCell className="text-right tabular-nums">{s.ready_replicas}/{s.replicas}</TableCell>
                           <CapacityCell />
-                          <TableCell className="font-mono text-xs">{s.cluster_name}</TableCell>
-                          <TableCell className="font-mono text-xs">{s.namespace}</TableCell>
-                          <TableCell className="font-mono text-xs max-w-[200px] truncate" title={s.image}>{s.image}</TableCell>
                           <TableCell>
                             <span className="flex items-center justify-end">
                               <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
@@ -327,8 +335,8 @@ function DeploymentsList() {
                         </TableRow>
                         {expanded && (
                           <TableRow className="bg-muted/30 hover:bg-muted/30">
-                            <TableCell colSpan={8}>
-                              <div className="space-y-1 py-2 text-xs font-mono">
+                            <TableCell colSpan={COLUMNS} className="whitespace-normal">
+                              <div className="space-y-1 py-2 font-mono text-xs wrap-anywhere">
                                 <p className="text-muted-foreground font-sans">{t("externalHint")}</p>
                                 {s.model_path && <p>--model: {s.model_path}</p>}
                                 {s.args.length > 0 && <p>args: {s.args.join(" ")}</p>}
