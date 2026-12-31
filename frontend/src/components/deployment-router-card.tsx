@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,8 +10,9 @@ import {
   useConvertDeploymentRouter, useLlmdReleases, useRetryAggregatedRouter, useUpdateDeploymentRelease,
 } from "@/hooks/use-api";
 import { useWarningText } from "@/hooks/use-warning-text";
+import { isValidationAttempt, otherRouters, routerFault } from "@/lib/deployment-detail";
 import { cleanTags, releaseEditChanges, routerTagRows } from "@/lib/llmd-router";
-import type { ModelDeployment } from "@/types";
+import type { LinkedLlmdStack, ModelDeployment, RouterStackSummary } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,10 +33,23 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** A router by name, with what Argo CD reports of it. */
+function RouterName({ router }: { router: RouterStackSummary | LinkedLlmdStack }) {
+  return (
+    <>
+      <Link href={`/admin/llmd/${router.id}`} className="font-medium text-primary underline-offset-4 hover:underline">{router.name}</Link>
+      {router.health_status && (
+        <Badge variant={router.health_status === "Healthy" ? "default" : "secondary"}>{router.health_status}</Badge>
+      )}
+      {router.sync_status && <Badge variant="secondary">{router.sync_status}</Badge>}
+    </>
+  );
+}
+
 /**
- * The deployment's llm-d router: release, tags and features, the conversion button for a single-pool
- * deployment without llm-d, and the release edit. It reads only the release list (database); the
- * cluster is touched by the buttons alone.
+ * The ways requests reach the deployment's pods: through its own address, with the llm-d router
+ * that stands there or the button that puts one there, and through routers of others that select
+ * the same pods. It reads only the release list (database); the cluster is touched by the buttons alone.
  */
 export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("llmd.deploy");
@@ -44,64 +59,104 @@ export function DeploymentRouterCard({ dep }: { dep: ModelDeployment }) {
   const [action, setAction] = useState<Action>(null);
 
   const pd = dep.serving_mode === "pd";
-  const locked = ["candidate", "retired"].includes(dep.validation_state ?? "");
+  const locked = isValidationAttempt(dep);
   const release = releases.data?.find((r) => r.id === dep.llmd_release_id) ?? null;
   const routed = dep.llmd_release_id !== null;
-  const applyError = dep.router_apply_error || (routed ? dep.router_stack?.status_message : null);
+  const own = dep.router_stack;
+  const fault = routerFault(dep);
+  const others = otherRouters(dep);
   const rows = routed ? routerTagRows(dep.llmd_image_tags, release, pd) : [];
+  const address = (pd && own?.ingress_host) || dep.ingress_host;
+  // A finished validation attempt has nothing left in the cluster: only the release it ran with is worth telling.
+  const gone = dep.validation_state === "retired";
+  if (gone && !routed) return null;
 
   return (
-    <Card data-testid="deployment-router-card">
-      <CardHeader className="flex flex-row flex-wrap items-center gap-2 space-y-0">
-        <CardTitle className="text-base">{t("cardTitle")}</CardTitle>
-        {routed && <Badge variant="outline" data-testid="router-release-name">{release?.name ?? t("releaseUnknown")}</Badge>}
-        {release?.archived && <Badge variant="secondary">{t("archived")}</Badge>}
-        {dep.router_cutover_pending && <Badge data-testid="router-cutover-badge">{t("cutoverBadge")}</Badge>}
-        <div className="ml-auto flex gap-2">
-          {!routed && !pd && (
-            <Button size="sm" variant="outline" disabled={locked} onClick={() => setAction("convert")} data-testid="router-convert-button">
-              {t("convert")}
-            </Button>
+    <Card id="router" className="scroll-mt-20 gap-4 py-5" data-testid="deployment-router-card">
+      <CardHeader><CardTitle className="text-base">{t("cardTitle")}</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        <div className="space-y-3 rounded-md border p-3">
+          {!gone && <div className="text-xs text-muted-foreground">{t("ownAddress")}</div>}
+          {!gone && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm" data-testid="router-path">
+              {pd && !own ? t("none") : (
+                <>
+                  <span className="break-all font-mono">{address}</span>
+                  <span>→</span>
+                  {own && !dep.router_cutover_pending ? <RouterName router={own} />
+                    : <span>{t(routed && !dep.router_cutover_pending ? "router" : "service")}</span>}
+                  <span>→ {t("pods")}</span>
+                </>
+              )}
+            </div>
+            {!routed && !pd && (
+              <Button size="sm" variant="outline" disabled={locked} onClick={() => setAction("convert")} data-testid="router-convert-button">
+                {t("convert")}
+              </Button>
+            )}
+            {routed && (
+              <Button size="sm" variant="outline" disabled={locked} onClick={() => setAction("edit")} data-testid="router-edit-button">
+                {t("editRelease")}
+              </Button>
+            )}
+          </div>}
+          {!routed && !pd && !locked && <p className="text-xs text-muted-foreground" data-testid="router-none">{t("noneHint")}</p>}
+          {dep.router_cutover_pending && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Badge data-testid="router-cutover-badge">{t("cutoverBadge")}</Badge>
+              {own && <RouterName router={own} />}
+              {!dep.router_apply_error && <span className="text-xs text-muted-foreground" data-testid="router-cutover-hint">{t("cutoverHint")}</span>}
+            </div>
+          )}
+          {fault && (
+            <div role="status" className="flex flex-wrap items-center gap-3 text-sm" data-testid="router-apply-error">
+              <AlertTriangle className="size-4 shrink-0 text-amber-500" />
+              <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{fault}</span>
+              {!pd && routed && (
+                <Button variant="outline" size="sm" disabled={retry.isPending || locked}
+                  onClick={() => retry.mutate(undefined, { onError: (e) => toast.error(e.message) })}>{common("retry")}</Button>
+              )}
+            </div>
           )}
           {routed && (
-            <Button size="sm" variant="outline" disabled={locked} onClick={() => setAction("edit")} data-testid="router-edit-button">
-              {t("editRelease")}
-            </Button>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Row label={t("release")}>
+                <span data-testid="router-release-name">{release?.name ?? t("releaseUnknown")}</span>
+                {release?.archived && <Badge variant="secondary" className="ml-2">{t("archived")}</Badge>}
+              </Row>
+              <Row label={t("tags")}>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs" data-testid="router-tags">
+                  {rows.length === 0 && "-"}
+                  {rows.map((r) => (
+                    <span key={r.key} className={r.moving ? "text-amber-600 dark:text-amber-400" : undefined}>
+                      {r.key} {r.tag}{r.moving && ` (${t("movingTag")})`}
+                    </span>
+                  ))}
+                </div>
+              </Row>
+              <Row label={t("features")}><RouterFeatureBadges router={dep.router} /></Row>
+            </div>
           )}
+          {pd && own && <p className="text-xs text-muted-foreground">{t(own.created_by_deployment ? "createdTogether" : "linked")}</p>}
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {!routed ? (
-          <div className="space-y-2">
-            <p className="text-sm font-medium" data-testid="router-none">{t("none")}</p>
-            {!pd && <p className="text-xs text-muted-foreground">{t("noneHint")}</p>}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Row label={t("tags")}>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs" data-testid="router-tags">
-                {rows.length === 0 && "-"}
-                {rows.map((r) => (
-                  <span key={r.key} className={r.moving ? "text-amber-600 dark:text-amber-400" : undefined}>
-                    {r.key} {r.tag}{r.moving && ` (${t("movingTag")})`}
-                  </span>
-                ))}
+        {others.length > 0 && (
+          <div className="space-y-3 rounded-md border p-3" data-testid="router-others">
+            <div className="text-xs text-muted-foreground">{t("otherRouters")}</div>
+            {others.map((stack) => (
+              <div key={stack.id} className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <RouterName router={stack} />
+                  {stack.namespace && <span className="font-mono text-xs text-muted-foreground">{stack.namespace}</span>}
+                  <span>→ {t("pods")}</span>
+                  <code className="break-all text-xs text-muted-foreground sm:ml-auto">
+                    {Object.entries(stack.selector).map(([k, v]) => `${k}=${v}`).join(",")}
+                  </code>
+                </div>
+                {stack.status_message && (
+                  <p className="whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">{stack.status_message}</p>
+                )}
               </div>
-            </Row>
-            <Row label={t("features")}><RouterFeatureBadges router={dep.router} /></Row>
-          </div>
-        )}
-        {dep.router_cutover_pending && (
-          <p className="text-xs text-muted-foreground" data-testid="router-cutover-hint">{t("cutoverHint")}</p>
-        )}
-        {applyError && (
-          <div role="status" className="flex flex-wrap items-center gap-3 text-sm" data-testid="router-apply-error">
-            <AlertTriangle className="size-4 shrink-0 text-amber-500" />
-            <span>{applyError}</span>
-            {!pd && routed && (
-              <Button variant="outline" size="sm" disabled={retry.isPending || locked}
-                onClick={() => retry.mutate(undefined, { onError: (e) => toast.error(e.message) })}>{common("retry")}</Button>
-            )}
+            ))}
           </div>
         )}
       </CardContent>

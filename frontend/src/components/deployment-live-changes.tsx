@@ -82,7 +82,7 @@ export function LiveChangesCard({ dep }: { dep: ModelDeployment }) {
   }
 
   return (
-    <Card id="live-changes" className="scroll-mt-20 border-amber-500/40" data-testid="live-changes">
+    <Card id="live-changes" className="scroll-mt-20 gap-4 border-amber-500/40 py-5" data-testid="live-changes">
       <CardHeader><CardTitle className="text-base">{t("liveChangesTitle")}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">
