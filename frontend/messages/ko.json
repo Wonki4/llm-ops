@@ -425,6 +425,8 @@
     "adminLlmd": "llm-d",
     "adminSettings": "포털 설정",
     "adminSectionLabel": "관리자",
+    "account": "계정",
+    "language": "언어",
     "logout": "로그아웃",
     "servingSectionLabel": "서빙",
     "servingHome": "운영 현황",
@@ -437,6 +439,7 @@
     "adminPolicies": "기본 할당 정책"
   },
   "theme": {
+    "title": "테마",
     "light": "라이트",
     "dark": "다크",
     "system": "시스템"

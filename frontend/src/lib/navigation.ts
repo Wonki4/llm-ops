@@ -44,6 +44,11 @@ export function visibleNavigation(role: UserRole, servingAccess: boolean, person
     || (item.key === "myPersonal" && personalAccess));
 }
 
+/** More entries than fit a 1280x800 window at the normal row height, with all three groups open. */
+export function longNavigation(items: NavigationItem[]) {
+  return items.length > 12;
+}
+
 /** Longest matching path wins, including children and legacy aliases. */
 export function activeNavigation(path: string, items: NavigationItem[]) {
   return items.flatMap(item => [item.href, ...(item.matches ?? [])].map(prefix => ({item, prefix})))

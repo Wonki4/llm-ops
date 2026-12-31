@@ -2,12 +2,11 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { Languages } from "lucide-react";
 
+import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { apiFetch } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import type { Locale } from "@/types";
 
 const COOKIE_NAME = "locale";
@@ -22,11 +21,13 @@ function writeLocaleCookie(locale: string) {
   document.cookie = `${COOKIE_NAME}=${encodeURIComponent(locale)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
 }
 
+/** The language part of the account menu. */
 export function LanguageSwitcher() {
   const current = useLocale();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [pending, startTransition] = useTransition();
+  const t = useTranslations("sidebar");
 
   const change = (next: Locale) => {
     if (next === current || pending) return;
@@ -41,34 +42,17 @@ export function LanguageSwitcher() {
         await queryClient.invalidateQueries({ queryKey: ["me"] });
         router.refresh();
       } catch {
-        // Swallow — user can retry. Avoid noisy toast in sidebar footer.
+        // Swallow — user can retry. Avoid a noisy toast.
       }
     });
   };
 
   return (
-    <div className="flex items-center gap-1 px-1">
-      <Languages className="h-3.5 w-3.5 text-muted-foreground" />
-      <div className="flex flex-1 rounded-md border bg-background overflow-hidden">
-        {OPTIONS.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            disabled={pending}
-            onClick={() => change(opt.value)}
-            className={cn(
-              "flex-1 px-2 py-1 text-xs font-medium transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              opt.value === current
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-              pending && "opacity-60 cursor-wait",
-            )}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-    </div>
+    <DropdownMenuRadioGroup value={current} onValueChange={next => change(next as Locale)} aria-label={t("language")}>
+      <DropdownMenuLabel className="text-xs text-muted-foreground">{t("language")}</DropdownMenuLabel>
+      {OPTIONS.map(({ value, label }) => (
+        <DropdownMenuRadioItem key={value} value={value} lang={value} disabled={pending}>{label}</DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
   );
 }
