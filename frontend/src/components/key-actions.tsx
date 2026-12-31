@@ -1,22 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Loader2, Trash2 } from "lucide-react";
+import { Check, Copy, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useDeleteKey, useRevealKey } from "@/hooks/use-api";
 import { copyText } from "@/lib/clipboard";
+import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import type { ApiKey } from "@/types";
 
 /** Row actions shared by the key lists (all my keys, personal keys). */
@@ -60,65 +51,23 @@ export function CopyKeyButton({ token }: { token: string }) {
   );
 }
 
-/** Deletes a key, and tells when it is still there. `deleting` is the key that is being deleted. */
-export function useRemoveKey() {
-  const t = useTranslations("keys");
+/** Asks, then deletes the key. */
+export function DeleteKeyButton({ apiKey }: { apiKey: ApiKey }) {
+  const t = useTranslations("ask");
+  const ask = useAsk();
   const { mutateAsync } = useDeleteKey();
-  const [deleting, setDeleting] = useState<string | null>(null);
-
-  async function remove(token: string) {
-    setDeleting(token);
-    try {
-      await mutateAsync(token);
-    } catch (error) {
-      toast.error(t("deleteFailed"), { description: error instanceof Error ? error.message : undefined });
-    } finally {
-      setDeleting((now) => (now === token ? null : now));
-    }
-  }
-  return { remove, deleting };
-}
-
-export function DeleteKeyDialog({
-  keyItem,
-  onDelete,
-  isDeleting,
-}: {
-  keyItem: ApiKey;
-  onDelete: (keyHash: string) => void;
-  isDeleting: boolean;
-}) {
-  const t = useTranslations("keys");
-  const tc = useTranslations("common");
-
+  const name = apiKey.key_alias || apiKey.token.slice(0, 8);
+  const label = t("deleteKey.action");
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive">
-          <Trash2 className="size-3.5" />
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("deleteTitle")}</DialogTitle>
-          <DialogDescription>
-            &quot;{keyItem.key_alias || keyItem.token.slice(0, 8)}&quot; {t("deleteDescription")}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">{tc("cancel")}</Button>
-          </DialogClose>
-          <Button
-            variant="destructive"
-            disabled={isDeleting}
-            onClick={() => onDelete(keyItem.token)}
-          >
-            {isDeleting && <Loader2 className="size-4 animate-spin" />}
-            {tc("delete")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      className="text-destructive hover:text-destructive"
+      aria-label={`${name} ${label}`}
+      title={label}
+      onClick={() => ask("deleteKey", { name }, () => mutateAsync(apiKey.token))}
+    >
+      <Trash2 className="size-3.5" />
+    </Button>
   );
 }

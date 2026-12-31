@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RecipeOptions } from "@/components/recipe-options";
@@ -172,6 +173,7 @@ function ScaleForm({deployment, pool, disabled, submit}: {
 export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope; deployment: ManagedDeployment}) {
   const t = useTranslations("adminDeployments");
   const ts = useTranslations("teamServing");
+  const ask = useAsk();
   const liveChanged = !!deployment.live_changed_at;
   const tc = useTranslations("common");
   const router = useRouter();
@@ -195,7 +197,7 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
   });
   const scale = (path: string, count: number) => manage.mutate({path, count});
   const registration = useMutation({
-    mutationFn: () => apiFetch(url + "/registration", {method: deployment.registration_state === "none" ? "POST" : "DELETE"}),
+    mutationFn: (method: "POST" | "DELETE") => apiFetch(url + "/registration", {method}),
     onSuccess: refresh,
   });
   const busy = manage.isPending || registration.isPending;
@@ -212,9 +214,9 @@ export function OperatorDeploymentActions({scope, deployment}: {scope: TeamScope
       <Button variant="destructive" disabled={manage.isPending}
         onClick={() => { manage.reset(); setDeleting(true); }}>{tc("delete")}</Button>
       <Button variant="outline" disabled={busy} data-testid="team-registration" onClick={() => {
-        if (deployment.registration_state === "registered"
-          && !window.confirm(ts("unregisterConfirm", {name: deployment.model_name}))) return;
-        registration.mutate();
+        if (deployment.registration_state !== "registered") return registration.mutate(deployment.registration_state === "none" ? "POST" : "DELETE");
+        registration.reset();
+        ask("unregisterDeployment", {name: deployment.model_name}, () => registration.mutateAsync("DELETE"));
       }}>{ts({none: "registerDeployment", requested: "cancelRegistration", registered: "unregisterDeployment"}[deployment.registration_state])}</Button>
     </div>
     {liveChanged && <p className="text-sm text-muted-foreground" data-testid="team-live-changed">{ts("liveChangedBlocked")}</p>}

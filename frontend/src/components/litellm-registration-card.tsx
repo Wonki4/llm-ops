@@ -9,6 +9,7 @@ import { useRegisterDeployment, useUnregisterDeployment, useUpdateDeploymentLite
 import { useWarningText } from "@/hooks/use-warning-text";
 import { callName } from "@/lib/serving-registrations";
 import type { ModelDeployment } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,7 @@ import { ServingApiBaseEditor } from "@/components/model-api-base-editor";
 export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("adminDeployments");
   const warningText = useWarningText();
+  const ask = useAsk();
   const [draft, setDraft] = useState(dep.litellm_model_name ?? "");
   const [asking, setAsking] = useState(false);
   const rename = useUpdateDeploymentLitellmName(dep.id);
@@ -36,31 +38,28 @@ export function LitellmRegistrationCard({ dep }: { dep: ModelDeployment }) {
   const changed = next !== (dep.litellm_model_name ?? null);
 
   function save() {
-    if (dep.litellm_model_id && !confirm(t("litellmRenameConfirm", { name: next ?? dep.model_name }))) return;
-    rename.mutate(next, {
-      onSuccess: (saved) => {
-        const kept = saved.warnings?.find((warning) => warning.startsWith("entry_not_replaced:"));
-        if (kept) toast.warning(warningText(kept));
-        else toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess"));
-      },
-      onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
-    });
+    async function renameTo() {
+      const saved = await rename.mutateAsync(next);
+      const kept = saved.warnings?.find((warning) => warning.startsWith("entry_not_replaced:"));
+      if (kept) toast.warning(warningText(kept));
+      else toast.success(t(saved.registration_state === "none" ? "litellmRenameSaved" : "litellmRenameSuccess"));
+    }
+    if (dep.litellm_model_id) ask("renameEntry", { name: next ?? dep.model_name }, renameTo);
+    else renameTo().catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
   }
 
   function register() {
     if (!hasEntry) return setAsking(true);
-    if (!confirm(t("litellmReregisterConfirm"))) return;
-    registerDeployment.mutate({}, {
-      onSuccess: () => toast.success(t("litellmReregisterSuccess")),
-      onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    ask("registerAgain", {}, async () => {
+      await registerDeployment.mutateAsync({});
+      toast.success(t("litellmReregisterSuccess"));
     });
   }
 
   function unregisterNow() {
-    if (!confirm(t("litellmUnregisterConfirm", { name: callName(dep) }))) return;
-    unregister.mutate(undefined, {
-      onSuccess: () => toast.success(t("litellmUnregisterSuccess")),
-      onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    ask("unregisterDeployment", { name: callName(dep) }, async () => {
+      await unregister.mutateAsync();
+      toast.success(t("litellmUnregisterSuccess"));
     });
   }
 

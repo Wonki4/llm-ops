@@ -4,13 +4,13 @@ import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
-import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { useServingRecipes, useDeleteServingRecipe } from "@/hooks/use-api";
 import type { ServingRecipe } from "@/types";
 import { groupRecipes } from "@/lib/recipe-groups";
 import { shortImage } from "@/lib/short-text";
+import { useAsk } from "@/components/confirm-dialog";
 import { RecipeModelNavigation } from "@/components/recipe-model-navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,7 @@ function RecipeLibrary() {
   const selectedOwner = owners.find(owner => owner.models.some(m => m.repo === requested)) ?? owners[0];
   const selectedModel = selectedOwner?.models.find(m => m.repo === requested) ?? selectedOwner?.models[0];
   const deleteMut = useDeleteServingRecipe();
+  const ask = useAsk();
   const [deployTarget, setDeployTarget] = useState<ServingRecipe | null>(null);
 
   function selectModel(repo: string) {
@@ -42,8 +43,7 @@ function RecipeLibrary() {
   }
 
   function remove(r: ServingRecipe) {
-    if (!confirm(t("deleteConfirm", { name: r.name }))) return;
-    deleteMut.mutate(r.id, { onError: (e) => toast.error(e instanceof Error ? e.message : t("saveError")) });
+    ask("deleteRecipe", { name: r.name }, () => deleteMut.mutateAsync(r.id));
   }
 
   return <div className="space-y-6">

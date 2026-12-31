@@ -9,6 +9,7 @@ import { useTranslations } from "next-intl";
 import { Loader2, Plus, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
+import { useAsk } from "@/components/confirm-dialog";
 import { Note } from "@/components/subject-limits";
 import { Button } from "@/components/ui/button";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
@@ -213,6 +214,7 @@ function RuleForm({ model, found, open, setOpen }: { model: string; found: Input
   const id = useId();
   const check = useCheckInputRule(model);
   const save = useSaveInputRule(model);
+  const ask = useAsk();
   const [tried, setTried] = useState(false);
   // What the backend said to mind, and about which draft.
   const [told, setTold] = useState<{ draft: Draft; cautions: Caution[] } | null>(null);
@@ -231,14 +233,11 @@ function RuleForm({ model, found, open, setOpen }: { model: string; found: Input
   }, [cautions]);
 
   const failed = (error: Error) => toast.error(error.message);
-  const store = (steps: Steps | null) =>
-    save.mutate(steps && { ...steps, seen }, {
-      onSuccess: () => {
-        setOpen(null);
-        toast.success(t(steps ? "saved" : "removed"));
-      },
-      onError: failed,
-    });
+  async function store(steps: Steps | null) {
+    await save.mutateAsync(steps && { ...steps, seen });
+    setOpen(null);
+    toast.success(t(steps ? "saved" : "removed"));
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -247,9 +246,9 @@ function RuleForm({ model, found, open, setOpen }: { model: string; found: Input
     const [first] = Object.keys(problemsOf(draft, found.models));
     if (first) return document.getElementById(`${id}-${first}`)?.focus();
     const steps = stepsOf(draft);
-    if (cautions) return store(steps);
+    if (cautions) return store(steps).catch(failed);
     check.mutate(steps, {
-      onSuccess: ({ cautions }) => (cautions.length ? setTold({ draft, cautions }) : store(steps)),
+      onSuccess: ({ cautions }) => (cautions.length ? setTold({ draft, cautions }) : store(steps).catch(failed)),
       onError: failed,
     });
   }
@@ -304,7 +303,7 @@ function RuleForm({ model, found, open, setOpen }: { model: string; found: Input
             {t("cancel")}
           </Button>
           {rule && (
-            <Button type="button" variant="ghost" className="text-destructive" disabled={busy} onClick={() => window.confirm(t("removeConfirm", { model })) && store(null)}>
+            <Button type="button" variant="ghost" className="text-destructive" disabled={busy} onClick={() => ask("removeInputRule", { model }, () => store(null))}>
               {t("remove")}
             </Button>
           )}

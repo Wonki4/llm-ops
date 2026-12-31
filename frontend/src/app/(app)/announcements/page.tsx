@@ -29,6 +29,7 @@ import {
   useUpdateAnnouncement,
 } from "@/hooks/use-api";
 import type { Announcement } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -109,6 +110,7 @@ function AnnouncementsPageInner() {
   const createMutation = useCreateAnnouncement();
   const updateMutation = useUpdateAnnouncement();
   const deleteMutation = useDeleteAnnouncement();
+  const ask = useAsk();
 
   const defaultAnnouncement = useMemo(
     () =>
@@ -148,7 +150,12 @@ function AnnouncementsPageInner() {
     setMode({ kind: "edit", id: a.id });
   };
 
-  const cancelEdit = () => setMode({ kind: "view" });
+  const cancelEdit = () => {
+    const saved = mode.kind === "edit" ? announcements?.find((a) => a.id === mode.id) : undefined;
+    const leave = () => setMode({ kind: "view" });
+    if (title === (saved?.title ?? "") && content === (saved?.content ?? "")) leave();
+    else ask("discardEdit", {}, leave);
+  };
 
   const handleSave = () => {
     if (!title.trim() || !content.trim()) {
@@ -207,23 +214,11 @@ function AnnouncementsPageInner() {
   };
 
   const handleDelete = (a: Announcement) => {
-    if (!confirm(t("confirmDelete", { title: a.title }))) return;
-    deleteMutation.mutate(a.id, {
-      onSuccess: () => {
-        toast.success(t("deleteSuccess"));
-        if (selectedId === a.id) selectAnnouncement(null, { replace: true });
-      },
-      onError: (err) =>
-        toast.error(err instanceof Error ? err.message : t("deleteFail")),
+    ask("deleteAnnouncement", { title: a.title }, async () => {
+      await deleteMutation.mutateAsync(a.id);
+      toast.success(t("deleteSuccess"));
+      if (selectedId === a.id) selectAnnouncement(null, { replace: true });
     });
-  };
-
-  const handleSelectFromList = (id: string) => {
-    if (mode.kind !== "view") {
-      if (!confirm(t("confirmDiscardEdit"))) return;
-    }
-    selectAnnouncement(id);
-    setMode({ kind: "view" });
   };
 
   const saving = createMutation.isPending || updateMutation.isPending;
@@ -275,7 +270,7 @@ function AnnouncementsPageInner() {
                   <li key={a.id}>
                     <button
                       type="button"
-                      onClick={() => handleSelectFromList(a.id)}
+                      onClick={() => selectAnnouncement(a.id)}
                       className={cn(
                         "w-full text-left px-4 py-3 hover:bg-muted/50 transition-colors",
                         isSelected && "bg-muted",

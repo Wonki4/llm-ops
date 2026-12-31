@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { apiFetch } from "@/lib/api";
 import { pricePerMillion, TOKENS_PER_MILLION } from "@/lib/model-pricing";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAsk } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -303,28 +304,23 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
   const tc = useTranslations("common");
   const [editing, setEditing] = useState(false);
   const refreshRules = useRefreshCostRules(modelName);
+  const ask = useAsk();
   const deleteMutation = useMutation({
     mutationFn: () => apiFetch(`/api/models/cost-schedule/${rule.id}`, { method: "DELETE" }),
     onSuccess: () => {
       refreshRules();
       toast.success(t("toast.ruleDeleted"));
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : t("toast.deleteFailed")),
   });
 
   if (editing) {
     return <RuleForm modelName={modelName} rule={rule} onDone={() => setEditing(false)} />;
   }
 
-  const startHour = rule.hour_start_local;
-  const endHour = rule.hour_end_local;
   const dayNames = [t("mon"), t("tue"), t("wed"), t("thu"), t("fri"), t("sat"), t("sun")];
   const dayLabels = rule.days_of_week.map((d) => dayNames[d - 1]).join(", ");
-
-  function handleDelete() {
-    if (!confirm(t("confirm.deleteRule"))) return;
-    deleteMutation.mutate();
-  }
+  const [from, until] = [rule.hour_start_local, rule.hour_end_local].map((hour) => `${String(hour).padStart(2, "0")}:00`);
+  const hours = `${from}–${until} ${rule.timezone}`;
 
   return (
     <Card>
@@ -335,7 +331,7 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
               {dayLabels}
             </Badge>
             <span className="text-xs font-mono">
-              {String(startHour).padStart(2, "0")}:00–{String(endHour).padStart(2, "0")}:00 {rule.timezone}
+              {hours}
             </span>
             <ToneBadge tone={rule.enabled ? "good" : "quiet"} className="text-[10px]">
               {rule.enabled ? t("rule.active") : t("rule.inactive")}
@@ -349,7 +345,7 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
             <Button
               variant="ghost"
               size="icon-xs"
-              onClick={handleDelete}
+              onClick={() => ask("deletePriceRule", { when: `${dayLabels} ${hours}` }, () => deleteMutation.mutateAsync())}
               disabled={deleteMutation.isPending}
               title={tc("delete")}
             >

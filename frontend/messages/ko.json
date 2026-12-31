@@ -350,8 +350,190 @@
     "registrationRegistered": "등록됨",
     "registerDeployment": "LiteLLM에 등록",
     "cancelRegistration": "요청 취소",
-    "unregisterDeployment": "등록 해제",
-    "unregisterConfirm": "{name}의 LiteLLM 등록을 해제할까요?"
+    "unregisterDeployment": "등록 해제"
+  },
+  "ask": {
+    "forGood": "되돌릴 수 없습니다.",
+    "deleteStorage": {
+      "title": "“{name}” 스토리지를 삭제할까요?",
+      "line1": "이 스토리지의 바인딩도 함께 지워집니다.",
+      "line2": "볼륨에 저장된 파일은 그대로 남습니다.",
+      "action": "스토리지 삭제"
+    },
+    "deleteBinding": {
+      "title": "이 바인딩을 삭제할까요?",
+      "line1": "{count, plural, =0 {} other {실행 중인 배포 #개가 이 바인딩을 쓰고 있습니다: {names}}}",
+      "line2": "{count, plural, =0 {} other {지금 떠 있는 배포는 그대로지만, 재배포하면 실패합니다.}}",
+      "line3": "볼륨에 저장된 파일은 그대로 남습니다.",
+      "action": "바인딩 삭제"
+    },
+    "deleteStack": {
+      "title": "“{name}” 스택을 삭제할까요?",
+      "line1": "ArgoCD가 이 스택의 파드와 K8s 리소스를 지웁니다.",
+      "line2": "이 스택의 주소로 보내는 요청은 실패합니다.",
+      "action": "스택 삭제"
+    },
+    "deleteCluster": {
+      "title": "“{name}” 클러스터를 삭제할까요?",
+      "line1": "포털에 등록한 정보만 지워지고, 클러스터에서 실행 중인 것은 그대로입니다.",
+      "line2": "이 클러스터의 GPU 프로필, 스토리지 바인딩, 팀의 서빙 권한도 지워집니다.",
+      "line3": "이 클러스터의 배포, 스택, 벤치마크나 검증이 남아 있으면 삭제되지 않습니다.",
+      "action": "클러스터 삭제"
+    },
+    "deleteGpuProfile": {
+      "title": "“{name}” GPU 프로필을 삭제할까요?",
+      "line1": "이미 만든 배포의 배치는 그대로입니다.",
+      "action": "프로필 삭제"
+    },
+    "deleteRecipe": {
+      "title": "“{name}” 레시피를 삭제할까요?",
+      "line1": "이 레시피로 만든 배포는 그대로 실행됩니다.",
+      "action": "레시피 삭제"
+    },
+    "deleteBenchmark": {
+      "title": "“{name}” 벤치마크를 삭제할까요?",
+      "line1": "측정 결과가 지워집니다.",
+      "line2": "K8s Job과 측정하려고 띄운 임시 서빙도 지워집니다.",
+      "action": "벤치마크 삭제"
+    },
+    "cancelBenchmark": {
+      "title": "이 벤치마크를 취소할까요?",
+      "line1": "K8s Job과 측정하려고 띄운 임시 서빙이 지워집니다.",
+      "action": "벤치마크 취소",
+      "stay": "계속 실행"
+    },
+    "importLiveChanges": {
+      "title": "클러스터에서 바꾼 값을 가져올까요?",
+      "line1": "이 배포에만 반영되고 레시피는 바뀌지 않습니다.",
+      "line2": "파드는 재시작되지 않습니다.",
+      "action": "가져오기"
+    },
+    "discardLiveChanges": {
+      "title": "포털 값으로 되돌릴까요?",
+      "line1": "클러스터에서 바꾼 값이 지워집니다.",
+      "line2": "파드가 재시작됩니다.",
+      "action": "포털 값으로 되돌리기"
+    },
+    "renameEntry": {
+      "title": "LiteLLM에 등록된 이름을 바꿀까요?",
+      "line1": "새 이름: {name}",
+      "line2": "지금 LiteLLM 항목은 바로 지워지고, 배포가 정상이면 보통 1분 안에 새 이름으로 등록됩니다.",
+      "line3": "이전 이름을 쓰는 키와 팀은 따로 바꿔야 합니다.",
+      "line4": "요금과 접근 그룹은 새 이름으로 옮겨집니다.",
+      "line5": "시간대 요금은 이전 이름에 남습니다. 새 이름에 다시 설정해 주세요.",
+      "action": "이름 바꾸기"
+    },
+    "registerAgain": {
+      "title": "LiteLLM에 다시 등록할까요?",
+      "line1": "지금 설정으로 새 항목을 먼저 만들고 이전 항목을 지웁니다.",
+      "line2": "요금과 접근 그룹은 그대로 옮겨집니다.",
+      "action": "다시 등록"
+    },
+    "unregisterDeployment": {
+      "title": "“{name}”의 LiteLLM 등록을 해제할까요?",
+      "line1": "이 배포로는 요청이 가지 않게 됩니다.",
+      "line2": "파드는 그대로 실행됩니다.",
+      "line3": "요금과 접근 그룹은 보관했다가 다시 등록할 때 씁니다.",
+      "action": "등록 해제"
+    },
+    "unregisterServing": {
+      "title": "“{name}”의 LiteLLM 등록을 해제할까요?",
+      "line1": "이 서빙으로는 요청이 가지 않게 됩니다.",
+      "line2": "파드는 그대로 실행됩니다.",
+      "action": "등록 해제"
+    },
+    "unregisterOrphan": {
+      "title": "“{name}”의 LiteLLM 등록을 해제할까요?",
+      "line1": "{checked, select, yes {이 등록의 서빙은 이미 없습니다.} other {클러스터를 확인하지 못했습니다. 서빙이 아직 실행 중일 수 있습니다.}}",
+      "line2": "이 등록으로는 요청이 가지 않게 됩니다.",
+      "action": "등록 해제"
+    },
+    "deleteConnection": {
+      "title": "이 연결을 삭제할까요?",
+      "line1": "연결 ID: {id}",
+      "line2": "이 연결로는 요청이 가지 않게 됩니다.",
+      "line3": "Kubernetes 배포와 다른 연결은 그대로입니다.",
+      "action": "연결 삭제"
+    },
+    "deleteCatalog": {
+      "title": "“{name}” 카탈로그를 삭제할까요?",
+      "line1": "표시 이름, 설명, 단계와 단계가 바뀐 기록이 지워집니다.",
+      "line2": "LiteLLM 연결은 그대로입니다.",
+      "action": "카탈로그 삭제"
+    },
+    "deletePriceRule": {
+      "title": "이 시간대 요금을 삭제할까요?",
+      "line1": "{when}",
+      "line2": "이 시간에는 기본 요금이나 다른 룰의 요금이 적용됩니다.",
+      "action": "룰 삭제"
+    },
+    "removeInputRule": {
+      "title": "“{model}”의 규칙을 없앨까요?",
+      "line1": "이 모델을 부르면 입력과 관계없이 이 모델이 답하게 됩니다.",
+      "action": "규칙 없애기"
+    },
+    "deleteBudget": {
+      "title": "이 예산을 삭제할까요?",
+      "line1": "예산 ID: {id}",
+      "action": "예산 삭제"
+    },
+    "deleteBudgets": {
+      "title": "선택한 예산 {count, number}개를 삭제할까요?",
+      "line1": "연결된 항목이 있는 예산은 지우지 않고 건너뜁니다.",
+      "action": "예산 삭제"
+    },
+    "deleteUnusedBudgets": {
+      "title": "미연결 예산 {count, number}개를 모두 삭제할까요?",
+      "line1": "어디에도 연결되지 않은 예산만 지워집니다.",
+      "line2": "개수가 많으면 시간이 걸릴 수 있습니다.",
+      "action": "모두 삭제"
+    },
+    "endRaise": {
+      "title": "올린 값을 취소할까요?",
+      "line1": "지금부터 예산은 다시 {budget}입니다.",
+      "action": "올린 값 취소",
+      "stay": "그대로 두기"
+    },
+    "endBoost": {
+      "title": "{user}의 부스트를 취소할까요?",
+      "line1": "지금부터 부스트를 뺀 원래 예산이 적용됩니다.",
+      "action": "부스트 취소",
+      "stay": "그대로 두기"
+    },
+    "deleteGroup": {
+      "title": "“{name}” 그룹을 삭제할까요?",
+      "line1": "모델에서 이 그룹이 빠집니다.",
+      "line2": "{users, plural, =0 {} other {사용자 #명의 개인 키 권한에서도 빠집니다.}}",
+      "line3": "{limits, select, yes {이 그룹의 예산과 한도도 지워집니다.} other {}}",
+      "action": "그룹 삭제"
+    },
+    "removeFromGroup": {
+      "title": "{user}에게서 “{group}” 그룹을 뺄까요?",
+      "line1": "남은 권한이 없으면 개인 키로 아무 모델도 쓸 수 없게 됩니다.",
+      "action": "그룹에서 빼기"
+    },
+    "removeMember": {
+      "title": "{user} 멤버를 “{team}” 팀에서 삭제할까요?",
+      "line1": "이 멤버의 팀 키가 모두 지워져 쓸 수 없게 됩니다.",
+      "line2": "이 팀에서 정한 이 멤버의 예산과 한도도 지워집니다.",
+      "line3": "팀에 다시 추가해도 키는 돌아오지 않습니다.",
+      "action": "멤버 삭제"
+    },
+    "deleteKey": {
+      "title": "“{name}” 키를 삭제할까요?",
+      "line1": "이 키를 쓰는 곳에서는 호출이 실패합니다.",
+      "action": "키 삭제"
+    },
+    "deleteAnnouncement": {
+      "title": "“{title}” 공지사항을 삭제할까요?",
+      "action": "공지사항 삭제"
+    },
+    "discardEdit": {
+      "title": "쓰던 내용을 버릴까요?",
+      "line1": "저장하지 않은 내용이 사라집니다.",
+      "action": "버리기",
+      "stay": "계속 작성"
+    }
   },
   "leaveGuard": {
     "title": "저장하지 않은 내용이 있습니다",
@@ -486,9 +668,6 @@
     "copyTitle": "키 복사",
     "copySuccess": "키가 클립보드에 복사되었습니다.",
     "copyError": "키 복사 실패",
-    "deleteTitle": "키 삭제",
-    "deleteDescription": "키를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
-    "deleteFailed": "키를 삭제하지 못했습니다.",
     "successTitle": "API 키가 생성되었습니다",
     "successDescription": "내 전체키 탭에서 언제든지 키를 확인하고 복사할 수 있습니다.",
     "back": "돌아가기",
@@ -1070,16 +1249,12 @@
       "invalidOutputCost": "출력 단가는 0 이상이어야 합니다.",
       "invalidCacheReadCost": "캐시 읽기 단가는 0 이상이어야 합니다."
     },
-    "confirm": {
-      "deleteRule": "이 룰을 삭제할까요?"
-    },
     "toast": {
       "ruleSaved": "룰이 저장되었습니다.",
       "ruleAdded": "룰이 추가되었습니다.",
       "ruleDeleted": "룰이 삭제되었습니다.",
       "saveFailed": "저장 실패",
-      "addFailed": "추가 실패",
-      "deleteFailed": "삭제 실패"
+      "addFailed": "추가 실패"
     },
     "mon": "월",
     "tue": "화",
@@ -1104,8 +1279,6 @@
     "countUnit": "{count}개",
     "unlimited": "무제한",
     "loading": "로딩 중...",
-    "deleteOrphansConfirm": "미연결 예산 {count}개를 모두 삭제하시겠습니까?\n대량 데이터의 경우 시간이 걸릴 수 있습니다.",
-    "deleteOrphansStarting": "미연결 예산 삭제를 시작합니다. 잠시 기다려주세요...",
     "deleteOrphansSuccess": "{count}개의 미연결 예산이 삭제되었습니다.",
     "deletingWithWait": "삭제 중... (시간이 걸릴 수 있습니다)",
     "batchDelete": "일괄 삭제 ({count}개)",
@@ -1114,7 +1287,6 @@
     "orphansOnly": "미연결만",
     "reset": "초기화",
     "selectedCount": "{count}개 선택됨",
-    "deleteBatchConfirm": "선택한 {count}개의 예산을 삭제하시겠습니까?\n연결된 항목이 있는 예산은 건너뜁니다.",
     "deleteBatchSuccess": "{deleted}개 삭제 완료{skipped, plural, =0 {} other { (연결된 {skipped}개 건너뜀)}}",
     "deleting": "삭제 중...",
     "deleteSelected": "선택 삭제",
@@ -1128,7 +1300,6 @@
     "colOrgs": "조직",
     "colCreatedAt": "생성일",
     "deleteLinkedError": "이 예산에 {count}개의 연결된 항목이 있어 삭제할 수 없습니다.",
-    "deleteConfirm": "예산 {id}...을 삭제하시겠습니까?",
     "deleteSuccess": "예산이 삭제되었습니다.",
     "pagination": "총 {total}개 중 {start}–{end}",
     "perPage": "{size}개씩",
@@ -1244,13 +1415,13 @@
     "backToList": "디플로이먼트",
     "notFound": "디플로이먼트를 찾을 수 없습니다.",
     "deleteButton": "삭제",
-    "deleteTitle": "\"{name}\" 디플로이먼트를 삭제할까요?",
+    "deleteTitle": "“{name}” 디플로이먼트를 삭제할까요?",
+    "deleteAction": "디플로이먼트 삭제",
     "deleteLosesPods": "파드가 모두 멈추고 K8s 리소스가 지워집니다.",
     "deleteLosesRegistration": "LiteLLM 등록도 지워집니다. 같은 이름으로 등록된 다른 서버가 없으면 <call></call> 호출이 실패합니다.",
     "deleteLosesRouter": "이 디플로이먼트를 위해 포털이 만든 라우터도 지워집니다.",
-    "deleteForGood": "되돌릴 수 없습니다.",
     "deleteType": "삭제하려면 디플로이먼트 이름을 입력하세요.",
-    "stopTitle": "\"{name}\" 목표 레플리카 수를 0개로 바꿀까요?",
+    "stopTitle": "“{name}” 목표 레플리카 수를 0개로 바꿀까요?",
     "stopPods": "파드가 모두 멈춥니다. 레플리카를 다시 늘릴 때까지 요청에 답하지 못합니다.",
     "stopPool": "이 풀의 파드가 모두 멈춥니다. 레플리카를 다시 늘릴 때까지 요청에 답하지 못할 수 있습니다.",
     "stopRegistered": "LiteLLM 등록은 그대로 남습니다. 같은 이름으로 등록된 다른 서버가 없으면 <call></call> 호출이 실패합니다.",
@@ -1334,15 +1505,12 @@
     "litellmName": "LiteLLM 모델명",
     "litellmNameHint": "LiteLLM에서 호출할 때 쓰는 이름이에요. 비우면 배포 모델명을 써요. 같은 이름의 배포는 LiteLLM이 로드밸런싱해요.",
     "litellmNameSave": "저장",
-    "litellmRenameConfirm": "이 배포를 LiteLLM에 \"{name}\"(으)로 등록할까요? 지금 LiteLLM 항목은 바로 삭제되고, 배포가 다시 정상이 되면(보통 1분 안) 새 이름으로 등록돼요. 이전 이름을 쓰는 키와 팀은 따로 바꿔야 해요. 요금과 접근 그룹은 새 이름으로 옮겨져요. 시간대 요금은 이전 이름에 남으니 새 이름에 다시 설정해 주세요.",
     "litellmRenameSuccess": "저장했어요. 배포가 정상이 되면 새 이름으로 등록돼요.",
     "litellmServedAs": "LiteLLM이 서버에 보내는 이름",
     "litellmRegister": "LiteLLM 등록",
     "litellmUnregister": "등록 해제",
-    "litellmUnregisterConfirm": "{name}의 LiteLLM 등록을 해제할까요? 이 배포로는 요청이 가지 않게 됩니다. 요금과 접근 그룹은 보관했다가 다시 등록할 때 씁니다.",
     "litellmUnregisterSuccess": "등록을 해제했어요.",
     "litellmReregister": "LiteLLM 재등록",
-    "litellmReregisterConfirm": "현재 설정으로 LiteLLM에 다시 등록할까요? 새 항목을 먼저 만들고 이전 항목을 삭제해요. 요금과 접근 그룹은 그대로 옮겨져요.",
     "litellmReregisterSuccess": "LiteLLM에 다시 등록했어요.",
     "litellmRenameSaved": "저장했어요. 등록할 때 이 이름을 써요.",
     "litellmReregisterNeedsReady": "상태가 정상인 배포만 등록할 수 있어요.",
@@ -1378,9 +1546,7 @@
     "liveChangesKind_removed": "삭제",
     "liveChangesKind_others": "그 밖의 인자",
     "liveChangesImport": "가져오기",
-    "liveChangesImportConfirm": "이 배포에만 반영되고 레시피는 바뀌지 않습니다. 파드는 재시작되지 않습니다.",
     "liveChangesDiscard": "포털 값으로 되돌리기",
-    "liveChangesDiscardConfirm": "클러스터에서 바꾼 값을 지우고 포털 값으로 교체합니다. 파드가 재시작됩니다.",
     "liveChangesImported": "가져왔습니다",
     "liveChangesDiscarded": "포털 값으로 되돌렸습니다",
     "liveChangesReapplyBlocked": "클러스터에서 직접 수정한 값이 있어 다시 적용할 수 없습니다. 배포 상세에서 가져오거나 되돌려 주세요."
@@ -1434,7 +1600,6 @@
     "keyLimitsUpdated": "키 한도가 업데이트되었습니다.",
     "updateFailed": "업데이트 실패",
     "removedFromTeam": "팀에서 제외되었습니다.",
-    "removeFromTeamFailed": "팀 제외 실패",
     "selectTeamError": "팀을 선택해주세요.",
     "addedToTeam": "팀에 추가되었습니다.",
     "addToTeamFailed": "팀 추가 실패",
@@ -1445,10 +1610,6 @@
     "noAvailableTeams": "추가 가능한 팀이 없습니다.",
     "roleLabel": "역할",
     "addButton": "추가",
-    "forceRemoveTitle": "팀에서 강제 탈퇴",
-    "forceRemoveDescriptionPre": "님을",
-    "forceRemoveDescriptionPost": "팀에서 제외합니다. 이 작업은 되돌릴 수 없습니다.",
-    "forceRemoveButton": "탈퇴시키기",
     "colPersonal": "개인 키",
     "personalAccessCard": "개인 키 권한",
     "personalAccessDescription": "이 사용자가 개인 키로 부를 수 있는 모델입니다. 개인 키는 팀에 속하지 않은 키입니다.",
@@ -1616,9 +1777,7 @@
       "kubeconfigRequired": "kubeconfig를 입력하세요.",
       "createSuccess": "클러스터가 추가되었습니다.",
       "updateSuccess": "클러스터가 수정되었습니다.",
-      "deleteConfirm": "클러스터 ''{name}''를 삭제할까요?",
       "deleteSuccess": "클러스터가 삭제되었습니다.",
-      "deleteFailed": "삭제 실패",
       "saveFailed": "저장 실패",
       "save": "저장",
       "cancel": "취소",
@@ -1640,10 +1799,7 @@
     "createFail": "등록 실패",
     "updateSuccess": "공지사항이 수정되었습니다.",
     "updateFail": "수정 실패",
-    "confirmDelete": "\"{title}\" 공지사항을 삭제하시겠습니까?",
     "deleteSuccess": "삭제되었습니다.",
-    "deleteFail": "삭제 실패",
-    "confirmDiscardEdit": "편집 중인 내용이 있습니다. 무시하고 이동할까요?",
     "confirmPublishTitle": "대표 공지는 게시 상태여야 합니다",
     "confirmPublishDesc": "미게시 상태의 공지는 대표 공지로 설정할 수 없습니다. 게시 상태로 전환하고 저장할까요?",
     "publishAndSave": "게시하고 저장",
@@ -1776,9 +1932,7 @@
     "colCost": "비용",
     "demoteToMember": "멤버로 변경",
     "promoteToAdmin": "관리자로 변경",
-    "confirmRemoveMember": "{userId} 멤버를 팀에서 삭제하시겠습니까?",
     "removeMemberSuccess": "{userId} 멤버가 삭제되었습니다.",
-    "removeMemberFail": "삭제 실패",
     "actionChange": "변경",
     "actionSet": "설정",
     "actionEdit": "수정",
@@ -1807,7 +1961,6 @@
     "boostFail": "부스트 시작에 실패했습니다.",
     "boostCancelBtn": "부스트 취소",
     "boostCancelSuccess": "부스트를 취소하고 예산을 되돌렸습니다.",
-    "boostCancelFail": "부스트 취소에 실패했습니다.",
     "boostActiveBadge": "{date}까지 부스트",
     "boostUnlimitedDisabled": "부스트하려면 먼저 이 멤버의 예산을 설정하세요.",
     "boostHistoryTitle": "예산 부스트 히스토리",
@@ -1841,8 +1994,6 @@
     "currentRpm": "현재 RPM",
     "keyLimitsSuccess": "키 제한이 변경되었습니다.",
     "keyLimitsFail": "키 제한 변경 실패",
-    "deleteKeyTitle": "키 삭제",
-    "deleteKeyDesc": "키를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     "copyKey": "키 복사",
     "keyCopied": "키가 클립보드에 복사되었습니다.",
     "keyCopyFail": "키 복사 실패",
@@ -2038,12 +2189,10 @@
     "editTitle": "llm-d 스택 수정",
     "save": "저장",
     "cancel": "취소",
-    "deleteConfirm": "스택 \"{name}\"을(를) 삭제할까요? ArgoCD가 워크로드를 정리합니다.",
     "createSuccess": "스택이 생성되었습니다",
     "updateSuccess": "스택이 수정되었습니다",
     "deleteSuccess": "스택이 삭제되었습니다",
     "saveFailed": "저장 실패",
-    "deleteFailed": "삭제 실패",
     "nameModelRequired": "이름, 모델, 서빙 이름은 필수입니다",
     "notFound": "스택을 찾을 수 없습니다.",
     "editButton": "수정",
@@ -2171,14 +2320,10 @@
     "error": "오류",
     "pendingResult": "러너 완료를 기다리는 중...",
     "cancel": "실행 취소",
-    "confirmCancel": "이 벤치마크 실행을 취소할까요? K8s Job이 삭제됩니다.",
     "cancelSuccess": "벤치마크가 취소되었습니다.",
-    "cancelFail": "벤치마크 취소 실패",
     "delete": "삭제",
     "deleteAction": "실행 삭제",
-    "confirmDelete": "벤치마크 실행 \"{name}\"을(를) 삭제할까요? K8s Job과 ephemeral 서빙이 함께 제거됩니다.",
     "deleteSuccess": "벤치마크 실행을 삭제했습니다",
-    "deleteFail": "벤치마크 실행 삭제 실패",
     "serving": "서빙 구성",
     "note": "메모",
     "modelLibrary": "모델별 실행",
@@ -2471,7 +2616,6 @@
     "edit": "수정",
     "delete": "삭제",
     "deploy": "배포",
-    "deleteConfirm": "레시피 \"{name}\"을(를) 삭제할까요?",
     "createTitle": "새 레시피",
     "editTitle": "레시피 수정",
     "saveError": "레시피 저장에 실패했습니다",
@@ -2917,9 +3061,7 @@
     "requiredError": "이름과 라벨 값은 필수입니다",
     "createSuccess": "프로필을 만들었습니다",
     "updateSuccess": "프로필을 저장했습니다",
-    "deleteConfirm": "GPU 프로필 \"{name}\"을(를) 삭제할까요? 기존 배포의 배치 값은 유지됩니다.",
     "deleteSuccess": "프로필을 삭제했습니다",
-    "deleteFailed": "삭제 실패",
     "saveFailed": "저장 실패",
     "save": "저장",
     "cancel": "취소"
@@ -2983,7 +3125,6 @@
     "edit": "편집",
     "saved": "저장했습니다.",
     "saveError": "저장하지 못했습니다.",
-    "deleteConfirm": "스토리지 '{name}'을(를) 삭제할까요?",
     "inUse": "사용 중이라 삭제할 수 없습니다. 레시피·배포·클러스터 벤치마크 설정에서 먼저 빼 주세요.",
     "bindings": "바인딩",
     "bindingsHint": "배포할 때 (클러스터, 네임스페이스)가 정확히 맞는 바인딩을 먼저 쓰고, 없으면 네임스페이스 공통(*) 바인딩을 씁니다.",
@@ -3014,8 +3155,6 @@
     "nfsPath": "내보내기 경로",
     "subPath": "하위 경로 (선택)",
     "subPathHint": "스토리지 안의 하위 디렉터리 (상대 경로)",
-    "deleteBindingConfirm": "이 바인딩을 삭제할까요?",
-    "deleteBindingAffected": "실행 중인 배포 {count}개가 이 바인딩을 쓰고 있습니다 ({names}). 지금 떠 있는 배포는 그대로지만, 재배포하면 실패합니다. 삭제할까요?",
     "usage": "사용처",
     "usageRecipes": "레시피",
     "usageDeployments": "배포",
@@ -3062,9 +3201,7 @@
     "configModelHint": "config.yaml에만 있는 모델이라 포털에서 그룹을 바꿀 수 없습니다.",
     "personalOnlyNote": "팀과 개인 사용자에 할당하는 모델 접근 그룹입니다.",
     "deleteGroup": "그룹 삭제",
-    "deleteConfirm": "“{name}” 그룹을 삭제할까요? 모델에서 그룹이 빠지고, 사용자 {users, number}명의 개인 키 권한에서도 빠집니다.",
     "deleted": "“{name}” 그룹을 삭제하고 사용자 {users, number}명에게서 뺐습니다",
-    "deleteFailed": "그룹을 삭제하지 못했습니다",
     "modelsSection": "모델 ({count})",
     "editModels": "모델 편집",
     "usersSection": "권한 있는 사용자 ({count, number})",
@@ -3077,7 +3214,6 @@
     "allAccessHint": "이미 모든 모델 권한이 있어 이 그룹은 영향이 없습니다. 전체 권한을 거두면 그룹 권한이 남습니다.",
     "personalKeys": "개인 키 {count}",
     "remove": "빼기",
-    "removeConfirm": "{user}의 “{name}” 그룹 권한을 뺄까요? 남은 권한이 없으면 개인 키로 아무 모델도 쓸 수 없게 됩니다.",
     "removed": "{user}의 그룹 권한을 뺐습니다",
     "removeFailed": "그룹 권한을 빼지 못했습니다",
     "createTitle": "새 모델 접근 그룹",
@@ -3121,7 +3257,6 @@
     "defaultBadge": "기본",
     "defaultBadgeHint": "모두에게 주는 그룹입니다.",
     "defaultNote": "모두에게 주는 그룹이라 지울 수 없습니다. 지우려면 <link>기본 할당 정책</link>에서 다른 그룹을 먼저 고르세요.",
-    "deleteLimitsToo": "예산과 한도도 함께 지워집니다.",
     "lostModels": "이 그룹의 모델이 LiteLLM에 남아 있지 않습니다. 모델을 다시 넣거나 그룹을 지울 수 있습니다.",
     "andMore": "외 {count, number}명",
     "removeMany": "여러 명 빼기",
@@ -3406,7 +3541,6 @@
     "externalServing": "외부 서빙",
     "portalDeployment": "포털 배포",
     "unregisterServing": "등록 해제",
-    "unregisterConfirm": "{name}의 LiteLLM 등록을 해제할까요?",
     "unregisteredServings": "LiteLLM에 등록되지 않은 클러스터 서빙",
     "unregisteredServingsHint": "아직 LiteLLM에 등록하지 않은 클러스터 서빙입니다. 등록을 누르면 호출명을 정해 등록합니다.",
     "servingName": "서빙",
@@ -3425,7 +3559,6 @@
     "stateMissing": "서빙 없음",
     "stateNotFound": "클러스터에 없음",
     "stateUnknown": "확인 불가",
-    "unregisterUnknownConfirm": "클러스터를 확인하지 못했습니다. 서빙이 살아 있을 수 있습니다. {name}의 LiteLLM 등록을 해제할까요?",
     "deploymentRegisterTitle": "LiteLLM에 등록",
     "deploymentRegisterDesc": "{name} 배포를 LiteLLM에 등록합니다. 호출명은 바꿀 수 있습니다.",
     "deploymentRegisterName": "호출명",
@@ -3467,7 +3600,7 @@
     "visible": "카탈로그에 표시",
     "schedule": "공개·종료 일정",
     "removeCatalog": "카탈로그 삭제",
-    "removeCatalogConfirm": "카탈로그 설명을 삭제할까요? LiteLLM 연결은 유지됩니다.",
+    "catalogRemoved": "카탈로그를 삭제했습니다.",
     "connectionId": "연결 ID",
     "provider": "제공자",
     "upstream": "원본 모델",
@@ -3488,7 +3621,6 @@
     "newConnection": "외부 연결 추가",
     "editConnection": "연결 수정",
     "deleteConnection": "연결 삭제",
-    "deleteConnectionConfirm": "연결 {id}만 삭제합니다. Kubernetes 배포와 다른 연결은 유지됩니다.",
     "readOnly": "읽기 전용",
     "actions": "관리",
     "credentialHint": "기존 자격 증명은 표시하지 않습니다. 비워 둔 키와 입력하지 않은 설정은 보존됩니다. 기본 단가는 LiteLLM에서 관리합니다.",
@@ -3869,7 +4001,6 @@
     "raiseMore": "{budget}보다 큰 금액을 적으세요.",
     "raiseSaved": "이번 주기의 예산을 올렸습니다.",
     "endRaise": "올린 값 취소",
-    "endRaiseConfirm": "지금부터 다시 {budget}이 적용됩니다. 취소할까요?",
     "raiseEnded": "올린 값을 취소했습니다."
   },
   "peopleLimits": {
@@ -4049,7 +4180,6 @@
     "saveAnyway": "그대로 저장",
     "cancel": "취소",
     "remove": "규칙 없애기",
-    "removeConfirm": "규칙을 없앨까요? {model} 모델을 부르면 입력과 관계없이 이 모델이 답하게 됩니다.",
     "saved": "저장했습니다. 게이트웨이는 1분 안에 따릅니다.",
     "removed": "규칙을 없앴습니다. 게이트웨이는 1분 안에 따릅니다.",
     "savedBy": "{time}에 {user} 저장",

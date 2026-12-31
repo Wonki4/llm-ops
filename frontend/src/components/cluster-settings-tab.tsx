@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAsk } from "@/components/confirm-dialog";
 import { ClusterPrometheusFields } from "@/components/cluster-prometheus-fields";
 import { changedPrometheusSettings, prometheusForm } from "@/lib/cluster-prometheus";
 import { Loader2, Plus, Pencil, Trash2, Server, CheckCircle2, XCircle, Plug } from "lucide-react";
@@ -77,6 +78,7 @@ export function ClusterSettingsTab() {
   const createMut = useCreateK8sCluster();
   const updateMut = useUpdateK8sCluster();
   const deleteMut = useDeleteK8sCluster();
+  const ask = useAsk();
   const testMut = useTestK8sCluster();
   const testSavedMut = useTestSavedK8sCluster();
 
@@ -203,10 +205,9 @@ export function ClusterSettingsTab() {
   };
 
   const handleDelete = (c: K8sClusterSummary) => {
-    if (!window.confirm(t("deleteConfirm", { name: c.name }))) return;
-    deleteMut.mutate(c.id, {
-      onSuccess: () => toast.success(t("deleteSuccess")),
-      onError: (e) => toast.error(e instanceof Error ? e.message : t("deleteFailed")),
+    ask("deleteCluster", { name: c.name }, async () => {
+      await deleteMut.mutateAsync(c.id);
+      toast.success(t("deleteSuccess"));
     });
   };
 

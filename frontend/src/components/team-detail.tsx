@@ -1,6 +1,7 @@
 "use client";
 
-import { useRemoveKey } from "@/components/key-actions";
+import { useAsk } from "@/components/confirm-dialog";
+import { DeleteKeyButton } from "@/components/key-actions";
 import { ModelDemandPanel } from "@/components/model-demand";
 
 import { Fragment, use, useEffect, useMemo, useState } from "react";
@@ -118,49 +119,6 @@ function formatBudgetDuration(duration: string | null, unitLabels: Record<string
 function maskKey(token: string): string {
   if (token.length <= 8) return token;
   return token.slice(0, 8) + "...";
-}
-
-function DeleteKeyDialog({
-  keyItem,
-  onDelete,
-  isDeleting,
-}: {
-  keyItem: ApiKey;
-  onDelete: (keyHash: string) => void;
-  isDeleting: boolean;
-}) {
-  const t = useTranslations("teamDetail");
-  const tc = useTranslations("common");
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive">
-          <Trash2 className="size-3.5" />
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("deleteKeyTitle")}</DialogTitle>
-          <DialogDescription>
-            &quot;{keyItem.key_alias || keyItem.token.slice(0, 8)}&quot; {t("deleteKeyDesc")}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">{tc("cancel")}</Button>
-          </DialogClose>
-          <Button
-            variant="destructive"
-            disabled={isDeleting}
-            onClick={() => onDelete(keyItem.token)}
-          >
-            {isDeleting && <Loader2 className="size-4 animate-spin" />}
-            {tc("delete")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 /** The budget that applies to a member, "$50.00 / 1 month". */
@@ -918,7 +876,7 @@ export function UsageTab({ teamId }: { teamId: string }) {
   );
 }
 
-export function MembersTab({ teamId }: { teamId: string }) {
+export function MembersTab({ teamId, teamName }: { teamId: string; teamName: string }) {
   const t = useTranslations("teamDetail");
   const tc = useTranslations("common");
   const localeTag = useLocaleTag();
@@ -931,6 +889,7 @@ export function MembersTab({ teamId }: { teamId: string }) {
   const changeBudgetMutation = useChangeMemberBudget();
   const setExpiryMutation = useSetMemberExpiry();
   const removeMemberMutation = useRemoveTeamMember();
+  const ask = useAsk();
   const updateKeyLimitsMutation = useUpdateMemberKeyLimits();
   const [keyLimitsTarget, setKeyLimitsTarget] = useState<{
     userId: string;
@@ -1101,14 +1060,10 @@ export function MembersTab({ teamId }: { teamId: string }) {
                               disabled={removeMemberMutation.isPending}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (!confirm(t("confirmRemoveMember", { userId: member.user_id }))) return;
-                                removeMemberMutation.mutate(
-                                  { teamId, userId: member.user_id },
-                                  {
-                                    onSuccess: () => toast.success(t("removeMemberSuccess", { userId: member.user_id })),
-                                    onError: (err) => toast.error(err instanceof Error ? err.message : t("removeMemberFail")),
-                                  },
-                                );
+                                ask("removeMember", { user: member.user_id, team: teamName }, async () => {
+                                  await removeMemberMutation.mutateAsync({ teamId, userId: member.user_id });
+                                  toast.success(t("removeMemberSuccess", { userId: member.user_id }));
+                                });
                               }}
                             >
                               <Trash2 className="size-3 mr-0.5" />
@@ -1152,16 +1107,14 @@ export function MembersTab({ teamId }: { teamId: string }) {
                                 <button
                                   type="button"
                                   className="ml-1 rounded-full p-0.5 hover:bg-muted-foreground/20"
+                                  aria-label={t("boostCancelBtn")}
+                                  title={t("boostCancelBtn")}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    cancelBoost.mutate(
-                                      { teamId, userId: member.user_id },
-                                      {
-                                        onSuccess: () => toast.success(t("boostCancelSuccess")),
-                                        onError: (err) =>
-                                          toast.error(err instanceof Error ? err.message : t("boostCancelFail")),
-                                      },
-                                    );
+                                    ask("endBoost", { user: member.user_id }, async () => {
+                                      await cancelBoost.mutateAsync({ teamId, userId: member.user_id });
+                                      toast.success(t("boostCancelSuccess"));
+                                    });
                                   }}
                                 >
                                   <X className="size-3" />
@@ -1748,7 +1701,6 @@ export default function TeamDetailPage({
   const { data, isLoading, isError, error, refetch } = useTeamDetail(teamId);
   const catalog = useTeamModelCatalog(teamId);
   const allModels = catalog.data?.models;
-  const { remove, deleting } = useRemoveKey();
   const revealKeyMutation = useRevealKey();
   const limitsOf = useKeyLimits();
   const modelsByName = useMemo(
@@ -1947,11 +1899,7 @@ export default function TeamDetailPage({
                             {formatDate(key.created_at, localeTag)}
                           </TableCell>
                           <TableCell>
-                            <DeleteKeyDialog
-                              keyItem={key}
-                              onDelete={remove}
-                              isDeleting={deleting === key.token}
-                            />
+                            <DeleteKeyButton apiKey={key} />
                           </TableCell>
                         </TableRow>
                         <KeyLimitsRow limits={limits} colSpan={6} />
@@ -1985,7 +1933,7 @@ export default function TeamDetailPage({
 
         {is_admin && (
           <TabsContent value="members" className="mt-6">
-            <MembersTab teamId={teamId} />
+            <MembersTab teamId={teamId} teamName={team.team_alias} />
           </TabsContent>
         )}
 

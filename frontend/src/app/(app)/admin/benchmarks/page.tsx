@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
 import { shortTime } from "@/lib/short-text";
 import { cn } from "@/lib/utils";
+import { useAsk } from "@/components/confirm-dialog";
 import { BenchmarkModelNavigation, benchmarkModelTitle } from "@/components/benchmark-model-navigation";
 import { useBenchmarks, useBenchmarkModelGroups, useDeleteBenchmark } from "@/hooks/use-api";
 import { BenchmarkPresetManager } from "@/components/benchmark-preset-manager";
@@ -84,14 +85,12 @@ function BenchmarkLibrary() {
     });
   };
   const deleteMut = useDeleteBenchmark();
+  const ask = useAsk();
   const handleDelete = (run: BenchmarkRun) => {
-    if (!confirm(t("confirmDelete", { name: run.label || run.model_name }))) return;
-    deleteMut.mutate(run.id, {
-      onSuccess: () => {
-        setSelected(prev => { const next = new Set(prev); next.delete(run.id); return next; });
-        toast.success(t("deleteSuccess"));
-      },
-      onError: (error) => toast.error(error instanceof Error ? error.message : t("deleteFail")),
+    ask("deleteBenchmark", { name: run.label || run.model_name }, async () => {
+      await deleteMut.mutateAsync(run.id);
+      setSelected(prev => { const next = new Set(prev); next.delete(run.id); return next; });
+      toast.success(t("deleteSuccess"));
     });
   };
   const error = groupsQuery.error || runsQuery.error;

@@ -8,6 +8,7 @@ import { useDiscardLiveChanges, useImportLiveChanges } from "@/hooks/use-api";
 import { diffRows } from "@/lib/live-changes";
 import { parseServerDate, useLocaleTag } from "@/lib/locale";
 import type { LiveChangeDiff, ModelDeployment } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { ToneBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,22 +60,28 @@ export function LiveChangesCard({ dep }: { dep: ModelDeployment }) {
   const locale = useLocaleTag();
   const importChanges = useImportLiveChanges(dep.id);
   const discardChanges = useDiscardLiveChanges(dep.id);
+  const ask = useAsk();
   const found = dep.live_changes;
   if (!found) return null;
 
   const busy = importChanges.isPending || discardChanges.isPending;
-  const failed = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
   const pools = Object.entries(found.pools);
   const poolLabel: Record<string, string> = { prefill: t("pdPrefill"), decode: t("pdDecode") };
 
   function runImport() {
-    if (!found || !window.confirm(t("liveChangesImportConfirm"))) return;
-    importChanges.mutate(found.live_hash, { onSuccess: () => toast.success(t("liveChangesImported")), onError: failed });
+    if (!found) return;
+    ask("importLiveChanges", {}, async () => {
+      await importChanges.mutateAsync(found.live_hash);
+      toast.success(t("liveChangesImported"));
+    });
   }
 
   function runDiscard() {
-    if (!found || !window.confirm(t("liveChangesDiscardConfirm"))) return;
-    discardChanges.mutate(found.live_hash, { onSuccess: () => toast.success(t("liveChangesDiscarded")), onError: failed });
+    if (!found) return;
+    ask("discardLiveChanges", {}, async () => {
+      await discardChanges.mutateAsync(found.live_hash);
+      toast.success(t("liveChangesDiscarded"));
+    });
   }
 
   return (

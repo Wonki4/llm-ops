@@ -10,6 +10,7 @@ import {
   useDeleteStorage, useDeleteStorageBinding, useStorage, useStorageBindingStatus, useUpdateStorage,
 } from "@/hooks/use-api";
 import type { StorageBinding, StorageDetail, StorageKind } from "@/types";
+import { useAsk } from "@/components/confirm-dialog";
 import { StorageBindingDialog } from "@/components/storage-binding-dialog";
 import { StateBadge, ToneBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +37,7 @@ function target(b: StorageBinding) {
 function StorageDetailView({ storage }: { storage: StorageDetail }) {
   const t = useTranslations("storages");
   const router = useRouter();
+  const ask = useAsk();
   const update = useUpdateStorage(storage.id);
   const remove = useDeleteStorage();
   const removeBinding = useDeleteStorageBinding(storage.id);
@@ -52,10 +54,9 @@ function StorageDetailView({ storage }: { storage: StorageDetail }) {
   }
 
   function del() {
-    if (!confirm(t("deleteConfirm", { name: storage.name }))) return;
-    remove.mutate(storage.id, {
-      onSuccess: () => router.push("/admin/storages"),
-      onError: (e) => toast.error(e instanceof Error ? e.message : t("saveError")),
+    ask("deleteStorage", { name: storage.name }, async () => {
+      await remove.mutateAsync(storage.id);
+      router.push("/admin/storages");
     });
   }
 
@@ -67,12 +68,8 @@ function StorageDetailView({ storage }: { storage: StorageDetail }) {
       toast.error(e instanceof Error ? e.message : t("saveError"));
       return;
     }
-    const n = dry.affected_deployments.length;
-    const msg = n
-      ? t("deleteBindingAffected", { count: n, names: dry.affected_deployments.map((d) => d.model_name).join(", ") })
-      : t("deleteBindingConfirm");
-    if (!confirm(msg)) return;
-    removeBinding.mutate({ id: b.id, dryRun: false }, { onError: (e) => toast.error(e instanceof Error ? e.message : t("saveError")) });
+    const names = dry.affected_deployments.map((d) => d.model_name);
+    ask("deleteBinding", { count: names.length, names: names.join(", ") }, () => removeBinding.mutateAsync({ id: b.id, dryRun: false }));
   }
 
   return (
