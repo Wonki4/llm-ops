@@ -77,12 +77,12 @@ function LatencyFigure({ metric, series, start, end, step, loading, liveError, t
   const nearest = (time: number) => times.reduce((closest, at) =>
     Math.abs(at - time) < Math.abs(closest - time) ? at : closest, times[0]);
   const clock = (time: number, seconds = false) => new Date(time).toLocaleTimeString(locale, {
-    hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined, hour12: false,
+    hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined, hourCycle: "h23",
   });
   const cursorSamples = series.map((item) => active === null ? undefined : item.samples.find((s) => s.at === active));
   const reading = (value?: number | null, bound?: number) =>
     bound != null ? t("exceedsValue", {value: formatLatency(bound, locale)})
-      : value != null ? formatLatency(value, locale) : "—";
+      : value != null ? formatLatency(value, locale) : "-";
   const cursorValue = (i: number) => reading(cursorSamples[i]?.[metric], cursorSamples[i]?.lower_bounds_ms?.[metric]);
   const cursorLabel = active === null ? "" : [clock(active, true), ...series.map((s, i) =>
     `${s.label} ${cursorValue(i)}`)].join(", ");
@@ -174,7 +174,7 @@ function LatencyFigure({ metric, series, start, end, step, loading, liveError, t
         return <li key={s.key} data-cluster={s.target.cluster_name} className="flex items-start justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5"><LineKey index={i} /><span className="break-all">{s.label || t("unknownCluster")}</span></span>
           <span className={`shrink-0 text-right tabular-nums ${value == null ? "text-muted-foreground" : "font-semibold"}`}>
-            {active !== null ? cursorValue(i) : state === "above_range" ? reading(null, current?.lower_bound_ms) : value != null ? formatLatency(value, locale) : state && t.has(`status.${state}`) ? t(`status.${state}`) : "—"}
+            {active !== null ? cursorValue(i) : state === "above_range" ? reading(null, current?.lower_bound_ms) : value != null ? formatLatency(value, locale) : state && t.has(`status.${state}`) ? t(`status.${state}`) : "-"}
           </span>
         </li>;
       })}
@@ -203,7 +203,7 @@ export function ModelLiveLatency({ modelName }: { modelName: string }) {
   const select = (value: Comparison) => { inspect(null); setComparison(value); };
   const stamps = series.flatMap((s) => s.live?.last_scraped_at ? [s.live.last_scraped_at] : []);
   const latest = stamps.length ? stamps.reduce((a, b) => Date.parse(a) > Date.parse(b) ? a : b) : null;
-  const formatStamp = (at: string) => new Date(at).toLocaleTimeString(locale, { hour12: false });
+  const formatStamp = (at: string) => new Date(at).toLocaleTimeString(locale, { hourCycle: "h23" });
 
   return <Card className="gap-4">
     <CardHeader className="px-3.5 sm:px-6">
@@ -235,7 +235,7 @@ export function ModelLiveLatency({ modelName }: { modelName: string }) {
           </div>
           {active !== null && <span className="text-muted-foreground">{t("compareTime")}{" "}
             <time data-comparison-time dateTime={new Date(active).toISOString()} className="font-medium tabular-nums text-foreground">
-              {new Date(active).toLocaleTimeString(locale, {hour12: false})}
+              {new Date(active).toLocaleTimeString(locale, {hourCycle: "h23"})}
             </time></span>}
         </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">

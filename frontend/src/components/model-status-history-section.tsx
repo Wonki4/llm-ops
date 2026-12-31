@@ -6,7 +6,7 @@ import { useTranslations } from "next-intl";
 import { ModelStatusBadge } from "@/components/model-status-badge";
 import { Button } from "@/components/ui/button";
 import { useModelStatusHistory } from "@/hooks/use-api";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { minute } from "@/lib/format";
 
 const RECENT_CHANGES = 5;
 
@@ -19,7 +19,6 @@ export function ModelStatusHistorySection({
 }) {
   const t = useTranslations("modelDetail");
   const common = useTranslations("common");
-  const locale = useLocaleTag();
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const { data: history, isLoading, isError, refetch } = useModelStatusHistory(catalogId);
@@ -68,7 +67,7 @@ export function ModelStatusHistorySection({
                 <span>{entry.changed_by}</span>
                 {entry.changed_at && (
                   <time dateTime={entry.changed_at}>
-                    {parseServerDate(entry.changed_at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
+                    {minute(entry.changed_at)}
                   </time>
                 )}
               </div>

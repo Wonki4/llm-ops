@@ -8,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { minute } from "@/lib/format";
 import { baselineKey, countsMessage } from "@/lib/capacity-scaling";
 import { createRequestKey } from "@/lib/request-key";
 import { apiFetch } from "@/lib/api";
@@ -125,7 +126,7 @@ function RateTable({
             <tr key={name} className="border-b text-right">
               <td className="py-2 text-left">{name}</td>
               {metrics.map((k) => (
-                <td key={k}>{rates?.[k]?.toLocaleString() ?? "—"}</td>
+                <td key={k}>{rates?.[k]?.toLocaleString() ?? "-"}</td>
               ))}
             </tr>
           ))}
@@ -291,8 +292,8 @@ function DemandDetails({
               ? t("coverage", {
                   active: obs.active_minutes ?? 0,
                   total: obs.minutes_requested,
-                  first: obs.first_seen ?? "—",
-                  last: obs.last_seen ?? "—",
+                  first: minute(obs.first_seen),
+                  last: minute(obs.last_seen),
                   errors: obs.errors ?? 0,
                 })
               : t(
@@ -303,8 +304,8 @@ function DemandDetails({
                       : "noCoverage",
                 )}{" "}
             {t("missing", {
-              tokens: obs.missing_tokens ?? "—",
-              aliases: obs.unassigned ?? "—",
+              tokens: obs.missing_tokens ?? "-",
+              aliases: obs.unassigned ?? "-",
             })}
           </p>
           {!!data.data?.forecasts.length && (
@@ -312,7 +313,7 @@ function DemandDetails({
               <h4 className="text-sm font-medium">{t("submitted")}</h4>
               <RateTable
                 rows={data.data.forecasts.map((f, i) => ({
-                  name: `${f.period_start} – ${f.period_end} · ${f.submitted_by} · ${new Date(f.submitted_at).toLocaleString()} (#${i + 1})`,
+                  name: `${f.period_start} – ${f.period_end} · ${f.submitted_by} · ${minute(f.submitted_at)} (#${i + 1})`,
                   rates: f.rates,
                 }))}
               />
@@ -324,8 +325,8 @@ function DemandDetails({
         <p className="text-sm">
           {t("current")} (
           {limits.scope === "user_global" ? t("userGlobal") : t(target.scope)})
-          · RPM {limits.rpm ?? "—"} {limits.rpm_inherited && t("inherited")} ·
-          TPM {limits.tpm ?? "—"} {limits.tpm_inherited && t("inherited")}
+          · RPM {limits.rpm ?? "-"} {limits.rpm_inherited && t("inherited")} ·
+          TPM {limits.tpm ?? "-"} {limits.tpm_inherited && t("inherited")}
         </p>
       )}
       {canSubmit && <ForecastForm target={target} />}
@@ -487,12 +488,12 @@ function Simulator({ target, days }: { target: Target; days: number }) {
                   {r.deployment} · {r.namespace} ·{" "}
                   {r.preset ||
                     t("profileSummary", {
-                      inputs: r.workload.random_input_len ?? "—",
-                      outputs: r.workload.random_output_len ?? "—",
-                      concurrency: r.workload.max_concurrency ?? "—",
-                      cache: r.workload.cache_ratio ?? "—",
+                      inputs: r.workload.random_input_len ?? "-",
+                      outputs: r.workload.random_output_len ?? "-",
+                      concurrency: r.workload.max_concurrency ?? "-",
+                      cache: r.workload.cache_ratio ?? "-",
                     })}{" "}
-                  · {new Date(r.created_at).toLocaleString()}
+                  · {minute(r.created_at)}
                   {r.scaling &&
                     ` · ${tc("badgeScaled")} · ${tc(...countsMessage(r.scaling))}`}
                 </FormSelectItem>
@@ -660,8 +661,8 @@ function Simulator({ target, days }: { target: Target; days: number }) {
             <>
               <p>
                 {t(result.basis)} · {t("limiting")}{" "}
-                {result.limiting_dimension ? t(result.limiting_dimension) : "—"}{" "}
-                · {t("accounting")} {result.accounting ?? "—"}
+                {result.limiting_dimension ? t(result.limiting_dimension) : "-"}{" "}
+                · {t("accounting")} {result.accounting ?? "-"}
               </p>
               <RateTable
                 rows={[{ name: t("available"), rates: result.available }]}
@@ -688,8 +689,8 @@ function Simulator({ target, days }: { target: Target; days: number }) {
                       {c.current_limits.scope === "user_global"
                         ? t("userGlobal")
                         : t(c.scope)}
-                      ) · RPM {c.current_limits.rpm ?? "—"} · TPM{" "}
-                      {c.current_limits.tpm ?? "—"}
+                      ) · RPM {c.current_limits.rpm ?? "-"} · TPM{" "}
+                      {c.current_limits.tpm ?? "-"}
                     </p>
                     {(c.scope === "key" || c.scope === "team") && (
                       <Button

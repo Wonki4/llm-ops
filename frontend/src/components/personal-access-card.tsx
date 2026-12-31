@@ -9,6 +9,9 @@ import { useModels, useUpdatePersonalAccess } from "@/hooks/use-api";
 import type { AdminUserDetailProfile, PersonalAccess, PersonalAccessBody } from "@/types";
 import { buildAccessGroupIndex } from "@/lib/access-groups";
 import { expandPersonalScope, grantEntries, grantState } from "@/lib/personal-access";
+import { money } from "@/lib/model-budgets";
+import { cycle } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +36,7 @@ export function PersonalAccessCard({
   personalKeyCount: number;
 }) {
   const t = useTranslations("adminUsers");
+  const localeTag = useLocaleTag();
   const { data: models } = useModels();
   const index = useMemo(() => buildAccessGroupIndex(models), [models]);
   const byName = useMemo(() => new Map((models ?? []).map((m) => [m.model_name, m])), [models]);
@@ -89,8 +93,8 @@ export function PersonalAccessCard({
           <Field label={t("colPersonal")}>{t("countUnit", { count: personalKeyCount })}</Field>
           {profile.max_budget != null && (
             <Field label={t("personalBudget")}>
-              ${profile.max_budget.toFixed(2)}
-              {profile.budget_duration ? <span className="ml-1 text-xs text-muted-foreground">/ {profile.budget_duration}</span> : null}
+              {money(profile.max_budget)}
+              {profile.budget_duration ? <span className="ml-1 text-xs text-muted-foreground">/ {cycle(profile.budget_duration, localeTag)}</span> : null}
             </Field>
           )}
         </div>

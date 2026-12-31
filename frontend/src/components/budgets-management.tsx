@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { cycle, day } from "@/lib/format";
+import { money } from "@/lib/model-budgets";
+import { useLocaleTag } from "@/lib/locale";
 
 import { useBudgets, useBudgetDetails, useOrphanBudgets, useDeleteOrphanBudgets, useDeleteBudget, useDeleteBudgetsBatch } from "@/hooks/use-api";
 import { useAsk } from "@/components/confirm-dialog";
@@ -41,16 +43,7 @@ const DEFAULT_PAGE_SIZE = 50;
 
 function formatBudget(value: number | null, unlimited: string): string {
   if (value == null) return unlimited;
-  return `$${value.toFixed(2)}`;
-}
-
-function formatDate(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  return money(value);
 }
 
 function BudgetDetailPanel({ budgetId }: { budgetId: string }) {
@@ -91,7 +84,7 @@ function BudgetDetailPanel({ budgetId }: { budgetId: string }) {
                   <TableRow key={`${tm.user_id}-${tm.team_id}`}>
                     <TableCell className="font-mono text-sm">{tm.user_id}</TableCell>
                     <TableCell>{tm.team_alias || tm.team_id}</TableCell>
-                    <TableCell>${tm.spend.toFixed(2)}</TableCell>
+                    <TableCell>{money(tm.spend)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -125,7 +118,7 @@ function BudgetDetailPanel({ budgetId }: { budgetId: string }) {
                     <TableCell>{k.key_alias || "-"}</TableCell>
                     <TableCell className="font-mono text-sm">{k.user_id || "-"}</TableCell>
                     <TableCell>{k.team_id || "-"}</TableCell>
-                    <TableCell>${k.spend.toFixed(2)}</TableCell>
+                    <TableCell>{money(k.spend)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -175,7 +168,7 @@ function BudgetDetailPanel({ budgetId }: { budgetId: string }) {
           </div>
           <div className="flex flex-wrap gap-2">
             {data.end_users.map((eu) => (
-              <Badge key={eu.user_id} variant="outline">{eu.alias || eu.user_id} (${eu.spend.toFixed(2)})</Badge>
+              <Badge key={eu.user_id} variant="outline">{eu.alias || eu.user_id} ({money(eu.spend)})</Badge>
             ))}
           </div>
         </div>
@@ -415,7 +408,7 @@ export function BudgetManagement() {
                     />
                   </TableHead>
                   <TableHead className="w-10" />
-                  <TableHead>Budget ID</TableHead>
+                  <TableHead>{t("colBudgetId")}</TableHead>
                   <TableHead>{t("colLimit")}</TableHead>
                   <TableHead>{t("colCycle")}</TableHead>
                   <TableHead>{t("colReset")}</TableHead>
@@ -455,8 +448,8 @@ export function BudgetManagement() {
                           {b.budget_id}
                         </TableCell>
                         <TableCell className="font-medium">{formatBudget(b.max_budget, t("unlimited"))}</TableCell>
-                        <TableCell className="text-sm">{b.budget_duration || "-"}</TableCell>
-                        <TableCell className="text-sm">{formatDate(b.budget_reset_at, localeTag)}</TableCell>
+                        <TableCell className="text-sm">{cycle(b.budget_duration, localeTag)}</TableCell>
+                        <TableCell className="text-sm">{day(b.budget_reset_at)}</TableCell>
                         <TableCell>
                           {b.team_membership_count > 0 ? (
                             <Badge variant="secondary" className="gap-1">
@@ -481,7 +474,7 @@ export function BudgetManagement() {
                             </Badge>
                           ) : "-"}
                         </TableCell>
-                        <TableCell className="text-sm">{formatDate(b.created_at, localeTag)}</TableCell>
+                        <TableCell className="text-sm">{day(b.created_at)}</TableCell>
                         <TableCell>
                           <Button
                             variant="ghost"

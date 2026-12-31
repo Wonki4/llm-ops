@@ -25,7 +25,7 @@ function podsUrl(target: PodTarget) {
 }
 
 function age(startedAt: string | null) {
-  if (!startedAt) return "—";
+  if (!startedAt) return "-";
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 60000));
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
@@ -66,7 +66,7 @@ export function WorkloadPods({ target }: { target: PodTarget }) {
             </td>
             <td className="py-1 pr-4 tabular-nums">{p.restarts}</td>
             <td className="py-1 pr-4">{age(p.started_at)}</td>
-            <td className="py-1">{p.node ?? "—"}</td>
+            <td className="py-1">{p.node ?? "-"}</td>
           </tr>
         ))}
       </tbody>

@@ -18,7 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAdminUpdateKeyLimits, useModels } from "@/hooks/use-api";
 import { useLimitsTable } from "@/hooks/use-subject-limits";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { day } from "@/lib/format";
 import { money } from "@/lib/model-budgets";
 import type { AdminUserKey, AdminUserTeam } from "@/types";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,6 @@ function TeamRow({ team, userId, onRemove }: { team: AdminUserTeam; userId: stri
   const t = useTranslations("adminUsers");
   const tl = useTranslations("subjectLimits");
   const membershipName = useStateName("membership");
-  const tag = useLocaleTag();
   const [open, setOpen] = useState(false);
   const path = `/api/teams/${team.team_id}/limits/members/${encodeURIComponent(userId)}`;
   const table = useLimitsTable(path);
@@ -55,7 +54,7 @@ function TeamRow({ team, userId, onRemove }: { team: AdminUserTeam; userId: stri
         <TableCell className="text-right tabular-nums">{shown(total?.tpm, (x) => x.toLocaleString())}</TableCell>
         <TableCell className="text-right tabular-nums">{shown(total?.rpm, (x) => x.toLocaleString())}</TableCell>
         <TableCell className="text-sm text-muted-foreground">
-          {team.expires_at ? parseServerDate(team.expires_at).toLocaleDateString(tag, { year: "numeric", month: "2-digit", day: "2-digit" }) : "-"}
+          {day(team.expires_at)}
           {team.expiry_status && team.expiry_status !== "active" && (
             <ToneBadge tone="quiet" className="ml-2">{membershipName(team.expiry_status)}</ToneBadge>
           )}

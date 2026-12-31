@@ -7,7 +7,8 @@ import { Loader2, ArrowLeft, Ban, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { elapsed, parseServerDate, second } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 import { useBenchmark, useCancelBenchmark, useDeleteBenchmark } from "@/hooks/use-api";
 import { useAsk } from "@/components/confirm-dialog";
 import { CacheResults, PerformanceResults, experimentOf } from "@/components/benchmark-cache";
@@ -17,29 +18,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 
-
-function formatDateTime(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function formatDuration(start: string | null, end: string | null, updatedAt: number): string {
-  if (!start) return "-";
-  const startMs = new Date(start).getTime();
-  const endMs = end ? new Date(end).getTime() : updatedAt;
-  const sec = Math.max(0, Math.round((endMs - startMs) / 1000));
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}m ${s}s`;
-}
 
 function JsonBlock({ value }: { value: unknown }) {
   if (value == null) {
@@ -167,19 +145,19 @@ export default function AdminBenchmarkDetailPage({
           <Row label={t("createdBy")} value={run.created_by} />
           <Row
             label={t("createdAt")}
-            value={formatDateTime(run.created_at, localeTag)}
+            value={second(run.created_at)}
           />
           <Row
             label={t("startedAt")}
-            value={formatDateTime(run.started_at, localeTag)}
+            value={second(run.started_at)}
           />
           <Row
             label={t("finishedAt")}
-            value={formatDateTime(run.finished_at, localeTag)}
+            value={second(run.finished_at)}
           />
           <Row
             label={t("duration")}
-            value={formatDuration(run.started_at, run.finished_at, dataUpdatedAt)}
+            value={run.started_at ? elapsed(((run.finished_at ? parseServerDate(run.finished_at).getTime() : dataUpdatedAt) - parseServerDate(run.started_at).getTime()) / 1000, localeTag) : "-"}
           />
           <Separator />
           <Row label={t("k8sJob")} value={run.k8s_job_name ?? "-"} mono />
@@ -204,9 +182,9 @@ export default function AdminBenchmarkDetailPage({
             <CardTitle className="text-base">{t("serving")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <Row label="Engine" value={run.serving_snapshot.engine ?? "-"} />
-            <Row label="Image" value={run.serving_snapshot.image ?? "-"} mono />
-            <Row label="Model" value={run.serving_snapshot.model_path} mono />
+            <Row label={t("engine")} value={run.serving_snapshot.engine ?? "-"} />
+            <Row label={t("image")} value={run.serving_snapshot.image ?? "-"} mono />
+            <Row label={t("colModel")} value={run.serving_snapshot.model_path} mono />
             <Row
               label="GPU"
               value={
@@ -227,7 +205,7 @@ export default function AdminBenchmarkDetailPage({
               }
             />
             <Row
-              label="Memory"
+              label={t("memory")}
               value={
                 run.serving_snapshot.resources?.memory_limit ??
                 run.serving_snapshot.resources?.memory_request ??
@@ -235,7 +213,7 @@ export default function AdminBenchmarkDetailPage({
               }
             />
             {run.serving_snapshot.vllm_extra_args.length > 0 && (
-              <Row label="vLLM args" value={run.serving_snapshot.vllm_extra_args.join(" ")} mono />
+              <Row label={t("engineArgs")} value={run.serving_snapshot.vllm_extra_args.join(" ")} mono />
             )}
           </CardContent>
         </Card>

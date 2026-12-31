@@ -38,8 +38,9 @@ import {
 import { Label } from "@/components/ui/label";
 import type { TeamJoinRequest, RequestType } from "@/types";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { day } from "@/lib/format";
 import type { BulkItemResult, BulkProgress } from "@/lib/bulk-review";
+import { money } from "@/lib/model-budgets";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { PersonalBudgetRequests } from "@/components/personal-budget-requests-admin";
 import { usePersonalRequests } from "@/hooks/use-personal-budget-requests";
@@ -55,14 +56,6 @@ function TypeBadge({ type }: { type: RequestType }) {
     budget: t("typeBudget"),
   };
   return <Badge className={styles[type]}>{TYPE_LABELS[type]}</Badge>;
-}
-
-function formatDate(dateStr: string, localeTag: string) {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
 }
 
 function TableSkeleton() {
@@ -85,7 +78,6 @@ function TableSkeleton() {
 function RequesterHistorySection({ requestId }: { requestId: string | null }) {
   const t = useTranslations("adminRequests");
   const td = useTranslations("teamDetail");
-  const localeTag = useLocaleTag();
   const { data, isLoading } = useRequesterHistory(requestId);
 
   const boostStatus: Record<string, string> = {
@@ -109,14 +101,14 @@ function RequesterHistorySection({ requestId }: { requestId: string | null }) {
           {data.requests.map((r) => (
             <div key={r.id} className="flex items-center justify-between gap-2 py-0.5">
               <span className="font-mono">
-                ${r.requested_budget?.toFixed(2)}
+                {r.requested_budget == null ? "-" : money(r.requested_budget)}
                 {" · "}
                 {r.requested_duration_days
                   ? t("budgetDurationDays", { days: r.requested_duration_days })
                   : t("budgetDurationPermanent")}
               </span>
               <span className="flex items-center gap-2 text-muted-foreground">
-                {r.created_at ? formatDate(r.created_at, localeTag) : "-"}
+                {day(r.created_at)}
                 <RequestStatusBadge status={r.status} />
               </span>
             </div>
@@ -129,10 +121,10 @@ function RequesterHistorySection({ requestId }: { requestId: string | null }) {
           {data.boosts.map((b) => (
             <div key={b.id} className="flex items-center justify-between gap-2 py-0.5">
               <span className="font-mono">
-                ${b.original_max_budget} → ${b.boost_max_budget}
+                {money(b.original_max_budget)} → {money(b.boost_max_budget)}
               </span>
               <span className="flex items-center gap-2 text-muted-foreground">
-                {b.created_at ? formatDate(b.created_at, localeTag) : "-"}
+                {day(b.created_at)}
                 <StateBadge kind="boost" state={b.status}>{boostStatus[b.status] ?? b.status}</StateBadge>
               </span>
             </div>
@@ -163,7 +155,6 @@ const ROW = "bg-background hover:bg-muted";
 const ACTIONS = "sticky right-0 bg-inherit before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border";
 
 function AdminRequestsPage() {
-  const localeTag = useLocaleTag();
   const { data: requests, isLoading, isError } = useJoinRequests();
   const approveRequest = useApproveRequest();
   const rejectRequest = useRejectRequest();
@@ -491,7 +482,7 @@ function AdminRequestsPage() {
                         >
                           {(req.request_type ?? "join") === "budget" ? (
                             <span className="font-medium text-purple-700 dark:text-purple-400">
-                              ${req.requested_budget?.toFixed(2)}
+                              {req.requested_budget == null ? "-" : money(req.requested_budget)}
                               {" · "}
                               {req.requested_duration_days
                                 ? t("budgetDurationDays", { days: req.requested_duration_days })
@@ -506,12 +497,12 @@ function AdminRequestsPage() {
                       <TableCell>
                         <RequestStatusBadge status={req.status} />
                       </TableCell>
-                      <TableCell>{formatDate(req.created_at, localeTag)}</TableCell>
+                      <TableCell>{day(req.created_at)}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {req.status !== "pending" && req.reviewed_by ? (
                           <span>
                             {req.reviewed_by}
-                            <span> · {formatDate(req.updated_at, localeTag)}</span>
+                            <span> · {day(req.updated_at)}</span>
                           </span>
                         ) : (
                           "-"
@@ -601,12 +592,12 @@ function AdminRequestsPage() {
                 <span className="text-muted-foreground">{t("colStatus")}</span>
                 <span><RequestStatusBadge status={detailRequest.status} /></span>
                 <span className="text-muted-foreground">{t("colRequestedAt")}</span>
-                <span>{formatDate(detailRequest.created_at, localeTag)}</span>
+                <span>{day(detailRequest.created_at)}</span>
                 {(detailRequest.request_type ?? "join") === "budget" && (
                   <>
                     <span className="text-muted-foreground">{t("budgetAmount")}</span>
                     <span className="font-medium text-purple-700 dark:text-purple-400">
-                      ${detailRequest.requested_budget?.toFixed(2)}
+                      {detailRequest.requested_budget == null ? "-" : money(detailRequest.requested_budget)}
                     </span>
                     <span className="text-muted-foreground">{t("budgetDuration")}</span>
                     <span className="font-medium">
@@ -621,7 +612,7 @@ function AdminRequestsPage() {
                     <span className="text-muted-foreground">{t("colReviewedBy")}</span>
                     <span className="font-medium">
                       {detailRequest.reviewed_by}
-                      <span className="font-normal text-muted-foreground"> · {formatDate(detailRequest.updated_at, localeTag)}</span>
+                      <span className="font-normal text-muted-foreground"> · {day(detailRequest.updated_at)}</span>
                     </span>
                   </>
                 )}
@@ -665,7 +656,7 @@ function AdminRequestsPage() {
               {reqType === "budget" && selectedRequest?.requested_budget != null && (
                 <>
                   <span className="block mt-1 font-semibold text-purple-700 dark:text-purple-400">
-                    {t("budgetAmount")}: ${selectedRequest.requested_budget.toFixed(2)}
+                    {t("budgetAmount")}: {money(selectedRequest.requested_budget)}
                   </span>
                   <span className="block font-medium text-foreground">
                     {t("budgetDuration")}:{" "}
@@ -803,7 +794,7 @@ function AdminRequestsPage() {
                         <span className="shrink-0">
                           {isBudget ? (
                             <span className="text-purple-700 dark:text-purple-400">
-                              ${r.requested_budget?.toFixed(2)}
+                              {r.requested_budget == null ? "-" : money(r.requested_budget)}
                               {" · "}
                               {r.requested_duration_days
                                 ? t("budgetDurationDays", { days: r.requested_duration_days })

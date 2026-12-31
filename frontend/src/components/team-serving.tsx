@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { useMe } from "@/hooks/use-api";
 import { scopeKey, teamScopeParams, teamServingScope, useTeamScopes, type TeamScope } from "@/hooks/use-serving-access";
 import { useServingScope } from "@/components/serving-scope-filter";
+import { minute } from "@/lib/format";
 import { scopeQuery } from "@/lib/serving-scope";
 import { apiFetch } from "@/lib/api";
 import { DeploymentStatusBadge, useStateName } from "@/components/state-badge";
@@ -74,7 +75,7 @@ const registrationLabels = {
 } as const;
 
 function readiness(d: Deployment) {
-  return d.pool_status ?? (d.serving_mode === "pd" ? "—" : `${d.ready_replicas}/${d.replicas}`);
+  return d.pool_status ?? (d.serving_mode === "pd" ? "-" : `${d.ready_replicas}/${d.replicas}`);
 }
 
 function TeamDeployments({ scope }: { scope: TeamScope }) {
@@ -179,7 +180,7 @@ export function TeamDeploymentDetail({ id }: { id: string }) {
     {scope.role === "operator" && <OperatorDeploymentActions key={d.id} deployment={d} scope={scope} />}
     {!!d.events.length && <section className="max-w-2xl space-y-2"><h2 className="font-semibold">{t("events")}</h2>
       <ul className="divide-y">{d.events.map((e, i) => <li key={i} className="flex flex-wrap gap-x-3 py-2 text-sm">
-        <time dateTime={e.created_at} className="text-muted-foreground">{new Date(e.created_at).toLocaleString()}</time>
+        <time dateTime={e.created_at} className="text-muted-foreground">{minute(e.created_at)}</time>
         <span>{e.event_type}</span><span>{[e.from_status, e.to_status].filter((x) => x !== null).map(stateName).join(" → ")}</span>
       </li>)}</ul></section>}
   </div>;

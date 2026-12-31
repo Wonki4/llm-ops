@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import type { RequestType, TeamJoinRequest } from "@/types";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { day, parseServerDate } from "@/lib/format";
 
 /** Requests to teams, and those for the personal budget, which stand under "Personal" in place of a team. */
 type MyRequest = Omit<TeamJoinRequest, "status"> & { status: PersonalRequest["status"]; personal?: PersonalRequest };
@@ -78,16 +78,7 @@ function TypeBadge({ type }: { type: RequestType }) {
   return <Badge className={styles[type]}>{TYPE_LABELS[type]}</Badge>;
 }
 
-function formatDate(dateStr: string, localeTag: string) {
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-}
-
 function MyRequestsPage() {
-  const localeTag = useLocaleTag();
   const { data: requests, isLoading, isError } = useAllMyRequests();
   const [statusTab, setStatusTab] = usePageTab(["all","pending","approved","rejected"],"all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -205,7 +196,7 @@ function MyRequestsPage() {
                         >
                           {(req.request_type ?? "join") === "budget" ? (
                             <span className="font-medium text-purple-700 dark:text-purple-400">
-                              ${req.requested_budget?.toFixed(2)}
+                              {req.requested_budget == null ? "-" : money(req.requested_budget)}
                               {req.personal && ` · ${tl(req.personal.once ? "once" : "forGood")}`}
                               {req.message && ` - ${req.message}`}
                             </span>
@@ -218,13 +209,13 @@ function MyRequestsPage() {
                         <RequestStatusBadge status={req.status} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {formatDate(req.created_at, localeTag)}
+                        {day(req.created_at)}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {req.status !== "pending" && req.reviewed_by ? (
                           <span>
                             {req.reviewed_by}
-                            <span> · {formatDate(req.updated_at, localeTag)}</span>
+                            <span> · {day(req.updated_at)}</span>
                           </span>
                         ) : (
                           "-"
@@ -294,12 +285,12 @@ function MyRequestsPage() {
                 <span className="text-muted-foreground">{t("colStatus")}</span>
                 <span><RequestStatusBadge status={detailRequest.status} /></span>
                 <span className="text-muted-foreground">{t("colRequestedAt")}</span>
-                <span>{formatDate(detailRequest.created_at, localeTag)}</span>
+                <span>{day(detailRequest.created_at)}</span>
                 {(detailRequest.request_type ?? "join") === "budget" && (
                   <>
                     <span className="text-muted-foreground">{t("budgetAmount")}</span>
                     <span className="font-medium text-purple-700 dark:text-purple-400">
-                      ${detailRequest.requested_budget?.toFixed(2)}
+                      {detailRequest.requested_budget == null ? "-" : money(detailRequest.requested_budget)}
                     </span>
                     <span className="text-muted-foreground">{t("budgetDuration")}</span>
                     <span className="font-medium">
@@ -324,7 +315,7 @@ function MyRequestsPage() {
                     <span className="text-muted-foreground">{t("colReviewedBy")}</span>
                     <span className="font-medium">
                       {detailRequest.reviewed_by}
-                      <span className="font-normal text-muted-foreground"> · {formatDate(detailRequest.updated_at, localeTag)}</span>
+                      <span className="font-normal text-muted-foreground"> · {day(detailRequest.updated_at)}</span>
                     </span>
                   </>
                 )}

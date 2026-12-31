@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDiscoverTeams, useK8sClusterSettings } from "@/hooks/use-api";
 import type { ServingRole } from "@/hooks/use-serving-access";
+import { minute } from "@/lib/format";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
@@ -221,7 +222,6 @@ export function TeamServingPermissions({teamId, name}: {teamId: string; name: st
 function TeamPermissions({ team, clusters }: {team: Team; clusters: Cluster[]}) {
   const t = useTranslations("teamServing");
   const tc = useTranslations("common");
-  const locale = useLocale();
   const [edit, setEdit] = useState(false);
   const detail = useQuery({
     queryKey: [...queryKey, "team", team.id],
@@ -252,7 +252,7 @@ function TeamPermissions({ team, clusters }: {team: Team; clusters: Cluster[]}) 
       <History className="mr-2 inline size-4" />{t("history")}</summary>
       {history.length ? <ul className="mt-2 divide-y">{history.map(h => <li key={h.id} className="space-y-1 py-2 text-sm">
         <span>{clusterName(h.cluster_id)} / <span className="font-mono">{h.namespace}</span> · {t(h.role ?? "revoked")}</span>
-        <p className="text-xs text-muted-foreground">{h.actor} · {new Date(h.created_at).toLocaleString(locale)}</p>
+        <p className="text-xs text-muted-foreground">{h.actor} · {minute(h.created_at)}</p>
       </li>)}</ul> : <p className="mt-3 text-sm text-muted-foreground">{t("noHistory")}</p>}
     </details>
     {edit && <TeamEditor team={team} grants={grants} clusters={clusters} onClose={() => setEdit(false)} />}

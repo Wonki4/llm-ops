@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useId, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
+import { minute } from "@/lib/format";
 import { defaultCapacityScenario, initialDSparkScenario } from "@/lib/recipe-capacity-scenario";
 import type { CapacityScenario, RecipeCapacity, RecipeDSparkEstimate } from "@/types";
 
@@ -13,12 +14,12 @@ const gib = (bytes: number) => `${(bytes / 2 ** 30).toLocaleString(undefined, { 
 function Quantity({ value, range, ceiling }: { value?: number | null; range?: number[]; ceiling?: boolean }) {
   if (ceiling) {
     const upper = value ?? range?.[1];
-    return upper != null ? <>≤ {number(upper)}</> : <>—</>;
+    return upper != null ? <>≤ {number(upper)}</> : <>-</>;
   }
   if (value != null) return <>{number(value)}</>;
   if (range?.length === 2 && range[0] === 0) return <>≤ {number(range[1])}</>;
   if (range) return <>{number(range[0])} – {number(range[1])}</>;
-  return <>—</>;
+  return <>-</>;
 }
 
 type CapacityPool = RecipeCapacity["pools"][number];
@@ -192,7 +193,7 @@ function PoolCapacity({ pool, ruleVersion }: {
         <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <Link className="underline underline-offset-2" href={`/admin/deployments/${observed.deployment_id}`}>{ts("deployment")}</Link>
           {observed.pod_name && <span className="break-all">{observed.pod_name}</span>}
-          {observed.observed_at && <time dateTime={observed.observed_at}>{format.dateTime(new Date(observed.observed_at), {dateStyle:"medium", timeStyle:"short"})}</time>}
+          {observed.observed_at && <time dateTime={observed.observed_at}>{minute(observed.observed_at)}</time>}
         </div>
       </> : <p className="text-muted-foreground">{ts("noObservation")}</p>}
     </div>
@@ -201,7 +202,7 @@ function PoolCapacity({ pool, ruleVersion }: {
       {!!missing.length && !pool.pending && <p className="mt-2 text-muted-foreground">{missing.join(" · ")}</p>}
       <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
         <dt>{t("engine")}</dt><dd className="break-all">{pool.image} {pool.engine_version && `(${pool.engine_version})`} · {pool.gpu_type || ts("gpuUnset")}</dd>
-        <dt>{t("rules")}</dt><dd className="break-all">{ruleVersion} · {pool.revision || pool.metadata_digest?.slice(0, 12) || "—"}</dd>
+        <dt>{t("rules")}</dt><dd className="break-all">{ruleVersion} · {pool.revision || pool.metadata_digest?.slice(0, 12) || "-"}</dd>
         {pool.metadata_source && <><dt>{ts("metadata")}</dt><dd>{ts.has(`source.${pool.metadata_source}`) ? ts(`source.${pool.metadata_source}`) : pool.metadata_source}</dd></>}
         {pool.tp != null && <><dt>TP / PP / DCP</dt><dd>{pool.tp} / {pool.pp} / {pool.dcp}</dd>
           <dt>KV / block</dt><dd>{pool.kv_dtype} / {pool.block_tokens ?? "auto"}</dd>

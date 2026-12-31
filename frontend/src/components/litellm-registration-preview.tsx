@@ -56,7 +56,7 @@ export function RegistrationPreview({ preview, clusterOnly }: { preview: ReturnT
             <dd className="break-all font-mono">{ingress.metadata.name}<br />{rule.host}{route.path} → {route.backend.service.name}:{route.backend.service.port.name ?? route.backend.service.port.number}</dd>
           </>}
           {data.routing && <>
-            <dt className="text-muted-foreground">Pod selector</dt>
+            <dt className="text-muted-foreground">{t("podSelector")}</dt>
             <dd className="break-all font-mono">{Object.entries(data.routing.selector).map(([k, v]) => `${k}=${v}`).join(", ")}</dd>
             <dt className="text-muted-foreground">targetPort</dt><dd className="font-mono">{data.routing.target_port}</dd>
           </>}

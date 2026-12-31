@@ -7,13 +7,14 @@ import {
   Type,
   type LucideIcon,
 } from "lucide-react";
+import { useTranslations } from "next-intl";
 
-const MODALITY_ICONS: Record<string, { icon: LucideIcon; label: string }> = {
-  text: { icon: Type, label: "Text" },
-  image: { icon: ImageIcon, label: "Image" },
-  audio: { icon: AudioLines, label: "Audio" },
-  pdf: { icon: FileText, label: "PDF" },
-  embedding: { icon: Binary, label: "Embedding" },
+const MODALITY_ICONS: Record<string, LucideIcon> = {
+  text: Type,
+  image: ImageIcon,
+  audio: AudioLines,
+  pdf: FileText,
+  embedding: Binary,
 };
 
 function get(obj: unknown, key: string): unknown {
@@ -32,13 +33,12 @@ export function modalitiesOf(info: unknown): { input: string[]; output: string[]
 }
 
 function ModalityIcons({ keys, size }: { keys: string[]; size: string }) {
+  const t = useTranslations("modelDetail.modality");
   return (
     <span className="inline-flex items-center gap-1.5">
       {keys.map((k) => {
-        const m = MODALITY_ICONS[k];
-        if (!m) return null;
-        const Icon = m.icon;
-        return <Icon key={k} className={size} aria-label={m.label}><title>{m.label}</title></Icon>;
+        const Icon = MODALITY_ICONS[k];
+        return Icon && <Icon key={k} className={size} aria-label={t(k)}><title>{t(k)}</title></Icon>;
       })}
     </span>
   );

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ArrowLeft, Loader2, Pencil, Trash2, Save, X, Network, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { minute } from "@/lib/format";
 
 import {
   useLlmdStacks,
@@ -48,7 +48,7 @@ function Field({ label, children, mono }: { label: string; children: React.React
 function YamlBlock({ text }: { text: string }) {
   return (
     <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 text-xs font-mono leading-relaxed">
-      {text || "—"}
+      {text || "-"}
     </pre>
   );
 }
@@ -78,7 +78,6 @@ function ResourceRow({ r }: { r: LlmdAppliedResource }) {
 
 export default function LlmdDetailPage() {
   const t = useTranslations("llmd");
-  const localeTag = useLocaleTag();
   const params = useParams();
   const router = useRouter();
   const id = String(params.id);
@@ -147,7 +146,6 @@ export default function LlmdDetailPage() {
     });
   };
 
-  const fmtDate = (d: string | null) => (d ? parseServerDate(d).toLocaleString(localeTag) : "-");
 
   if (isLoading) {
     return <div className="flex justify-center py-16"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
@@ -222,8 +220,8 @@ export default function LlmdDetailPage() {
             {stack.direct_route_enabled && <Field label={t("directHostLabel")} mono>{stack.direct_ingress_host}</Field>}
             {stack.direct_route_enabled && <Field label={t("directServiceLabel")} mono>{stack.direct_service}</Field>}
             <Field label={t("createdBy")}>{stack.created_by ?? "-"}</Field>
-            <Field label={t("createdAt")}>{fmtDate(stack.created_at)}</Field>
-            <Field label={t("updatedAt")}>{fmtDate(stack.updated_at)}</Field>
+            <Field label={t("createdAt")}>{minute(stack.created_at)}</Field>
+            <Field label={t("updatedAt")}>{minute(stack.updated_at)}</Field>
           </div>
 
           <div className="h-px bg-border" />

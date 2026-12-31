@@ -28,7 +28,7 @@ LiteLLM 권한·요금 데이터를 재사용한다.
 | 그룹 | 메뉴 | 주소와 탭 | 기존 화면의 이동 |
 |---|---|---|---|
 | 서빙 | 운영 현황 | `/admin/serving` | 기존 서빙 홈 유지 |
-| | 배포 | `/admin/deployments`, `/admin/llmd` | 서빙 디플로이먼트 / 라우터·llm-d |
+| | 배포 | `/admin/deployments`, `/admin/llmd` | 배포 / 라우터·llm-d |
 | | 레시피 | `/admin/recipes` | 기존 제공자 → 모델 → 레시피 유지 |
 | | 검증·벤치마크 | `/admin/benchmarks/validations`, `/admin/benchmarks` | 레시피 검증 / 측정 실행 |
 | | 인프라 | `/admin/infrastructure?tab=clusters|storages|gpu|pods` | 클러스터·ArgoCD / 스토리지 / GPU 프로필 / Pod 기본 설정 |

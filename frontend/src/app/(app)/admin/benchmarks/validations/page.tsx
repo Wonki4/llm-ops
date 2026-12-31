@@ -7,6 +7,7 @@ import { ArrowUpDown, Plus } from "lucide-react";
 import { useRecipeValidations } from "@/hooks/use-recipe-validations";
 import { useK8sClusterSettings } from "@/hooks/use-api";
 import { ServingScopeFilter, useServingScope, useClusterName } from "@/components/serving-scope-filter";
+import { minute } from "@/lib/format";
 import { PORTAL_CLUSTER, scopeQuery } from "@/lib/serving-scope";
 import { VALIDATIONS } from "@/lib/recipe-validation";
 import { Button } from "@/components/ui/button";
@@ -49,8 +50,8 @@ function List() {
         <TableCell><Link className="font-medium hover:underline" href={`${VALIDATIONS}/${row.id}`}>{row.name}</Link><p className="text-xs text-muted-foreground">{row.model_name}</p></TableCell>
         <TableCell>{clusterName(row.cluster_id)}<p className="text-xs text-muted-foreground">{row.namespace}</p></TableCell>
         <TableCell><StateBadge kind="validation" state={row.status}>{t.has(`status_${row.status}`) ? t(`status_${row.status}`) : row.status}</StateBadge><p className="mt-1 text-xs">{t.has(`phase_${row.phase}`) ? t(`phase_${row.phase}`) : row.phase}</p></TableCell>
-        <TableCell>{row.completed_count} / {row.candidate_count}</TableCell><TableCell>{row.selected_candidate ?? "—"}</TableCell>
-        <TableCell className="whitespace-nowrap text-xs">{new Date(row.created_at).toLocaleString()}</TableCell>
+        <TableCell>{row.completed_count} / {row.candidate_count}</TableCell><TableCell>{row.selected_candidate ?? "-"}</TableCell>
+        <TableCell className="whitespace-nowrap text-xs">{minute(row.created_at)}</TableCell>
       </TableRow>)}
       {!rows.length && <TableRow><TableCell colSpan={6} className="py-12 text-center text-muted-foreground">{t(query.isPending ? "loading" : "empty")}</TableCell></TableRow>}
     </TableBody></Table></div>

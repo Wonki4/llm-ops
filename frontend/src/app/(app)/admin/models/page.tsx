@@ -48,8 +48,8 @@ function Models() {
       ["total", models.length],
       ["registered", models.filter(m=>m.litellm_info).length],
       ["catalog", models.filter(m=>m.catalog).length],
-      ["connections", connections.data?.length ?? "—"],
-    ] as const).map(([label, value]) => ({label: t(label), value: query.isPending ? "—" : value}))} />
+      ["connections", connections.data?.length ?? "-"],
+    ] as const).map(([label, value]) => ({label: t(label), value: query.isPending ? "-" : value}))} />
     {(query.isError || connections.isError) && <p role="alert">{query.error?.message || connections.error?.message}</p>}
     <UnregisteredServings />
     <RegistrationsWithoutServing />

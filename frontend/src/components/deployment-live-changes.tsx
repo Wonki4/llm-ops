@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { useDiscardLiveChanges, useImportLiveChanges } from "@/hooks/use-api";
 import { diffRows } from "@/lib/live-changes";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { minute } from "@/lib/format";
 import type { LiveChangeDiff, ModelDeployment } from "@/types";
 import { useAsk } from "@/components/confirm-dialog";
 import { ToneBadge } from "@/components/state-badge";
@@ -57,7 +57,6 @@ function PoolTable({ diff }: { diff: LiveChangeDiff }) {
  */
 export function LiveChangesCard({ dep }: { dep: ModelDeployment }) {
   const t = useTranslations("adminDeployments");
-  const locale = useLocaleTag();
   const importChanges = useImportLiveChanges(dep.id);
   const discardChanges = useDiscardLiveChanges(dep.id);
   const ask = useAsk();
@@ -89,7 +88,7 @@ export function LiveChangesCard({ dep }: { dep: ModelDeployment }) {
       <CardHeader><CardTitle className="text-base">{t("liveChangesTitle")}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          {t("liveChangesDetected", { time: parseServerDate(found.detected_at).toLocaleString(locale) })}
+          {t("liveChangesDetected", { time: minute(found.detected_at) })}
         </p>
         {found.basis === "rendered" && (
           <p className="text-xs text-muted-foreground" data-testid="live-changes-rendered-basis">{t("liveChangesRenderedBasis")}</p>

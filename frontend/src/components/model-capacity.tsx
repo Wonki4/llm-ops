@@ -17,7 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useModelCapacity, useSaveCapacity, useWhatIf } from "@/hooks/use-model-capacity";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { parseServerDate } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 import {
   about, badCells, barsOf, basisMessage, chartTop, draftOf, isSaved, limitsOf, nothingBecause, PERIODS, RATES, sameBasis, sameLimits, share, startOf, TARGETS, totalOf, whatIfPath, wholePercent,
   type Bar, type Basis, type Draft, type ModelCapacity as Capacity, type Rate, type Rates, type Shape,

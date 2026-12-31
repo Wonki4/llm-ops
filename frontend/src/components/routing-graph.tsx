@@ -330,7 +330,7 @@ function RegistrationList({ routes }: { routes: ModelRoutes[] }) {
           <td className="break-all px-4 py-2 font-mono text-xs">{reg?.label ?? t("noRegistrations")}
             {reg?.status && <div className="text-muted-foreground">{t.has(`status.${reg.status}`) ? t(`status.${reg.status}`) : reg.status}</div>}
           </td>
-          <td className="break-all px-4 py-2">{reg?.upstream_model ?? "—"}{reg?.detail && <div className="text-xs text-muted-foreground">{reg.detail}</div>}</td>
+          <td className="break-all px-4 py-2">{reg?.upstream_model ?? "-"}{reg?.detail && <div className="text-xs text-muted-foreground">{reg.detail}</div>}</td>
         </tr>)}</tbody>
     </table>
   </div>}</PagedList>;

@@ -96,7 +96,7 @@ function CapacityCell({ capacity }: { capacity?: DeploymentCapacity }) {
   const usable = capacity?.rates && (capacity.status === "valid" || capacity.status === "scaled");
   return (
     <TableCell className="text-right tabular-nums" data-testid="capacity-cell">
-      {usable ? capacity.rates!.rpm.toLocaleString() : "—"}
+      {usable ? capacity.rates!.rpm.toLocaleString() : "-"}
       {capacity?.status === "scaled" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeScaled")}</Badge>}
       {capacity?.status === "stale" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeStale")}</Badge>}
     </TableCell>
@@ -163,7 +163,7 @@ function DeploymentsList() {
         testId="workload-stats"
         cells={(["workloads", "ready", "pods", "gpus"] as const).map((k) => ({
           label: t(`stat.${k}`),
-          value: loading ? "–" : stats[k],
+          value: loading ? "-" : stats[k],
           title: k === "gpus" ? ts("groupGpuHint") : undefined,
         }))}
       />

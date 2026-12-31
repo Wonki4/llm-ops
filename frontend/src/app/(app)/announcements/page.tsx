@@ -19,7 +19,7 @@ import {
   Star,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { day, minute } from "@/lib/format";
 
 import {
   useAnnouncements,
@@ -44,26 +44,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-function formatDateTime(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatDateShort(dateStr: string | null, localeTag: string): string {
-  if (!dateStr) return "-";
-  return parseServerDate(dateStr).toLocaleDateString(localeTag, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-}
-
 type PaneMode = { kind: "view" } | { kind: "create" } | { kind: "edit"; id: string };
 
 export default function AnnouncementsPage() {
@@ -77,7 +57,6 @@ export default function AnnouncementsPage() {
 function AnnouncementsPageInner() {
   const t = useTranslations("announcements");
   const tc = useTranslations("common");
-  const localeTag = useLocaleTag();
   const { data: me } = useMe();
   const isAdmin = me?.role === "super_user";
   const { data: announcements, isLoading } = useAnnouncements(isAdmin);
@@ -289,12 +268,12 @@ function AnnouncementsPageInner() {
                         {!a.is_published && (
                           <Badge variant="outline" className="text-xs shrink-0">
                             <EyeOff className="size-2.5 mr-0.5" />
-                            draft
+                            {t("badgeDraft")}
                           </Badge>
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
-                        {a.author_id} · {formatDateShort(a.created_at, localeTag)}
+                        {a.author_id} · {day(a.created_at)}
                       </p>
                     </button>
                   </li>
@@ -380,7 +359,6 @@ function ViewPane({
 }) {
   const t = useTranslations("announcements");
   const tc = useTranslations("common");
-  const localeTag = useLocaleTag();
   return (
     <article className="p-6 space-y-4 overflow-y-auto">
       <header className="flex items-start justify-between gap-4 pb-4 border-b">
@@ -411,10 +389,10 @@ function ViewPane({
             </div>
           )}
           <p className="text-xs text-muted-foreground mt-2">
-            {announcement.author_id} · {formatDateTime(announcement.created_at, localeTag)}
+            {announcement.author_id} · {minute(announcement.created_at)}
             {announcement.updated_at &&
               announcement.updated_at !== announcement.created_at && (
-                <> · {t("updatedAt", { date: formatDateTime(announcement.updated_at, localeTag) })}</>
+                <> · {t("updatedAt", { date: minute(announcement.updated_at) })}</>
               )}
           </p>
         </div>

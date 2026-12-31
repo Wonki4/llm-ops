@@ -21,19 +21,21 @@ function phasesOf(run: BenchmarkRun) {
   return (run.result?.phases ?? {}) as { individual?: Phase; shared?: Phase };
 }
 
+const oneDecimal = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 export function ResultSummary({ run }: { run: BenchmarkRun }) {
   const t = useTranslations("benchExperiment");
-  if (run.status !== "succeeded") return <>—</>;
+  if (run.status !== "succeeded") return <>-</>;
   if (experimentOf(run) === "prefix_cache") {
     const { individual, shared } = phasesOf(run);
     const base = individual?.median_ttft_ms;
     const reused = shared?.median_ttft_ms;
-    if (!base || reused == null) return <>—</>;
+    if (!base || reused == null) return <>-</>;
     const delta = (reused - base) / base * 100;
     return <>TTFT {delta > 0 ? "+" : ""}{delta.toFixed(1)}%</>;
   }
   const metrics = run.result?.metrics as Record<string, unknown> | undefined;
-  if (typeof metrics?.output_throughput === "number") return <>{metrics.output_throughput.toFixed(1)} tok/s</>;
+  if (typeof metrics?.output_throughput === "number") return <>{oneDecimal(metrics.output_throughput)} tok/s</>;
   if (Array.isArray(metrics?.tasks)) return <>{metrics.tasks.join(", ")}</>;
   return <>{t("unavailable")}</>;
 }
@@ -49,7 +51,7 @@ export function PerformanceResults({ run }: { run: BenchmarkRun }) {
     [t("throughput"), fmt(metrics.output_throughput, " tok/s")],
     [t("ttftMedian"), fmt(metrics.median_ttft_ms, " ms")],
     [t("ttftTail"), fmt(metrics.p99_ttft_ms, " ms")],
-    [t("completed"), `${metrics.completed ?? 0} / ${metrics.requested ?? run.params.num_prompts ?? "—"}`],
+    [t("completed"), `${metrics.completed ?? 0} / ${metrics.requested ?? run.params.num_prompts ?? "-"}`],
     ...(agentic ? [[s("completedSessions"), `${metrics.completed_sessions ?? 0} / ${metrics.requested_sessions ?? run.params.num_sessions}`]] : [[s("ratio"), fmt(run.params.cache_ratio, "%")]]),
     [t("observed"), cache?.hit_rate == null ? t("unavailable") : fmt(cache.hit_rate * 100, "%")],
   ];
@@ -59,7 +61,7 @@ export function PerformanceResults({ run }: { run: BenchmarkRun }) {
     <CardContent className="space-y-4"><dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">{rows.map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-semibold tabular-nums">{value}</dd></div>)}</dl>
       {!!metrics.failed && <p className="text-sm text-destructive">{s("failedCalls", { failed: metrics.failed, skipped: metrics.skipped ?? 0 })}</p>}
       {(run.result?.input as { token_input?: boolean } | undefined)?.token_input === false && <p className="text-xs text-muted-foreground">{s((run.result?.input as { length_mode?: string })?.length_mode === "text_estimate" ? "estimatedInputHint" : "actualTokensHint")}</p>}
-      {!!turns.length && <details><summary className="cursor-pointer text-sm">{s("turnDetails")}</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-sm tabular-nums"><thead><tr className="border-b">{[s("turn"), s("inputTokens"), t("ttftTail"), t("throughput"), t("completed"), s("failedSkipped")].map(x => <th className="p-2 text-left" key={x}>{x}</th>)}</tr></thead><tbody>{turns.map(turn => <tr key={turn.turn} className="border-b"><td className="p-2">{turn.turn}</td><td>{turn.completed ? fmt(turn.total_input_tokens / turn.completed) : "—"}</td><td>{fmt(turn.p99_ttft_ms, " ms")}</td><td>{fmt(turn.output_throughput, " tok/s")}</td><td>{turn.completed} / {turn.requested}</td><td>{turn.failed} / {turn.skipped}</td></tr>)}</tbody></table></div><p className="my-3 text-xs text-muted-foreground">{s("turnRateHint")}</p><div className="max-h-64 overflow-y-auto text-sm">{sessions.map(session => <p key={session.session}>{s("sessionTime", { session: session.session })}: {fmt(session.duration_ms, " ms")} · {session.completed ? s("complete") : s("incomplete")}</p>)}</div></details>}
+      {!!turns.length && <details><summary className="cursor-pointer text-sm">{s("turnDetails")}</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-sm tabular-nums"><thead><tr className="border-b">{[s("turn"), s("inputTokens"), t("ttftTail"), t("throughput"), t("completed"), s("failedSkipped")].map(x => <th className="p-2 text-left" key={x}>{x}</th>)}</tr></thead><tbody>{turns.map(turn => <tr key={turn.turn} className="border-b"><td className="p-2">{turn.turn}</td><td>{turn.completed ? fmt(turn.total_input_tokens / turn.completed) : "-"}</td><td>{fmt(turn.p99_ttft_ms, " ms")}</td><td>{fmt(turn.output_throughput, " tok/s")}</td><td>{turn.completed} / {turn.requested}</td><td>{turn.failed} / {turn.skipped}</td></tr>)}</tbody></table></div><p className="my-3 text-xs text-muted-foreground">{s("turnRateHint")}</p><div className="max-h-64 overflow-y-auto text-sm">{sessions.map(session => <p key={session.session}>{s("sessionTime", { session: session.session })}: {fmt(session.duration_ms, " ms")} · {session.completed ? s("complete") : s("incomplete")}</p>)}</div></details>}
     </CardContent></Card></>;
 }
 
@@ -69,9 +71,9 @@ export function CacheResults({ run }: { run: BenchmarkRun }) {
   const prefix = Number(run.params.prefix_len);
   const total = Number(run.params.random_input_len);
   const rows: [string, (p: Phase) => string][] = [
-    [t("ttftMedian"), p => p.median_ttft_ms != null ? p.median_ttft_ms.toFixed(1) + " ms" : "—"],
-    [t("ttftTail"), p => p.p99_ttft_ms != null ? p.p99_ttft_ms.toFixed(1) + " ms" : "—"],
-    [t("throughput"), p => p.output_throughput != null ? p.output_throughput.toFixed(1) + " tok/s" : "—"],
+    [t("ttftMedian"), p => p.median_ttft_ms != null ? oneDecimal(p.median_ttft_ms) + " ms" : "-"],
+    [t("ttftTail"), p => p.p99_ttft_ms != null ? oneDecimal(p.p99_ttft_ms) + " ms" : "-"],
+    [t("throughput"), p => p.output_throughput != null ? oneDecimal(p.output_throughput) + " tok/s" : "-"],
     [t("observed"), p => p.cache?.hit_rate != null ? (p.cache.hit_rate * 100).toFixed(1) + "%" : t("unavailable")],
     [t("counts"), p => p.cache?.hits != null && p.cache.queries != null ? p.cache.hits + " / " + p.cache.queries : t("unavailable")],
     [t("completed"), p => String(p.completed ?? 0) + " / " + run.params.num_prompts],
@@ -86,7 +88,7 @@ export function CacheResults({ run }: { run: BenchmarkRun }) {
           <th scope="col" className="text-right">{t("individual")}</th><th scope="col" className="text-right">{t("shared")}</th></tr></thead>
         <tbody>{rows.map(([name, value]) => <tr key={name} className="border-b last:border-0">
           <th scope="row" className="py-2.5 text-left font-normal">{name}</th>
-          {[individual, shared].map((p, i) => <td className="text-right" key={i}>{p ? value(p) : "—"}</td>)}
+          {[individual, shared].map((p, i) => <td className="text-right" key={i}>{p ? value(p) : "-"}</td>)}
         </tr>)}</tbody>
       </table>
     </CardContent>

@@ -19,7 +19,8 @@ import {
   addRow, draftOf, isSaved, modelPath, MOST_ROWS, problemsOf, removeRow, setRow, stepsOf,
   type Caution, type Draft, type InputRules, type List, type Problem, type Row, type Step, type Steps,
 } from "@/lib/input-rules";
-import { parseServerDate, useLocaleTag } from "@/lib/locale";
+import { parseServerDate } from "@/lib/format";
+import { useLocaleTag } from "@/lib/locale";
 
 const STACK = "rounded-lg border bg-background";
 /** The stacks stand beside each other where there is room for two. */
