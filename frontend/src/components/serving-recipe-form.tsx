@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useDebounced } from "@/hooks/use-debounced";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,16 +14,19 @@ import type { PdConfig, PdFramework, PdRoleOverride, PoolConfig, RecipeRouter, S
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DEFAULT_ACCESS_LOG_EXCLUDE_PATHS, DEFAULT_ENGINE_ARGS, DEFAULT_ENV, DEFAULT_EXTRA_ARGS, ENGINES, ENGINE_DEFAULT_IMAGE, ENGINE_LABEL_KEY, extraArgsAfterEngineSwitch, missingToolCallParser } from "@/lib/serving-engines";
-import { Field } from "@/components/engine-args-fields";
+import { DEFAULT_ACCESS_LOG_EXCLUDE_PATHS, DEFAULT_ENGINE_ARGS, DEFAULT_ENV, DEFAULT_EXTRA_ARGS, ENGINES, ENGINE_DEFAULT_IMAGE, ENGINE_LABEL_KEY, extraArgsAfterEngineSwitch } from "@/lib/serving-engines";
+import { Field, invalidProps, type FieldErrors } from "@/components/engine-args-fields";
 import { PoolConfigCards } from "@/components/pool-config-cards";
 import { PdRolePanel } from "@/components/pd-role-panel";
 import { PdTransferSettings } from "@/components/pd-transfer-settings";
 import { RecipeRouterTab, useRecipeRouterBasis } from "@/components/recipe-router-tab";
 import { RecipeYamlPanel, RecipeYamlPreview } from "@/components/recipe-yaml-preview";
 import { FormCard, FormSection } from "@/components/form-section";
+import { LeaveGuard } from "@/components/leave-guard";
 import { RecipeRepositoryIcon } from "@/components/recipe-repository-icon";
+import { sameValue } from "@/lib/leave-guard";
 import { splitEngineArgs } from "@/lib/recipe-drafts";
+import { kvExtraOf, poolsHaveSettings, recipeIssues } from "@/lib/recipe-form-issues";
 import { defaultRouter, routerInputIssues, switchRouterMode } from "@/lib/llmd-router";
 import { DEFAULT_PD_FRAMEWORK, defaultPdExtras, defaultSidecar, retargetPdExtras, PD_FRAMEWORKS, PD_ROLES, POOL_KEYS, effectiveRole, poolOf, type PdRole } from "@/lib/pd-serving";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
@@ -142,9 +146,14 @@ export function ServingRecipeForm({
     return extra && Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "";
   });
   const [pdTab, setPdTab] = useState<PdTab>("prefill");
-  // A mode switch cleared a hand-written EPP config (shown on the router tab until the next edit), and a failed save shows field errors.
+  // A mode switch cleared a hand-written EPP config (shown on the router tab until the next edit).
   const [advancedCleared, setAdvancedCleared] = useState(false);
-  const [routerErrorsShown, setRouterErrorsShown] = useState(false);
+  // What the user last tried: from then on the fields that stood in its way say so, until each is filled.
+  const [tried, setTried] = useState<"preview" | "save" | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  // What the page opened with: leaving asks only when something differs from it.
+  const [opened] = useState({ form, kvExtraText });
+  const dirty = useMemo(() => !sameValue(opened, { form, kvExtraText }), [opened, form, kvExtraText]);
   // Bumped when a pool's config is replaced wholesale (mode switch, copy) so its cards re-read their text areas.
   const [poolNonce, setPoolNonce] = useState<Record<PdRole | "base", number>>({ prefill: 0, decode: 0, base: 0 });
   // The request body being previewed as YAML (null = closed) and a nonce so each open remounts the dialog.
@@ -225,32 +234,55 @@ export function ServingRecipeForm({
     toast.success(t("pdCopied", { role: from }));
   }
 
-  // The live side panel renders what the form would send, a moment after typing stops.
-  const routerIssueCount = useMemo(
-    () => (routerConfig && featureSet && defaultRelease ? routerInputIssues(routerConfig, featureSet, defaultRelease.chart_version).length : 0),
+  const routerIssues = useMemo(
+    () => (routerConfig && featureSet && defaultRelease ? routerInputIssues(routerConfig, featureSet, defaultRelease.chart_version) : []),
     [routerConfig, featureSet, defaultRelease],
   );
-  const draft = useMemo(
-    () => recipeRequestBody(form, kvExtraText, { router: routerConfig, issues: routerIssueCount }),
-    [form, kvExtraText, routerConfig, routerIssueCount],
-  );
-  const liveRecipe = useDebounced(draft.ok ? draft.body : null, 600);
+  const issues = useMemo(() => recipeIssues(form, kvExtraText, routerIssues, { requireName: true }), [form, kvExtraText, routerIssues]);
+  const previewIssues = issues.filter((i) => i.message !== "nameMissing");
+  const errors: FieldErrors = {};
+  if (tried) for (const { id, message } of tried === "save" ? issues : previewIssues) errors[id] = t(message);
 
-  /** The request body for the current form, or null after toasting what is missing (the name only matters on save). */
-  function buildBody({ requireName }: { requireName: boolean }): ServingRecipeInput | null {
-    if (requireName && !form.name.trim()) {
-      toast.error(t("requiredError"));
+  // The live side panel renders what the form would send, a moment after typing stops.
+  const ready = previewIssues.length === 0;
+  const draft = useMemo(
+    () => (ready && routerConfig ? recipeRequestBody(form, kvExtraText, routerConfig) : null),
+    [ready, form, kvExtraText, routerConfig],
+  );
+  const liveRecipe = useDebounced(draft, 600);
+  const missing = previewIssues[0]?.message;
+  const emptyReason = missing === "imageMissing" || missing === "modelPathMissing" ? "previewLiveEmpty" : missing ?? "routerLoading";
+
+  /** Brings a control into sight wherever it is (another tab, a folded section) and puts the cursor in it. */
+  function show(control: HTMLElement) {
+    const tab = control.closest<HTMLElement>("[data-pd-tab]")?.dataset.pdTab;
+    if (tab) flushSync(() => setPdTab(tab as PdTab));
+    const section = control.closest("details");
+    if (section) section.open = true;
+    control.scrollIntoView({ block: "center" });
+    control.focus({ preventScroll: true });
+  }
+
+  /** The request body for the current form, or null after showing the first field that stands in the way. */
+  function buildBody(purpose: "preview" | "save"): ServingRecipeInput | null {
+    flushSync(() => setTried((before) => (before === "save" ? before : purpose)));
+    const inTheWay = purpose === "save" ? issues : previewIssues;
+    const named = new Set(inTheWay.map((i) => i.id));
+    // The browser's own checks (a number outside its range) count on save, also where they cannot be seen.
+    const first = [...(formRef.current?.elements ?? [])].find((el): el is HTMLInputElement | HTMLTextAreaElement =>
+      named.has(el.id) || (purpose === "save" && el instanceof HTMLInputElement && !el.checkValidity()));
+    if (first) {
+      show(first);
+      if (!named.has(first.id)) first.reportValidity();
       return null;
     }
-    if (draft.ok) return draft.body;
-    toast.error(t(DRAFT_ERROR_KEY[draft.error]));
-    if (draft.error === "router_input") setRouterErrorsShown(true);
-    if (draft.tab) setPdTab(draft.tab);
-    return null;
+    // Nothing to point at: the router's features are still loading, or its input belongs to another mode.
+    if (!draft) toast.error(t(inTheWay[0]?.message ?? "routerLoading"));
+    return draft;
   }
 
   function openPreview() {
-    const body = buildBody({ requireName: false });
+    const body = buildBody("preview");
     if (!body) return;
     setPreviewBody(body);
     setPreviewNonce((n) => n + 1);
@@ -258,7 +290,7 @@ export function ServingRecipeForm({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const body = buildBody({ requireName: true });
+    const body = buildBody("save");
     if (!body) return;
     if (onDraftSubmit) { onDraftSubmit(body); return; }
     const opts = {
@@ -343,8 +375,8 @@ export function ServingRecipeForm({
           </FormSelect>
         </Field>
       )}
-      <Field id="recipe-name" label={t("recipeName")} hint={t("recipeNameHint")} required>
-        <Input id="recipe-name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+      <Field id="recipe-name" label={t("recipeName")} hint={t("recipeNameHint")} error={errors["recipe-name"]} required>
+        <Input id="recipe-name" {...invalidProps("recipe-name", errors["recipe-name"])} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
       </Field>
       <Field id="recipe-description" label={t("description")}>
         <Input id="recipe-description" value={form.description ?? ""} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value || null }))} />
@@ -354,7 +386,10 @@ export function ServingRecipeForm({
 
   return (
     <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-start xl:gap-6">
-      <form onSubmit={handleSubmit} className={`space-y-4 ${COMPACT_CONTROLS}`}>
+      <LeaveGuard when={dirty} />
+      {/* noValidate: buildBody runs the browser's checks itself, so that a field on another tab is shown too.
+          relative: keeps the selects' hidden native twins from making the whole page longer. */}
+      <form ref={formRef} onSubmit={handleSubmit} noValidate className={`relative space-y-4 ${COMPACT_CONTROLS}`}>
         {children}
         {isPd ? (
           <>
@@ -366,7 +401,7 @@ export function ServingRecipeForm({
                 ))}
               </TabsList>
               {PD_ROLES.map((role) => (
-                <TabsContent key={role} value={role} forceMount className="data-[state=inactive]:hidden">
+                <TabsContent key={role} value={role} data-pd-tab={role} forceMount className="data-[state=inactive]:hidden">
                   <PdRolePanel
                     key={`${role}-${poolNonce[role]}`}
                     role={role}
@@ -374,17 +409,18 @@ export function ServingRecipeForm({
                     gpuTypes={gpuTypeList}
                     onChange={(v) => setRole(role, v)}
                     onCopyFrom={() => copyRole(role)}
+                    errors={errors}
                   />
                 </TabsContent>
               ))}
-              <TabsContent value="router" forceMount className="space-y-4 data-[state=inactive]:hidden">
+              <TabsContent value="router" data-pd-tab="router" forceMount className="space-y-4 data-[state=inactive]:hidden">
                 <RecipeRouterTab
                   value={routerConfig} onChange={setRouterConfig} mode="pd" engine={form.engine}
-                  advancedCleared={advancedCleared} showErrors={routerErrorsShown}
+                  advancedCleared={advancedCleared} showErrors={!!tried}
                 />
                 <PdTransferSettings
                   value={pd} onChange={setPd} kvExtraText={kvExtraText} onKvExtraChange={setKvExtraText}
-                  poolsHaveSettings={PD_ROLES.every((r) => !!pd[r]?.pd_extras)}
+                  poolsHaveSettings={poolsHaveSettings(pd)} kvExtraError={errors["pd-kv-extra"]}
                 />
               </TabsContent>
             </Tabs>
@@ -398,6 +434,7 @@ export function ServingRecipeForm({
               engine={form.engine}
               value={poolOf(form)}
               gpuTypes={gpuTypeList}
+              errors={errors}
               onChange={({ storages, ...patch }) => setForm((f) => ({ ...f, ...patch, ...(storages !== undefined && { storages: storages ?? [] }) }))}
             />
           </FormCard>
@@ -407,7 +444,7 @@ export function ServingRecipeForm({
             <h2 className="px-1 text-sm font-semibold">{t("pdTabRouter")}</h2>
             <RecipeRouterTab
               value={routerConfig} onChange={setRouterConfig} mode="aggregated" engine={form.engine}
-              advancedCleared={advancedCleared} showErrors={routerErrorsShown}
+              advancedCleared={advancedCleared} showErrors={!!tried}
             />
           </div>
         )}
@@ -434,7 +471,7 @@ export function ServingRecipeForm({
         <h2 className="flex items-center gap-2 text-sm font-semibold"><FileCode2 className="size-4" />{t("previewYaml")}</h2>
         <RecipeYamlPanel
           recipe={liveRecipe}
-          emptyText={draft.ok ? undefined : t(draft.error === "required" ? "previewLiveEmpty" : DRAFT_ERROR_KEY[draft.error])}
+          emptyText={draft ? undefined : t(emptyReason)}
           fill
           className="flex-1"
         />
@@ -446,58 +483,17 @@ export function ServingRecipeForm({
 /** Text inputs and selects one step shorter than the app default, for the dense recipe form. */
 const COMPACT_CONTROLS = "[&_input[data-slot=input]]:h-8 [&_select]:h-8";
 
-type DraftError = "required" | "kv_extra" | "tool_parser" | "router_input" | "router_loading";
-const DRAFT_ERROR_KEY: Record<DraftError, "requiredError" | "pdKvExtraInvalid" | "toolParserRequired" | "routerInputInvalid" | "routerLoading"> = {
-  required: "requiredError", kv_extra: "pdKvExtraInvalid", tool_parser: "toolParserRequired",
-  router_input: "routerInputInvalid", router_loading: "routerLoading",
-};
-
-type RequestBody =
-  | { ok: true; body: ServingRecipeInput }
-  | { ok: false; error: DraftError; tab?: PdTab };
-
-/**
- * The create/update request body for the form, or why it cannot be built yet
- * (and which P/D tab holds the problem). Pure: the save path toasts, the live
- * preview just waits.
- */
-function recipeRequestBody(
-  form: ServingRecipeInput,
-  kvExtraText: string,
-  routerState: { router: RecipeRouter | null; issues: number },
-): RequestBody {
+/** The create/update request body for a form without issues. */
+function recipeRequestBody(form: ServingRecipeInput, kvExtraText: string, router: RecipeRouter): ServingRecipeInput {
   const keepStorages = (list: StorageEntry[] | null | undefined) => (list ?? []).filter((s) => s.storage_id);
   // A save replaces the whole recipe, so `router` is always sent (the mode's default when none was stored).
-  const { router, issues } = routerState;
   const body: ServingRecipeInput = { ...form, storages: keepStorages(form.storages), pd_config: null, router };
-  const routerError = (tab?: PdTab): RequestBody | null =>
-    !router ? { ok: false, error: "router_loading", tab } : issues > 0 ? { ok: false, error: "router_input", tab } : null;
-  if (form.serving_mode !== "pd") {
-    if (!form.image.trim() || !form.model_path.trim()) return { ok: false, error: "required" };
-    if (form.engine === "vllm" && missingToolCallParser(form.engine_args, form.vllm_extra_args)) return { ok: false, error: "tool_parser" };
-    return routerError() ?? { ok: true, body };
-  }
+  if (form.serving_mode !== "pd") return body;
   // `sidecar_image` left the backend with the release (rows saved before may still carry it).
   const { sidecar_image: legacySidecarImage, ...pd }: PdConfig & { sidecar_image?: unknown } = form.pd_config ?? {};
   void legacySidecarImage;
   const prefill = pd.prefill ?? {};
   const decode = pd.decode ?? {};
-  for (const [role, pool] of [["prefill", prefill], ["decode", decode]] as const) {
-    if (!pool.image?.trim() || !pool.model_path?.trim()) return { ok: false, error: "required", tab: role };
-    if (missingToolCallParser(pool.engine_args, pool.vllm_extra_args)) return { ok: false, error: "tool_parser", tab: role };
-  }
-  let kvExtra: Record<string, unknown> | undefined;
-  if (kvExtraText.trim()) {
-    try {
-      const parsed: unknown = JSON.parse(kvExtraText);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
-      kvExtra = parsed as Record<string, unknown>;
-    } catch {
-      return { ok: false, error: "kv_extra", tab: "router" };
-    }
-  }
-  const pdRouterError = routerError("router");
-  if (pdRouterError) return pdRouterError;
   // The row keeps the prefill pool's values as its representative copy (required
   // columns, list views); each pool's own config is what gets rendered. Except the
   // fields that add up: the loader (effectiveRole) and the backend (role_view) put
@@ -511,16 +507,17 @@ function recipeRequestBody(
   // Each pool always carries its own explicit storage list; the row keeps the prefill pool's list.
   const withStorages = (pool: PdRoleOverride): PdRoleOverride => ({ ...pool, storages: keepStorages(pool.storages) });
   return {
-    ok: true,
-    body: {
-      ...body,
-      ...representative,
-      image: prefill.image ?? "",
-      model_path: prefill.model_path ?? "",
-      gpu_resource_key: prefill.gpu_resource_key ?? "nvidia.com/gpu",
-      storages: keepStorages(prefill.storages),
-      gpu_count: Math.max(prefill.gpu_count ?? 0, decode.gpu_count ?? 0),
-      pd_config: { ...pd, prefill: withStorages(prefill), decode: withStorages(decode), kv_transfer_extra: kvExtra ?? {} },
+    ...body,
+    ...representative,
+    image: prefill.image ?? "",
+    model_path: prefill.model_path ?? "",
+    gpu_resource_key: prefill.gpu_resource_key ?? "nvidia.com/gpu",
+    storages: keepStorages(prefill.storages),
+    gpu_count: Math.max(prefill.gpu_count ?? 0, decode.gpu_count ?? 0),
+    pd_config: {
+      ...pd, prefill: withStorages(prefill), decode: withStorages(decode),
+      // Text that is no object can only be there while its field is off the screen: what was saved stays.
+      kv_transfer_extra: kvExtraOf(kvExtraText) ?? pd.kv_transfer_extra ?? {},
     },
   };
 }

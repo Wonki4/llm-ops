@@ -353,6 +353,12 @@
     "unregisterDeployment": "Unregister",
     "unregisterConfirm": "Unregister {name} from LiteLLM?"
   },
+  "leaveGuard": {
+    "title": "You have unsaved changes",
+    "description": "What you entered is lost if you leave now.",
+    "stay": "Keep editing",
+    "leave": "Leave"
+  },
   "common": {
     "loading": "Loading…",
     "retry": "Retry",
@@ -2442,7 +2448,9 @@
     "createTitle": "New recipe",
     "editTitle": "Edit recipe",
     "saveError": "Failed to save recipe",
-    "requiredError": "Name, model path and image are required",
+    "nameMissing": "Enter a recipe name.",
+    "imageMissing": "Enter an image.",
+    "modelPathMissing": "Enter a model path.",
     "deployTitle": "Deploy \"{name}\"",
     "deployModelName": "Deployment model name",
     "deployNamespace": "Namespace",
