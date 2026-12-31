@@ -1,4 +1,4 @@
-import { formatModelPrice } from "@/lib/model-pricing";
+import { pricePerMillion } from "@/lib/model-pricing";
 import Link from "next/link";
 import { useState } from "react";
 import { Copy, Check } from "lucide-react";
@@ -101,7 +101,18 @@ export function NotCallableBadge() {
   );
 }
 
-/** Shared model table: name (icon + link), status, modality, costs, context, next transition. */
+function PriceCell({ perToken }: { perToken: number | null | undefined }) {
+  return (
+    <TableCell className="text-right font-mono text-xs text-muted-foreground">
+      {perToken == null ? "—" : pricePerMillion(perToken)}
+    </TableCell>
+  );
+}
+
+/**
+ * Shared model table. What belongs together shares a cell in two lines, so that the table fits beside a list on a
+ * small laptop: modalities and access groups under the name, the next transition under the status.
+ */
 export function ModelTable({
   rows,
   showCopyName = false,
@@ -110,6 +121,7 @@ export function ModelTable({
   showCopyName?: boolean;
 }) {
   const t = useTranslations("modelsDashboard");
+  const tms = useTranslations("modelStatus");
   const localeTag = useLocaleTag();
   const [copiedName, setCopiedName] = useState<string | null>(null);
 
@@ -124,112 +136,97 @@ export function ModelTable({
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead className="min-w-[200px]">{t("table.modelName")}</TableHead>
-          <TableHead className="w-[100px]">{t("table.status")}</TableHead>
-          <TableHead className="whitespace-nowrap">{t("table.modality")}</TableHead>
-          <TableHead>{t("table.accessGroups")}</TableHead>
-          <TableHead>{t("table.inputCost")}</TableHead>
-          <TableHead>{t("table.outputCost")}</TableHead>
-          <TableHead>{t("table.cacheReadCost")}</TableHead>
-          <TableHead className="w-[120px]">{t("table.context")}</TableHead>
-          <TableHead className="w-[170px]">{t("table.nextTransition")}</TableHead>
+          <TableHead rowSpan={2} className="min-w-[200px]">{t("table.modelName")}</TableHead>
+          <TableHead rowSpan={2}>{t("table.status")}</TableHead>
+          <TableHead colSpan={3} scope="colgroup" className="h-auto pt-2 pb-0 text-right text-xs font-normal text-muted-foreground">
+            {t("table.price")}
+          </TableHead>
+          <TableHead rowSpan={2} className="text-right">{t("table.context")}</TableHead>
+        </TableRow>
+        <TableRow>
+          <TableHead className="h-auto pt-1 pb-2 text-right">{t("table.priceInput")}</TableHead>
+          <TableHead className="h-auto pt-1 pb-2 text-right">{t("table.priceOutput")}</TableHead>
+          <TableHead className="h-auto pt-1 pb-2 text-right">{t("table.priceCacheRead")}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map(({ name, model, groups = accessGroupsOf(model) }) => (
-          <TableRow key={name}>
-            <TableCell>
-              <div className="flex items-center gap-1">
-                {model ? (
-                  <Link
-                    href={`/models/${model.model_name.split("/").map(encodeURIComponent).join("/")}`}
-                    className="flex items-center gap-2 text-left hover:underline"
-                  >
-                    <ModelIcon
-                      iconUrl={model.catalog?.icon_url}
-                      provider={model.litellm_info?.model_info?.litellm_provider}
-                      modelName={model.model_name}
-                    />
-                    <div className={cn("max-w-[280px] truncate text-sm font-medium", notCallable({ model }) && "text-muted-foreground")}>
-                      {model.catalog?.display_name ?? model.model_name}
+        {rows.map(({ name, model, groups = accessGroupsOf(model) }) => {
+          const info = model?.litellm_info?.model_info;
+          const next = getNextTransition(model?.catalog ?? null);
+          return (
+            <TableRow key={name}>
+              <TableCell className="whitespace-normal">
+                <div className="flex items-center gap-1">
+                  {model ? (
+                    <Link
+                      href={`/models/${model.model_name.split("/").map(encodeURIComponent).join("/")}`}
+                      className="flex min-w-0 items-center gap-2 text-left hover:underline"
+                    >
+                      <ModelIcon
+                        iconUrl={model.catalog?.icon_url}
+                        provider={model.litellm_info?.model_info?.litellm_provider}
+                        modelName={model.model_name}
+                      />
+                      <div className={cn("min-w-0 text-sm font-medium wrap-anywhere", notCallable({ model }) && "text-muted-foreground")}>
+                        {model.catalog?.display_name ?? model.model_name}
+                      </div>
+                    </Link>
+                  ) : (
+                    <div className="flex min-w-0 items-center gap-2">
+                      <ModelIcon modelName={name} />
+                      <div className="min-w-0 text-sm font-medium text-muted-foreground wrap-anywhere">
+                        {name}
+                      </div>
                     </div>
-                  </Link>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <ModelIcon modelName={name} />
-                    <div className="max-w-[280px] truncate text-sm font-medium text-muted-foreground">
-                      {name}
-                    </div>
+                  )}
+                  {showCopyName && (
+                    <button
+                      type="button"
+                      onClick={() => copyName(model?.model_name ?? name)}
+                      title={t("table.copyName")}
+                      aria-label={t("table.copyName")}
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      {copiedName === (model?.model_name ?? name) ? (
+                        <Check className="size-3.5 text-green-600" />
+                      ) : (
+                        <Copy className="size-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden" data-testid="model-details">
+                  {!model && (
                     <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-muted-foreground">
                       {t("byTeam.notDeployed")}
                     </Badge>
+                  )}
+                  {notCallable({ model }) && <NotCallableBadge />}
+                  {model?.litellm_info && <ModalityValue info={model.litellm_info.model_info} size="size-3.5" />}
+                  <AccessGroupBadges groups={groups} />
+                </div>
+              </TableCell>
+              <TableCell>
+                {model?.catalog ? (
+                  <ModelStatusBadge status={model.catalog.status} />
+                ) : (
+                  <span className="text-xs text-muted-foreground">-</span>
+                )}
+                {next && (
+                  <div className="mt-1 text-xs text-muted-foreground" title={t("table.nextTransition")} data-testid="next-transition">
+                    {formatDate(next.date, localeTag)} {tms(next.status)}
                   </div>
                 )}
-                {showCopyName && (
-                  <button
-                    type="button"
-                    onClick={() => copyName(model?.model_name ?? name)}
-                    title={t("table.copyName")}
-                    aria-label={t("table.copyName")}
-                    className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    {copiedName === (model?.model_name ?? name) ? (
-                      <Check className="size-3.5 text-green-600" />
-                    ) : (
-                      <Copy className="size-3.5" />
-                    )}
-                  </button>
-                )}
-                {notCallable({ model }) && <NotCallableBadge />}
-              </div>
-            </TableCell>
-            <TableCell>
-              {model?.catalog ? (
-                <ModelStatusBadge status={model.catalog.status} />
-              ) : (
-                <span className="text-xs text-muted-foreground">-</span>
-              )}
-            </TableCell>
-            <TableCell className="whitespace-nowrap">
-              {model?.litellm_info ? (
-                <ModalityValue info={model.litellm_info.model_info} size="size-4" />
-              ) : (
-                <span className="text-xs text-muted-foreground">-</span>
-              )}
-            </TableCell>
-            <TableCell>
-              {groups.length > 0 ? (
-                <AccessGroupBadges groups={groups} />
-              ) : (
-                <span className="text-xs text-muted-foreground">-</span>
-              )}
-            </TableCell>
-            <TableCell className="font-mono text-xs text-muted-foreground">
-              {formatModelPrice(model?.litellm_info?.model_info?.input_cost_per_token)}
-            </TableCell>
-            <TableCell className="font-mono text-xs text-muted-foreground">
-              {formatModelPrice(model?.litellm_info?.model_info?.output_cost_per_token)}
-            </TableCell>
-            <TableCell className="font-mono text-xs text-muted-foreground">
-              {formatModelPrice(model?.litellm_info?.model_info?.cache_read_input_token_cost)}
-            </TableCell>
-            <TableCell className="font-mono text-xs text-muted-foreground">
-              {formatContext(model)}
-            </TableCell>
-            <TableCell>
-              {(() => {
-                const next = getNextTransition(model?.catalog ?? null);
-                if (!next) return <span className="text-sm">-</span>;
-                return (
-                  <div className="flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="text-sm">{formatDate(next.date, localeTag)}</span>
-                    <ModelStatusBadge status={next.status} />
-                  </div>
-                );
-              })()}
-            </TableCell>
-          </TableRow>
-        ))}
+              </TableCell>
+              <PriceCell perToken={info?.input_cost_per_token} />
+              <PriceCell perToken={info?.output_cost_per_token} />
+              <PriceCell perToken={info?.cache_read_input_token_cost} />
+              <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                {formatContext(model)}
+              </TableCell>
+            </TableRow>
+          );
+        })}
       </TableBody>
     </Table>
   );

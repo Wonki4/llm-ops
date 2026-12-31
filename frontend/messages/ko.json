@@ -784,14 +784,13 @@
     "table": {
       "modelName": "모델명",
       "status": "상태",
-      "modality": "모달리티",
-      "inputCost": "Input 비용",
-      "outputCost": "Output 비용",
-      "cacheReadCost": "Cache Read 비용",
+      "price": "비용 (1M 토큰)",
+      "priceInput": "입력",
+      "priceOutput": "출력",
+      "priceCacheRead": "캐시 읽기",
       "context": "컨텍스트",
       "nextTransition": "다음 전환",
-      "copyName": "모델명 복사",
-      "accessGroups": "접근 그룹"
+      "copyName": "모델명 복사"
     },
     "pagination": {
       "summary": "총 {total}개 중 {start}–{end}",
@@ -1283,7 +1282,6 @@
     "extraArgs": "실행 인자",
     "createdBy": "생성자",
     "createdAt": "생성",
-    "colCluster": "클러스터",
     "externalBadge": "External",
     "externalHint": "선택한 범위에서 발견한 외부 서빙입니다. 전체 네임스페이스를 선택하면 클러스터의 기본 네임스페이스와 포털에 배포, 외부 서빙 등록 또는 llm-d 스택이 있는 네임스페이스를 조회합니다.",
     "scanErrors": "배포 목록을 모두 불러오지 못했습니다.",
@@ -2420,7 +2418,6 @@
     "empty": "레시피가 없습니다",
     "colName": "이름",
     "colModel": "모델 경로",
-    "colImage": "이미지",
     "colGpu": "GPU",
     "colActions": "작업",
     "name": "이름",

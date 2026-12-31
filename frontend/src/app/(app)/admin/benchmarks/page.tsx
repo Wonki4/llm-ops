@@ -8,6 +8,8 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { useLocaleTag, parseServerDate } from "@/lib/locale";
+import { shortTime } from "@/lib/short-text";
+import { cn } from "@/lib/utils";
 import { BenchmarkModelNavigation, benchmarkModelTitle } from "@/components/benchmark-model-navigation";
 import { useBenchmarks, useBenchmarkModelGroups, useDeleteBenchmark } from "@/hooks/use-api";
 import { BenchmarkPresetManager } from "@/components/benchmark-preset-manager";
@@ -171,13 +173,13 @@ function BenchmarkLibrary() {
           <Table>
             <TableHeader><TableRow>
               <TableHead className="w-10"><span className="sr-only">{t("chooseRun")}</span></TableHead>
-              <TableHead>{t("colRun")}</TableHead><TableHead>{te("experiment")}</TableHead>
+              <TableHead>{t("colRun")}</TableHead>
               <TableHead>{t("colStatus")}</TableHead><TableHead>{te("result")}</TableHead>
               <TableHead>{t("colCreatedAt")}</TableHead><TableHead className="w-10" />
             </TableRow></TableHeader>
             <TableBody>
-              {runsQuery.isPending ? <TableRow><TableCell colSpan={7} className="py-10 text-center"><Loader2 className="mx-auto size-5 animate-spin" /></TableCell></TableRow>
-                : runs.length === 0 ? <TableRow><TableCell colSpan={7} className="py-10 text-center text-muted-foreground">{t("empty")}</TableCell></TableRow>
+              {runsQuery.isPending ? <TableRow><TableCell colSpan={6} className="py-10 text-center"><Loader2 className="mx-auto size-5 animate-spin" /></TableCell></TableRow>
+                : runs.length === 0 ? <TableRow><TableCell colSpan={6} className="py-10 text-center text-muted-foreground">{t("empty")}</TableCell></TableRow>
                 : runs.map(run => {
                   const checked = selected.has(run.id);
                   const disabled = !checked && selected.size >= COMPARE_MAX;
@@ -186,16 +188,17 @@ function BenchmarkLibrary() {
                       className="size-4 cursor-pointer rounded border-input disabled:cursor-not-allowed disabled:opacity-50"
                       checked={checked} disabled={disabled} title={disabled ? t("compareMaxHint", { max: COMPARE_MAX }) : undefined}
                       onChange={() => toggleSelected(run.id)} /></TableCell>
-                    <TableCell className="min-w-64 font-medium">
-                      <Link href={`/admin/benchmarks/${run.id}?${detailQuery}`} className="hover:underline">{run.label || `#${run.id.slice(0, 8)}`}</Link>
-                      {run.k8s_namespace && <p className="mt-1 text-xs font-normal text-muted-foreground">{run.k8s_namespace}</p>}
+                    <TableCell className="min-w-60 font-medium whitespace-normal">
+                      <Link href={`/admin/benchmarks/${run.id}?${detailQuery}`} className="wrap-anywhere hover:underline">{run.label || `#${run.id.slice(0, 8)}`}</Link>
+                      <p className="mt-1 text-xs font-normal text-muted-foreground">
+                        {[te(experimentOf(run)), run.k8s_namespace].filter(Boolean).join(" · ")}
+                      </p>
                       <div className="mt-2"><BenchmarkWorkloadSummary run={run} /></div>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{te(experimentOf(run))}</TableCell>
                     <TableCell><Badge className={STATUS_STYLES[run.status]}>{ts(run.status)}</Badge></TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums"><ResultSummary run={run} /></TableCell>
-                    <TableCell className="whitespace-nowrap text-sm">
-                      {formatDateTime(run.created_at, localeTag)}
+                    <TableCell className={cn("tabular-nums", experimentOf(run) === "accuracy" && "whitespace-normal")}><ResultSummary run={run} /></TableCell>
+                    <TableCell>
+                      {run.created_at ? <time dateTime={run.created_at} title={formatDateTime(run.created_at, localeTag)}>{shortTime(parseServerDate(run.created_at), localeTag)}</time> : "-"}
                       <p className="mt-1 font-mono text-xs text-muted-foreground" title={run.id}>#{run.id.slice(0, 8)}</p>
                     </TableCell>
                     <TableCell className="text-right"><Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive"

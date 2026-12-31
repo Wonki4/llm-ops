@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import { useServingRecipes, useDeleteServingRecipe } from "@/hooks/use-api";
 import type { ServingRecipe } from "@/types";
 import { groupRecipes } from "@/lib/recipe-groups";
+import { shortImage } from "@/lib/short-text";
 import { RecipeModelNavigation } from "@/components/recipe-model-navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -79,21 +80,23 @@ function RecipeLibrary() {
           </div>
           <Table>
             <TableHeader><TableRow>
-              <TableHead className="w-10"><span className="sr-only">{tv("choose")}</span></TableHead><TableHead>{t("recipeName")}</TableHead><TableHead>{t("engine")}</TableHead>
-              <TableHead>{t("colImage")}</TableHead><TableHead>{t("colGpu")}</TableHead><TableHead className="text-right">{t("colActions")}</TableHead>
+              <TableHead className="w-10"><span className="sr-only">{tv("choose")}</span></TableHead><TableHead>{t("recipeName")}</TableHead>
+              <TableHead>{t("colGpu")}</TableHead><TableHead className="text-right">{t("colActions")}</TableHead>
             </TableRow></TableHeader>
             <TableBody>{selectedModel.recipes.map(r => <TableRow key={r.id}>
               <TableCell><input type="checkbox" aria-label={`${tv("choose")}: ${r.name}`} checked={validationIds.has(r.id)} onChange={() => setValidationIds(old => { const next = new Set(old); if (next.has(r.id)) next.delete(r.id); else next.add(r.id); return next; })} /></TableCell>
-              <TableCell className="font-medium"><div className="flex flex-wrap items-center gap-2">
-                <Link href={`/admin/recipes/${r.id}`} className="hover:underline">{r.name}</Link>
-                <RecipeValidatedBadge mark={r.validation} />
-              </div></TableCell>
-              <TableCell><div className="flex items-center gap-1">
-                <Badge variant="secondary" className="uppercase">{r.engine}</Badge>
-                {r.serving_mode === "pd" && <Badge variant="outline">P/D</Badge>}
-              </div></TableCell>
-              <TableCell className="max-w-52 truncate font-mono text-xs" title={r.image}>{r.image}</TableCell>
-              <TableCell>{r.gpu_count} × {r.gpu_resource_key}</TableCell>
+              <TableCell className="min-w-44 whitespace-normal">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+                  <Link href={`/admin/recipes/${r.id}`} className="wrap-anywhere hover:underline">{r.name}</Link>
+                  <RecipeValidatedBadge mark={r.validation} />
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <Badge variant="secondary" className="font-mono text-[10px] uppercase">{r.engine}</Badge>
+                  {r.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]">P/D</Badge>}
+                  <span className="font-mono text-xs text-muted-foreground wrap-anywhere" title={r.image} data-testid="recipe-image-name">{shortImage(r.image)}</span>
+                </div>
+              </TableCell>
+              <TableCell className="whitespace-normal" title={r.gpu_resource_key}>{r.gpu_count}&nbsp;×&nbsp;{r.gpu_type ?? r.gpu_resource_key}</TableCell>
               <TableCell className="text-right whitespace-nowrap space-x-2">
                 <Button asChild size="xs" variant="outline"><Link href={`/admin/recipes/${r.id}`}>{t("openKv")}</Link></Button>
                 <Button size="xs" onClick={() => setDeployTarget(r)}>{t("deploy")}</Button>
