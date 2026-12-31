@@ -166,7 +166,7 @@ export function DeploymentCapacityCard({ deploymentId }: { deploymentId: string 
   // The estimate is a side note: it loads on its own and never holds back the measured part.
   const estimate = useDeploymentCapacityEstimate(deploymentId, unmeasured);
   return (
-    <Card data-testid="deployment-capacity" data-status={data?.status}>
+    <Card className="gap-4 py-5" data-testid="deployment-capacity" data-status={data?.status}>
       <CardHeader><CardTitle className="text-base">{t("title")}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         {error && !data && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
