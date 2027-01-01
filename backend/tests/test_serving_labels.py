@@ -1,5 +1,7 @@
 """Which labels the metrics of the engines carry: what the connection test tells, and when the live metrics say so."""
 
+import gzip
+import json
 from urllib.parse import parse_qs
 
 import httpx
@@ -31,9 +33,10 @@ def prometheus(monkeypatch):
 
         def __call__(self, request):
             self.asked.append(request)
-            return self.answer or httpx.Response(200, json={"status": "success", "data": {
+            answer = self.answer or httpx.Response(200, json={"status": "success", "data": {
                 "resultType": "vector", "result": [{"metric": labels, "value": [0, "1"]} for labels in self.rows],
             }})
+            return httpx.Response(answer.status_code, headers=answer.headers, stream=answer.stream)  # not read yet
 
     played = Played()
     played.asked = []
@@ -136,6 +139,15 @@ async def test_an_answer_that_is_none_is_told_without_its_text(prometheus, answe
     told = await probe_prometheus(connection())
     assert (told["ok"], told["state"], told["series_found"]) == (False, "unreachable", None)
     assert "secret" not in str(told)
+
+
+async def test_an_answer_is_never_unpacked(prometheus):
+    """A small packed answer can hold any amount, so that the limit has to count what arrives."""
+    body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": []}}).encode()
+    prometheus.answer = httpx.Response(200, content=gzip.compress(body), headers={"content-encoding": "gzip"})
+    assert (await probe_prometheus(connection()))["state"] == "unreachable"
+    (request,) = prometheus.asked
+    assert request.headers["accept-encoding"] == "identity"
 
 
 # ─── When nothing was found for a model ─────────────────────

@@ -40,11 +40,12 @@ async def serving_series(client: httpx.AsyncClient, conn: PrometheusConnection) 
         selector += f",{conn.label_name}={json.dumps(conn.label_value, ensure_ascii=False)}"
     async with client.stream(
         "POST", f"{conn.url}/api/v1/query", data={"query": "{" + selector + "}", "timeout": "4s"}, timeout=5,
-        headers={"Authorization": f"Bearer {conn.token}"} if conn.token else {}, follow_redirects=False,
+        headers={"Accept-Encoding": "identity"} | ({"Authorization": f"Bearer {conn.token}"} if conn.token else {}),
+        follow_redirects=False,
     ) as response:
         response.raise_for_status()
         body = bytearray()
-        async for chunk in response.aiter_bytes():
+        async for chunk in response.aiter_raw():  # as sent: something packed may be much larger than it looks
             body += chunk
             if len(body) > _ANSWER:
                 raise ValueError("The answer of Prometheus is too large")
