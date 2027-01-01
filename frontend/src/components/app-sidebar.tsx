@@ -22,7 +22,6 @@ import {
   Inbox,
   Key,
   Layers,
-  LayoutDashboard,
   LogOut,
   Megaphone,
   Menu,
@@ -39,6 +38,7 @@ import {
 import { useMe } from "@/hooks/use-api";
 import { useTeamScopes } from "@/hooks/use-serving-access";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { LogoMark } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
   DropdownMenu,
@@ -93,7 +93,7 @@ export function AppSidebar() {
     <aside className="flex max-h-[80dvh] shrink-0 flex-col bg-sidebar text-sidebar-foreground md:h-full md:max-h-none md:w-64 md:border-r">
       <div className="flex h-12 shrink-0 items-center justify-between border-b px-4 md:h-14">
         <Link href="/" onNavigate={() => setMobileOpen(false)} className="flex items-center gap-2 font-bold text-lg">
-          <LayoutDashboard className="h-5 w-5" />
+          <LogoMark className="size-5" />
           LLM Ops
         </Link>
         <button type="button" aria-label={t("menu")} title={t("menu")} aria-expanded={mobileOpen} aria-controls="app-navigation"

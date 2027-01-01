@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { LogoMark } from "@/components/logo";
 
 export default async function LoginPage() {
   const t = await getTranslations("auth");
@@ -8,7 +9,10 @@ export default async function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-muted/30">
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl font-bold">LLM Ops</CardTitle>
+          <CardTitle className="flex items-center justify-center gap-2.5 text-2xl font-bold">
+            <LogoMark className="size-7" />
+            LLM Ops
+          </CardTitle>
           <CardDescription>{t("loginSubtitle")}</CardDescription>
         </CardHeader>
         <CardContent>

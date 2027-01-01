@@ -19,5 +19,6 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/|model-logos/).*)"],
+  // The icons are left out so that the login page, which has no session yet, can show them.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|api/|model-logos/).*)"],
 };
