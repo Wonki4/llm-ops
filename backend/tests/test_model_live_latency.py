@@ -136,6 +136,49 @@ async def test_partial_route_discovery_never_reassigns_ambiguous_dns_to_the_reac
     assert all(call.kwargs["cluster_label"] != ("kube_cluster", "A") for call in reader.await_args_list)
 
 
+def nothing_found(monkeypatch, series=(), names=("namespace", "pod_name"), **wired):
+    """Prometheus has nothing for the pods under the names of the settings, and ``series`` of the engines at all."""
+    nothing = {key: {"status": "missing", "p50_ms": None} for key in ("ttft", "e2e", "itl")}
+    reader = AsyncMock(return_value={"status": "missing", "last_scraped_at": None, "metrics": nothing})
+    asked = AsyncMock(**({"side_effect": series} if isinstance(series, Exception) else {"return_value": list(series)}))
+    monkeypatch.setattr(latency, "read_latency", reader)
+    monkeypatch.setattr(latency, "serving_series", asked)
+    monkeypatch.setattr(latency, "resolve_prometheus_connection", AsyncMock(
+        side_effect=lambda db, cid: PrometheusConnection("http://p", True, "cluster", cid, None, names)))
+    return reader, asked
+
+
+def counter(pod, **labels):
+    return {"__name__": "vllm:time_to_first_token_seconds_count", "namespace": "serving", "pod": pod} | labels
+
+
+@pytest.mark.parametrize(("series", "status"), [
+    ([counter("p1")], "other_labels"),
+    ([counter("someone", pod_name="someone")], "missing"),
+    ([], "missing"),
+    (ValueError("no answer"), "missing"),
+])
+async def test_metrics_under_other_labels_are_not_called_missing(monkeypatch, mock_db, mock_litellm, series, status):
+    wire_clusters(monkeypatch, mock_db, [external("A", "a")])
+    reader, asked = nothing_found(monkeypatch, series)
+    mock_litellm.get_model_info.return_value = [registration("model", "a", SERVICE)]
+    result = await latency.model_live_latency(mock_db, mock_litellm, "model")
+    assert {row["status"] for row in result["rows"]} == {status}
+    assert {cell["status"] for row in result["rows"] for cell in row["metrics"].values()} == {status}
+    assert all(call.kwargs["pod_labels"] == ("namespace", "pod_name") for call in reader.await_args_list)
+    assert asked.await_count == 1  # of two pools in one cluster
+    assert "someone" not in json.dumps(result)
+
+
+async def test_a_prometheus_that_has_the_metrics_is_not_asked_for_their_labels(monkeypatch, mock_db, mock_litellm):
+    reader = wire_clusters(monkeypatch, mock_db, [external("A", "a")])
+    _, asked = nothing_found(monkeypatch)
+    monkeypatch.setattr(latency, "read_latency", reader)
+    mock_litellm.get_model_info.return_value = [registration("model", "a", SERVICE)]
+    await latency.model_live_latency(mock_db, mock_litellm, "model")
+    asked.assert_not_awaited()
+
+
 async def test_invalid_central_config_leaves_other_cluster_rows_available(monkeypatch, mock_db, mock_litellm):
     reader = wire_clusters(monkeypatch, mock_db, [external("A", "a"), external("B", "b")], broken_connections=["B"])
     mock_litellm.get_model_info.return_value = [registration("model", cid, SERVICE) for cid in ("a", "b")]

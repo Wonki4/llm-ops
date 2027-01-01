@@ -203,6 +203,7 @@ export function ModelLiveLatency({ modelName }: { modelName: string }) {
   const select = (value: Comparison) => { inspect(null); setComparison(value); };
   const stamps = series.flatMap((s) => s.live?.last_scraped_at ? [s.live.last_scraped_at] : []);
   const latest = stamps.length ? stamps.reduce((a, b) => Date.parse(a) > Date.parse(b) ? a : b) : null;
+  const otherLabels = [...new Set(live.data?.rows.filter((row) => row.status === "other_labels").map((row) => row.cluster_name))];
   const formatStamp = (at: string) => new Date(at).toLocaleTimeString(locale, { hourCycle: "h23" });
 
   return <Card className="gap-4">
@@ -245,6 +246,9 @@ export function ModelLiveLatency({ modelName }: { modelName: string }) {
         </div>
       </> : live.isPending ? <p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>
         : !live.isError && <p className="text-sm text-muted-foreground">{t("noDeployment")}</p>}
+      {otherLabels.length > 0 && <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+        {t("otherLabels", { clusters: otherLabels.join(", ") })}
+      </p>}
       {!!series.length && !!live.data?.unmapped_count && <p className="text-xs text-muted-foreground">
         {t("unmappedConnections", { count: live.data.unmapped_count })}
       </p>}

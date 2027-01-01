@@ -7,14 +7,59 @@ import { Button } from "@/components/ui/button";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useTestClusterPrometheus } from "@/hooks/use-api";
-import { prometheusBody, type PrometheusForm } from "@/lib/cluster-prometheus";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useTestClusterPrometheus, type PrometheusTestResult } from "@/hooks/use-api";
+import { prometheusBody, shownLabels, withLabelNames, type PrometheusForm } from "@/lib/cluster-prometheus";
 import type { K8sClusterSummary } from "@/types";
 
 interface Props {
   form: PrometheusForm;
   cluster: K8sClusterSummary | null;
   onChange: (form: PrometheusForm) => void;
+}
+
+const YELLOW = "border-amber-500/40 bg-amber-500/10";
+const LOOK: Record<PrometheusTestResult["state"], string> = {
+  found: "border-emerald-600/30 bg-emerald-600/5", unreachable: "border-destructive/40 bg-destructive/10",
+  better_labels: YELLOW, other_labels: YELLOW, no_pod_label: YELLOW, renamed: YELLOW, none: YELLOW,
+};
+
+function TestResult({ result, scoped, onFill }: {
+  result: PrometheusTestResult; scoped: boolean; onFill: (names: NonNullable<PrometheusTestResult["suggestion"]>) => void;
+}) {
+  const t = useTranslations("settings.clusters.prometheus");
+  const { state, suggestion } = result;
+  const labels = shownLabels(result);
+  const told = state === "none" && scoped ? "none_in_cluster"
+    : state === "better_labels" && suggestion?.pods === result.pods ? "passed_on" : state;
+  return (
+    <div role="status" className={`space-y-3 rounded-md border p-3 text-sm ${LOOK[state]}`}>
+      <p>{t(`result.${told}`, { pods: result.pods, better: suggestion?.pods ?? 0 })}</p>
+      {labels.length > 0 && (
+        <Table className="text-xs [&_th]:whitespace-normal">
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("foundLabel")}</TableHead>
+              <TableHead>{t("foundExample")}</TableHead>
+              <TableHead>{t("foundUse")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {labels.map(({ name, example, use }) => (
+              <TableRow key={name}>
+                <TableCell className="font-mono whitespace-normal break-all">{name}</TableCell>
+                <TableCell className="font-mono whitespace-normal break-all">{example}</TableCell>
+                <TableCell>{use ? t(`use.${use}`) : "-"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {suggestion && (
+        <Button type="button" variant="outline" size="sm" onClick={() => onFill(suggestion)}>{t("fillNames")}</Button>
+      )}
+    </div>
+  );
 }
 
 export function ClusterPrometheusFields({ form, cluster, onChange }: Props) {
@@ -25,8 +70,9 @@ export function ClusterPrometheusFields({ form, cluster, onChange }: Props) {
     test.reset();
     onChange({ ...form, ...patch });
   }
+  const run = (tested: PrometheusForm) => test.mutate({ ...prometheusBody(tested), cluster_id: cluster?.id });
   return (
-    <fieldset className="space-y-3 rounded-lg border p-3">
+    <fieldset className="min-w-0 space-y-3 rounded-lg border p-3">
       <legend className="px-1 text-sm font-semibold">{t("title")}</legend>
       <div className="space-y-1">
         <Label htmlFor="prometheus-url">{t("url")}</Label>
@@ -57,6 +103,19 @@ export function ClusterPrometheusFields({ form, cluster, onChange }: Props) {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">{form.shared ? t("sharedHint") : t("dedicatedHint")}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="prometheus-namespace-label">{t("namespaceLabel")}</Label>
+              <Input id="prometheus-namespace-label" value={form.namespaceLabel} placeholder="namespace"
+                onChange={(e) => update({ namespaceLabel: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="prometheus-pod-label">{t("podLabel")}</Label>
+              <Input id="prometheus-pod-label" value={form.podLabel} placeholder="pod"
+                onChange={(e) => update({ podLabel: e.target.value })} />
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">{t("labelNamesHint")}</p>
           <div className="space-y-1">
             <Label htmlFor="prometheus-token">{t("token")}</Label>
             <Input id="prometheus-token" type="password" autoComplete="new-password" value={form.token}
@@ -71,15 +130,17 @@ export function ClusterPrometheusFields({ form, cluster, onChange }: Props) {
               </label>
             )}
           </div>
-          <Button type="button" variant="outline" size="sm" disabled={test.isPending}
-            onClick={() => test.mutate({ ...prometheusBody(form), cluster_id: cluster?.id })}>
+          <Button type="button" variant="outline" size="sm" disabled={test.isPending} onClick={() => run(form)}>
             {test.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plug className="size-4" />}
             {t("test")}
           </Button>
-          {(test.data || test.error) && (
-            <p role="status" className={test.data?.ok ? "text-xs" : "text-xs text-destructive"}>
-              {test.error?.message ?? test.data?.message}
-            </p>
+          {test.error && <p role="status" className="text-xs text-destructive">{test.error.message}</p>}
+          {test.data && (
+            <TestResult result={test.data} scoped={Boolean(form.label.trim())} onFill={(names) => {
+              const filled = withLabelNames(form, names);
+              onChange(filled);
+              run(filled);
+            }} />
           )}
         </>
       )}

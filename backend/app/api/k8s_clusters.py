@@ -34,11 +34,11 @@ from app.services.cluster_prometheus import (
     apply_prometheus_fields,
     invalidate_latency_routes,
     lock_prometheus_settings,
-    probe_prometheus,
     proposed_connection,
 )
 from app.services.clusters import k8s_for_cluster
 from app.services.oidc_kubeconfig import OidcKubeconfigError, oidc_provider_config
+from app.services.serving_labels import probe_prometheus
 from app.services.storage_store import load_storages
 
 logger = logging.getLogger(__name__)
@@ -217,6 +217,8 @@ def _serialize(c: CustomK8sCluster) -> dict:
         "prometheus_shared": bool(getattr(c, "prometheus_shared", False)),
         "prometheus_cluster_label": getattr(c, "prometheus_cluster_label", None),
         "prometheus_cluster_value": getattr(c, "prometheus_cluster_value", None),
+        "prometheus_namespace_label": getattr(c, "prometheus_namespace_label", None),
+        "prometheus_pod_label": getattr(c, "prometheus_pod_label", None),
         "prometheus_has_token": bool(getattr(c, "prometheus_token_encrypted", None)),
         "has_kubeconfig": bool(c.kubeconfig_encrypted),
         "created_by": c.created_by,

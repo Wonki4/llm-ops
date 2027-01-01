@@ -1906,7 +1906,19 @@ export interface PrometheusSettingsBody {
   prometheus_shared?: boolean;
   prometheus_cluster_label?: string | null;
   prometheus_cluster_value?: string | null;
+  prometheus_namespace_label?: string | null;
+  prometheus_pod_label?: string | null;
   prometheus_bearer_token?: string | null;
+}
+
+/** Which labels the metrics of the engines really carry, and whether the names of the settings fit. */
+export interface PrometheusTestResult {
+  ok: boolean;
+  state: "found" | "better_labels" | "other_labels" | "no_pod_label" | "renamed" | "none" | "unreachable";
+  /** The pods that the names of the settings tell. */
+  pods: number;
+  labels: { name: string; example: string; use: "namespace" | "pod" | "cluster" | null }[];
+  suggestion: { namespace: string; pod: string; pods: number } | null;
 }
 
 export interface CreateK8sClusterBody extends PrometheusSettingsBody {
@@ -1999,7 +2011,7 @@ export function useTestClusterPrometheus() {
   return useMutation({
     gcTime: 0,
     mutationFn: (body: PrometheusSettingsBody & { cluster_id?: string }) =>
-      apiFetch<{ ok: boolean; message: string; series_found: boolean | null }>(
+      apiFetch<PrometheusTestResult>(
         "/api/admin/k8s-clusters/prometheus/test",
         { method: "POST", body: JSON.stringify(body) },
       ),

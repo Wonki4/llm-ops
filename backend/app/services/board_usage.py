@@ -14,13 +14,13 @@ import httpx
 
 from app.services.board_cluster import Pod
 from app.services.cluster_prometheus import PrometheusConnection
+from app.services.prometheus_latency import POD_LABELS
 
 _PATH = "/api/v1/query"
 _PATIENCE = 10  # seconds, for a question. The caller has as many for all of them
 _ANSWER = 8 * 1024 * 1024  # bytes
 _AT_ONCE = 3  # questions
 _FULL = 0.9  # of the KV cache: what waits then waits for room, whatever else it may wait for
-_SERVER = "namespace, pod, engine, engine_index, dp_rank"  # one engine, however often it is scraped
 _GPU = "namespace, pod, exported_namespace, exported_pod, gpu, GPU_I_ID"  # or a part of one
 
 _KV = ("vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc", "sglang:token_usage")
@@ -46,8 +46,11 @@ class UsageError(Exception):
     """An answer that cannot be used. Says what kind of answer it was, and nothing that was in it."""
 
 
-def _questions(label: tuple[str, str] | None) -> list[str]:
-    """``label`` tells the cluster where a Prometheus has several. Every part of a question names its values."""
+def _questions(label: tuple[str, str] | None, pod_labels: tuple[str, str] = POD_LABELS) -> list[str]:
+    """``label`` tells the cluster where a Prometheus has several. Every part of a question names its values.
+    ``pod_labels`` are for the engines. An exporter of GPUs tells the pod itself, however it is scraped."""
+    pod_of = ", ".join(pod_labels)
+    server = f"{pod_of}, engine, engine_index, dp_rank"  # one engine, however often it is scraped
     scope = [f"{label[0]}={json.dumps(label[1], ensure_ascii=False)}"] if label else []
 
     def of(name: str, *more: str) -> str:
@@ -57,20 +60,20 @@ def _questions(label: tuple[str, str] | None) -> list[str]:
         return f'label_replace({" or ".join(parts)}, "kind", "{kind}", "", "")'
 
     def total(name: str, *more: str) -> str:
-        return f"sum by (namespace, pod) (max by ({_SERVER}) (avg_over_time({of(name, *more)}[5m])))"
+        return f"sum by ({pod_of}) (max by ({server}) (avg_over_time({of(name, *more)}[5m])))"
 
     def all_the_time(name: str, *more: str) -> str:
         """Above 0 in all of the 5 minutes, and there when they began."""
         series = of(name, *more)
-        return f"max by (namespace, pod) (min_over_time({series}[5m]) and {series} offset 5m) > 0"
+        return f"max by ({pod_of}) (min_over_time({series}[5m]) and {series} offset 5m) > 0"
 
     def rate(name: str) -> str:
-        each = f"max by ({_SERVER}, is_streaming, priority) (rate({of(name)}[5m]))"
-        return f"60 * sum by (namespace, pod) ({each})"
+        each = f"max by ({server}, is_streaming, priority) (rate({of(name)}[5m]))"
+        return f"60 * sum by ({pod_of}) ({each})"
 
     def appeared(name: str) -> str:
         """A counter begins with its first request. What it says then may be older than it looks."""
-        return f"max by (namespace, pod) ({of(name)} unless {of(name)} offset 5m) > 0"
+        return f"max by ({pod_of}) ({of(name)} unless {of(name)} offset 5m) > 0"
 
     def gpus(name: str) -> str:
         return f"max by ({_GPU}) (avg_over_time({of(name)}[5m]))"
@@ -79,7 +82,7 @@ def _questions(label: tuple[str, str] | None) -> list[str]:
         named("running", total("vllm:num_requests_running"), total("sglang:num_running_reqs", 'priority=""')),
         " or ".join(named(kind, total(*of_)) for kind, of_ in _WAITING.items()),
         " or ".join(named(f"stuck_{kind}", all_the_time(*of_)) for kind, of_ in _WAITING.items()),
-        named("kv", *(f"max by (namespace, pod) (avg_over_time({of(name)}[5m]))" for name in _KV)),
+        named("kv", *(f"max by ({pod_of}) (avg_over_time({of(name)}[5m]))" for name in _KV)),
         f'{named("rpm", *map(rate, _FINISHED))} or {named("appeared", *map(appeared, _FINISHED))}',
         " or ".join((
             named("dev", gpus("DCGM_FI_DEV_GPU_UTIL_RATIO"), f'{gpus("DCGM_FI_DEV_GPU_UTIL")} / 100'),
@@ -113,7 +116,8 @@ async def _ask(http: httpx.AsyncClient, conn: PrometheusConnection, query: str) 
 class _Told:
     """What the answers say: of each pod a value by kind, and how busy each of its GPUs is."""
 
-    def __init__(self):
+    def __init__(self, pod_labels: tuple[str, str] = POD_LABELS):
+        self.pod_labels = pod_labels
         self.values: dict[str, dict[tuple[str, str], float]] = defaultdict(dict)
         self.gpus: dict[tuple[str, str], dict[tuple, float]] = defaultdict(dict)
 
@@ -121,14 +125,14 @@ class _Told:
         for labels, value in rows:
             if not math.isfinite(value) or value < 0:
                 continue
-            # The pod that holds a GPU is not the one of the exporter that tells about it.
-            pod = (labels.get("exported_namespace") or labels.get("namespace"),
-                   labels.get("exported_pod") or labels.get("pod"))
             if labels["kind"] in ("dev", "gr"):
+                # The pod that holds a GPU is not the one of the exporter that tells about it.
+                pod = (labels.get("exported_namespace") or labels.get("namespace"),
+                       labels.get("exported_pod") or labels.get("pod"))
                 # The first does not know parts of a GPU, and is 0 where the exporter cannot tell whose the work is.
                 of, key = self.gpus[pod], (labels.get("gpu"), labels.get("GPU_I_ID"))
             else:
-                of, key = self.values[labels["kind"]], pod
+                of, key = self.values[labels["kind"]], tuple(labels.get(name) for name in self.pod_labels)
             of[key] = max(value, of.get(key, 0))
 
 
@@ -193,7 +197,7 @@ async def read_usage(
     """The workloads of ``pods`` by "namespace/kind/name". ``engines`` tells which of them serve a model."""
     at_once = asyncio.Semaphore(_AT_ONCE)
 
-    told = _Told()
+    told = _Told(conn.pod_labels)
 
     async def ask(query: str) -> None:
         async with at_once:
@@ -201,7 +205,7 @@ async def read_usage(
 
     try:
         async with asyncio.TaskGroup() as group:
-            for query in _questions(conn.cluster_label):
+            for query in _questions(conn.cluster_label, conn.pod_labels):
                 group.create_task(ask(query))
     except ExceptionGroup as failed:  # the first one has ended the others
         raise failed.exceptions[0] from None

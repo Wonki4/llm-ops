@@ -3,7 +3,6 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 from sqlalchemy import select
 
@@ -22,7 +21,8 @@ API = "/api/admin/k8s-clusters"
 
 def fields(url="https://central.example.test/prom", label="cluster", value="gpu-a", **updates):
     return (
-        dict(prometheus_url=url, prometheus_shared=True, prometheus_cluster_label=label, prometheus_cluster_value=value)
+        dict(prometheus_url=url, prometheus_shared=True, prometheus_cluster_label=label, prometheus_cluster_value=value,
+             prometheus_namespace_label=None, prometheus_pod_label=None)
         | updates
     )
 
@@ -44,6 +44,13 @@ def fields(url="https://central.example.test/prom", label="cluster", value="gpu-
         {"prometheus_url": "file:///metrics"},
         {"prometheus_url": "https://central.test:70000"},
         {"prometheus_bearer_token": "bad\r\ntoken"},
+        {"prometheus_pod_label": "bad-name"},
+        {"prometheus_pod_label": "__address__"},
+        {"prometheus_pod_label": "model_name"},
+        {"prometheus_namespace_label": "le"},
+        {"prometheus_namespace_label": "portal_latency_kind"},
+        {"prometheus_namespace_label": "pod"},
+        {"prometheus_pod_label": "cluster"},
     ],
 )
 async def test_invalid_configuration_is_rejected_before_using_prometheus(updates, admin_client, monkeypatch):
@@ -61,36 +68,16 @@ async def test_non_admin_cannot_probe_or_register(user_client):
     assert (await user_client.put(API + "/" + str(uuid.uuid4()), json=body)).status_code == 403
 
 
-@pytest.mark.parametrize(
-    ("response_code", "results", "found"),
-    [
-        (200, [{"metric": {}, "value": [0, "10"]}], True),
-        (200, [], False),
-        (403, [], None),
-    ],
-)
-async def test_probe_distinguishes_no_series_and_api_error(monkeypatch, response_code, results, found):
-    conn = await prom.proposed_connection(
-        AsyncMock(), prom.PrometheusFields(**fields(value='gpu-"a"', prometheus_bearer_token="test-only")), None
-    )
-    seen = []
-
-    def handle(request):
-        seen.append(request)
-        return httpx.Response(
-            response_code, json={"status": "success", "data": {"resultType": "vector", "result": results}}
-        )
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
-    monkeypatch.setattr(prom.httpx, "AsyncClient", lambda **kwargs: client)
-    result = await prom.probe_prometheus(conn)
-    assert result["ok"] is (response_code == 200)
-    assert result["series_found"] is found
-    assert len(seen) == 1
-    assert seen[0].url.path == "/prom/api/v1/query"
-    assert 'cluster="gpu-\\"a\\""' in seen[0].url.params["query"]
-    assert seen[0].headers["Authorization"] == "Bearer test-only"
-    assert "test-only" not in str(result)
+@pytest.mark.parametrize(("namespace", "pod", "used"), [
+    (None, None, ("namespace", "pod")),
+    (" ", "", ("namespace", "pod")),
+    ("kubernetes_namespace", " kubernetes_pod_name ", ("kubernetes_namespace", "kubernetes_pod_name")),
+    (None, "pod_name", ("namespace", "pod_name")),
+])
+async def test_the_labels_of_a_pod_have_their_usual_names_until_told_otherwise(namespace, pod, used):
+    told = fields(prometheus_namespace_label=namespace, prometheus_pod_label=pod)
+    conn = await prom.proposed_connection(AsyncMock(), prom.PrometheusFields(**told), None)
+    assert conn.pod_labels == used
 
 
 @pytest.mark.parametrize(("label", "value"), [(None, None), ("region", "other"), ("cluster", "gpu-a")])
@@ -119,6 +106,14 @@ async def test_portal_scope_uses_environment_independently_of_registered_default
     monkeypatch.setattr(settings, "prometheus_cluster_value", "gpu-a")
     with pytest.raises(prom.PrometheusConfigError):
         await prom.resolve_prometheus_connection(db, registered.id)
+
+
+async def test_the_cluster_of_the_portal_has_its_label_names_from_the_environment(monkeypatch):
+    for name, value in fields(prometheus_namespace_label="ns", prometheus_pod_label="pod_name").items():
+        monkeypatch.setattr(settings, name, value)
+    db = AsyncMock()
+    db.execute.return_value = []
+    assert (await prom.resolve_prometheus_connection(db, None)).pod_labels == ("ns", "pod_name")
 
 
 @pytest.fixture
@@ -174,6 +169,15 @@ async def test_create_edit_probe_remove_and_secret_handling(db_client, monkeypat
             conn = await prom.resolve_prometheus_connection(db, uuid.UUID(cid))
             assert conn.cluster_label == ("cluster", "gpu-b") and conn.token == "read-secret"
             assert (await db.get(CustomK8sCluster, uuid.UUID(cid))).prometheus_token_encrypted == original
+            assert conn.pod_labels == ("namespace", "pod")
+        assert result["prometheus_namespace_label"] is None and result["prometheus_pod_label"] is None
+        named = await client.put(f"{API}/{cid}", json={"prometheus_pod_label": "pod_name"})
+        assert (named.json()["prometheus_namespace_label"], named.json()["prometheus_pod_label"]) == (None, "pod_name")
+        assert await revision() != edited  # the live metrics are read again with it
+        edited = await revision()
+        async with factory() as db:
+            conn = await prom.resolve_prometheus_connection(db, uuid.UUID(cid))
+            assert conn.pod_labels == ("namespace", "pod_name") and conn.cluster_label == ("cluster", "gpu-b")
         probe = AsyncMock(return_value={"ok": True, "series_found": True, "message": "ok"})
         monkeypatch.setattr(api, "probe_prometheus", probe)
         destination = {"prometheus_url": "https://different.example.test"}
@@ -186,6 +190,7 @@ async def test_create_edit_probe_remove_and_secret_handling(db_client, monkeypat
         assert (await client.put(f"{API}/{cid}", json=destination | {"prometheus_bearer_token": ""})).status_code == 200
         cleared = (await client.put(f"{API}/{cid}", json={"prometheus_url": None})).json()
         assert not cleared["prometheus_has_token"] and cleared["prometheus_cluster_value"] is None
+        assert cleared["prometheus_pod_label"] is None
         async with factory() as db:
             assert await prom.resolve_prometheus_connection(db, uuid.UUID(cid)) is None
     finally:

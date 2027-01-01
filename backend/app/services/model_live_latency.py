@@ -41,6 +41,7 @@ from app.services.prometheus_latency import (
     read_latency,
     read_latency_history,
 )
+from app.services.serving_labels import labels_differ, serving_series
 from app.services.serving_topology import (
     _endpoint,
     _route_indexes,
@@ -413,6 +414,27 @@ async def _resolve_targets(db, litellm, name, now):
     return plan
 
 
+async def _tell_other_labels(client, measured):
+    """Nothing found may only mean that the engines' labels are called otherwise. Each Prometheus is asked once."""
+    of_cluster = defaultdict(list)
+    for target, conn, row in measured:
+        if row["status"] == "missing":
+            of_cluster[row["cluster_id"]].append((target, conn, row))
+
+    async def look(found):
+        conn = found[0][1]
+        try:
+            series = await serving_series(client, conn)
+            for target, _, row in found:
+                pods = {(ns, pod) for ns, names in target["pods"].items() for pod in names}
+                if labels_differ(series, conn.pod_labels, pods):
+                    row.update(_blank("other_labels", history=False))
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+            pass  # nothing more is known than that nothing was found
+
+    await asyncio.gather(*map(look, of_cluster.values()))
+
+
 async def _read_plan(db, plan, history, now):
     response = {"rows": [], "unmapped_count": plan["unmapped_count"], "window_seconds": WINDOW_SECONDS}
     if history:
@@ -459,11 +481,15 @@ async def _read_plan(db, plan, history, now):
                     client, conn.url, namespace=ns, pods=pods.get(ns, []), engine=row["engine"],
                     cluster_label=conn.cluster_label, bearer_token=conn.token, now=now,
                     additional_targets=[(n, pods.get(n, [])) for n in others],
-                    allow_model_aliases_across_pods=True, **(target["history"] if history else {}),
+                    allow_model_aliases_across_pods=True, pod_labels=conn.pod_labels,
+                    **(target["history"] if history else {}),
                 )
                 return {**row, **(_history_row(metrics) if history else metrics)}
 
-            response["rows"].extend(await asyncio.gather(*(measure(target, conn) for target, conn in queries)))
+            rows = await asyncio.gather(*(measure(target, conn) for target, conn in queries))
+            if not history:
+                await _tell_other_labels(client, [(*asked, row) for asked, row in zip(queries, rows, strict=True)])
+            response["rows"].extend(rows)
     response["rows"].sort(key=lambda r: (r["cluster_name"], r["namespace"], r["deployment_name"], r["pool"] or ""))
     return response
 
@@ -479,7 +505,8 @@ async def model_live_latency(db, litellm, name, *, history=False, config_epoch=N
         "portal_scope": [settings.kubeconfig_path, settings.k8s_default_namespace],
         "prometheus": _connection_digest(
             settings.prometheus_url,
-            [settings.prometheus_shared, settings.prometheus_cluster_label, settings.prometheus_cluster_value],
+            [settings.prometheus_shared, settings.prometheus_cluster_label, settings.prometheus_cluster_value,
+             settings.prometheus_namespace_label, settings.prometheus_pod_label],
             settings.prometheus_bearer_token.get_secret_value(),
         ),
     }

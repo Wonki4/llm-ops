@@ -1045,6 +1045,8 @@ export interface K8sClusterSummary {
   prometheus_shared: boolean;
   prometheus_cluster_label: string | null;
   prometheus_cluster_value: string | null;
+  prometheus_namespace_label: string | null;
+  prometheus_pod_label: string | null;
   prometheus_has_token: boolean;
   has_kubeconfig: boolean;
   created_by: string | null;
