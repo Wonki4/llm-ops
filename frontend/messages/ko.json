@@ -652,7 +652,6 @@
     "myKeys": "내 키 {count}개",
     "wholeTeam": "팀 전체",
     "me": "나",
-    "untilNow": "지금까지 {spent}",
     "spendError": "팀에서 쓴 금액을 불러오지 못했습니다."
   },
   "keys": {

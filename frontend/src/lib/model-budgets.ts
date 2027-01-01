@@ -44,9 +44,9 @@ export function parseMoney(text: string): number | null | undefined {
   return /^\$?\d+(\.\d{1,2})?$/.test(digits) && value < MOST ? value : undefined;
 }
 
-/** Dollars and cents, rounded down: $49.999 of $50.00 is not used up yet. */
+/** Dollars and cents, rounded down: $49.999 of $50.00 is not used up yet. Less than a cent is shown as one, so that it is not nothing. */
 export function money(value: number): string {
-  if (value > 0 && value < 0.01) return "<$0.01";
+  if (value > 0 && value < 0.01) return "$0.01";
   // The small addition is for amounts like 1.15, which are stored as a little less.
   const cents = Math.floor(value * 100 + 1e-6);
   return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
