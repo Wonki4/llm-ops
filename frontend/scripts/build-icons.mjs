@@ -3,9 +3,10 @@
 //   src/app/icon.svg          the tab icon, dark on a light tab and light on a dark one
 //   src/app/favicon.ico       16, 32 and 48 px for a browser that takes no SVG icon
 //   src/app/apple-icon.png    180 px for a phone's home screen
-// Run `node scripts/build-icons.mjs` after a change here and commit what it writes.
+// Run `node scripts/build-icons.mjs` after a change here, or to --foreground or --primary in
+// src/app/globals.css, and commit what it writes.
 // It needs nothing installed: the PNG and ICO files are put together by hand.
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 
@@ -17,10 +18,19 @@ const OUTER = [[0, 0], [18, 0], [18, 3.5], [3.5, 3.5], [3.5, 18], [0, 18]];
 const INNER = [[6.5, 6.5], [18, 6.5], [18, 10], [10, 10], [10, 18], [6.5, 18]];
 const DOT = [[13, 13], [18, 13], [18, 18], [13, 18]];
 
-/** The same numbers as --foreground and --primary in src/app/globals.css, light and dark. */
-const INK = { light: oklch(0.145, 0, 0), dark: oklch(0.985, 0, 0) };
-const TEAL = { light: oklch(0.5, 0.1, 185), dark: oklch(0.7, 0.12, 185) };
+/** The strokes have the color of the text and the square the primary color, as the screens set them. */
+const css = await readFile(new URL("../src/app/globals.css", import.meta.url), "utf8");
+const INK = token("foreground");
+const PRIMARY = token("primary");
 const WHITE = [255, 255, 255];
+
+/** A color of globals.css for the light and the dark theme: the light theme sets it first. */
+function token(name) {
+  const found = [...css.matchAll(new RegExp(`--${name}: oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`, "g"))];
+  if (found.length !== 2) throw new Error(`globals.css should set --${name} twice as oklch(l c h), found ${found.length}`);
+  const [light, dark] = found.map(([, ...parts]) => oklch(...parts.map(Number)));
+  return { light, dark };
+}
 
 function oklch(lightness, chroma, hue) {
   const a = chroma * Math.cos((hue * Math.PI) / 180);
@@ -71,10 +81,10 @@ export function iconSvg() {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">`,
     `  <style>`,
     `    .ink { fill: ${hex(INK.light)} }`,
-    `    .dot { fill: ${hex(TEAL.light)} }`,
+    `    .dot { fill: ${hex(PRIMARY.light)} }`,
     `    @media (prefers-color-scheme: dark) {`,
     `      .ink { fill: ${hex(INK.dark)} }`,
-    `      .dot { fill: ${hex(TEAL.dark)} }`,
+    `      .dot { fill: ${hex(PRIMARY.dark)} }`,
     `    }`,
     `  </style>`,
     `  <polygon class="ink" points="${points(outer)}"/>`,
@@ -116,7 +126,7 @@ function tile(size, { pad, radius }) {
       for (let i = 0; i < steps * steps; i++) {
         const x = ((column + ((i % steps) + 0.5) / steps) * 24) / size;
         const y = ((row + (Math.floor(i / steps) + 0.5) / steps) * 24) / size;
-        const color = inside(dot, x, y) ? TEAL.light
+        const color = inside(dot, x, y) ? PRIMARY.light
           : inside(outer, x, y) || inside(inner, x, y) ? INK.light
           : onTile(x, y, radius) ? WHITE : null;
         if (!color) continue;
