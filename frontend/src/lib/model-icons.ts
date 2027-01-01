@@ -1,148 +1,181 @@
-// Auto-generated from LiteLLM's provider->logo mapping.
-// Maps a litellm_provider string to a logo served from /public/model-logos/.
-// Source: litellm/ui/litellm-dashboard/src/components/provider_info_helpers.tsx
+import { hubLogo } from "@/lib/hub-avatar-owners";
 
-const PROVIDER_LOGO: Record<string, string> = {
-  "a2a_agent": "a2a_agent.png",
-  "ai21": "ai21.svg",
-  "ai21_chat": "ai21.svg",
-  "aiml": "aiml_api.svg",
-  "aiohttp_openai": "openai_small.svg",
-  "anthropic": "anthropic.svg",
-  "anthropic_text": "anthropic.svg",
-  "assemblyai": "assemblyai_small.png",
-  "azure": "microsoft_azure.svg",
-  "azure_ai": "microsoft_azure.svg",
-  "azure_text": "microsoft_azure.svg",
-  "baseten": "baseten.svg",
-  "bedrock": "bedrock.svg",
-  "bedrock_converse": "bedrock.svg",
-  "bedrock_mantle": "bedrock.svg",
-  "cerebras": "cerebras.svg",
-  "cloudflare": "cloudflare.svg",
-  "codestral": "mistral.svg",
-  "cohere": "cohere.svg",
-  "cohere_chat": "cohere.svg",
-  "cometapi": "cometapi.svg",
-  "cursor": "cursor.svg",
-  "dashscope": "qwen.png",
-  "databricks": "databricks.svg",
-  "deepgram": "deepgram.png",
-  "deepinfra": "deepinfra.png",
-  "deepseek": "deepseek.svg",
-  "elevenlabs": "elevenlabs.png",
-  "fal_ai": "fal_ai.jpg",
-  "featherless_ai": "featherless.svg",
-  "fireworks_ai": "fireworks.svg",
-  "friendliai": "friendli.svg",
-  "gemini": "google.svg",
-  "github_copilot": "github_copilot.svg",
-  "groq": "groq.svg",
-  "hosted_vllm": "vllm.png",
-  "huggingface": "huggingface.svg",
-  "hyperbolic": "hyperbolic.svg",
-  "infinity": "infinity.png",
-  "jina_ai": "jina.png",
-  "lambda_ai": "lambda.svg",
-  "lm_studio": "lmstudio.svg",
-  "meta_llama": "meta_llama.svg",
-  "minimax": "minimax.svg",
-  "mistral": "mistral.svg",
-  "moonshot": "moonshot.svg",
-  "morph": "morph.svg",
-  "nebius": "nebius.svg",
-  "novita": "novita.svg",
-  "nvidia_nim": "nvidia_nim.svg",
-  "oci": "oracle.svg",
-  "ollama": "ollama.svg",
-  "ollama_chat": "ollama.svg",
-  "oobabooga": "openai_small.svg",
-  "openai": "openai_small.svg",
-  "openai_like": "openai_small.svg",
-  "openrouter": "openrouter.svg",
-  "perplexity": "perplexity-ai.svg",
-  "qwen": "qwen.png",
-  "recraft": "recraft.svg",
-  "replicate": "replicate.svg",
-  "sagemaker": "bedrock.svg",
-  "sagemaker_chat": "bedrock.svg",
-  "sambanova": "sambanova.svg",
-  "sap": "sap.png",
-  "snowflake": "snowflake.svg",
-  "text-completion-codestral": "mistral.svg",
-  "text-completion-openai": "openai_small.svg",
-  "together_ai": "togetherai.svg",
-  "topaz": "topaz.svg",
-  "triton": "nvidia_triton.png",
-  "v0": "v0.svg",
-  "vercel_ai_gateway": "vercel.svg",
-  "vertex_ai": "google.svg",
-  "vertex_ai_beta": "google.svg",
-  "vllm": "vllm.png",
-  "volcengine": "volcengine.png",
-  "voyage": "voyage.webp",
-  "watsonx": "watsonx.svg",
-  "watsonx_text": "watsonx.svg",
-  "xai": "xai.svg",
-  "zai": "zai.svg",
-  "xinference": "xinference.svg",
+/**
+ * The logo of each litellm_provider: a publisher of hub-avatar-owners.ts, or a file of public/model-logos/ for
+ * the few that have no logo on Hugging Face. The providers are those of LiteLLM's own dashboard
+ * (ui/litellm-dashboard/src/components/provider_info_helpers.tsx).
+ */
+export const PROVIDER_LOGO: Record<string, string> = {
+  a2a_agent: "a2a_agent.png",
+  ai21: "ai21labs",
+  ai21_chat: "ai21labs",
+  aiml: "aimlapi",
+  aiohttp_openai: "openai",
+  anthropic: "anthropic",
+  anthropic_text: "anthropic",
+  assemblyai: "assemblyai",
+  azure: "microsoft_azure.svg",
+  azure_ai: "microsoft_azure.svg",
+  azure_text: "microsoft_azure.svg",
+  baseten: "baseten",
+  bedrock: "bedrock.svg",
+  bedrock_converse: "bedrock.svg",
+  bedrock_mantle: "bedrock.svg",
+  cerebras: "cerebras",
+  cloudflare: "cloudflare",
+  codestral: "mistralai",
+  cohere: "coherelabs",
+  cohere_chat: "coherelabs",
+  cometapi: "cometapi.svg",
+  cursor: "cursor.svg",
+  dashscope: "qwen",
+  databricks: "databricks",
+  deepgram: "deepgram",
+  deepinfra: "deepinfra",
+  deepseek: "deepseek-ai",
+  elevenlabs: "elevenlabs",
+  fal_ai: "fal",
+  featherless_ai: "featherless-ai",
+  fireworks_ai: "fireworks-ai",
+  friendliai: "friendliai",
+  gemini: "google",
+  github_copilot: "github_copilot.svg",
+  groq: "groq",
+  hosted_vllm: "vllm.png",
+  huggingface: "huggingface.svg",
+  hyperbolic: "hyperbolic",
+  infinity: "infinity.png",
+  jina_ai: "jinaai",
+  lambda_ai: "lambda",
+  lm_studio: "lmstudio-ai",
+  meta_llama: "meta-llama",
+  minimax: "minimaxai",
+  mistral: "mistralai",
+  moonshot: "moonshotai",
+  morph: "morph.svg",
+  nebius: "nebius",
+  novita: "novita",
+  nvidia_nim: "nvidia",
+  oci: "oracle",
+  ollama: "ollama.svg",
+  ollama_chat: "ollama.svg",
+  oobabooga: "openai",
+  openai: "openai",
+  openai_like: "openai",
+  openrouter: "openrouter",
+  perplexity: "perplexity-ai",
+  qwen: "qwen",
+  recraft: "recraft.svg",
+  replicate: "replicate",
+  sagemaker: "bedrock.svg",
+  sagemaker_chat: "bedrock.svg",
+  sambanova: "sambanovasystems",
+  sap: "sap",
+  snowflake: "snowflake",
+  "text-completion-codestral": "mistralai",
+  "text-completion-openai": "openai",
+  together_ai: "togethercomputer",
+  topaz: "topaz.svg",
+  triton: "nvidia",
+  v0: "v0.svg",
+  vercel_ai_gateway: "vercel",
+  vertex_ai: "google",
+  vertex_ai_beta: "google",
+  vllm: "vllm.png",
+  volcengine: "volcengine.png",
+  voyage: "voyageai",
+  watsonx: "ibm",
+  watsonx_text: "ibm",
+  xai: "xai-org",
+  xinference: "xinference.svg",
+  zai: "zai-org",
 };
 
-// Brand inference from the model name itself. This takes priority over the
-// provider logo because the model name is the most specific brand signal: a
-// model can be hosted on a multi-brand platform (Bedrock, Groq, OpenRouter,
-// an openai-compatible endpoint, …) whose litellm_provider is the host, not
-// the model maker — e.g. "bedrock/zai.glm-5" reports provider "bedrock_converse"
-// but is clearly a GLM model. Ordered: the first substring match wins, so list
-// more specific tokens first.
-const NAME_LOGO: ReadonlyArray<readonly [string, string]> = [
-  ["deepseek", "deepseek.svg"],
-  ["kimi", "moonshot.svg"],
-  ["moonshot", "moonshot.svg"],
-  ["glm", "zai.svg"],
-  ["qwen", "qwen.png"],
-  ["qwq", "qwen.png"],
-  ["claude", "anthropic.svg"],
-  ["gemini", "google.svg"],
-  ["gemma", "google.svg"],
-  ["llama", "meta_llama.svg"],
-  ["mixtral", "mistral.svg"],
-  ["mistral", "mistral.svg"],
-  ["codestral", "mistral.svg"],
-  ["grok", "xai.svg"],
-  ["command", "cohere.svg"],
-  ["gpt", "openai_small.svg"],
+/**
+ * The maker that a model name gives away, as a publisher of hub-avatar-owners.ts. The first match wins, so a
+ * family stands before the one it is built on: a Nemotron or a Hermes can have "Llama" in its name too.
+ * `(?<![a-z])` keeps a short name from matching inside a word, as "phi" would in "dolphin".
+ */
+export const NAME_OWNER: ReadonlyArray<readonly [RegExp, string]> = [
+  [/deepseek/, "deepseek-ai"],
+  [/nemotron|parakeet|(?<![a-z])cosmos-?\d/, "nvidia"],
+  [/(?<![a-z])hermes-?\d/, "nousresearch"],
+  [/(?<![a-z])bge-/, "baai"],
+  [/(?<![a-z])mimo-/, "xiaomimimo"],
+  [/kimi|moonshot/, "moonshotai"],
+  [/glm/, "zai-org"],
+  [/qwen|qwq|qvq/, "qwen"],
+  [/claude/, "anthropic"],
+  [/gemini|gemma/, "google"],
+  [/exaone/, "lgai-exaone"],
+  [/(?<![a-z])solar(?![a-z])/, "upstage"],
+  [/hyperclova/, "naver-hyperclovax"],
+  [/kanana/, "kakaocorp"],
+  [/(?<![a-z])a\.x-/, "skt"],
+  [/(?<![a-z])mi:?dm/, "k-intelligence"],
+  [/minimax/, "minimaxai"],
+  [/granite/, "ibm-granite"],
+  [/(?<![a-z])phi-?\d/, "microsoft"],
+  [/(?<![a-z])ernie/, "baidu"],
+  [/paddleocr/, "paddlepaddle"],
+  [/hunyuan|(?<![a-z])hy\d/, "tencent"],
+  [/(?<![a-z])step-?\d/, "stepfun-ai"],
+  [/internvl/, "opengvlab"],
+  [/internlm|(?<![a-z])intern-s\d/, "internlm"],
+  [/(?<![a-z])lfm-?\d/, "liquidai"],
+  [/minicpm|voxcpm/, "openbmb"],
+  [/seed-oss/, "bytedance-seed"],
+  [/(?<![a-z])(ling|ring)-\d/, "inclusionai"],
+  [/longcat/, "meituan-longcat"],
+  [/(?<![a-z])dots(\.|\d)/, "dots-studio"],
+  [/(?<![a-z])jina-/, "jinaai"],
+  [/(?<![a-z])mxbai-/, "mixedbread-ai"],
+  [/(?<![a-z])muse-/, "meta-models"],
+  [/(?<![a-z])inkling/, "thinkingmachines"],
+  [/(?<![a-z])laguna/, "poolside"],
+  [/(?<![a-z])trinity-/, "arcee-ai"],
+  [/(?<![a-z])mellum/, "jetbrains"],
+  [/(?<![a-z])(k2-(horizon|think)|jais)/, "ifm"],
+  [/(?<![a-z])plamo/, "pfnet"],
+  [/olmo/, "allenai"],
+  [/(?<![a-z])falcon/, "tiiuae"],
+  [/(?<![a-z])jamba/, "ai21labs"],
+  [/starcoder/, "bigcode"],
+  [/nanbeige/, "nanbeige"],
+  [/(?<![a-z])ornith/, "ornith-ai"],
+  [/(?<![a-z])smol(lm|vlm)/, "huggingfacetb"],
+  [/(?<![a-z])(sonar(?![a-z])|pplx-)/, "perplexity-ai"],
+  [/(mi|mini|magi|dev|code)stral|(mix|pix|vox)tral/, "mistralai"],
+  [/llama/, "meta-llama"],
+  [/grok/, "xai-org"],
+  [/cohere|(?<![a-z])(command|aya)-/, "coherelabs"],
+  // GPTQ is a way to quantize a model, and GPT-J and GPT-NeoX are not by OpenAI.
+  [/gpt(?!q|-j|-?neo)|(?<![a-z])whisper/, "openai"],
 ];
 
-function inferLogoFromName(modelName: string | null | undefined): string | null {
-  if (!modelName) return null;
-  const name = modelName.toLowerCase();
-  for (const [token, file] of NAME_LOGO) {
-    if (name.includes(token)) return file;
-  }
-  return null;
+function automaticLogo(provider: string | null | undefined, modelName: string | null | undefined): string | undefined {
+  const name = modelName?.toLowerCase() ?? "";
+  const maker = NAME_OWNER.find(([pattern]) => pattern.test(name))?.[1];
+  if (maker) return hubLogo(maker);
+
+  // "publisher/model", perhaps with the route before it, as in "hosted_vllm/publisher/model".
+  const publisher = name.split("/").slice(0, -1).reverse().find(hubLogo);
+  if (publisher) return hubLogo(publisher);
+
+  const logo = PROVIDER_LOGO[provider?.toLowerCase() ?? ""];
+  return logo?.includes(".") ? `/model-logos/${logo}` : hubLogo(logo);
 }
 
 /**
- * Resolve a model's icon. Priority:
- *  1. explicit catalog icon_url
- *  2. brand inferred from the model name (so a GLM/Kimi/Qwen model hosted on
- *     Bedrock/Groq/OpenRouter still gets its maker's logo, not the host's)
- *  3. provider logo (host or first-party provider) as a fallback
+ * The pictures to try for a model, best first: the icon set in the catalog, then the logo the portal picks.
+ * It picks the maker in the model name, so a GLM on Bedrock has the logo of Z.ai and not of the host, then the
+ * publisher in front of the name, then the provider. An icon on an outside address does not load where the
+ * portal has no internet, and the second one stands in.
  */
-export function resolveModelIcon(
+export function modelIconSources(
   iconUrl: string | null | undefined,
   litellmProvider: string | null | undefined,
   modelName?: string | null,
-): string | null {
-  if (iconUrl) return iconUrl;
-
-  const byName = inferLogoFromName(modelName);
-  if (byName) return `/model-logos/${byName}`;
-
-  const provider = litellmProvider?.toLowerCase();
-  const providerFile = provider ? PROVIDER_LOGO[provider] : undefined;
-  if (providerFile) return `/model-logos/${providerFile}`;
-
-  return null;
+): string[] {
+  return [iconUrl?.trim(), automaticLogo(litellmProvider, modelName)].filter((source): source is string => Boolean(source));
 }

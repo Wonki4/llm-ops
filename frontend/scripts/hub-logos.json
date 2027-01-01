@@ -1,0 +1,1491 @@
+{
+  "01-ai": {
+    "name": "01-ai",
+    "page": "https://huggingface.co/01-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6536187279f1de44b5e02d0f/-T8Xw0mX67_R73b7Re1y-.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "adventists-ai": {
+    "name": "Adventists.ai",
+    "page": "https://huggingface.co/adventists-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63137086c093ff968e0aaf1a/g4rmmGQMnGLLQ8ms2OQvb.jpeg",
+    "checked": "2027-01-01"
+  },
+  "ai-sweden-models": {
+    "name": "AI Sweden Model Hub",
+    "page": "https://huggingface.co/AI-Sweden-Models",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1671031849633-619e365a26d9c1df4d9746b5.png",
+    "tile": "#18181b",
+    "checked": "2027-01-01"
+  },
+  "ai21labs": {
+    "name": "AI21",
+    "page": "https://huggingface.co/ai21labs",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67baf6e5489cb4dc98a4bff4/9Rkvk1VGhK1woxWvhqDyb.png",
+    "checked": "2027-01-01"
+  },
+  "ai4bharat": {
+    "name": "AI4Bharat",
+    "page": "https://huggingface.co/ai4bharat",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1645373988267-5fbfc7a6e366524fe8e97ccf.png",
+    "checked": "2027-01-01"
+  },
+  "aimlapi": {
+    "name": "AI/ML API",
+    "page": "https://huggingface.co/aimlapi",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65cc994ecb475199b05b93a0/kRub-crOZrRkOe73XxHQH.png",
+    "checked": "2027-01-01"
+  },
+  "aisingapore": {
+    "name": "AI Singapore",
+    "page": "https://huggingface.co/aisingapore",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1660886913493-62ff1d57419904a14287ef84.png",
+    "checked": "2027-01-01"
+  },
+  "alibaba-nlp": {
+    "name": "Alibaba-NLP",
+    "page": "https://huggingface.co/Alibaba-NLP",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63fc4c00a3c067e62899d32b/dfd_EcIfylvu3sdc2WMqX.png",
+    "checked": "2027-01-01"
+  },
+  "allenai": {
+    "name": "Ai2",
+    "page": "https://huggingface.co/allenai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/652db071b62cf1f8463221e2/CxxwFiaomTa1MCX_B7-pT.png",
+    "checked": "2027-01-01"
+  },
+  "amazon": {
+    "name": "Amazon",
+    "page": "https://huggingface.co/amazon",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66f19ed428ae41c20c470792/8y7msN6A6W82LdQhQd85a.png",
+    "checked": "2027-01-01"
+  },
+  "amd": {
+    "name": "AMD",
+    "page": "https://huggingface.co/amd",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65ff7616871b36bf84150cda/mBg2Z4Vcdt5bkjxbYJFej.png",
+    "checked": "2027-01-01"
+  },
+  "answerdotai": {
+    "name": "Answer.AI",
+    "page": "https://huggingface.co/answerdotai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/623e19ff8972a8c030af5277/KTqmARlLjdqMClfLWA-A1.png",
+    "checked": "2027-01-01"
+  },
+  "anthropic": {
+    "name": "Anthropic",
+    "page": "https://huggingface.co/Anthropic",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1670531762351-6200d0a443eb0913fa2df7cc.png",
+    "checked": "2027-01-01"
+  },
+  "apple": {
+    "name": "Apple",
+    "page": "https://huggingface.co/apple",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1653390727490-5dd96eb166059660ed1ee413.jpeg",
+    "checked": "2027-01-01"
+  },
+  "arcee-ai": {
+    "name": "Arcee AI",
+    "page": "https://huggingface.co/arcee-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6435718aaaef013d1aec3b8b/GZPnGkfMn8Ino6JbkL4fJ.png",
+    "checked": "2027-01-01"
+  },
+  "assemblyai": {
+    "name": "AssemblyAI",
+    "page": "https://huggingface.co/assemblyai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1623429252023-60c2d48122a9d3ec6810297c.png",
+    "checked": "2027-01-01"
+  },
+  "atomicchat": {
+    "name": "Atomic Chat",
+    "page": "https://huggingface.co/AtomicChat",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/69cf8fa5b7bee3980535206f/_wFUtjc_L4WrMgAdpDwKn.png",
+    "checked": "2027-01-01"
+  },
+  "autotrust": {
+    "name": "AutoTrust AI Lab",
+    "page": "https://huggingface.co/autotrust",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/663b77dda14bfb0a2d41b6aa/6sRaDSlKnKIPlf5pH9E02.jpeg",
+    "checked": "2027-01-01"
+  },
+  "baai": {
+    "name": "Beijing Academy of Artificial Intelligence",
+    "page": "https://huggingface.co/BAAI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1664511063789-632c234f42c386ebd2710434.png",
+    "checked": "2027-01-01"
+  },
+  "baidu": {
+    "name": "BAIDU",
+    "page": "https://huggingface.co/baidu",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64f187a2cc1c03340ac30498/TYYUxK8xD1AxExFMWqbZD.png",
+    "checked": "2027-01-01"
+  },
+  "bartowski": {
+    "name": "Bartowski",
+    "page": "https://huggingface.co/bartowski",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6435718aaaef013d1aec3b8b/XKf-8MA47tjVAM6SCX0MP.jpeg",
+    "checked": "2027-01-01"
+  },
+  "baseten": {
+    "name": "baseten",
+    "page": "https://huggingface.co/baseten",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66ba5a29e5904d821f2222f9/8QojWrmAHK1GMbcNOUvYn.png",
+    "checked": "2027-01-01"
+  },
+  "beomi": {
+    "name": "Lee Junbum",
+    "page": "https://huggingface.co/beomi",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5e56829137cb5b49818287ea/8HYzJeRc4b9Wu7BfJwibS.png",
+    "checked": "2027-01-01"
+  },
+  "bharatgenai": {
+    "name": "BharatGen AI",
+    "page": "https://huggingface.co/bharatgenai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67b462a1f4f414c2b3e2bc2f/EnVeNWEIeZ6yF6ueZ7E3Y.jpeg",
+    "checked": "2027-01-01"
+  },
+  "bigcode": {
+    "name": "BigCode",
+    "page": "https://huggingface.co/bigcode",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1659521200179-5e48005437cb5b49818287a5.png",
+    "checked": "2027-01-01"
+  },
+  "bigscience": {
+    "name": "BigScience Workshop",
+    "page": "https://huggingface.co/bigscience",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1634806038075-5df7e9e5da6d0311fd3d53f9.png",
+    "checked": "2027-01-01"
+  },
+  "black-forest-labs": {
+    "name": "Black Forest Labs",
+    "page": "https://huggingface.co/black-forest-labs",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/633f7a8f4be90e06da248e0f/m5YoF33abJ09vcwFxt1Mj.png",
+    "checked": "2027-01-01"
+  },
+  "bosonai": {
+    "name": "Boson AI",
+    "page": "https://huggingface.co/bosonai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64fa072a52e82dd432460767/H6frSQWSUBjT9RfAsZwmU.png",
+    "checked": "2027-01-01"
+  },
+  "bsc-lt": {
+    "name": "Language Technologies Laboratory @ Barcelona Supercomputing Center",
+    "page": "https://huggingface.co/BSC-LT",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/60538e733efc404ddc7c0c0d/KNnLPW5-_JjQfFwARMmPX.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "bytedance": {
+    "name": "ByteDance",
+    "page": "https://huggingface.co/ByteDance",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6535c9e88bde2fae19b6fb25/0clr54wj5Ly-RkYU9OXPp.png",
+    "checked": "2027-01-01"
+  },
+  "bytedance-seed": {
+    "name": "ByteDance Seed",
+    "page": "https://huggingface.co/ByteDance-Seed",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6535c9e88bde2fae19b6fb25/flkDUqd_YEuFsjeNET3r-.png",
+    "checked": "2027-01-01"
+  },
+  "cerebras": {
+    "name": "Cerebras",
+    "page": "https://huggingface.co/cerebras",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1678752782877-640fbb91bd54b1efde3678b2.png",
+    "checked": "2027-01-01"
+  },
+  "cloudflare": {
+    "name": "Cloudflare",
+    "page": "https://huggingface.co/Cloudflare",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/650bb539ba3bc336065efadd/kMhNB7BzPxsPBeg0Kc982.png",
+    "checked": "2027-01-01"
+  },
+  "coherelabs": {
+    "name": "Cohere Labs",
+    "page": "https://huggingface.co/CohereLabs",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1678549441248-5e70f6048ce3c604d78fe133.png",
+    "checked": "2027-01-01"
+  },
+  "cyankiwi": {
+    "name": "cyankiwi",
+    "page": "https://huggingface.co/cyankiwi",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/679262609a2a73bb1bd486f9/4i5ocsmQodlXnvdJCVnNx.png",
+    "checked": "2027-01-01"
+  },
+  "databricks": {
+    "name": "Databricks",
+    "page": "https://huggingface.co/databricks",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1659441070587-62e90f4cf7e720c6b13648d8.png",
+    "checked": "2027-01-01"
+  },
+  "datalab-to": {
+    "name": "Datalab",
+    "page": "https://huggingface.co/datalab-to",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67ab6afe315e622f597bf9e8/YOgg0gVYVXZC1PDIHFTWK.png",
+    "checked": "2027-01-01"
+  },
+  "deepgram": {
+    "name": "Deepgram",
+    "page": "https://huggingface.co/Deepgram",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/654ab2634666b903b7bac78d/tM9uAvVLiu_PF8F9cOqZ1.jpeg",
+    "checked": "2027-01-01"
+  },
+  "deepinfra": {
+    "name": "Deep Infra Inc.",
+    "page": "https://huggingface.co/DeepInfra",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63f9178e9bf98d3ed29956ea/A_1-W5PdQzhltRjJh-uQC.jpeg",
+    "checked": "2027-01-01"
+  },
+  "deepseek-ai": {
+    "name": "DeepSeek",
+    "page": "https://huggingface.co/deepseek-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6538815d1bdb3c40db94fbfa/xMBly9PUMphrFVMxLX4kq.png",
+    "checked": "2027-01-01"
+  },
+  "dnotitia": {
+    "name": "Dnotitia Inc.",
+    "page": "https://huggingface.co/dnotitia",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62af434f457691d789c36aeb/ZeVYADUPsv_20G3FkybFf.jpeg",
+    "checked": "2027-01-01"
+  },
+  "dots-studio": {
+    "name": "dots studio",
+    "page": "https://huggingface.co/dots-studio",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/683f0a13218449ec8f707047/K8V6vNs42cvpaTq_s6snK.png",
+    "checked": "2027-01-01"
+  },
+  "dphn": {
+    "name": "Dolphin",
+    "page": "https://huggingface.co/dphn",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/68485b28c949339ca04c370c/U8ZDn5JZDJ0wr2nCCWUKZ.png",
+    "checked": "2027-01-01"
+  },
+  "eleutherai": {
+    "name": "EleutherAI",
+    "page": "https://huggingface.co/EleutherAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1614054059123-603481bb60e3dd96631c9095.png",
+    "checked": "2027-01-01"
+  },
+  "elevenlabs": {
+    "name": "ElevenLabs",
+    "page": "https://huggingface.co/elevenlabs",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62f503e3ea5bd6b1abc1f640/rUptxhUiemiWwQQ-V4lwd.jpeg",
+    "checked": "2027-01-01"
+  },
+  "embeddedllm": {
+    "name": "EmbeddedLLM",
+    "page": "https://huggingface.co/EmbeddedLLM",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65640163d5e3c35c79568acc/_mL4aYOPeBVqseH5oC8wG.png",
+    "checked": "2027-01-01"
+  },
+  "essentialai": {
+    "name": "Essential AI",
+    "page": "https://huggingface.co/EssentialAI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66f59888850df13c40e41e03/16cvhTq9ynO67ItUU-75e.png",
+    "checked": "2027-01-01"
+  },
+  "etri-lirs": {
+    "name": "ETRI LIRS (Language Intelligence Research Section)",
+    "page": "https://huggingface.co/etri-lirs",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6305e3961e731505a76b57ff/R3_r32Rx2lYRIKhR2eYSq.png",
+    "checked": "2027-01-01"
+  },
+  "facebook": {
+    "name": "AI at Meta",
+    "page": "https://huggingface.co/facebook",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1592839207516-noauth.png",
+    "checked": "2027-01-01"
+  },
+  "fal": {
+    "name": "fal",
+    "page": "https://huggingface.co/fal",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6380ebb8471a4550ff255c62/JLWd_lQkzQN81FVIva1w1.png",
+    "checked": "2027-01-01"
+  },
+  "featherless-ai": {
+    "name": "Featherless AI",
+    "page": "https://huggingface.co/featherless-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/663ba373cff439fa01e85e7b/BwSrRkTd9Dee94EnE6hOt.png",
+    "checked": "2027-01-01"
+  },
+  "fireredteam": {
+    "name": "FireRed Team",
+    "page": "https://huggingface.co/FireRedTeam",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66ec07ef12bd743cfe91004e/PK3bgl6aF2RzW1QFKkq8R.png",
+    "checked": "2027-01-01"
+  },
+  "fireworks-ai": {
+    "name": "Fireworks AI",
+    "page": "https://huggingface.co/fireworks-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63a4ec9c769ff94bc954b566/6uBQFcKklPq9rznxGMF7g.png",
+    "checked": "2027-01-01"
+  },
+  "fishaudio": {
+    "name": "Fish Audio",
+    "page": "https://huggingface.co/fishaudio",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63124e13b843665ddc69837a/OwWIs3RNzXAdv4aSrV_xQ.png",
+    "checked": "2027-01-01"
+  },
+  "flagopen": {
+    "name": "FlagOpen",
+    "page": "https://huggingface.co/flagopen",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62d5631d1fa3e4e7ae3647ae/jHFx5BFAH8qTcVs3C1qa7.png",
+    "checked": "2027-01-01"
+  },
+  "friendliai": {
+    "name": "FriendliAI",
+    "page": "https://huggingface.co/FriendliAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/638832b61901766b8807aeac/UOpqhkrkFUKM7HoQI_-9X.png",
+    "checked": "2027-01-01"
+  },
+  "funaudiollm": {
+    "name": "QwenAudio",
+    "page": "https://huggingface.co/FunAudioLLM",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66752d7273808d253c98401b/JhZ3CdBOcytO-5wWF9U4r.png",
+    "checked": "2027-01-01"
+  },
+  "furiosa-ai": {
+    "name": "FuriosaAI",
+    "page": "https://huggingface.co/furiosa-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/620b6dc29412b0861cb2474a/Bl7ua2mXSFxk9rVo8vMA8.png",
+    "checked": "2027-01-01"
+  },
+  "ggml-org": {
+    "name": "ggml-org",
+    "page": "https://huggingface.co/ggml-org",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63148d3b996c52bf0142cdbe/HXyNkyB0_nHI5WDNdiKHZ.png",
+    "checked": "2027-01-01"
+  },
+  "google": {
+    "name": "Google",
+    "page": "https://huggingface.co/google",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5dd96eb166059660ed1ee413/WtA3YYitedOr9n02eHfJe.png",
+    "checked": "2027-01-01"
+  },
+  "gpustack": {
+    "name": "GPUStack",
+    "page": "https://huggingface.co/gpustack",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66702959fb4f228155ab4569/avIyAC7s1PR7l3V3rGF-L.png",
+    "checked": "2027-01-01"
+  },
+  "groq": {
+    "name": "Groq",
+    "page": "https://huggingface.co/Groq",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1673913216963-63115d7864939fabc00f0b45.png",
+    "checked": "2027-01-01"
+  },
+  "hcompany": {
+    "name": "H company",
+    "page": "https://huggingface.co/Hcompany",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/677d3f355f847864bb644112/OQyAJ33sssiTDIQEQ7oH_.png",
+    "checked": "2027-01-01"
+  },
+  "heegyu": {
+    "name": "Heegyu Kim",
+    "page": "https://huggingface.co/heegyu",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5f3a52317e583543386218db/WLnW1_fCic9NWfMjE3yB-.jpeg",
+    "checked": "2027-01-01"
+  },
+  "helsinki-nlp": {
+    "name": "Helsinki-NLP Research Group",
+    "page": "https://huggingface.co/Helsinki-NLP",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1588345309691-5dd96eb166059660ed1ee413.png",
+    "checked": "2027-01-01"
+  },
+  "hugging-quants": {
+    "name": "Hugging Quants",
+    "page": "https://huggingface.co/hugging-quants",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/60f0608166e5701b80ed3f02/Mm_zQGapvXKw4VCCJ8Jbc.png",
+    "checked": "2027-01-01"
+  },
+  "huggingfaceh4": {
+    "name": "Hugging Face H4",
+    "page": "https://huggingface.co/HuggingFaceH4",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5f0c746619cb630495b814fd/j26aNEdiOgptZxJ6akGCC.png",
+    "checked": "2027-01-01"
+  },
+  "huggingfacem4": {
+    "name": "HuggingFaceM4",
+    "page": "https://huggingface.co/HuggingFaceM4",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1653062669432-60741a2e69a66931a0273f0c.png",
+    "checked": "2027-01-01"
+  },
+  "huggingfacetb": {
+    "name": "Hugging Face Smol Models Research",
+    "page": "https://huggingface.co/HuggingFaceTB",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/651e96991b97c9f33d26bde6/e4VK7uW5sTeCYupD0s_ob.png",
+    "checked": "2027-01-01"
+  },
+  "humain-ai": {
+    "name": "HUMAIN",
+    "page": "https://huggingface.co/humain-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67d698026f5362e0b878c9ff/I3h_HWfjbqUi5pvC0V9GR.png",
+    "checked": "2027-01-01"
+  },
+  "hyperbolic": {
+    "name": "Hyperbolic Labs",
+    "page": "https://huggingface.co/Hyperbolic",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6500bca7e850c952d4516c5a/EMxcLpX9EC3W6CEVm21k1.png",
+    "checked": "2027-01-01"
+  },
+  "ibm": {
+    "name": "IBM",
+    "page": "https://huggingface.co/ibm",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/637bfdf60dc13843b468ac20/9228luWRoGbZwKGxkOOsj.png",
+    "checked": "2027-01-01"
+  },
+  "ibm-granite": {
+    "name": "IBM Granite",
+    "page": "https://huggingface.co/ibm-granite",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/639bcaa2445b133a4e942436/CEW-OjXkRkDNmTxSu8Egh.png",
+    "checked": "2027-01-01"
+  },
+  "ibm-research": {
+    "name": "IBM Research",
+    "page": "https://huggingface.co/ibm-research",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/637bfdf60dc13843b468ac20/npxapKcW-cXX3J2JBl2vY.png",
+    "checked": "2027-01-01"
+  },
+  "ifm": {
+    "name": "Institute of Foundation Models",
+    "page": "https://huggingface.co/IFM",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/69e0929c5731872fd66f3b3c/AHedSSAaCV5S09amCYaWF.webp",
+    "checked": "2027-01-01"
+  },
+  "inclusionai": {
+    "name": "inclusionAI",
+    "page": "https://huggingface.co/inclusionAI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/662e1f9da266499277937d33/fyKuazRifqiaIO34xrhhm.jpeg",
+    "checked": "2027-01-01"
+  },
+  "inferact": {
+    "name": "Inferact Inc.",
+    "page": "https://huggingface.co/Inferact",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/649699662282a5257b492ecb/XVcXZjkm0QdqI5ciFKe-i.png",
+    "checked": "2027-01-01"
+  },
+  "infomaniak-ai": {
+    "name": "Infomaniak Network SA",
+    "page": "https://huggingface.co/Infomaniak-AI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5e0eed1ffcf41d740b699666/6Dxmoz92wPulQNmZhQvz5.png",
+    "checked": "2027-01-01"
+  },
+  "internlm": {
+    "name": "Intern Large Models",
+    "page": "https://huggingface.co/internlm",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6432683407bad11484a68457/Q3Y0dL79GcsnaBCGRMooZ.png",
+    "checked": "2027-01-01"
+  },
+  "ista-daslab": {
+    "name": " IST Austria Distributed Algorithms and Systems Lab",
+    "page": "https://huggingface.co/ISTA-DASLab",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/628e0ce4e53bbd334577fcb0/TRPtgtSavYjDJOK3S1I8M.png",
+    "checked": "2027-01-01"
+  },
+  "janhq": {
+    "name": "Jan",
+    "page": "https://huggingface.co/janhq",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65713d70f56f9538679e5a56/wsLEmcf8jbeNe7DO-SLv4.png",
+    "checked": "2027-01-01"
+  },
+  "jetbrains": {
+    "name": "JetBrains",
+    "page": "https://huggingface.co/JetBrains",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6645d54b780d46f274dd4145/8RHS3MzGGBFWtH1-bynJ0.png",
+    "checked": "2027-01-01"
+  },
+  "jinaai": {
+    "name": "Jina AI",
+    "page": "https://huggingface.co/jinaai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/603763514de52ff951d89793/wD54VbAHHyHop3uYlJKl4.png",
+    "checked": "2027-01-01"
+  },
+  "k-intelligence": {
+    "name": "K intelligence",
+    "page": "https://huggingface.co/K-intelligence",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/68520c60b99e74e9b5c40dc9/aUdjQDuOZYOt5NkKHEP2X.png",
+    "checked": "2027-01-01"
+  },
+  "kakaobrain": {
+    "name": "Kakao Brain",
+    "page": "https://huggingface.co/kakaobrain",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1670220967262-615ed619c807b26d117a49bd.png",
+    "checked": "2027-01-01"
+  },
+  "kakaocorp": {
+    "name": "Kakao Corp.",
+    "page": "https://huggingface.co/kakaocorp",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66c2a902b83a7e94d517c1ea/6Bo5zjJnRCtIi28zFUPmO.png",
+    "checked": "2027-01-01"
+  },
+  "konantech": {
+    "name": "Konan Technology",
+    "page": "https://huggingface.co/konantech",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6487cbef0a2c99cb2b6cafd9/k5FgNewGybeOvURQBIMKn.png",
+    "checked": "2027-01-01"
+  },
+  "kotoba-tech": {
+    "name": "Kotoba Technologies",
+    "page": "https://huggingface.co/kotoba-tech",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/653132bbf8231285122b9958/rbM1fkhEQDU3dCV2uL0MM.png",
+    "checked": "2027-01-01"
+  },
+  "krafton": {
+    "name": "KRAFTON",
+    "page": "https://huggingface.co/KRAFTON",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6135bc9fa35cb05987acc322/lo1F9RqWgGUSz9n_3CItO.png",
+    "checked": "2027-01-01"
+  },
+  "kwaipilot": {
+    "name": "Kwaipilot",
+    "page": "https://huggingface.co/Kwaipilot",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6438cc09c04b3b996ea73196/izeqDmgIB27KPxPkisPSF.png",
+    "checked": "2027-01-01"
+  },
+  "kyutai": {
+    "name": "Kyutai",
+    "page": "https://huggingface.co/kyutai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6355a3c1805be5a8f30fea49/8xGdIOlfkopZfhbMitw_k.jpeg",
+    "checked": "2027-01-01"
+  },
+  "lambda": {
+    "name": "Lambda",
+    "page": "https://huggingface.co/lambda",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6310d1226f21f539e52b9d77/bDLtM22UJ-cGskLm0GRDt.png",
+    "checked": "2027-01-01"
+  },
+  "lgai-exaone": {
+    "name": "LG AI Research",
+    "page": "https://huggingface.co/LGAI-EXAONE",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66a899a72f11aaf66001a8dc/UfdrP3GMo9pNT62BaMnhw.png",
+    "checked": "2027-01-01"
+  },
+  "lightonai": {
+    "name": "LightOn AI",
+    "page": "https://huggingface.co/lightonai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1651597775471-62715572ab9243b5d40cbb1d.png",
+    "checked": "2027-01-01"
+  },
+  "lightseekorg": {
+    "name": "LightSeek Foundation",
+    "page": "https://huggingface.co/lightseekorg",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6922906cab3f35a0141d405c/kJX1-rGiKoYtHWtHknnLA.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "liquidai": {
+    "name": "Liquid AI",
+    "page": "https://huggingface.co/LiquidAI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61b8e2ba285851687028d395/EsTgVtnM2IqVRKgPdfqcB.png",
+    "checked": "2027-01-01"
+  },
+  "litert-community": {
+    "name": "LiteRT Community (FKA TFLite)",
+    "page": "https://huggingface.co/litert-community",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5ee800f4464d0272c8b245aa/kCoKIA8B5X17eorOJkeAf.webp",
+    "checked": "2027-01-01"
+  },
+  "llm-jp": {
+    "name": "LLM-jp",
+    "page": "https://huggingface.co/llm-jp",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/649259b1b2bcb8358cf77958/WEl_gpGpAWQte_podstYD.png",
+    "checked": "2027-01-01"
+  },
+  "lmms-lab": {
+    "name": "LMMs-Lab",
+    "page": "https://huggingface.co/lmms-lab",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62d3f7d84b0933c48f3cdd9c/25rnwanyqYejJGUOeSLCt.png",
+    "checked": "2027-01-01"
+  },
+  "lmstudio-ai": {
+    "name": "LM Studio",
+    "page": "https://huggingface.co/lmstudio-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64445e5f1bc692d87b27e183/YI0dKeyDk9lDR2Xzgc-W2.png",
+    "checked": "2027-01-01"
+  },
+  "lmstudio-community": {
+    "name": "LM Studio Community",
+    "page": "https://huggingface.co/lmstudio-community",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64445e5f1bc692d87b27e183/Quwh3tlKXa1y7aduVfxZi.png",
+    "checked": "2027-01-01"
+  },
+  "m-a-p": {
+    "name": "Multimodal Art Projection",
+    "page": "https://huggingface.co/m-a-p",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6382252f54421460665ec501/oNH4MDqpSiMWJpxbaSLOv.png",
+    "checked": "2027-01-01"
+  },
+  "meituan-longcat": {
+    "name": "LongCat",
+    "page": "https://huggingface.co/meituan-longcat",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/68a2a29ab9d4c5698e02c747/CDCAx7X7rXDt7xjI-DoxG.png",
+    "checked": "2027-01-01"
+  },
+  "menlo": {
+    "name": "Menlo Research",
+    "page": "https://huggingface.co/Menlo",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/643b63fea856622f978fdc35/c8ZIKZbg-Y4ZxkUgMLV8q.png",
+    "checked": "2027-01-01"
+  },
+  "meta-llama": {
+    "name": "Meta Llama",
+    "page": "https://huggingface.co/meta-llama",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/646cf8084eefb026fb8fd8bc/oCTqufkdTkjyGodsx1vo1.png",
+    "checked": "2027-01-01"
+  },
+  "meta-models": {
+    "name": "Meta Inc.",
+    "page": "https://huggingface.co/meta-models",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64c115d1f661ace7c4022432/EbzfQisFJBEcKWDWLyV5O.png",
+    "checked": "2027-01-01"
+  },
+  "microsoft": {
+    "name": "Microsoft",
+    "page": "https://huggingface.co/microsoft",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1583646260758-5e64858c87403103f9f1055d.png",
+    "checked": "2027-01-01"
+  },
+  "mindlab-research": {
+    "name": "Mind Lab",
+    "page": "https://huggingface.co/mindlab-research",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64303a4484f3ed1ce62a2c5a/0L3sMuvL2JGls3zUKOKYU.jpeg",
+    "checked": "2027-01-01"
+  },
+  "minimaxai": {
+    "name": "MiniMax",
+    "page": "https://huggingface.co/MiniMaxAI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/676e38ad04af5bec20bc9faf/dUd-LsZEX0H_d4qefO_g6.jpeg",
+    "checked": "2027-01-01"
+  },
+  "mistral-community": {
+    "name": "Unofficial Mistral Community [deprecated]",
+    "page": "https://huggingface.co/mistral-community",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6141a88b3a0ec78603c9e784/HAdAzcs1CDB9OxgxT2W9K.png",
+    "checked": "2027-01-01"
+  },
+  "mistralai": {
+    "name": "Mistral",
+    "page": "https://huggingface.co/mistralai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/634c17653d11eaedd88b314d/9OgyfKstSZtbmsmuG8MbU.png",
+    "checked": "2027-01-01"
+  },
+  "mixedbread-ai": {
+    "name": "Mixedbread",
+    "page": "https://huggingface.co/mixedbread-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/643ee0870d1194da249bd7fe/voYdYlFgQH5vyMwyMNluZ.png",
+    "checked": "2027-01-01"
+  },
+  "mlx-community": {
+    "name": "MLX Community",
+    "page": "https://huggingface.co/mlx-community",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/623c830997ddced06d78699b/3qTjC7d3YFCJTwpxd2noq.png",
+    "checked": "2027-01-01"
+  },
+  "moondream": {
+    "name": "moondream",
+    "page": "https://huggingface.co/moondream",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65df6605dba41b152100edf9/LEUWPRTize9N7dMShjcPC.png",
+    "checked": "2027-01-01"
+  },
+  "moonshotai": {
+    "name": "Moonshot AI",
+    "page": "https://huggingface.co/moonshotai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/641c1e77c3983aa9490f8121/X1yT2rsaIbR9cdYGEVu0X.jpeg",
+    "checked": "2027-01-01"
+  },
+  "moreh": {
+    "name": "Moreh, Inc.",
+    "page": "https://huggingface.co/moreh",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64c0c845a04a514ba62bcd1a/defifmtV3jfQWGYJQ0E3J.png",
+    "checked": "2027-01-01"
+  },
+  "motif-technologies": {
+    "name": "Motif Technologies",
+    "page": "https://huggingface.co/Motif-Technologies",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6836935d054aee793ffd78f1/L3Rw_g8vkvD8dqhOYGZhl.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "multiversecomputingcai": {
+    "name": "Multiverse Computing",
+    "page": "https://huggingface.co/MultiverseComputingCAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6835694d56d5a69517655698/C3QUBARPGF4kbzJzZaT29.png",
+    "checked": "2027-01-01"
+  },
+  "nanbeige": {
+    "name": "Nanbeige LLM Lab",
+    "page": "https://huggingface.co/Nanbeige",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/646f0d118ff94af23bc44aab/GXHCollpMRgvYqUXQ2BQ7.png",
+    "checked": "2027-01-01"
+  },
+  "nanonets": {
+    "name": "Nanonets",
+    "page": "https://huggingface.co/nanonets",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/641fc216a390e539522d511f/Xtxh40e8zSzkuKtCr58DH.jpeg",
+    "checked": "2027-01-01"
+  },
+  "naver": {
+    "name": "NAVER",
+    "page": "https://huggingface.co/naver",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6a3e2b51e54bee5f593f1a2f/IZeHJnuX0CIJFanqQpeV4.png",
+    "checked": "2027-01-01"
+  },
+  "naver-hyperclovax": {
+    "name": "HyperCLOVA X",
+    "page": "https://huggingface.co/naver-hyperclovax",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67fcc27ab96b1493f981d24f/UZidculpAqDdQoXIUGNLe.png",
+    "checked": "2027-01-01"
+  },
+  "nc-ai-consortium-vaetki": {
+    "name": "NC-AI-consortium-VAETKI",
+    "page": "https://huggingface.co/NC-AI-consortium-VAETKI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6940b4a65138f3f5852ea47d/xKjajDX0zLtvQOBUFlVSF.png",
+    "checked": "2027-01-01"
+  },
+  "ncsoft": {
+    "name": "NC",
+    "page": "https://huggingface.co/NCSOFT",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1667892554894-636a027dfbc31ee68fecec82.png",
+    "checked": "2027-01-01"
+  },
+  "nebius": {
+    "name": "Nebius",
+    "page": "https://huggingface.co/nebius",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65d46641d37914c4c8cff0a8/Xbv8r4bfgAQcQ2K6Bdiym.jpeg",
+    "checked": "2027-01-01"
+  },
+  "neuralmagic": {
+    "name": "Neural Magic",
+    "page": "https://huggingface.co/neuralmagic",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/60466e4b4f40b01b66151416/OSA7VIz8CTnlKb72IdfMM.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "nexaai": {
+    "name": "Nexa AI",
+    "page": "https://huggingface.co/NexaAI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6618e0424dbef6bd3c72f89a/7d2FbaPIcDbjw07fVMWP-.png",
+    "checked": "2027-01-01"
+  },
+  "nlpai-lab": {
+    "name": "NLP & AI - Korea University",
+    "page": "https://huggingface.co/nlpai-lab",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/647731f32573014e9544a93c/daQvS1iSNYvaW34B0lp3z.png",
+    "checked": "2027-01-01"
+  },
+  "nomic-ai": {
+    "name": "Nomic AI",
+    "page": "https://huggingface.co/nomic-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/641f01fe6d51620635e118e9/wy0ax27ok1-uHWoUAHSEs.png",
+    "checked": "2027-01-01"
+  },
+  "nota-ai": {
+    "name": "Nota AI",
+    "page": "https://huggingface.co/nota-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/642d395784bf892b8fa91816/WBF3nHvMnS6C7KOT8r8ZU.png",
+    "checked": "2027-01-01"
+  },
+  "nousresearch": {
+    "name": "NousResearch",
+    "page": "https://huggingface.co/NousResearch",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6317aade83d8d2fd903192d9/tPLjYEeP6q1w0j_G2TJG_.png",
+    "checked": "2027-01-01"
+  },
+  "novita": {
+    "name": "Novita AI",
+    "page": "https://huggingface.co/novita",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6549cda7b8d6b1e86317b2ab/nDGzk_CdQsg9AVKQc7WFc.jpeg",
+    "checked": "2027-01-01"
+  },
+  "numind": {
+    "name": "NuMind",
+    "page": "https://huggingface.co/numind",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/649be8cf867d442094248a40/p-vHYU5a6a6AlAqj0D1P7.png",
+    "checked": "2027-01-01"
+  },
+  "nvidia": {
+    "name": "NVIDIA",
+    "page": "https://huggingface.co/nvidia",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65df9200dc3292a8983e5017/Vs5FPVCH-VZBipV3qKTuy.png",
+    "checked": "2027-01-01"
+  },
+  "onnx-community": {
+    "name": "ONNX Community",
+    "page": "https://huggingface.co/onnx-community",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61b253b7ac5ecaae3d1efe0c/BpiYJ-m5mXPXfjkzEt6yZ.png",
+    "checked": "2027-01-01"
+  },
+  "open-orca": {
+    "name": "OpenOrca",
+    "page": "https://huggingface.co/Open-Orca",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63972e77157559113eb8396d/RUc4QKDRtHQYWGRL6mNGF.png",
+    "checked": "2027-01-01"
+  },
+  "open-r1": {
+    "name": "Open R1",
+    "page": "https://huggingface.co/open-r1",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/651e96991b97c9f33d26bde6/QG_uzb2VV3OeKO0c61ynh.png",
+    "checked": "2027-01-01"
+  },
+  "open-thoughts": {
+    "name": "OpenThoughts",
+    "page": "https://huggingface.co/open-thoughts",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/626c182a030a6e7363b6fe0a/_CQTLKi_k51wq7UXAEwIo.png",
+    "checked": "2027-01-01"
+  },
+  "openai": {
+    "name": "OpenAI",
+    "page": "https://huggingface.co/openai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/68783facef79a05727260de3/UPX5RQxiPGA-ZbBmArIKq.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "openai-community": {
+    "name": "OpenAI community",
+    "page": "https://huggingface.co/openai-community",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5dd96eb166059660ed1ee413/9NY4jfufqo1uyv8oNXQju.png",
+    "checked": "2027-01-01"
+  },
+  "openbmb": {
+    "name": "OpenBMB",
+    "page": "https://huggingface.co/openbmb",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1670387859384-633fe7784b362488336bbfad.png",
+    "checked": "2027-01-01"
+  },
+  "openbuddy": {
+    "name": "OpenBuddy",
+    "page": "https://huggingface.co/OpenBuddy",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63010c7359ab5d9dc09d2378/bXSw2s7QxlaNVcUD19sae.png",
+    "checked": "2027-01-01"
+  },
+  "openchat": {
+    "name": "OpenChat",
+    "page": "https://huggingface.co/openchat",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61b6cbbdbfb266841ec0f24a/bbSODuJyPwH5HKOC6RBVc.png",
+    "checked": "2027-01-01"
+  },
+  "opendatalab": {
+    "name": "OpenDataLab",
+    "page": "https://huggingface.co/opendatalab",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/639c3afa7432f2f5d16b7296/yqxxBknyeqkGnYsjoaR4M.png",
+    "checked": "2027-01-01"
+  },
+  "opengvlab": {
+    "name": "OpenGVLab",
+    "page": "https://huggingface.co/OpenGVLab",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64006c09330a45b03605bba3/FvdxiTkTqH8rKDOzGZGUE.jpeg",
+    "checked": "2027-01-01"
+  },
+  "openmoss-team": {
+    "name": "OpenMOSS",
+    "page": "https://huggingface.co/OpenMOSS-Team",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61457b8deff2c9fdb4de4988/N5b9663zQ4uq5_OTNlnmw.png",
+    "checked": "2027-01-01"
+  },
+  "openrouter": {
+    "name": "OpenRouter",
+    "page": "https://huggingface.co/OpenRouter",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/noauth/bn8mgsY2fQWnVVASMNEd_.png",
+    "checked": "2027-01-01"
+  },
+  "oracle": {
+    "name": "Oracle Corporation",
+    "page": "https://huggingface.co/Oracle",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1653942194799-614b10203b3e772cedffd48f.png",
+    "checked": "2027-01-01"
+  },
+  "ornith-ai": {
+    "name": "Ornith",
+    "page": "https://huggingface.co/ornith-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/68661bce022667cf9c7534fb/dwzGCqj9B7NGaJRO-NjjP.png",
+    "checked": "2027-01-01"
+  },
+  "paddlepaddle": {
+    "name": "PaddlePaddle",
+    "page": "https://huggingface.co/PaddlePaddle",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1654942635336-5f3ff69679c1ba4c353d0c5a.png",
+    "checked": "2027-01-01"
+  },
+  "perplexity-ai": {
+    "name": "Perplexity",
+    "page": "https://huggingface.co/perplexity-ai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64b89bf66b5ee8c38859cbd6/l_27fD52uFMZUXdFdY9fR.png",
+    "checked": "2027-01-01"
+  },
+  "pfnet": {
+    "name": "Preferred Networks, Inc.",
+    "page": "https://huggingface.co/pfnet",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6450a9625af3bded255f4a18/bpJ_gNonNHgiq-ycGFMWT.png",
+    "checked": "2027-01-01"
+  },
+  "poolside": {
+    "name": "Poolside",
+    "page": "https://huggingface.co/poolside",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/699484cbe85a4b61cbc5ee0f/GpYWuz-CovEFgbPOW21dZ.png",
+    "checked": "2027-01-01"
+  },
+  "primeintellect": {
+    "name": "Prime Intellect",
+    "page": "https://huggingface.co/PrimeIntellect",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61e020e4a343274bb132e138/H2mcdPRWtl4iKLd-OYYBc.jpeg",
+    "checked": "2027-01-01"
+  },
+  "prism-ml": {
+    "name": "Prism ML",
+    "page": "https://huggingface.co/prism-ml",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6920b71747acb07530915d41/mEaEo0tgAYZn-NB6S-nuP.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "prithivmlmods": {
+    "name": "Prithiv Sakthi",
+    "page": "https://huggingface.co/prithivMLmods",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65bb837dbfb878f46c77de4c/23gZ_lBEwyoqjexFy9QLD.jpeg",
+    "checked": "2027-01-01"
+  },
+  "pyannote": {
+    "name": "pyannote",
+    "page": "https://huggingface.co/pyannote",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5fcf602140b27fad857dfa8d/-afjRExJpYCCl5TCtFA68.png",
+    "checked": "2027-01-01"
+  },
+  "quantfactory": {
+    "name": "Quant Factory",
+    "page": "https://huggingface.co/QuantFactory",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6382255fcae34727b9cc149e/ANRA_7hWosC6_2PS2cwtg.jpeg",
+    "checked": "2027-01-01"
+  },
+  "qwen": {
+    "name": "Qwen",
+    "page": "https://huggingface.co/Qwen",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6215ca5692c0ecfba9186921/hrRM50-6XcdWgg2AKpENG.jpeg",
+    "checked": "2027-01-01"
+  },
+  "radixark": {
+    "name": "RadixArk",
+    "page": "https://huggingface.co/RadixArk",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/692f6fa22fe03c133986059c/uVcDantaDXJOwc_T93yei.png",
+    "checked": "2027-01-01"
+  },
+  "recursivesi": {
+    "name": "Recursive Superintelligence, Inc. ",
+    "page": "https://huggingface.co/RecursiveSI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6a7166893cf1b834b1a7dfff/B8aWcllku8aYdub8_vi2A.png",
+    "tile": "#18181b",
+    "checked": "2027-01-01"
+  },
+  "redhatai": {
+    "name": "Red Hat AI",
+    "page": "https://huggingface.co/RedHatAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/60466e4b4f40b01b66151416/cdABRow21BL0sl1vSVTPk.png",
+    "checked": "2027-01-01"
+  },
+  "reflection": {
+    "name": "Reflection",
+    "page": "https://huggingface.co/reflection",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61149f7d265ca9d17ada7408/X2rIRD_H6h-JYtLVvfg6B.jpeg",
+    "checked": "2027-01-01"
+  },
+  "rekaai": {
+    "name": "Reka AI",
+    "page": "https://huggingface.co/RekaAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67cfd5c7a9e354203d6904ec/ArJ3mrKcYxCEV23zbk7E8.jpeg",
+    "checked": "2027-01-01"
+  },
+  "replicate": {
+    "name": "Replicate",
+    "page": "https://huggingface.co/replicate",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62966a004cc3d7cedb30fc9f/111xf29VPJg_ex8zMqKfN.jpeg",
+    "checked": "2027-01-01"
+  },
+  "resembleai": {
+    "name": "Resemble AI",
+    "page": "https://huggingface.co/ResembleAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6000a0456a2a91af974298cf/qmxSbcVBCwUtVez918IkQ.png",
+    "checked": "2027-01-01"
+  },
+  "ricursiveai": {
+    "name": "Ricursive Intelligence",
+    "page": "https://huggingface.co/ricursiveAI",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6a050582fa92afcd53714245/NsbOPEPpqLuSzDIpl5Xm7.png",
+    "checked": "2027-01-01"
+  },
+  "rinna": {
+    "name": "rinna Co., Ltd.",
+    "page": "https://huggingface.co/rinna",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1617588004625-605aebdece105fbcadcb8f3d.png",
+    "checked": "2027-01-01"
+  },
+  "rtzr": {
+    "name": "Return Zero",
+    "page": "https://huggingface.co/rtzr",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64004239e7767a8953405db6/l8nuToxQc7UUDoxg6LbGx.png",
+    "checked": "2027-01-01"
+  },
+  "salesforce": {
+    "name": "Salesforce AI Research",
+    "page": "https://huggingface.co/Salesforce",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1602756670970-noauth.jpeg",
+    "checked": "2027-01-01"
+  },
+  "saltlux": {
+    "name": "saltlux",
+    "page": "https://huggingface.co/saltlux",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64c89449bd5f839f2fb93627/LY17EI2Hqt7pKpXyKZbUg.png",
+    "checked": "2027-01-01"
+  },
+  "sambanovasystems": {
+    "name": "SambaNova",
+    "page": "https://huggingface.co/sambanovasystems",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65d14661053a863f53737f40/MQKwU5Fmv64m1XM38Y7R9.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "sap": {
+    "name": "SAP",
+    "page": "https://huggingface.co/SAP",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67f7a0ad07b08a2b3c3ac94e/lIw9a3y-z_5RGc7i64YPu.png",
+    "checked": "2027-01-01"
+  },
+  "sarvamai": {
+    "name": "Sarvam AI",
+    "page": "https://huggingface.co/sarvamai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/60270a7c32856987162c641a/umd13GCWVijwTDGZzw3q-.png",
+    "checked": "2027-01-01"
+  },
+  "sensenova": {
+    "name": "SenseNova",
+    "page": "https://huggingface.co/sensenova",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/652d06833b5997ed71ce5c46/k66xcOMf4NVbMSFulUjHY.png",
+    "checked": "2027-01-01"
+  },
+  "sentence-transformers": {
+    "name": "Sentence Transformers",
+    "page": "https://huggingface.co/sentence-transformers",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1609621322398-5eff4688ff69163f6f59e66c.png",
+    "checked": "2027-01-01"
+  },
+  "servicenow-ai": {
+    "name": "ServiceNow-AI",
+    "page": "https://huggingface.co/ServiceNow-AI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/63d3095c2727d7888cbb54e2/Uv-Lx8PVGviqokfOyYlCN.png",
+    "checked": "2027-01-01"
+  },
+  "sesame": {
+    "name": "Sesame",
+    "page": "https://huggingface.co/sesame",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/647a105e5f3450e1ded4b3b6/_IQ2vAUB-rDAp2vTgJoXf.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "skt": {
+    "name": "SK Telecom",
+    "page": "https://huggingface.co/skt",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6311a3f4d5a165db5d1d6862/XUPnKE9YqJcgORZoVOXMR.jpeg",
+    "checked": "2027-01-01"
+  },
+  "skywork": {
+    "name": "Skywork",
+    "page": "https://huggingface.co/Skywork",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64535b71bcbd25618f7655da/AvtJ4GuPAyhLxl2-leVt6.jpeg",
+    "checked": "2027-01-01"
+  },
+  "snowflake": {
+    "name": "Snowflake",
+    "page": "https://huggingface.co/Snowflake",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64dc52cf858f8a41c12fc819/O9-MWzRjWzbNP_DQlMb-7.png",
+    "checked": "2027-01-01"
+  },
+  "stabilityai": {
+    "name": "Stability AI",
+    "page": "https://huggingface.co/stabilityai",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66798ee6b2baacfd9fc927b6/pGTbOSAjnsqwwn24PiX60.png",
+    "checked": "2027-01-01"
+  },
+  "stepfun-ai": {
+    "name": "StepFun",
+    "page": "https://huggingface.co/stepfun-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/644f7e6233ac8f46fa0b9e26/CmF2ocXhkr2UtHXgmwq7-.png",
+    "checked": "2027-01-01"
+  },
+  "swiss-ai": {
+    "name": "Swiss AI Initiative",
+    "page": "https://huggingface.co/swiss-ai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/648211d39c44e3422ca7e4f3/gnfixzw9IqBziR6bzA6u8.png",
+    "checked": "2027-01-01"
+  },
+  "systran": {
+    "name": "Systran",
+    "page": "https://huggingface.co/Systran",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64fb1880c367f7b1cacd259b/kt9lzy5bR-APj6IYM5ZYE.png",
+    "checked": "2027-01-01"
+  },
+  "t-tech": {
+    "name": "T-Tech",
+    "page": "https://huggingface.co/t-tech",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/674ea07d320a043daeb2d98b/IwSCMolFY4Otk7sFXzWhi.jpeg",
+    "checked": "2027-01-01"
+  },
+  "tele-ai": {
+    "name": "Tele-AI",
+    "page": "https://huggingface.co/Tele-AI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64368160eef1f55654ab21dc/sLbwBxn-8iokBAxwk0vpB.png",
+    "checked": "2027-01-01"
+  },
+  "tencent": {
+    "name": "Tencent",
+    "page": "https://huggingface.co/tencent",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/5dd96eb166059660ed1ee413/Lp3m-XLpjQGwBItlvn69q.png",
+    "checked": "2027-01-01"
+  },
+  "tencent-hunyuan": {
+    "name": "Tencent Hunyuan",
+    "page": "https://huggingface.co/Tencent-Hunyuan",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62d22496c58f969c152bcefd/woKSjt2wXvBNKussyYPsa.png",
+    "checked": "2027-01-01"
+  },
+  "thebloke": {
+    "name": "Tom Jobbins",
+    "page": "https://huggingface.co/TheBloke",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6426d3f3a7723d62b53c259b/tvPikpAzKTKGN5wrpadOJ.jpeg",
+    "checked": "2027-01-01"
+  },
+  "thinkingmachines": {
+    "name": "Thinking Machines Lab",
+    "page": "https://huggingface.co/thinkingmachines",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/680a76de1b8d08640089fab0/r60-JyW_pv4llgjEyDYj9.png",
+    "checked": "2027-01-01"
+  },
+  "tiiuae": {
+    "name": "Technology Innovation Institute",
+    "page": "https://huggingface.co/tiiuae",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61a8d1aac664736898ffc84f/AT6cAB5ZNwCcqFMal71WD.jpeg",
+    "checked": "2027-01-01"
+  },
+  "togethercomputer": {
+    "name": "Together",
+    "page": "https://huggingface.co/togethercomputer",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67be52be391885e452f4f1be/XiCaXuCIs-N_03X_nzopf.jpeg",
+    "checked": "2027-01-01"
+  },
+  "trillionlabs": {
+    "name": "Trillion Labs",
+    "page": "https://huggingface.co/trillionlabs",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67283291eebb94a257ef8937/3kgTX1eLqIcJSKuYiK6kl.png",
+    "checked": "2027-01-01"
+  },
+  "unsloth": {
+    "name": "Unsloth",
+    "page": "https://huggingface.co/unsloth",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62ecdc18b72a69615d6bd857/E4lkPz1TZNLzIFr_dR273.png",
+    "checked": "2027-01-01"
+  },
+  "upstage": {
+    "name": "upstage",
+    "page": "https://huggingface.co/upstage",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/649144feeb13c70f7671c603/bUxWC5jKltd-MyrrCNCv5.png",
+    "checked": "2027-01-01"
+  },
+  "utter-project": {
+    "name": "UTTER - Unified Transcription and Translation for Extended Reality",
+    "page": "https://huggingface.co/utter-project",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62262e19d36494a6f743a28d/1RJ1KWnGHD4h987dVzACV.png",
+    "checked": "2027-01-01"
+  },
+  "vercel": {
+    "name": "Vercel",
+    "page": "https://huggingface.co/vercel",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/635d68ed06a944e347bf780b/xWh3oiovjYLIiekpZJkQM.jpeg",
+    "checked": "2027-01-01"
+  },
+  "vllm-sr": {
+    "name": "Semantic Router Labs",
+    "page": "https://huggingface.co/vllm-sr",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/66f8caead3186746f4524419/hEhRBJQ2FfsIPGdREBr5u.png",
+    "checked": "2027-01-01"
+  },
+  "voyageai": {
+    "name": "Voyage AI",
+    "page": "https://huggingface.co/voyageai",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61f33092a92c9a858b654991/KHy6frPrCBU75uL4iYkpB.png",
+    "checked": "2027-01-01"
+  },
+  "wan-ai": {
+    "name": "Wan-AI",
+    "page": "https://huggingface.co/Wan-AI",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/67b610677ea7952def8b29c6/N6jQbbeaa_FcUY-wI1dgG.png",
+    "checked": "2027-01-01"
+  },
+  "writer": {
+    "name": "Writer",
+    "page": "https://huggingface.co/Writer",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1625001569797-60db8b5ad8b4797b129145d5.png",
+    "tile": "#ffffff",
+    "checked": "2027-01-01"
+  },
+  "wrtn": {
+    "name": "Wrtn Technologies Inc.",
+    "page": "https://huggingface.co/wrtn",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61e78aa282b19b93e1a53cbe/BVE2UIGtHzyHR2Xs24ZIy.png",
+    "checked": "2027-01-01"
+  },
+  "xai-org": {
+    "name": "xAI",
+    "page": "https://huggingface.co/xai-org",
+    "verified": true,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/65f32e8277a2f0e983437469/fKpP0Yowa29vJHK9JSnBf.png",
+    "checked": "2027-01-01"
+  },
+  "xenova": {
+    "name": "Joshua",
+    "page": "https://huggingface.co/Xenova",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/61b253b7ac5ecaae3d1efe0c/hwiQ0uvz3t-L5a-NtBIO6.png",
+    "checked": "2027-01-01"
+  },
+  "xhtoken": {
+    "name": "SparkLLM",
+    "page": "https://huggingface.co/XHToken",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/6a0ee603b6daaf98026065eb/WGs-xWH0c5Se3UQwpGSXY.png",
+    "checked": "2027-01-01"
+  },
+  "xiaomimimo": {
+    "name": "Xiaomi MiMo",
+    "page": "https://huggingface.co/XiaomiMiMo",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/680cb7d1233834890a64acee/5w_4aLfF-7MAyaIPOV498.jpeg",
+    "checked": "2027-01-01"
+  },
+  "yandex": {
+    "name": "Yandex",
+    "page": "https://huggingface.co/yandex",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/1655918403280-609baae0fe087f3d04cf0481.jpeg",
+    "checked": "2027-01-01"
+  },
+  "yanolja": {
+    "name": "Yanolja",
+    "page": "https://huggingface.co/yanolja",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/64592235ab9a44f42f65829e/K144_8mVFdoV3yJXuvWW9.png",
+    "checked": "2027-01-01"
+  },
+  "zai-org": {
+    "name": "Z.ai",
+    "page": "https://huggingface.co/zai-org",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/62dc173789b4cf157d36ebee/i_pxzM2ZDo3Ub-BEgIkE9.png",
+    "checked": "2027-01-01"
+  },
+  "zyphra": {
+    "name": "Zyphra",
+    "page": "https://huggingface.co/Zyphra",
+    "verified": false,
+    "picture": "https://cdn-avatars.huggingface.co/v1/production/uploads/noauth/jxR_DdbmmulkyLubYqfMv.png",
+    "checked": "2027-01-01"
+  }
+}

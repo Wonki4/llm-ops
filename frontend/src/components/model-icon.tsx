@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 
-import { resolveModelIcon } from "@/lib/model-icons";
+import { modelIconSources } from "@/lib/model-icons";
 
 /**
- * Small model icon: explicit catalog `iconUrl` wins, otherwise the provider
- * logo (from litellm_provider). Renders nothing if there's no icon or if the
- * image fails to load — callers can always show the model name alongside it.
+ * Small model icon: the one set in the catalog, otherwise the logo of the model's maker (see lib/model-icons.ts).
+ * Renders nothing when there is none or none of them loads: callers always show the model name alongside it.
  */
 export function ModelIcon({
   iconUrl,
@@ -22,9 +21,9 @@ export function ModelIcon({
   size?: number;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const src = resolveModelIcon(iconUrl, provider, modelName);
-  if (!src || failed) return null;
+  const [failed, setFailed] = useState<string[]>([]);
+  const src = modelIconSources(iconUrl, provider, modelName).find((source) => !failed.includes(source));
+  if (!src) return null;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -34,7 +33,7 @@ export function ModelIcon({
       height={size}
       style={{ width: size, height: size }}
       className={`shrink-0 rounded object-contain ${className}`}
-      onError={() => setFailed(true)}
+      onError={() => setFailed((sources) => [...sources, src])}
     />
   );
 }
