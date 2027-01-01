@@ -21,7 +21,8 @@ test("an amount is dollars with at most two decimals, empty means unlimited", ()
 test("a small amount does not look like nothing", () => {
   assert.equal(money(32.1), "$32.10");
   assert.equal(money(0), "$0.00");
-  assert.equal(money(0.001), "<$0.01");
+  assert.equal(money(0.001), "$0.01");
+  assert.equal(money(0.0099), "$0.01");
   assert.equal(money(1234567.891), "$1,234,567.89");
 });
 

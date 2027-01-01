@@ -20,13 +20,12 @@ import type { Team } from "@/types";
 const TEXT = { used_up: "text-destructive", near: "text-amber-700 dark:text-amber-400" };
 const BAR = { used_up: "bg-destructive", near: "bg-amber-500" };
 
-/** "This month $12.00 / $20.00" above a bar. Without a budget the place of both stays empty. */
+/** "This month $12.00 / $20.00" above a bar. Without a period it is the amount alone. Without a budget its place and the bar's stay empty. */
 function Spend({ name, held: { spent, budget, period, window } }: { name: string; held: HeldSpend }) {
-  const t = useTranslations("teams");
   const tb = useTranslations("modelBudgets");
   const text = usePeriodText();
   const full = filled({ spent, budget });
-  const amount = window ? text.spent(spent, window) : period ? money(spent) : t("untilNow", { spent: money(spent) });
+  const amount = window ? text.spent(spent, window) : money(spent);
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-3">

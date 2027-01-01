@@ -652,7 +652,6 @@
     "myKeys": "My keys: {count}",
     "wholeTeam": "Whole team",
     "me": "Me",
-    "untilNow": "{spent} so far",
     "spendError": "Could not load what was spent in your teams."
   },
   "keys": {
