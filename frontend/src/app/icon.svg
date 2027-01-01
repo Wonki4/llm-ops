@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <style>
+    .ink { fill: #0a0a0a }
+    .dot { fill: #00756b }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #fafafa }
+      .dot { fill: #17b6a8 }
+    }
+  </style>
+  <polygon class="ink" points="2,22 17.77,17.77 18.6,14.71 5.89,18.11 9.29,5.4 6.23,6.23"/>
+  <polygon class="ink" points="9.22,14.78 19.3,12.08 20.12,9.01 13.11,10.89 14.99,3.88 11.92,4.7"/>
+  <polygon class="dot" points="16.44,7.56 20.83,6.38 22,2 17.62,3.17"/>
+</svg>

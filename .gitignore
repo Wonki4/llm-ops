@@ -2,6 +2,8 @@
 *.png
 # Bundled provider/model brand logos must be tracked (air-gapped: no CDN).
 !frontend/public/model-logos/*.png
+# The home screen icon of the portal, written by frontend/scripts/build-icons.mjs.
+!frontend/src/app/apple-icon.png
 tmp/
 backend/.pytest_cache/
 backend/.ruff_cache/
