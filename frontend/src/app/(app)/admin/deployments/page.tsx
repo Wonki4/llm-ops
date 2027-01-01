@@ -2,7 +2,7 @@
 
 import { Fragment, Suspense, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ChevronRight, Loader2, ScrollText, Server } from "lucide-react";
+import { AlertTriangle, Loader2, ScrollText, Server } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import {
@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { LiveChangedBadge } from "@/components/deployment-live-changes";
 import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
+import { RowArrow } from "@/components/row-arrow";
 import { Button } from "@/components/ui/button";
 import { WorkloadPods } from "@/components/workload-pods";
 import { shortImage } from "@/lib/short-text";
@@ -97,8 +98,8 @@ function CapacityCell({ capacity }: { capacity?: DeploymentCapacity }) {
   return (
     <TableCell className="text-right tabular-nums" data-testid="capacity-cell">
       {usable ? capacity.rates!.rpm.toLocaleString() : "-"}
-      {capacity?.status === "scaled" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeScaled")}</Badge>}
-      {capacity?.status === "stale" && <Badge variant="outline" className="ml-1 text-[10px]">{t("badgeStale")}</Badge>}
+      {capacity?.status === "scaled" && <Badge variant="outline" className="ml-1">{t("badgeScaled")}</Badge>}
+      {capacity?.status === "stale" && <Badge variant="outline" className="ml-1">{t("badgeStale")}</Badge>}
     </TableCell>
   );
 }
@@ -229,7 +230,6 @@ function DeploymentsList() {
                     <Fragment key={d.id}>
                     <TableRow
                       className="cursor-pointer hover:bg-muted/50"
-                      aria-expanded={open}
                       onClick={() => setExpandedKey(open ? null : d.id)}
                     >
                       <TableCell className="min-w-64 font-medium whitespace-normal">
@@ -241,17 +241,17 @@ function DeploymentsList() {
                           >
                             {d.model_name}
                           </Link>
-                          <Badge variant="secondary" className="font-mono text-[10px] uppercase">{d.engine}</Badge>
-                          {d.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]" data-testid="pd-badge">{t("pdBadge")}</Badge>}
-                          {d.gpu_type && <Badge variant="outline" className="font-mono text-[10px]">{d.gpu_type}</Badge>}
+                          <Badge variant="secondary" className="font-mono uppercase">{d.engine}</Badge>
+                          {d.serving_mode === "pd" && <Badge variant="outline" data-testid="pd-badge">{t("pdBadge")}</Badge>}
+                          {d.gpu_type && <Badge variant="outline" className="font-mono">{d.gpu_type}</Badge>}
                           {(d.llmd_stack_count ?? 0) > 0 && (
-                            <Badge variant="outline" className="text-[10px]" title={t("llmdLinkedHint", { count: d.llmd_stack_count ?? 0 })}>llm-d ×{d.llmd_stack_count}</Badge>
+                            <Badge variant="outline" title={t("llmdLinkedHint", { count: d.llmd_stack_count ?? 0 })}>llm-d ×{d.llmd_stack_count}</Badge>
                           )}
                           {releaseName(d.llmd_release_id) && (
-                            <Badge variant="outline" className="text-[10px]" data-testid="llmd-release-badge" title={t("llmdReleaseHint")}>{releaseName(d.llmd_release_id)}</Badge>
+                            <Badge variant="outline" data-testid="llmd-release-badge" title={t("llmdReleaseHint")}>{releaseName(d.llmd_release_id)}</Badge>
                           )}
                           {d.recipe_id && (
-                            <Badge asChild variant="outline" className="gap-1 text-[10px]">
+                            <Badge asChild variant="outline" className="gap-1">
                               <Link href={`/admin/recipes/${d.recipe_id}`} onClick={(e) => e.stopPropagation()} title={t("recipeLinkedHint")}>
                                 <ScrollText className="size-3" />{d.recipe_name ?? t("recipeLabel")}
                               </Link>
@@ -270,7 +270,7 @@ function DeploymentsList() {
                       <TableCell>
                         <div className="flex flex-col items-start gap-1">
                           <DeploymentStatusBadge status={d.status} />
-                          {d.live_changes && <LiveChangedBadge label={t("liveChangedBadge")} className="text-[10px]" />}
+                          {d.live_changes && <LiveChangedBadge label={t("liveChangedBadge")} />}
                         </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -279,12 +279,12 @@ function DeploymentsList() {
                       <CapacityCell capacity={capacities?.[d.id]} />
                       <TableCell>
                         <span className="flex items-center justify-end gap-1">
-                          <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
+                          <Button asChild variant="ghost" size="icon" className="size-7" aria-label={t("saveAsRecipe")}>
                             <Link href={`/admin/recipes/new?from=deployment&id=${d.id}`} onClick={(e) => e.stopPropagation()}>
                               <ScrollText className="size-3.5" />
                             </Link>
                           </Button>
-                          <ChevronRight className={`size-4 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} />
+                          <RowArrow open={open} name={d.model_name} />
                         </span>
                       </TableCell>
                     </TableRow>
@@ -308,8 +308,8 @@ function DeploymentsList() {
                           <TableCell className="min-w-64 font-medium whitespace-normal">
                             <div className="flex flex-wrap items-center gap-1">
                               <span className="mr-1 wrap-anywhere">{s.deployment_name}</span>
-                              <Badge variant="outline" className="text-[10px]">{t("externalBadge")}</Badge>
-                              <Badge variant="secondary" className="font-mono text-[10px] uppercase">{s.engine}</Badge>
+                              <Badge variant="outline">{t("externalBadge")}</Badge>
+                              <Badge variant="secondary" className="font-mono uppercase">{s.engine}</Badge>
                             </div>
                             <div className="mt-1 font-mono text-xs font-normal text-muted-foreground"><ImageName image={s.image} /></div>
                           </TableCell>
@@ -317,12 +317,13 @@ function DeploymentsList() {
                           <TableCell className="text-right tabular-nums">{s.ready_replicas}/{s.replicas}</TableCell>
                           <CapacityCell />
                           <TableCell>
-                            <span className="flex items-center justify-end">
-                              <Button asChild variant="ghost" size="sm" className="h-7 text-xs" title={t("saveAsRecipe")}>
+                            <span className="flex items-center justify-end gap-1">
+                              <Button asChild variant="ghost" size="icon" className="size-7" aria-label={t("saveAsRecipe")}>
                                 <Link href={externalRecipeHref(s)} onClick={(e) => e.stopPropagation()}>
                                   <ScrollText className="size-3.5" />
                                 </Link>
                               </Button>
+                              <RowArrow open={expanded} name={s.deployment_name} />
                             </span>
                           </TableCell>
                         </TableRow>

@@ -105,10 +105,10 @@ export function DeploymentRegisterDialog({
             </div>
           </dl>}
           {!!info?.same_name_connections && info.same_name_connections > 0 && (
-            <p className="text-sm text-amber-600">{t("deploymentRegisterShared", { count: info.same_name_connections })}</p>
+            <p className="text-sm text-amber-700 dark:text-amber-400">{t("deploymentRegisterShared", { count: info.same_name_connections })}</p>
           )}
           {info && info.ready === false && (
-            <p className="text-sm text-amber-600">{t("deploymentRegisterWaits", { reason: info.reason ?? "" })}</p>
+            <p className="text-sm text-amber-700 dark:text-amber-400">{t("deploymentRegisterWaits", { reason: info.reason ?? "" })}</p>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>

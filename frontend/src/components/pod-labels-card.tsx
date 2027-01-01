@@ -78,7 +78,7 @@ function RuleRows({ kind, rows, onChange }: { kind: Kind; rows: Row[]; onChange:
                   variant="ghost"
                   size="icon"
                   className="text-destructive hover:text-destructive"
-                  title={t("remove")}
+                  aria-label={t("remove")}
                   onClick={() => onChange(rows.filter((_, j) => j !== i))}
                 >
                   <Trash2 className="size-4" />
@@ -135,7 +135,7 @@ export function PodLabelsCard() {
           <span>{t("placeholdersHint")}</span>
           {PLACEHOLDERS.map(([token, label]) => (
             <span key={token}>
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">{token}</code> {t(label)}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{token}</code> {t(label)}
             </span>
           ))}
         </div>

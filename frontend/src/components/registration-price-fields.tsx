@@ -29,7 +29,7 @@ export function RegistrationPriceFields({ draft, wrong, onChange }: {
         ))}
       </div>
       {wrong && <p role="alert" className="text-sm text-destructive">{t("wrong")}</p>}
-      {prices === null && <p className="text-sm text-amber-600">{t("none")}</p>}
+      {prices === null && <p className="text-sm text-amber-700 dark:text-amber-400">{t("none")}</p>}
       {prices && !draft.cache_read.trim() && <p className="text-xs text-muted-foreground">{t("cacheHint")}</p>}
     </fieldset>
   );

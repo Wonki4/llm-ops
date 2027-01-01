@@ -266,7 +266,7 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
       <div className="relative ms-12 h-44">
         {[top, top / 2, 0].map((value) => (
           <div key={value} aria-hidden="true" className="absolute inset-x-0 border-t border-border" style={{ top: place(value) }}>
-            <span className="absolute end-full me-1.5 -translate-y-1/2 text-[10px] whitespace-nowrap text-muted-foreground tabular-nums">{compact(value)}</span>
+            <span className="absolute end-full me-1.5 -translate-y-1/2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">{compact(value)}</span>
           </div>
         ))}
         <svg aria-hidden="true" viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 size-full">
@@ -276,7 +276,7 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
         </svg>
         {limit !== null && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-t-[1.5px] border-dashed border-foreground/70" style={{ top: place(limit) }}>
-            <span className={cn("absolute end-0 rounded bg-background/85 px-1 text-[10px] font-medium tabular-nums", limit > 0.85 * top ? "top-0.5" : "bottom-0.5")}>
+            <span className={cn("absolute end-0 rounded bg-background/85 px-1 text-xs font-medium tabular-nums", limit > 0.85 * top ? "top-0.5" : "bottom-0.5")}>
               {t("chosen")} {limit.toLocaleString()}
             </span>
           </div>
@@ -299,7 +299,7 @@ function BusyChart({ found, until, limits }: { found: Capacity; until: number; l
           {active && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 border-s border-foreground/60" style={{ left: `${100 * (active.x + active.width / 2)}%` }} />}
         </div>
       </div>
-      <div aria-hidden="true" className="ms-12 flex justify-between text-[10px] text-muted-foreground tabular-nums">
+      <div aria-hidden="true" className="ms-12 flex justify-between text-xs text-muted-foreground tabular-nums">
         {[start, (start + until) / 2, until].map((time) => (
           <span key={time}>{day(time)}</span>
         ))}

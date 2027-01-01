@@ -7,7 +7,6 @@ import {
   DollarSign,
   ChevronLeft,
   ChevronRight,
-  ChevronRight as ChevronExpand,
   Users,
   Key,
   Building,
@@ -23,6 +22,7 @@ import { useLocaleTag } from "@/lib/locale";
 
 import { useBudgets, useBudgetDetails, useOrphanBudgets, useDeleteOrphanBudgets, useDeleteBudget, useDeleteBudgetsBatch } from "@/hooks/use-api";
 import { useAsk } from "@/components/confirm-dialog";
+import { RowArrow } from "@/components/row-arrow";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -217,6 +217,7 @@ function BudgetDetailPanel({ budgetId }: { budgetId: string }) {
 
 export function BudgetManagement() {
   const t = useTranslations("budgets");
+  const tc = useTranslations("common");
   const localeTag = useLocaleTag();
 
   const [page, setPage] = useState(1);
@@ -327,6 +328,7 @@ export function BudgetManagement() {
         <div className="relative flex-1 max-w-xs">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
           <Input
+            aria-label={t("searchIdPlaceholder")}
             placeholder={t("searchIdPlaceholder")}
             value={idInput}
             onChange={(e) => setIdInput(e.target.value)}
@@ -337,6 +339,7 @@ export function BudgetManagement() {
           <Input
             type="number"
             step="0.01"
+            aria-label={t("searchAmountPlaceholder")}
             placeholder={t("searchAmountPlaceholder")}
             value={amountInput}
             onChange={(e) => setAmountInput(e.target.value)}
@@ -403,6 +406,7 @@ export function BudgetManagement() {
                     <input
                       type="checkbox"
                       className="size-4 rounded border-input"
+                      aria-label={tc("selectAll")}
                       checked={data.budgets.length > 0 && data.budgets.every((b) => selected.has(b.budget_id))}
                       onChange={toggleSelectAll}
                     />
@@ -433,16 +437,13 @@ export function BudgetManagement() {
                           <input
                             type="checkbox"
                             className="size-4 rounded border-input"
+                            aria-label={b.budget_id}
                             checked={selected.has(b.budget_id)}
                             onChange={() => toggleSelect(b.budget_id)}
                           />
                         </TableCell>
                         <TableCell>
-                          {linkedTotal > 0 && (
-                            <ChevronExpand
-                              className={`size-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                            />
-                          )}
+                          {linkedTotal > 0 && <RowArrow open={isExpanded} name={b.budget_id} className="-mx-1" />}
                         </TableCell>
                         <TableCell className="font-mono text-xs max-w-[200px] truncate" title={b.budget_id}>
                           {b.budget_id}
@@ -479,6 +480,7 @@ export function BudgetManagement() {
                           <Button
                             variant="ghost"
                             size="icon-xs"
+                            aria-label={tc("delete")}
                             className="text-destructive hover:text-destructive"
                             disabled={deleteBudgetMutation.isPending}
                             onClick={(e) => {

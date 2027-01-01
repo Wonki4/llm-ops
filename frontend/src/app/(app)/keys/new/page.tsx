@@ -86,7 +86,7 @@ function SuccessKeyDialog({
         </DialogHeader>
         <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-3">
           <code className="flex-1 break-all text-sm font-mono">{token}</code>
-          <Button type="button" variant="ghost" size="icon-xs" onClick={handleCopy}>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label={t("copyTitle")} onClick={handleCopy}>
             {copied ? (
               <Check className="size-4 text-green-600" />
             ) : (
@@ -301,7 +301,7 @@ export default function CreateKeyPage({
                   value={selectedTeamId}
                   onValueChange={handleTeamChange}
                 >
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger id="team" className="w-full">
                     <SelectValue placeholder={t("teamSelectPlaceholder")} />
                   </SelectTrigger>
                   <SelectContent>
@@ -401,25 +401,27 @@ export default function CreateKeyPage({
             {(effectiveTpm != null || effectiveRpm != null) && (
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>
+                  <Label htmlFor="key-tpm">
                     {tc("tpmLong")}{" "}
                     {(personal || selectedTeamId) && (
                       <span className="text-xs text-muted-foreground font-normal">({tpmSource})</span>
                     )}
                   </Label>
                   <Input
+                    id="key-tpm"
                     value={effectiveTpm != null ? effectiveTpm.toLocaleString() : "-"}
                     disabled
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>
+                  <Label htmlFor="key-rpm">
                     {tc("rpmLong")}{" "}
                     {(personal || selectedTeamId) && (
                       <span className="text-xs text-muted-foreground font-normal">({rpmSource})</span>
                     )}
                   </Label>
                   <Input
+                    id="key-rpm"
                     value={effectiveRpm != null ? effectiveRpm.toLocaleString() : "-"}
                     disabled
                   />

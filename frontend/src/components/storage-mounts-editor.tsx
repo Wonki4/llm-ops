@@ -95,7 +95,7 @@ export function StorageMountsEditor({
         </Button>
       </div>
       {hint !== undefined && (
-        <p className={hint ? "text-xs text-muted-foreground" : "text-xs text-amber-600"} data-testid={`${idPrefix}-model-path-hint`}>
+        <p className={hint ? "text-xs text-muted-foreground" : "text-xs text-amber-700 dark:text-amber-400"} data-testid={`${idPrefix}-model-path-hint`}>
           {hint ? t("modelPathUnder", { name: byId.get(hint.storage_id)?.name ?? "?" }) : t("modelPathOutside")}
         </p>
       )}

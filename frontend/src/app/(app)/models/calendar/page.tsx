@@ -178,7 +178,7 @@ function CalendarGrid({
                   <Link
                     key={j}
                     href={modelHref(ev.modelName)}
-                    className={`flex items-center gap-1 rounded px-1 py-0.5 text-[10px] leading-tight transition-opacity hover:opacity-80 ${MODEL_STAGE_STYLES[ev.targetStatus]}`}
+                    className={`flex items-center gap-1 rounded px-1 py-0.5 text-xs leading-tight transition-opacity hover:opacity-80 ${MODEL_STAGE_STYLES[ev.targetStatus]}`}
                     title={`${ev.displayName} → ${tms(ev.targetStatus)}`}
                   >
                     <ModelIcon iconUrl={ev.iconUrl} modelName={ev.modelName} size={12} />
@@ -186,7 +186,7 @@ function CalendarGrid({
                   </Link>
                 ))}
                 {dayEvents.length > 3 && (
-                  <div className="text-[10px] text-muted-foreground px-1">
+                  <div className="text-xs text-muted-foreground px-1">
                     {t("moreEvents", { count: dayEvents.length - 3 })}
                   </div>
                 )}
@@ -205,6 +205,7 @@ export default function ModelCalendarPage() {
   const localeTag = useLocaleTag();
   const t = useTranslations("modelsCalendar");
   const tms = useTranslations("modelStatus");
+  const tc = useTranslations("common");
 
   const { data: catalog, isLoading } = useModelCatalog();
   const [statusFilter, setStatusFilter] = useState<string>("");
@@ -291,13 +292,13 @@ export default function ModelCalendarPage() {
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1 sm:gap-3">
-              <Button variant="outline" size="icon" onClick={prevMonth}>
+              <Button variant="outline" size="icon" aria-label={tc("prevMonth")} onClick={prevMonth}>
                 <ChevronLeft className="size-4" />
               </Button>
               <CardTitle className="text-base min-w-[120px] text-center">
                 {t("yearMonth", { year: viewYear, month: t(`months.${MONTH_KEYS[viewMonth]}`) })}
               </CardTitle>
-              <Button variant="outline" size="icon" onClick={nextMonth}>
+              <Button variant="outline" size="icon" aria-label={tc("nextMonth")} onClick={nextMonth}>
                 <ChevronRight className="size-4" />
               </Button>
               <Button variant="ghost" size="sm" onClick={goToday}>
@@ -309,7 +310,7 @@ export default function ModelCalendarPage() {
                 value={statusFilter}
                 onValueChange={(v) => setStatusFilter(v === "__all__" ? "" : v)}
               >
-                <SelectTrigger className="w-[140px] h-8">
+                <SelectTrigger className="w-[140px] h-8" aria-label={t("status")}>
                   <SelectValue placeholder={t("allStatuses")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -381,7 +382,7 @@ export default function ModelCalendarPage() {
                             <div>
                               <span className="font-medium text-sm">{ev.displayName}</span>
                               {ev.displayName !== ev.modelName && (
-                                <p className="font-mono text-[11px] text-muted-foreground">{ev.modelName}</p>
+                                <p className="font-mono text-xs text-muted-foreground">{ev.modelName}</p>
                               )}
                             </div>
                           </Link>
@@ -396,9 +397,9 @@ export default function ModelCalendarPage() {
                           <span
                             className={`text-sm font-medium ${
                               daysUntil <= 7
-                                ? "text-red-600"
+                                ? "text-red-700 dark:text-red-400"
                                 : daysUntil <= 30
-                                  ? "text-yellow-600"
+                                  ? "text-amber-700 dark:text-amber-400"
                                   : "text-muted-foreground"
                             }`}
                           >

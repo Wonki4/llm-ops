@@ -34,7 +34,7 @@ import { TeamLimitSettings } from "@/components/team-limits";
 import { TeamServingInventory } from "@/components/team-serving";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ModelStatusBadge } from "@/components/model-status-badge";
-import { Badge } from "@/components/ui/badge";
+import { Badge, BadgeButton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -56,6 +56,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { RowArrow } from "@/components/row-arrow";
 import { Separator } from "@/components/ui/separator";
 import {
   ArrowLeft,
@@ -151,8 +152,9 @@ function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, 
             )}
           </div>
           <div>
-            <label className="text-sm font-medium">{t("budgetAmountLabel")}</label>
+            <label htmlFor="budget-request-amount" className="text-sm font-medium">{t("budgetAmountLabel")}</label>
             <Input
+              id="budget-request-amount"
               type="number"
               step="0.01"
               min="0"
@@ -169,11 +171,11 @@ function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, 
             )}
           </div>
           <div>
-            <label className="text-sm font-medium">{hasAllowedDays ? t("budgetPeriodLabel") : t("budgetDurationLabel")}</label>
+            <label htmlFor="budget-request-days" className="text-sm font-medium">{hasAllowedDays ? t("budgetPeriodLabel") : t("budgetDurationLabel")}</label>
             {hasAllowedDays ? (
               <FormSelect
                 className="w-full"
-                aria-label={t("budgetPeriodLabel")}
+                id="budget-request-days"
                 placeholder={t("budgetPresetPermanent")}
                 value={durationDays}
                 onValueChange={(selectedValue) => setDurationDays(selectedValue)}
@@ -187,6 +189,7 @@ function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, 
             ) : (
               <>
                 <Input
+                  id="budget-request-days"
                   type="number"
                   min="1"
                   placeholder={t("budgetDurationPlaceholder")}
@@ -198,8 +201,9 @@ function BudgetRequestDialog({ teamId, currentBudget, currentPeriod, maxAmount, 
             )}
           </div>
           <div>
-            <label className="text-sm font-medium">{t("budgetReasonLabel")}</label>
+            <label htmlFor="budget-request-reason" className="text-sm font-medium">{t("budgetReasonLabel")}</label>
             <Input
+              id="budget-request-reason"
               placeholder={t("budgetReasonPlaceholder")}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
@@ -451,7 +455,7 @@ function OverviewTab({
                         <AccessGroupBadges groups={groups ?? []} />
                       </div>
                     </div>
-                    {model?.catalog ? <ModelStatusBadge status={model.catalog.status} className="text-[10px]" /> : null}
+                    {model?.catalog ? <ModelStatusBadge status={model.catalog.status} /> : null}
                   </div>
                 ))
               )}
@@ -529,6 +533,7 @@ export function TeamSettingsTab({
             <textarea
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
+              aria-label={t("settingsDescriptionCard")}
               placeholder={t("settingsDescriptionPlaceholder")}
               rows={3}
               maxLength={500}
@@ -547,8 +552,9 @@ export function TeamSettingsTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium">{t("settingsBudgetRequestMaxLabel")}</label>
+            <label htmlFor="team-request-most" className="text-sm font-medium">{t("settingsBudgetRequestMaxLabel")}</label>
             <input
+              id="team-request-most"
               type="number" min="0" step="0.01" value={maxAmount}
               onChange={(e) => setMaxAmount(e.target.value)}
               className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
@@ -579,8 +585,9 @@ export function TeamSettingsTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">{tc("tpmLong")}</label>
+              <label htmlFor="team-tpm" className="text-sm font-medium">{tc("tpmLong")}</label>
               <input
+                id="team-tpm"
                 type="number"
                 min="0"
                 step="1"
@@ -591,8 +598,9 @@ export function TeamSettingsTab({
               />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-medium">{tc("rpmLong")}</label>
+              <label htmlFor="team-rpm" className="text-sm font-medium">{tc("rpmLong")}</label>
               <input
+                id="team-rpm"
                 type="number"
                 min="0"
                 step="1"
@@ -621,8 +629,9 @@ export function TeamSettingsTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium">{t("settingsMembershipDurationLabel")}</label>
+            <label htmlFor="team-membership-duration" className="text-sm font-medium">{t("settingsMembershipDurationLabel")}</label>
             <input
+              id="team-membership-duration"
               type="text"
               value={duration}
               onChange={(e) => setDuration(e.target.value)}
@@ -705,8 +714,9 @@ export function UsageTab({ teamId }: { teamId: string }) {
         </div>
         <div className="flex items-end gap-2">
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">{t("usageStart")}</label>
+            <label htmlFor="team-usage-from" className="text-xs text-muted-foreground">{t("usageStart")}</label>
             <Input
+              id="team-usage-from"
               type="date"
               value={startDate}
               max={endDate}
@@ -718,8 +728,9 @@ export function UsageTab({ teamId }: { teamId: string }) {
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">{t("usageEnd")}</label>
+            <label htmlFor="team-usage-until" className="text-xs text-muted-foreground">{t("usageEnd")}</label>
             <Input
+              id="team-usage-until"
               type="date"
               value={endDate}
               min={startDate}
@@ -779,7 +790,7 @@ export function UsageTab({ teamId }: { teamId: string }) {
                     >
                       <TableCell className="font-medium">
                         <span className="inline-flex items-center gap-1">
-                          <ChevronRight className={`size-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                          <RowArrow open={isOpen} name={m.user_id} className="-ms-1" />
                           {m.user_id}
                         </span>
                       </TableCell>
@@ -901,6 +912,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">{t("membersTitle")}</h2>
         <Input
+          aria-label={t("membersSearchPlaceholder")}
           placeholder={t("membersSearchPlaceholder")}
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
@@ -960,11 +972,7 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                         onClick={() => member.key_count > 0 && toggleExpand(member.user_id)}
                       >
                         <TableCell>
-                          {member.key_count > 0 && (
-                            <ChevronRight
-                              className={`size-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                            />
-                          )}
+                          {member.key_count > 0 && <RowArrow open={isExpanded} name={member.user_id} className="-mx-1" />}
                         </TableCell>
                         <TableCell className="font-medium">{member.user_id}</TableCell>
                         <TableCell>
@@ -1038,11 +1046,8 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                                 {t("boostActiveBadge", {
                                   date: day(member.active_boost.expires_at),
                                 })}
-                                <button
-                                  type="button"
-                                  className="ml-1 rounded-full p-0.5 hover:bg-muted-foreground/20"
+                                <BadgeButton
                                   aria-label={t("boostCancelBtn")}
-                                  title={t("boostCancelBtn")}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     ask("endBoost", { user: member.user_id }, async () => {
@@ -1051,8 +1056,8 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                                     });
                                   }}
                                 >
-                                  <X className="size-3" />
-                                </button>
+                                  <X />
+                                </BadgeButton>
                               </Badge>
                             ) : (
                               <Button
@@ -1127,13 +1132,13 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                                   <div className="flex items-center gap-3">
                                     <div className="flex gap-3 text-right text-xs">
                                       <div>
-                                        <div className="text-[10px] uppercase tracking-wide text-muted-foreground">TPM</div>
+                                        <div className="text-xs uppercase tracking-wide text-muted-foreground">TPM</div>
                                         <div className="font-medium tabular-nums">
                                           {lowerRate(key.tpm_limit, key.own_tpm ?? key.default_tpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
                                       </div>
                                       <div>
-                                        <div className="text-[10px] uppercase tracking-wide text-muted-foreground">RPM</div>
+                                        <div className="text-xs uppercase tracking-wide text-muted-foreground">RPM</div>
                                         <div className="font-medium tabular-nums">
                                           {lowerRate(key.rpm_limit, key.own_rpm ?? key.default_rpm)?.toLocaleString() ?? t("unlimited")}
                                         </div>
@@ -1279,8 +1284,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
               )}
             </div>
             <div>
-              <label className="text-sm font-medium">{t("budgetAmountLabel")}</label>
+              <label htmlFor="member-budget" className="text-sm font-medium">{t("budgetAmountLabel")}</label>
               <Input
+                id="member-budget"
                 type="number"
                 step="0.01"
                 min="0"
@@ -1291,8 +1297,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-sm font-medium">{t("memberTpmLabel")}</label>
+                <label htmlFor="member-tpm" className="text-sm font-medium">{t("memberTpmLabel")}</label>
                 <Input
+                  id="member-tpm"
                   type="number"
                   step="1"
                   min="0"
@@ -1302,8 +1309,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                 />
               </div>
               <div>
-                <label className="text-sm font-medium">{t("memberRpmLabel")}</label>
+                <label htmlFor="member-rpm" className="text-sm font-medium">{t("memberRpmLabel")}</label>
                 <Input
+                  id="member-rpm"
                   type="number"
                   step="1"
                   min="0"
@@ -1373,8 +1381,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
           )}
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">{t("boostAmountLabel")}</label>
+              <label htmlFor="boost-amount" className="text-sm font-medium">{t("boostAmountLabel")}</label>
               <Input
+                id="boost-amount"
                 type="number"
                 min={0}
                 value={boostAmount}
@@ -1382,8 +1391,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">{t("boostExpiresLabel")}</label>
+              <label htmlFor="boost-expires" className="text-sm font-medium">{t("boostExpiresLabel")}</label>
               <Input
+                id="boost-expires"
                 type="datetime-local"
                 value={boostExpires}
                 onChange={(e) => setBoostExpires(e.target.value)}
@@ -1438,8 +1448,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
               </div>
             )}
             <div>
-              <label className="text-sm font-medium">{t("expiryLabel")}</label>
+              <label htmlFor="member-expiry" className="text-sm font-medium">{t("expiryLabel")}</label>
               <input
+                id="member-expiry"
                 type="date"
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
@@ -1533,8 +1544,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-sm font-medium">{tc("tpmLong")}</label>
+                <label htmlFor="member-key-tpm" className="text-sm font-medium">{tc("tpmLong")}</label>
                 <Input
+                  id="member-key-tpm"
                   type="number"
                   min="0"
                   step="1"
@@ -1545,8 +1557,9 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
                 />
               </div>
               <div>
-                <label className="text-sm font-medium">{tc("rpmLong")}</label>
+                <label htmlFor="member-key-rpm" className="text-sm font-medium">{tc("rpmLong")}</label>
                 <Input
+                  id="member-key-rpm"
                   type="number"
                   min="0"
                   step="1"
@@ -1793,7 +1806,7 @@ export default function TeamDetailPage({
                               <Button
                                 variant="ghost"
                                 size="icon-xs"
-                                title={t("copyKey")}
+                                aria-label={t("copyKey")}
                                 disabled={revealKeyMutation.isPending}
                                 onClick={() => {
                                   revealKeyMutation.mutate(key.token, {

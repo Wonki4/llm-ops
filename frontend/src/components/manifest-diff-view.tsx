@@ -22,7 +22,7 @@ const RIGHT_BG: Record<ManifestDiffRow["op"], string> = {
 function Side({ line, bg, border }: { line: [number, string] | null; bg: string; border?: boolean }) {
   return (
     <div className={`grid grid-cols-[3rem_1fr] ${bg} ${border ? "border-l" : ""}`}>
-      <span className="select-none pr-2 text-right text-muted-foreground/60">{line?.[0] ?? ""}</span>
+      <span className="select-none pr-2 text-right text-foreground/70">{line?.[0] ?? ""}</span>
       <span className="whitespace-pre-wrap break-all pr-2">{line?.[1] ?? ""}</span>
     </div>
   );
@@ -60,7 +60,7 @@ export function ManifestDiffView({
             <button
               key={`f${seg.id}`}
               type="button"
-              className="col-span-2 bg-muted/40 py-0.5 font-sans text-[11px] text-primary hover:bg-muted"
+              className="col-span-2 bg-muted/40 py-0.5 font-sans text-xs text-primary hover:bg-muted"
               onClick={() => setOpened((s) => new Set(s).add(seg.id))}
               data-testid="diff-fold"
             >

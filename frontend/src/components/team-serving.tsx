@@ -99,7 +99,7 @@ function DeploymentTable({ deployments }: { deployments: Deployment[] }) {
       <TableCell><Link className="font-medium underline" href={`/admin/deployments/${d.id}`}>{d.model_name}</Link></TableCell>
       <TableCell>{d.litellm_model_name ?? d.model_name}</TableCell>
       <TableCell>{t(registrationLabels[d.registration_state])}</TableCell>
-      <TableCell><DeploymentStatusBadge status={d.status} />{d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-2 text-[10px]" />}</TableCell>
+      <TableCell><DeploymentStatusBadge status={d.status} />{d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} className="ml-2" />}</TableCell>
       <TableCell>{readiness(d)}</TableCell>
     </TableRow>)}</TableBody>
   </Table>;

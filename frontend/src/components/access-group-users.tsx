@@ -126,7 +126,7 @@ export function AccessGroupUsers({ group }: { group: AccessGroup }) {
             <span className="truncate text-muted-foreground">{m.display_name ?? m.email ?? ""}</span>
             <span className="flex gap-1">
               {!m.logged_in && (
-                <Badge variant="outline" className="text-amber-600">
+                <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
                   {t("notSignedIn")}
                 </Badge>
               )}

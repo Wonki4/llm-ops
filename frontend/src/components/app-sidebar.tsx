@@ -96,7 +96,7 @@ export function AppSidebar() {
           <LayoutDashboard className="h-5 w-5" />
           LLM Ops
         </Link>
-        <button type="button" aria-label={t("menu")} aria-expanded={mobileOpen} aria-controls="app-navigation"
+        <button type="button" aria-label={t("menu")} title={t("menu")} aria-expanded={mobileOpen} aria-controls="app-navigation"
           onClick={() => setMobileOpen(!mobileOpen)} className="rounded-md p-2 hover:bg-sidebar-accent md:hidden">
           <Menu className="size-5" />
         </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Loader2, Pencil, Plus, Trash2, X, Save } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
@@ -169,6 +169,7 @@ function RuleForm({
 }) {
   const t = useTranslations("modelCostSchedule");
   const tc = useTranslations("common");
+  const id = useId();
   const [form, setForm] = useState<FormState>(ruleToForm(rule));
   const refreshRules = useRefreshCostRules(modelName);
   const save = useMutation({
@@ -201,14 +202,15 @@ function RuleForm({
           value={form.daysKst}
           onChange={(days) => setForm((f) => ({ ...f, daysKst: days }))}
         />
-        <p className="text-[10px] text-muted-foreground mt-1">
+        <p className="text-xs text-muted-foreground mt-1">
           {t("form.daySpanningHint")}
         </p>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <label className="text-xs text-muted-foreground">{t("form.startHour")}</label>
+          <label htmlFor={`${id}-from`} className="text-xs text-muted-foreground">{t("form.startHour")}</label>
           <Input
+            id={`${id}-from`}
             type="number"
             min="0"
             max="23"
@@ -218,8 +220,9 @@ function RuleForm({
           />
         </div>
         <div>
-          <label className="text-xs text-muted-foreground">{t("form.endHour")}</label>
+          <label htmlFor={`${id}-until`} className="text-xs text-muted-foreground">{t("form.endHour")}</label>
           <Input
+            id={`${id}-until`}
             type="number"
             min="1"
             max="24"
@@ -231,8 +234,9 @@ function RuleForm({
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <label className="text-xs text-muted-foreground">{t("form.inputCost")}</label>
+          <label htmlFor={`${id}-input`} className="text-xs text-muted-foreground">{t("form.inputCost")}</label>
           <Input
+            id={`${id}-input`}
             type="number"
             step="0.01"
             min="0"
@@ -242,8 +246,9 @@ function RuleForm({
           />
         </div>
         <div>
-          <label className="text-xs text-muted-foreground">{t("form.outputCost")}</label>
+          <label htmlFor={`${id}-output`} className="text-xs text-muted-foreground">{t("form.outputCost")}</label>
           <Input
+            id={`${id}-output`}
             type="number"
             step="0.01"
             min="0"
@@ -254,8 +259,9 @@ function RuleForm({
         </div>
       </div>
       <div>
-        <label className="text-xs text-muted-foreground">{t("form.cacheReadCost")}</label>
+        <label htmlFor={`${id}-cached`} className="text-xs text-muted-foreground">{t("form.cacheReadCost")}</label>
         <Input
+          id={`${id}-cached`}
           type="number"
           step="0.01"
           min="0"
@@ -264,12 +270,13 @@ function RuleForm({
           className="h-8 text-sm font-mono"
           placeholder={t("form.cacheReadCostPlaceholder")}
         />
-        <p className="mt-0.5 text-[11px] text-muted-foreground">{t("form.cacheReadCostHint")}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{t("form.cacheReadCostHint")}</p>
       </div>
       <div className="grid grid-cols-2 gap-2 items-end">
         <div>
-          <label className="text-xs text-muted-foreground">{t("form.priority")}</label>
+          <label htmlFor={`${id}-priority`} className="text-xs text-muted-foreground">{t("form.priority")}</label>
           <Input
+            id={`${id}-priority`}
             type="number"
             value={form.priority}
             onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
@@ -327,19 +334,19 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
       <CardContent className="pt-3 pb-3 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline">
               {dayLabels}
             </Badge>
             <span className="text-xs font-mono">
               {hours}
             </span>
-            <ToneBadge tone={rule.enabled ? "good" : "quiet"} className="text-[10px]">
+            <ToneBadge tone={rule.enabled ? "good" : "quiet"}>
               {rule.enabled ? t("rule.active") : t("rule.inactive")}
             </ToneBadge>
-            <span className="text-[10px] text-muted-foreground">{t("rule.priority", { priority: rule.priority })}</span>
+            <span className="text-xs text-muted-foreground">{t("rule.priority", { priority: rule.priority })}</span>
           </div>
           <div className="flex gap-1">
-            <Button variant="ghost" size="icon-xs" onClick={() => setEditing(true)} title={tc("edit")}>
+            <Button variant="ghost" size="icon-xs" onClick={() => setEditing(true)} aria-label={tc("edit")}>
               <Pencil className="size-3" />
             </Button>
             <Button
@@ -347,13 +354,13 @@ function RuleRow({ modelName, rule }: { modelName: string; rule: CostRule }) {
               size="icon-xs"
               onClick={() => ask("deletePriceRule", { when: `${dayLabels} ${hours}` }, () => deleteMutation.mutateAsync())}
               disabled={deleteMutation.isPending}
-              title={tc("delete")}
+              aria-label={tc("delete")}
             >
               <Trash2 className="size-3 text-destructive" />
             </Button>
           </div>
         </div>
-        <div className="text-[11px] font-mono text-muted-foreground">
+        <div className="text-xs font-mono text-muted-foreground">
           {t(rule.cache_read_cost_per_token == null ? "rule.prices" : "rule.pricesCached", {
             input: pricePerMillion(rule.input_cost_per_token),
             output: pricePerMillion(rule.output_cost_per_token),

@@ -33,6 +33,7 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   addLabel: string;
+  removeLabel: string;
   keyPlaceholder?: string;
   valuePlaceholder?: string;
 };
@@ -41,7 +42,7 @@ type Props = {
  * Edits a Kubernetes label selector as key/value rows, serialized to a
  * comma-separated `k=v,k=v` string. Supports multiple labels.
  */
-export function LabelSelectorInput({ value, onChange, addLabel, keyPlaceholder, valuePlaceholder }: Props) {
+export function LabelSelectorInput({ value, onChange, addLabel, removeLabel, keyPlaceholder = "key", valuePlaceholder = "value" }: Props) {
   const [rows, setRows] = useState<Row[]>(() => parse(value));
 
   const update = (next: Row[]) => {
@@ -55,14 +56,16 @@ export function LabelSelectorInput({ value, onChange, addLabel, keyPlaceholder, 
         <div key={i} className="flex items-center gap-2">
           <Input
             value={row.key}
-            placeholder={keyPlaceholder ?? "key"}
+            aria-label={keyPlaceholder}
+            placeholder={keyPlaceholder}
             onChange={(e) => update(rows.map((r, j) => (j === i ? { ...r, key: e.target.value } : r)))}
             className="font-mono text-xs"
           />
           <span className="text-muted-foreground">=</span>
           <Input
             value={row.value}
-            placeholder={valuePlaceholder ?? "value"}
+            aria-label={valuePlaceholder}
+            placeholder={valuePlaceholder}
             onChange={(e) => update(rows.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))}
             className="font-mono text-xs"
           />
@@ -70,6 +73,7 @@ export function LabelSelectorInput({ value, onChange, addLabel, keyPlaceholder, 
             type="button"
             variant="ghost"
             size="icon-xs"
+            aria-label={removeLabel}
             className="shrink-0"
             disabled={rows.length === 1}
             onClick={() => update(rows.filter((_, j) => j !== i))}

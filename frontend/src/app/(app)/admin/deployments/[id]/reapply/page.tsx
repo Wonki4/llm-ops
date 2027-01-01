@@ -191,11 +191,11 @@ function ReapplyFromRecipe() {
                 {manifests.map((m) => (
                   <TabsTrigger key={diffKey(m)} value={diffKey(m)} title={m.name} className="flex-none gap-1.5" data-testid="manifest-tab">
                     {m.kind}
-                    {kindCount(m.kind) > 1 && <span className="font-mono text-[11px] text-muted-foreground">{shortName(m)}</span>}
+                    {kindCount(m.kind) > 1 && <span className="font-mono text-xs text-muted-foreground">{shortName(m)}</span>}
                     {m.changed > 0 ? (
-                      <Badge className="h-4 bg-amber-500/20 px-1.5 text-[10px] text-amber-700 dark:text-amber-300">{m.changed}</Badge>
+                      <Badge className="px-1.5 bg-amber-500/20 text-amber-800 dark:text-amber-300">{m.changed}</Badge>
                     ) : (
-                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal text-muted-foreground">{t("reapplySame")}</Badge>
+                      <Badge variant="secondary" className="px-1.5 font-normal text-muted-foreground">{t("reapplySame")}</Badge>
                     )}
                   </TabsTrigger>
                 ))}

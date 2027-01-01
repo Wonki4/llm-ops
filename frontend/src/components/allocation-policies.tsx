@@ -11,7 +11,7 @@ import { DefaultGroupCard } from "@/components/default-group-card";
 import { LegacyRedirect } from "@/components/legacy-redirect";
 import { PageTabs, usePageTab } from "@/components/page-tabs";
 import type { PortalSettings, DefaultTeamRule } from "@/hooks/use-api";
-import { Badge } from "@/components/ui/badge";
+import { Badge, BadgeButton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -224,6 +224,7 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
                 </div>
                 <div className="flex items-start gap-2">
                   <Input
+                    aria-label={t("prefixPlaceholder")}
                     placeholder={t("prefixPlaceholder")}
                     value={newRulePrefix}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNewRulePrefix(e.target.value)}
@@ -283,9 +284,11 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
                             <Badge key={teamId} variant="secondary">{teamLabel(teamId)}</Badge>
                           ))}
                         </div>
-                        <button
+                        <Button
                           type="button"
-                          className="rounded-full p-1 hover:bg-muted"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={tc("delete")}
                           onClick={() => {
                             const updated = teamRules.filter((_: DefaultTeamRule, i: number) => i !== idx);
                             updateTeamRules.mutate(updated, {
@@ -294,8 +297,8 @@ function PolicyFields({tab,settings}:{tab:string;settings:PortalSettings}) {
                             });
                           }}
                         >
-                          <X className="size-3" />
-                        </button>
+                          <X />
+                        </Button>
                       </div>
                     ))}
                   </div>
@@ -330,6 +333,7 @@ function TeamAddSelect({
   return (
     <FormSelect placeholder={placeholder}
       id={id}
+      aria-label={id ? undefined : placeholder}
       disabled={disabled}
       className="w-full"
       value=""
@@ -350,16 +354,11 @@ function TeamAddSelect({
 }
 
 function TeamBadge({ label, onRemove }: { label: string; onRemove: () => void }) {
+  const t = useTranslations("common");
   return (
-    <Badge variant="secondary" className="gap-1 pr-1">
+    <Badge variant="secondary">
       {label}
-      <button
-        type="button"
-        className="ml-1 rounded-full p-0.5 hover:bg-muted-foreground/20"
-        onClick={onRemove}
-      >
-        <X className="size-3" />
-      </button>
+      <BadgeButton aria-label={t("removeOf", { name: label })} onClick={onRemove}><X /></BadgeButton>
     </Badge>
   );
 }

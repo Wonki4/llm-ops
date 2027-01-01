@@ -40,7 +40,7 @@ export function Field({
       <div className="min-w-0 space-y-1">
         {children}
         <FieldError id={id} error={error} />
-        {hint && <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>}
+        {hint && <p className="text-xs leading-snug text-muted-foreground">{hint}</p>}
       </div>
     </div>
   );
@@ -48,16 +48,19 @@ export function Field({
 
 /** Monospace multi-line input for line-oriented lists (args, env, labels). */
 export function Area({
-  id, value, onChange, placeholder, rows = 3, nowrap, error,
+  id, value, onChange, placeholder, rows = 3, nowrap, error, "aria-label": name,
 }: {
   id: string; value: string; onChange: (v: string) => void; placeholder?: string; rows?: number;
   /** Keep lines unwrapped (scroll sideways) — for indentation-sensitive text like YAML. */
   nowrap?: boolean;
   error?: string;
+  /** Where no `Field` with this id names it. */
+  "aria-label"?: string;
 }) {
   return (
     <textarea
       id={id}
+      aria-label={name}
       {...invalidProps(id, error)}
       rows={rows}
       wrap={nowrap ? "off" : undefined}
@@ -65,7 +68,7 @@ export function Area({
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-md border border-input bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed placeholder:text-muted-foreground/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40"
+      className="w-full rounded-md border border-input bg-transparent px-3 py-1.5 font-mono text-xs leading-relaxed placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40"
     />
   );
 }
@@ -144,13 +147,16 @@ export function EngineArgsFields({
     <>
       <div className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
         {scalar.map((f) => (
-          <div key={f.key} className="min-w-0 space-y-0.5">
-            <Label htmlFor={`${idPrefix}-${f.key}`} className="block truncate text-[11px] font-normal text-muted-foreground" title={`--${f.key}`}>
-              {t(argLabelKey(f.key))}
-              <span className="ml-1.5 font-mono text-[10px] text-muted-foreground/70">--{f.key}</span>
+          // A long name takes two lines. The fields of one row stay on one height all the same.
+          <div key={f.key} className="row-span-2 grid min-w-0 grid-rows-subgrid gap-y-0.5">
+            <Label htmlFor={`${idPrefix}-${f.key}`} className="block self-end text-xs font-normal break-keep text-muted-foreground">
+              <span className="me-1.5">{t(argLabelKey(f.key))}</span>
+              <span className="inline-block font-mono">--{f.key}</span>
             </Label>
-            {inputFor(f)}
-            <FieldError id={`${idPrefix}-${f.key}`} error={errors?.[`${idPrefix}-${f.key}`]} />
+            <div className="space-y-0.5">
+              {inputFor(f)}
+              <FieldError id={`${idPrefix}-${f.key}`} error={errors?.[`${idPrefix}-${f.key}`]} />
+            </div>
           </div>
         ))}
       </div>
@@ -162,12 +168,15 @@ export function EngineArgsFields({
               const flag = `--${f.key}`;
               const manual = f.defaultOn && extraArgs?.includes(flag);
               return (
-                <label key={f.key} className="flex items-center gap-1.5 text-xs" title={manual ? t("setInExtraArgs") : flag}>
+                <label key={f.key} className="flex items-start gap-1.5 text-xs" title={manual ? t("setInExtraArgs") : flag}>
                   <input type="checkbox" disabled={manual} checked={manual || (get(f.key) ?? f.defaultOn) === true}
                     onChange={(e) => onChange(f.key, e.target.checked ? true : (f.defaultOn ? false : undefined))} />
-                  {t(argLabelKey(f.key))}
-                  <span className="font-mono text-[10px] text-muted-foreground">{flag}</span>
-                  {manual && <span className="text-muted-foreground">({t("setInExtraArgs")})</span>}
+                  {/* The option moves to the next line as a whole, it does not break in the middle. */}
+                  <span className="min-w-0 break-keep">
+                    {t(argLabelKey(f.key))}{" "}
+                    <span className="inline-block font-mono text-muted-foreground">{flag}</span>
+                    {manual && <span className="text-muted-foreground"> ({t("setInExtraArgs")})</span>}
+                  </span>
                 </label>
               );
             })}

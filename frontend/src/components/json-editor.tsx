@@ -78,7 +78,7 @@ export function JsonEditor({
           <button
             type="button"
             onClick={format}
-            className="absolute right-2 top-2 rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+            className="absolute right-2 top-2 rounded bg-muted/70 px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
           >
             {tc("format")}
           </button>

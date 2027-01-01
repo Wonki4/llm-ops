@@ -44,7 +44,7 @@ export function StorageList() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Input className="w-64" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <Input className="w-64" aria-label={t("search")} placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
         <FormSelect placeholder={t("allKinds")}
           value={kind}
           onValueChange={(selectedValue) => setKind(selectedValue)}
@@ -56,6 +56,7 @@ export function StorageList() {
         <div className="ml-auto flex items-center gap-2">
           <Input
             id="new-storage-name"
+            aria-label={t("name")}
             className="w-56 font-mono"
             placeholder="llama-weights"
             value={name}

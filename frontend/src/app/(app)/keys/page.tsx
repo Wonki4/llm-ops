@@ -149,6 +149,7 @@ export default function AllKeysPage() {
         <div className="relative flex-1 max-w-xs">
           <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
           <Input
+            aria-label={t("searchPlaceholder")}
             placeholder={t("searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -156,7 +157,7 @@ export default function AllKeysPage() {
           />
         </div>
         <Select value={teamFilter} onValueChange={setTeamFilter}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger className="w-48" aria-label={t("teamFilter")}>
             <SelectValue placeholder={t("teamFilter")} />
           </SelectTrigger>
           <SelectContent>
@@ -224,7 +225,7 @@ export default function AllKeysPage() {
                         </Link>
                       ) : key.personal ? (
                         <Link href="/personal?tab=keys" data-testid="personal-key-badge">
-                          <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
+                          <Badge variant="outline" className="gap-1 hover:bg-muted">
                             {t("personalBadge")}
                           </Badge>
                         </Link>

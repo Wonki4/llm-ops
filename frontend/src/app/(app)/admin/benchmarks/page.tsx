@@ -183,8 +183,8 @@ function BenchmarkLibrary() {
                       {run.created_at ? <time dateTime={run.created_at} title={second(run.created_at)}>{minute(run.created_at)}</time> : "-"}
                       <p className="mt-1 font-mono text-xs text-muted-foreground" title={run.id}>#{run.id.slice(0, 8)}</p>
                     </TableCell>
-                    <TableCell className="text-right"><Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive"
-                      onClick={() => handleDelete(run)} disabled={deleteMut.isPending} title={t("deleteAction")}><Trash2 className="size-4" /></Button></TableCell>
+                    <TableCell className="text-right"><Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive"
+                      onClick={() => handleDelete(run)} disabled={deleteMut.isPending} aria-label={t("deleteAction")}><Trash2 className="size-4" /></Button></TableCell>
                   </TableRow>;
                 })}
             </TableBody>

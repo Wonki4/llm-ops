@@ -330,13 +330,13 @@ export default function LlmdDetailPage() {
                 </code>
               </div>
               {!applied || applied.linked_servers.length === 0 ? (
-                <p className="text-sm text-amber-600 dark:text-amber-400">{t("linkedNone")}</p>
+                <p className="text-sm text-amber-700 dark:text-amber-400">{t("linkedNone")}</p>
               ) : (
                 <div className="space-y-2">
                   {applied.linked_servers.map((srv) => (
                     <div key={`${srv.kind}-${srv.namespace}-${srv.name}`} className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
                       <Badge variant="outline">{srv.kind === "portal" ? t("linkedPortal") : t("linkedExternal")}</Badge>
-                      {srv.serving_mode === "pd" && <Badge variant="outline" className="text-[10px]">{t("linkedPd")}</Badge>}
+                      {srv.serving_mode === "pd" && <Badge variant="outline">{t("linkedPd")}</Badge>}
                       {srv.kind === "portal" && srv.id ? (
                         <Link href={`/admin/deployments/${srv.id}`} className="font-medium hover:underline">{srv.name}</Link>
                       ) : (
@@ -366,7 +366,7 @@ export default function LlmdDetailPage() {
                 <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                   <AlertTriangle className="size-4 shrink-0 text-amber-500 mt-0.5" />
                   <div>
-                    <div className="font-medium text-amber-600 dark:text-amber-400">{t("liveErrorTitle")}</div>
+                    <div className="font-medium text-amber-700 dark:text-amber-400">{t("liveErrorTitle")}</div>
                     <div className="text-muted-foreground">{applied.live_error}</div>
                   </div>
                 </div>

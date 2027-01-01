@@ -483,6 +483,7 @@ function EditorPane({
         <Input
           value={title}
           onChange={(e) => onTitleChange(e.target.value)}
+          aria-label={t("titlePlaceholder")}
           placeholder={t("titlePlaceholder")}
           className="text-lg font-semibold h-10"
         />
@@ -528,6 +529,7 @@ function EditorPane({
           <textarea
             value={content}
             onChange={(e) => onContentChange(e.target.value)}
+            aria-label="Markdown"
             placeholder={t("contentPlaceholder")}
             className="flex-1 w-full px-4 py-3 text-sm font-mono resize-none focus:outline-none"
           />

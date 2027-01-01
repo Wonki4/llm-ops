@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 /** Where a storage is bound: one chip per binding, "<cluster>/<namespace>" (`*` = every namespace). */
 export function StorageBoundOn({ boundOn }: { boundOn: BoundOn[] | undefined }) {
   const t = useTranslations("storages");
-  if (!boundOn?.length) return <span className="text-xs text-amber-600">{t("notBound")}</span>;
+  if (!boundOn?.length) return <span className="text-xs text-amber-700 dark:text-amber-400">{t("notBound")}</span>;
   return (
     <div className="flex flex-wrap gap-1">
       {boundOn.map((b) => (

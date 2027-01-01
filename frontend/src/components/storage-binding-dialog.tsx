@@ -116,7 +116,7 @@ export function StorageBindingDialog({
               ) : (
                 <Input id="binding-claim" className="font-mono" value={form.claim_name ?? ""} onChange={(e) => set({ claim_name: e.target.value })} />
               )}
-              {pvcs.data?.error && <p className="text-xs text-amber-600">{t("pvcLookupFailed", { error: pvcs.data.error })}</p>}
+              {pvcs.data?.error && <p className="text-xs text-amber-700 dark:text-amber-400">{t("pvcLookupFailed", { error: pvcs.data.error })}</p>}
             </div>
           ) : (
             <>

@@ -149,7 +149,7 @@ export function LlmdReleasesTab() {
                         {r.archived && <Badge variant="secondary">{t("archivedBadge")}</Badge>}
                       </div>
                       {r.warnings.length > 0 && (
-                        <p className="mt-1 flex items-start gap-1 text-xs text-amber-600 dark:text-amber-400">
+                        <p className="mt-1 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-400">
                           <AlertTriangle className="mt-0.5 size-3 shrink-0" />
                           {t("movingWarning", { tags: r.warnings.join(", ") })}
                         </p>

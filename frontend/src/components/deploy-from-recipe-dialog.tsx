@@ -303,10 +303,10 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
                 <Input id={FIELD_IDS.host} aria-required aria-invalid={!!missing("host")} value={ingressHost} onChange={(e) => setIngressHost(e.target.value)} />
                 <p className="text-xs text-muted-foreground">{t("deployRouterHostHint", { name: modelName.trim() || "<model>" })}</p>
               </Field>
-              <Field label={t("deployPrefillReplicas")}>
+              <Field label={t("deployPrefillReplicas")} id="deploy-prefill-replicas">
                 <Input id="deploy-prefill-replicas" type="number" min={0} value={prefillReplicas} onChange={(e) => setPrefillReplicas(Number(e.target.value))} />
               </Field>
-              <Field label={t("deployDecodeReplicas")}>
+              <Field label={t("deployDecodeReplicas")} id="deploy-decode-replicas">
                 <Input id="deploy-decode-replicas" type="number" min={0} value={decodeReplicas} onChange={(e) => setDecodeReplicas(Number(e.target.value))} />
               </Field>
             </>
@@ -315,9 +315,9 @@ function RecipeDeploymentContent({ recipe, initialScope, onSelectRecipe, onClose
               <Field label={t("deployIngressHost")} id={FIELD_IDS.host} required error={missing("host")} span2>
                 <Input id={FIELD_IDS.host} aria-required aria-invalid={!!missing("host")} value={ingressHost} onChange={(e) => setIngressHost(e.target.value)} />
               </Field>
-              <Field label={t("deployIngressPath")}><Input id="deploy-ingress-path" value={ingressPath} onChange={(e) => setIngressPath(e.target.value)} /></Field>
-              <Field label={t("deployIngressClass")}><Input value={ingressClass} onChange={(e) => setIngressClass(e.target.value)} /></Field>
-              <Field label={t("deployReplicas")}><Input id="deploy-replicas" type="number" min={0} value={replicas} onChange={(e) => setReplicas(Number(e.target.value))} /></Field>
+              <Field label={t("deployIngressPath")} id="deploy-ingress-path"><Input id="deploy-ingress-path" value={ingressPath} onChange={(e) => setIngressPath(e.target.value)} /></Field>
+              <Field label={t("deployIngressClass")} id="deploy-ingress-class"><Input id="deploy-ingress-class" value={ingressClass} onChange={(e) => setIngressClass(e.target.value)} /></Field>
+              <Field label={t("deployReplicas")} id="deploy-replicas"><Input id="deploy-replicas" type="number" min={0} value={replicas} onChange={(e) => setReplicas(Number(e.target.value))} /></Field>
             </>
           )}
           {preview && (preview.node_selector || preview.tolerations || selected) && (

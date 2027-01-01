@@ -27,7 +27,7 @@ export function CopyKeyButton({ token }: { token: string }) {
     <Button
       variant="ghost"
       size="icon-xs"
-      title={t("copyTitle")}
+      aria-label={t("copyTitle")}
       disabled={reveal.isPending}
       onClick={() => {
         reveal.mutate(token, {

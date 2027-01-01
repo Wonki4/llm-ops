@@ -12,6 +12,7 @@ import { AdminUserKeyUsage } from "@/components/key-usage-breakdown";
 import { UsageCalendar } from "@/components/usage-calendar";
 import { presetRange, type UsagePreset } from "@/lib/usage";
 import { money } from "@/lib/model-budgets";
+import { RowArrow } from "@/components/row-arrow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -142,8 +143,9 @@ export function UsageManagement() {
         </div>
         <div className="flex items-end gap-2">
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">{t("usageStart")}</label>
+            <label htmlFor="usage-from" className="text-xs text-muted-foreground">{t("usageStart")}</label>
             <Input
+              id="usage-from"
               type="date"
               value={startDate}
               max={endDate}
@@ -156,8 +158,9 @@ export function UsageManagement() {
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">{t("usageEnd")}</label>
+            <label htmlFor="usage-until" className="text-xs text-muted-foreground">{t("usageEnd")}</label>
             <Input
+              id="usage-until"
               type="date"
               value={endDate}
               min={startDate}
@@ -178,6 +181,7 @@ export function UsageManagement() {
           <div className="relative flex-1 max-w-sm">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
             <Input
+              aria-label={t("searchPlaceholder")}
               placeholder={t("searchPlaceholder")}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -278,7 +282,7 @@ export function UsageManagement() {
                       >
                         <TableCell>
                           <span className="inline-flex items-center gap-1">
-                            <ChevronRight className={`size-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                            <RowArrow open={isOpen} name={r.display_name || r.email || r.user_id || t("noUser")} className="-ms-1" />
                             {r.user_id ? (
                               <span className="flex flex-col">
                                 <span className="font-medium">{r.display_name || r.email || r.user_id}</span>

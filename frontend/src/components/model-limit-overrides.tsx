@@ -31,7 +31,7 @@ export function ModelLimitOverrides({
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="mt-0.5 inline-block cursor-default rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <span className="mt-0.5 inline-block cursor-default rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
             {t("perModelBadge")} {entries.length}
             {inherited ? ` (${t("teamBadge")})` : ""}
           </span>
