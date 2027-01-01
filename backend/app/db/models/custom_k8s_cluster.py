@@ -43,6 +43,9 @@ class CustomK8sCluster(CustomBase):
     prometheus_shared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     prometheus_cluster_label: Mapped[str | None] = mapped_column(String(128))
     prometheus_cluster_value: Mapped[str | None] = mapped_column(String(256))
+    # What the metrics of the engines call the namespace and the pod. NULL: namespace, pod.
+    prometheus_namespace_label: Mapped[str | None] = mapped_column(String(128))
+    prometheus_pod_label: Mapped[str | None] = mapped_column(String(128))
     prometheus_token_encrypted: Mapped[str | None] = mapped_column(Text)
     # Storage mounted read-only into benchmarks against a raw model_name (tokenizer
     # / weights), resolved for the job's namespace. Replaces default_nfs_* (052).

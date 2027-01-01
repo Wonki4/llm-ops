@@ -562,3 +562,102 @@ async def test_scaled_to_zero_preserves_earlier_history_without_reusing_old_pods
 
     result = await history(handler, pods=[], engine="sglang", deployments={"serving": ["chat"]})
     assert result["ttft"][-3:] == [[NOW - 60, 50], [NOW - 30, 50], [NOW, None]]
+
+
+# ─── Other names for the namespace and the pod ─────────────
+
+
+KUBERNETES = ("kubernetes_namespace", "kubernetes_pod_name")
+EXPORTED = ("exported_namespace", "exported_pod")
+
+
+def named(rows, names, *, scraped_from=None):
+    """The same rows from a Prometheus that calls the two labels ``names``. Of a metric that a collector passes on,
+    namespace and pod tell the collector."""
+    def renamed(labels):
+        if "pod" not in labels:
+            return labels
+        told = {names[0]: labels["namespace"], names[1]: labels["pod"]}
+        rest = {k: v for k, v in labels.items() if k not in ("namespace", "pod")}
+        return rest | ({"namespace": "monitoring", "pod": scraped_from} if scraped_from else {}) | told
+
+    return [{**row, "metric": renamed(row["metric"])} for row in rows]
+
+
+@pytest.mark.parametrize(("names", "collector"), [(KUBERNETES, None), (EXPORTED, "collector-0")])
+async def test_engines_are_read_by_the_label_names_of_their_prometheus(names, collector):
+    def handler(request):
+        query = query_of(request)
+        assert query.count(f'{{{names[0]}="serving",{names[1]}=~"engine-abc",env="cluster-a"}}') == 3
+        assert "{namespace=" not in query and ",pod=" not in query
+        return ok(named(metric_rows(), names, scraped_from=collector))
+
+    result = await read(handler, pod_labels=names)
+    assert result["status"] == "ok" and result["metrics"]["ttft"]["p50_ms"] == 50
+
+
+async def test_an_engine_that_two_collectors_pass_on_is_not_counted_twice():
+    rows = named(metric_rows(), EXPORTED, scraped_from="collector-0")
+    rows += named(metric_rows()[1:], EXPORTED, scraped_from="collector-1")
+    assert (await read(lambda req: ok(rows), pod_labels=EXPORTED))["status"] == "partial"
+
+
+async def test_pods_that_nobody_asked_for_are_refused_under_other_names_too():
+    rows = named(metric_rows(pod="other"), KUBERNETES)
+    assert (await read(lambda req: ok(rows), pod_labels=KUBERNETES))["status"] == "error"
+
+
+async def test_a_name_that_is_no_label_never_gets_into_a_question():
+    for names in [('x="a"}', "pod"), ("namespace", "__name__"), ("namespace", "le")]:
+        with pytest.raises(ValueError):
+            await read(lambda req: ok([]), pod_labels=names)
+
+
+@pytest.mark.parametrize("names", [KUBERNETES, EXPORTED])
+async def test_history_follows_a_rollout_whatever_kube_state_metrics_calls_the_pods(names):
+    """It tells pods itself, so that its labels have the usual names, or the names that a collector left them."""
+    asked = []
+
+    def handler(req):
+        query = query_of(req)
+        if "kube_pod_owner" in query:
+            own = "exported_pod" if "exported_pod" in query else "pod"
+            asked.append(own)
+            if own == "pod" and names == EXPORTED:
+                return matrix([])
+            rows = [membership("old", [NOW - 30]), membership("new", [NOW])]
+            return matrix(named(rows, names) if names == EXPORTED else rows)
+        tick = int(parse_qs(req.content.decode())["start"][0])
+        pod = "new" if tick == NOW else "old"
+        assert f'{names[0]}="serving",{names[1]}=~"{pod}"' in query
+        return matrix(matrix_rowset({tick: named(metric_rows(pod, stamp=tick - 2), names)}))
+
+    result = await history(handler, pods=["new"], engine="sglang", pod_labels=names, deployments={"serving": ["chat"]})
+    assert result["scope_source"] == "deployment_owner"
+    assert result["ttft"][-2:] == [[NOW - 30, 50], [NOW, 50]]
+    assert asked == (["pod"] if names == KUBERNETES else ["pod", "exported_pod"])
+
+
+async def test_history_finds_scraped_pods_by_their_label_names():
+    def handler(req):
+        query = query_of(req)
+        if "kube_pod_owner" in query:
+            return matrix([])
+        if "up{" in query:
+            assert query.startswith("group by (kubernetes_namespace,kubernetes_pod_name")
+            if "deployment=~" in query:
+                assert 'kubernetes_namespace="serving",deployment=~"chat",kubernetes_pod_name!=""' in query
+                return matrix([])
+            assert 'up{kubernetes_namespace="serving",kubernetes_pod_name=~"new|old",env="cluster-a"}' in query
+            return matrix(named([
+                {"metric": {"namespace": "serving", "pod": pod, "env": "cluster-a"}, "values": [[tick, "1"]]}
+                for pod, tick in (("old", NOW - 30), ("new", NOW))
+            ], KUBERNETES))
+        tick = int(parse_qs(req.content.decode())["start"][0])
+        rows = metric_rows("new" if tick == NOW else "old", stamp=tick - 2)
+        return matrix(matrix_rowset({tick: named(rows, KUBERNETES)}))
+
+    result = await history(handler, pods=["new"], engine="sglang", pod_labels=KUBERNETES,
+                           deployments={"serving": ["chat"]}, observed_pods={"serving": ["new", "old"]})
+    assert result["scope_source"] == "observed_pods"
+    assert result["e2e"][-2:] == [[NOW - 30, 50], [NOW, 50]]

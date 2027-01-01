@@ -1,6 +1,5 @@
 """Resolve a cluster's Prometheus query endpoint and enforce its isolation scope."""
 
-import json
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -16,6 +15,7 @@ from app.config import settings
 from app.db.models.custom_k8s_cluster import CustomK8sCluster
 from app.db.models.custom_portal_settings import CustomPortalSettings
 from app.services import crypto
+from app.services.prometheus_latency import POD_LABELS
 
 _LATENCY_CONFIG_REVISION = "model_latency_cluster_revision"
 
@@ -43,6 +43,8 @@ class PrometheusFields(BaseModel):
     prometheus_shared: bool = False
     prometheus_cluster_label: str | None = None
     prometheus_cluster_value: str | None = None
+    prometheus_namespace_label: str | None = None
+    prometheus_pod_label: str | None = None
     prometheus_bearer_token: SecretStr | None = Field(default=None, repr=False, exclude=True)
 
     @property
@@ -57,6 +59,8 @@ class PrometheusConnection:
     label_name: str | None
     label_value: str | None
     token: str | None = field(default=None, repr=False)
+    # What the metrics of the engines call the namespace and the pod.
+    pod_labels: tuple[str, str] = POD_LABELS
 
     @property
     def cluster_label(self) -> tuple[str, str] | None:
@@ -91,28 +95,37 @@ def _url(raw: str | None) -> str | None:
     return normalized
 
 
+def _is_label(name: str, *taken: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name)) and not name.startswith("__") and name not in {
+        "le", "model_name", "portal_latency_kind", *taken,
+    }
+
+
 def _connection(
-    raw_url: str | None, shared: bool, label: str | None, value: str | None, token: str | None = None
+    raw_url: str | None, shared: bool, label: str | None, value: str | None, token: str | None = None,
+    pod_labels: tuple[str | None, str | None] = (None, None),
 ) -> PrometheusConnection | None:
     url = _url(raw_url)
     label, value = (label or "").strip(), (value or "").strip()
+    told = [(name or "").strip() for name in pod_labels]
     if not url:
-        if shared or label or value or token:
+        if shared or label or value or token or any(told):
             raise PrometheusConfigError("Set the Prometheus query URL")
         return None
     if bool(label) != bool(value) or (shared and not label):
         raise PrometheusConfigError("A central Prometheus needs both a cluster label name and a unique value")
-    if label and (
-        not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", label)
-        or label.startswith("__")
-        or label in {"le", "pod", "namespace", "model_name", "portal_latency_kind"}
-    ):
+    if label and not _is_label(label, *POD_LABELS):
         raise PrometheusConfigError("Enter a valid name for the cluster label")
+    namespace, pod = (name or usual for name, usual in zip(told, POD_LABELS, strict=True))
+    if not _is_label(namespace, label):
+        raise PrometheusConfigError("Enter a valid name for the namespace label")
+    if not _is_label(pod, label, namespace):
+        raise PrometheusConfigError("Enter a valid name for the pod label")
     if len(value) > 256 or any(not c.isprintable() for c in value):
         raise PrometheusConfigError("Enter a valid value for the cluster label")
     if token and (not token.isascii() or not token.isprintable() or any(c.isspace() for c in token)):
         raise PrometheusConfigError("Enter a valid Prometheus bearer token")
-    return PrometheusConnection(url, shared, label or None, value or None, token or None)
+    return PrometheusConnection(url, shared, label or None, value or None, token or None, (namespace, pod))
 
 
 def _token(cluster: CustomK8sCluster) -> str | None:
@@ -176,6 +189,7 @@ async def resolve_prometheus_connection(db: AsyncSession, cluster_id: uuid.UUID 
             cluster.prometheus_cluster_label,
             cluster.prometheus_cluster_value,
             _token(cluster),
+            (cluster.prometheus_namespace_label, cluster.prometheus_pod_label),
         )
     if conn:
         await _check_peers(db, conn, cluster_id, portal=cluster_id is None)
@@ -213,6 +227,7 @@ async def proposed_connection(
         effective("prometheus_cluster_label"),
         effective("prometheus_cluster_value"),
         token,
+        (effective("prometheus_namespace_label"), effective("prometheus_pod_label")),
     )
     if conn:
         await _check_peers(db, conn, cluster.id if cluster else None, portal=False)
@@ -225,41 +240,11 @@ async def apply_prometheus_fields(db: AsyncSession, body: PrometheusFields, clus
     cluster.prometheus_shared = bool(conn and conn.shared)
     cluster.prometheus_cluster_label = conn.label_name if conn else None
     cluster.prometheus_cluster_value = conn.label_value if conn else None
+    # The usual names stay unsaid, so that a row tells where somebody chose another one.
+    namespace, pod = conn.pod_labels if conn else POD_LABELS
+    cluster.prometheus_namespace_label = namespace if namespace != POD_LABELS[0] else None
+    cluster.prometheus_pod_label = pod if pod != POD_LABELS[1] else None
     if not conn or not conn.token:
         cluster.prometheus_token_encrypted = None
     elif "prometheus_bearer_token" in body.model_fields_set:
         cluster.prometheus_token_encrypted = crypto.encrypt(conn.token)
-
-
-async def probe_prometheus(conn: PrometheusConnection) -> dict:
-    # Check the query API and whether serving histograms exist in the requested
-    # scope in one request. No range scan or unscoped retry on an empty result.
-    selector = (
-        'namespace!="",pod!="",le="+Inf",__name__=~"(vllm|sglang):(time_to_first_token_seconds|e2e_request_latency_seconds|'
-        'inter_token_latency_seconds|time_per_output_token_seconds)_bucket"'
-    )
-    if conn.cluster_label:
-        selector += f",{conn.label_name}={json.dumps(conn.label_value, ensure_ascii=False)}"
-    try:
-        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
-            response = await client.get(
-                f"{conn.url}/api/v1/query",
-                params={"query": "count({" + selector + "})", "timeout": "4s"},
-                headers={"Authorization": f"Bearer {conn.token}"} if conn.token else {},
-            )
-        response.raise_for_status()
-        data = response.json()
-        if data["status"] != "success" or data["data"]["resultType"] != "vector":
-            raise ValueError
-        results = data["data"]["result"]
-        if not isinstance(results, list):
-            raise ValueError
-        found = any(float(row["value"][1]) > 0 for row in results)
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-        return {
-            "ok": False,
-            "series_found": None,
-            "message": "Could not connect to the Prometheus query API. Check the URL and the token.",
-        }
-    message = "Serving metrics were found." if found else "No serving metrics were found in this scope."
-    return {"ok": True, "series_found": found, "message": "Connected to the Prometheus query API. " + message}

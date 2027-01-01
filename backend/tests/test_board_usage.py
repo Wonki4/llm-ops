@@ -200,6 +200,23 @@ async def test_one_of_many_clusters_is_asked_for_in_every_part_of_a_question(pla
     assert re.findall(r"(DCGM_\w+)[^()]*\)\) / 100", asked) == ["DCGM_FI_DEV_GPU_UTIL"] and asked.count("/ 100") == 1
 
 
+@pytest.mark.parametrize("names", [("kubernetes_namespace", "kubernetes_pod_name"), ("namespace", "pod_name")])
+async def test_engines_have_the_label_names_of_their_prometheus_and_gpus_their_own(place, names):
+    """An exporter of GPUs tells the pod itself. How its cluster is scraped does not change that name."""
+    place.pod("glm-0")
+    place.prometheus.gpus("glm-0", 0.4)
+    place.prometheus.values["running"].append(
+        ({"namespace": "serving", "pod": "collector-0"} | dict(zip(names, ("serving", "glm-0"))), 3)
+    )
+    glm = (await place.read(pod_labels=names))["serving/Deployment/glm"]
+    assert glm["running"] == 3 and glm["util"] == {H200: [0.4, 8]}
+    for _, _, query in place.prometheus.asked:
+        if "DCGM" in query:
+            assert "by (namespace, pod, exported_namespace, exported_pod, gpu" in query
+        else:
+            assert f"by ({names[0]}, {names[1]}" in query and "by (namespace, pod)" not in query
+
+
 @pytest.mark.parametrize("status, headers, body, code", [
     (503, {}, b"secret-value", "HTTP 503"),
     (302, {"location": "http://elsewhere"}, b"", "HTTP 302"),

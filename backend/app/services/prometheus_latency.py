@@ -23,6 +23,8 @@ HISTORY_SECONDS = 1800
 HISTORY_STEP_SECONDS = 30
 _HISTORY_RESPONSE_BYTES = 8 * 1024 * 1024
 STALE_SECONDS = 120
+# The labels that tell whose a metric of an engine is, as they are usually called.
+POD_LABELS = ("namespace", "pod")
 _LABEL_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 _SERIES_KIND = "portal_latency_kind"
 _RESERVED_LABELS = {"le", "namespace", "pod", "model_name", _SERIES_KIND}
@@ -37,8 +39,19 @@ def _names(names) -> str:
     return json.dumps("|".join(re.escape(name).replace(r"\-", "-") for name in sorted(names)))
 
 
-def _selector(namespace, matcher, cluster_label, model_name=None) -> str:
-    selectors = [f'namespace={json.dumps(namespace)}', matcher]
+def _plain(labels: dict, names: tuple[str, str]) -> dict:
+    """The labels with the namespace and the pod under their usual names. What a collector says of itself under
+    these names is kept apart: two collectors of one engine stay two."""
+    if names == POD_LABELS:
+        return labels
+    rest = {f"collector_{k}" if k in POD_LABELS else k: v for k, v in labels.items() if k not in names}
+    return rest | {usual: labels[name] for usual, name in zip(POD_LABELS, names) if name in labels}
+
+
+def _selector(namespace, matcher, cluster_label, model_name=None, names=POD_LABELS) -> str:
+    if any(not _LABEL_NAME.fullmatch(name) or name.startswith("__") or name == "le" for name in names):
+        raise ValueError("Invalid Prometheus label name")
+    selectors = [f'{names[0]}={json.dumps(namespace)}', matcher]
     if cluster_label is not None:
         label, value = cluster_label
         if not _LABEL_NAME.fullmatch(label) or label.startswith("__") or label in _RESERVED_LABELS or not value:
@@ -51,24 +64,32 @@ def _selector(namespace, matcher, cluster_label, model_name=None) -> str:
     return ",".join(selectors)
 
 
-def _scope(namespace: str, pods: set[str], cluster_label: tuple[str, str] | None, model_name: str | None) -> str:
-    return _selector(namespace, f'pod=~{_names(pods)}', cluster_label, model_name)
+def _scope(
+    namespace: str, pods: set[str], cluster_label: tuple[str, str] | None, model_name: str | None,
+    names: tuple[str, str],
+) -> str:
+    return _selector(namespace, f'{names[1]}=~{_names(pods)}', cluster_label, model_name, names)
 
 
-def _owner_query(deployments: dict[str, list[str]], cluster_label: tuple[str, str] | None) -> str:
+def _owner_query(
+    deployments: dict[str, list[str]], cluster_label: tuple[str, str] | None, names: tuple[str, str],
+) -> str:
     """Membership of each Deployment at each evaluation time, including replaced ReplicaSets."""
     pairs = []
-    scope = ["namespace", *([cluster_label[0]] if cluster_label else [])]
+    scope = [names[0], *([cluster_label[0]] if cluster_label else [])]
     rs_key = ",".join([*scope, "replicaset"])
-    pod_key = ",".join([*scope, "pod"])
-    for namespace, names in sorted(deployments.items()):
-        pod = _selector(namespace, 'owner_kind="ReplicaSet",owner_is_controller="true"', cluster_label)
-        rs = _selector(namespace, f'owner_kind="Deployment",owner_is_controller="true",owner_name=~{_names(names)}',
-                       cluster_label)
+    pod_key = ",".join([*scope, names[1]])
+
+    def select(namespace, matcher):
+        return _selector(namespace, matcher, cluster_label, names=names)
+
+    for namespace, wanted in sorted(deployments.items()):
+        pod = select(namespace, 'owner_kind="ReplicaSet",owner_is_controller="true"')
+        rs = select(namespace, f'owner_kind="Deployment",owner_is_controller="true",owner_name=~{_names(wanted)}')
         # Deduplicate kube-state-metrics scrape replicas before joining. Keep the actual
         # Deployment name for validating the response, including multi-namespace groups.
         owners = (
-            f'group by ({rs_key},pod) (label_replace(kube_pod_owner{{{pod}}} == 1,'
+            f'group by ({rs_key},{names[1]}) (label_replace(kube_pod_owner{{{pod}}} == 1,'
             f' "replicaset", "$1", "owner_name", "(.+)"))'
             f' * on ({rs_key}) group_left(deployment) '
             f'group by ({rs_key},deployment) (label_replace(kube_replicaset_owner{{{rs}}} == 1,'
@@ -76,9 +97,9 @@ def _owner_query(deployments: dict[str, list[str]], cluster_label: tuple[str, st
         )
         # Some installations only collect the two owner gauges. Exclude Pods known to be
         # pending, terminated or deleting when those lifecycle metrics are available.
-        inactive = _selector(namespace, 'phase=~"Pending|Succeeded|Failed|Unknown"', cluster_label)
-        deleting = _selector(namespace, 'pod!=""', cluster_label)
-        deployment = _selector(namespace, f'deployment=~{_names(names)}', cluster_label)
+        inactive = select(namespace, 'phase=~"Pending|Succeeded|Failed|Unknown"')
+        deleting = select(namespace, f'{names[1]}!=""')
+        deployment = select(namespace, f'deployment=~{_names(wanted)}')
         zero_replicas = (
             f'group by ({",".join([*scope, "deployment"])}) (kube_deployment_status_replicas{{{deployment}}} == 0)'
         )
@@ -103,7 +124,7 @@ def _query(bucket: str, scopes: list[str]) -> str:
 
 def _interpret(
     samples, expected_pods: set[tuple[str, str]], required_labels: dict[str, str],
-    now: float, allow_model_aliases_across_pods: bool, bucket: str,
+    now: float, allow_model_aliases_across_pods: bool, bucket: str, names: tuple[str, str],
 ) -> tuple[dict, float | None]:
     buckets = defaultdict(dict)
     scrapes = defaultdict(dict)
@@ -114,6 +135,7 @@ def _interpret(
         if kind == "p50":
             quantile = value
             continue
+        labels = _plain(labels, names)
         if (labels["namespace"], labels["pod"]) not in expected_pods or not math.isfinite(value) or value < 0:
             return _empty("error"), None
         if any(labels.get(name) != expected for name, expected in required_labels.items()):
@@ -193,6 +215,7 @@ def _interpret(
 async def _read_metric(
     client: httpx.AsyncClient, url: str, headers: dict, bucket: str, scopes: list[str],
     pods: set[tuple[str, str]], required_labels: dict[str, str], now: float, allow_model_aliases_across_pods: bool,
+    names: tuple[str, str],
 ) -> tuple[dict, float | None]:
     try:
         result = await client.post(
@@ -209,20 +232,20 @@ async def _read_metric(
         if not isinstance(rows, list):
             return _empty("error"), None
         samples = ((row["metric"], row["value"][1]) for row in rows)
-        return _interpret(samples, pods, required_labels, now, allow_model_aliases_across_pods, bucket)
+        return _interpret(samples, pods, required_labels, now, allow_model_aliases_across_pods, bucket, names)
     except (httpx.HTTPError, KeyError, TypeError, ValueError, IndexError, OverflowError):
         # Do not return the upstream URL, authentication headers, or response body.
         return _empty("error"), None
 
 
-def _select_scope(engine, namespace, pods, additional_targets, cluster_label, model_name):
+def _select_scope(engine, namespace, pods, additional_targets, cluster_label, model_name, pod_labels):
     targets = [(namespace, pods), *(additional_targets or ())]
     if engine not in {"vllm", "sglang"} or any(not ns or not names or "" in names for ns, names in targets):
         return None
     groups = defaultdict(set)
     for ns, names in targets:
         groups[ns].update(names)
-    selectors = [_scope(ns, groups[ns], cluster_label, model_name) for ns in sorted(groups)]
+    selectors = [_scope(ns, groups[ns], cluster_label, model_name, pod_labels) for ns in sorted(groups)]
     expected_pods = {(ns, pod) for ns, names in groups.items() for pod in names}
     required_labels = dict([cluster_label]) if cluster_label else {}
     if model_name:
@@ -243,11 +266,15 @@ async def read_latency(
     model_name: str | None = None,
     additional_targets: list[tuple[str, list[str]]] | None = None,
     allow_model_aliases_across_pods: bool = False,
+    pod_labels: tuple[str, str] = POD_LABELS,
 ) -> dict:
-    """One result per metric. All replicas belong to the same engine and serving target."""
+    """One result per metric. All replicas belong to the same engine and serving target.
+
+    ``pod_labels`` is what the metrics of the engines call the namespace and the pod.
+    """
     now = time.time() if now is None else now
     engine = engine.lower()
-    selection = _select_scope(engine, namespace, pods, additional_targets, cluster_label, model_name)
+    selection = _select_scope(engine, namespace, pods, additional_targets, cluster_label, model_name, pod_labels)
     if not selection:
         return {"status": "missing", "last_scraped_at": None, "metrics": {key: _empty("missing") for key in METRICS}}
     scopes, expected_pods, required_labels = selection
@@ -257,13 +284,13 @@ async def read_latency(
     async def fetch(key: str) -> tuple[dict, float | None]:
         result = await _read_metric(
             client, url, headers, f"{engine}:{METRICS[key]}_bucket", scopes, expected_pods, required_labels, now,
-            allow_model_aliases_across_pods,
+            allow_model_aliases_across_pods, pod_labels,
         )
         if key == "itl" and engine == "vllm" and result[0]["status"] == "missing":
             # Older vLLM used this name for inter-token latency. Do not use request-level TPOT.
             return await _read_metric(
                 client, url, headers, "vllm:time_per_output_token_seconds_bucket", scopes, expected_pods,
-                required_labels, now, allow_model_aliases_across_pods,
+                required_labels, now, allow_model_aliases_across_pods, pod_labels,
             )
         return result
 
@@ -277,7 +304,7 @@ async def read_latency(
         "metrics": metrics,
     }
 
-def _history_points(matrix, ticks, expected_pods, required_labels, allow_aliases, bucket):
+def _history_points(matrix, ticks, expected_pods, required_labels, allow_aliases, bucket, names):
     # Reuse the instant-query checks at each evaluation time, including the timestamp
     # of the actual scrape. A matrix sample's outer timestamp is only its evaluation time.
     samples = {tick: [] for tick in ticks}
@@ -290,7 +317,7 @@ def _history_points(matrix, ticks, expected_pods, required_labels, allow_aliases
             samples[tick].append((labels, value))
             previous = tick
     return {
-        tick: _interpret(values, expected_pods, required_labels, tick, allow_aliases, bucket)[0]
+        tick: _interpret(values, expected_pods, required_labels, tick, allow_aliases, bucket, names)[0]
         for tick, values in samples.items()
     }
 
@@ -315,30 +342,30 @@ async def _range_matrix(client, url, headers, query, ticks):
     return matrix
 
 
-def _target_query(targets, cluster_label, *, dimension):
+def _target_query(targets, cluster_label, names, *, dimension):
     # up=0 still identifies an expected scrape target. An unhealthy replica must
     # be counted in coverage checks even when its latency samples are unavailable.
-    dimensions = ["namespace", "pod"]
+    dimensions = [*names]
     if dimension == "deployment":
         dimensions.append("deployment")
     if cluster_label:
         dimensions.append(cluster_label[0])
     group = ",".join(dimensions)
     selectors = []
-    for namespace, names in sorted(targets.items()):
-        matcher = f'{dimension}=~{_names(names)}'
+    for namespace, wanted in sorted(targets.items()):
+        matcher = f'{names[1] if dimension == "pod" else dimension}=~{_names(wanted)}'
         if dimension == "deployment":
-            matcher += ',pod!=""'
-        selectors.append(_selector(namespace, matcher, cluster_label))
+            matcher += f',{names[1]}!=""'
+        selectors.append(_selector(namespace, matcher, cluster_label, names=names))
     return f"group by ({group}) (" + " or ".join(f"up{{{s}}}" for s in selectors) + ")"
 
 
-def _membership_at_ticks(matrix, targets, cluster_label, ticks, dimension):
+def _membership_at_ticks(matrix, targets, cluster_label, ticks, dimension, names):
     pods = {tick: set() for tick in ticks}
     deployments_by_tick = defaultdict(set)
     seen = {}
     for series in matrix:
-        labels = series["metric"]
+        labels = _plain(series["metric"], names)
         ns, target = labels["namespace"], labels[dimension]
         zero = dimension == "deployment" and labels.get(_SERIES_KIND) == "zero_replicas"
         pod = labels.get("pod")
@@ -374,23 +401,28 @@ def _membership_at_ticks(matrix, targets, cluster_label, ticks, dimension):
     return {tick: frozenset(names) for tick, names in pods.items()}
 
 
-async def _deployment_membership(client, url, headers, deployments, cluster_label, ticks, observed_pods):
+async def _deployment_membership(client, url, headers, deployments, cluster_label, ticks, observed_pods, names):
     # A custom cluster dimension may itself be named "deployment" or "replicaset".
     # Only try membership sources whose own dimensions do not overwrite the cluster filter.
     cluster_key = cluster_label[0] if cluster_label else None
     queries = []
     if cluster_key not in {"owner_kind", "owner_is_controller", "owner_name", "replicaset", "deployment", "phase"}:
-        queries.append(("deployment_owner", _owner_query(deployments, cluster_label), deployments, "deployment"))
+        # kube-state-metrics tells the pods itself, under their usual names. Where a collector passes
+        # it on like the engines, they are called as those of the engines.
+        for own in dict.fromkeys((POD_LABELS, names)):
+            queries.append(
+                ("deployment_owner", _owner_query(deployments, cluster_label, own), deployments, "deployment", own)
+            )
     if cluster_key != "deployment":
-        deployment_targets = _target_query(deployments, cluster_label, dimension="deployment")
-        queries.append(("deployment_target", deployment_targets, deployments, "deployment"))
+        deployment_targets = _target_query(deployments, cluster_label, names, dimension="deployment")
+        queries.append(("deployment_target", deployment_targets, deployments, "deployment", names))
     if observed_pods:
-        pod_targets = _target_query(observed_pods, cluster_label, dimension="pod")
-        queries.append(("observed_pods", pod_targets, observed_pods, "pod"))
-    for source, query, allowed, dimension in queries:
+        pod_targets = _target_query(observed_pods, cluster_label, names, dimension="pod")
+        queries.append(("observed_pods", pod_targets, observed_pods, "pod", names))
+    for source, query, allowed, dimension, own in queries:
         matrix = await _range_matrix(client, url, headers, query, ticks)
         if matrix:
-            return source, _membership_at_ticks(matrix, allowed, cluster_label, ticks, dimension)
+            return source, _membership_at_ticks(matrix, allowed, cluster_label, ticks, dimension, own)
     return "current_pods", None
 
 
@@ -409,6 +441,7 @@ async def read_latency_history(
     allow_model_aliases_across_pods: bool = False,
     deployments: dict[str, list[str]] | None = None,
     observed_pods: dict[str, list[str]] | None = None,
+    pod_labels: tuple[str, str] = POD_LABELS,
 ) -> dict:
     """Return [epoch second, median ms] on a common grid; missing or unsuitable samples are gaps.
 
@@ -420,7 +453,7 @@ async def read_latency_history(
     engine = engine.lower()
     end = int(time.time() if now is None else now) // HISTORY_STEP_SECONDS * HISTORY_STEP_SECONDS
     ticks = range(end - HISTORY_SECONDS, end + 1, HISTORY_STEP_SECONDS)
-    selection = _select_scope(engine, namespace, pods, additional_targets, cluster_label, model_name)
+    selection = _select_scope(engine, namespace, pods, additional_targets, cluster_label, model_name, pod_labels)
     url = base_url.rstrip("/") + "/api/v1/query_range"
     headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
     source, roster = "current_pods", None
@@ -432,7 +465,7 @@ async def read_latency_history(
         try:
             async with asyncio.timeout(12):
                 source, roster = await _deployment_membership(
-                    client, url, headers, deployments, cluster_label, ticks, observed_pods,
+                    client, url, headers, deployments, cluster_label, ticks, observed_pods, pod_labels,
                 )
         except (httpx.HTTPError, KeyError, TypeError, ValueError, IndexError, OverflowError, TimeoutError):
             # A partial or invalid ownership response cannot authorize a wider selector.
@@ -461,7 +494,7 @@ async def read_latency_history(
             namespaces = defaultdict(set)
             for ns, pod in names:
                 namespaces[ns].add(pod)
-            selectors = [_scope(ns, namespaces[ns], cluster_label, model_name) for ns in sorted(namespaces)]
+            selectors = [_scope(ns, namespaces[ns], cluster_label, model_name, pod_labels) for ns in sorted(namespaces)]
             query = _query(bucket, selectors)
             # Split time, not series: combine all replica buckets for each quantile.
             chunk_steps = max(1, 2048 // len(names))
@@ -469,7 +502,7 @@ async def read_latency_history(
                 chunk = interval[offset:offset + chunk_steps]
                 matrix = await _range_matrix(client, url, headers, query, chunk)
                 points.update(_history_points(
-                    matrix, chunk, names, required_labels, allow_model_aliases_across_pods, bucket,
+                    matrix, chunk, names, required_labels, allow_model_aliases_across_pods, bucket, pod_labels,
                 ))
         return points
 
