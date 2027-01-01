@@ -2,11 +2,11 @@
 
 import { Suspense } from "react";
 import { Loader2 } from "lucide-react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 
 import { useMe, useModelSummary, useModels, type ModelSummary } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { AccessGroupBadges } from "@/components/access-group-badges";
 import { Badge } from "@/components/ui/badge";
 import { usePageTab } from "@/components/page-tabs";
@@ -23,8 +23,6 @@ import { ModelStatusBadge } from "@/components/model-status-badge";
 import { NumberStrip } from "@/components/number-strip";
 import type { ModelStatus } from "@/types";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 function num(v: unknown): number | null {
@@ -211,11 +209,12 @@ function InfoDetailTab({ litellm }: { litellm: Record<string, unknown> | null })
   return <KVTable rows={rows} />;
 }
 
+const TABS = ["info", "pricing", "performance", "accuracy"];
+
 function ModelDetailPage() {
   const t = useTranslations("modelDetail");
   const tc = useTranslations("common");
-  const back = <Link href="/models/dashboard">← {t("backToDashboard")}</Link>;
-  const [tab,setTab]=usePageTab(["info","pricing","performance","accuracy"],"info");
+  const [tab] = usePageTab(TABS, "info");
   const params = useParams();
   const raw = params.modelName;
   const modelName = Array.isArray(raw) ? raw.join("/") : (raw ?? "");
@@ -232,11 +231,9 @@ function ModelDetailPage() {
 
   if (error || !summary) {
     return (
-      <div className="space-y-4 p-6">
+      <div className="space-y-6">
+        <PageHead title={modelName} back={{ menu: "modelsDashboard" }} />
         <p className="text-sm text-muted-foreground">{t("loadError")}</p>
-        <Button asChild variant="outline" size="sm">
-          {back}
-        </Button>
       </div>
     );
   }
@@ -254,20 +251,21 @@ function ModelDetailPage() {
   const maxOut = num(get(info, "max_output_tokens"));
 
   return (
-    <div className="mx-auto min-w-0 max-w-5xl space-y-6 lg:p-6">
-      <div className="space-y-2">
-        <Button asChild variant="ghost" size="sm" className="-ml-2 h-7 text-muted-foreground">
-          {back}
-        </Button>
-        <div className="flex items-center gap-3">
-          <ModelIcon iconUrl={summary.catalog?.icon_url} provider={iconProvider} modelName={summary.model_name} size={32} />
-          <h1 className="text-2xl font-bold">{summary.catalog?.display_name || summary.model_name}</h1>
-          {summary.catalog?.status && <ModelStatusBadge status={summary.catalog.status as ModelStatus} />}
+    <div className="min-w-0 max-w-5xl space-y-6">
+      <PageHead
+        title={summary.catalog?.display_name || summary.model_name}
+        back={{ menu: "modelsDashboard" }}
+        badge={summary.catalog?.status && <ModelStatusBadge status={summary.catalog.status as ModelStatus} />}
+        tab={tab}
+        tabs={TABS.map((id) => ({ id, label: t(`tabs.${id}`), href: `?tab=${id}` }))}
+      >
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <ModelIcon iconUrl={summary.catalog?.icon_url} provider={iconProvider} modelName={summary.model_name} size={20} />
+          <span>
+            {summary.model_name}
+            {provider ? ` · ${provider}` : ""}
+          </span>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {summary.model_name}
-          {provider ? ` · ${provider}` : ""}
-        </p>
         {summary.catalog?.description && (
           <p className="text-sm text-muted-foreground">{summary.catalog.description}</p>
         )}
@@ -279,7 +277,7 @@ function ModelDetailPage() {
         )}
         <PersonalUsableChip modelName={summary.model_name} />
         {summary.input_rule && <WhoAnswers rule={summary.input_rule} />}
-      </div>
+      </PageHead>
 
       <NumberStrip
         cells={[
@@ -294,44 +292,36 @@ function ModelDetailPage() {
         ]}
       />
 
-      <Tabs value={tab} onValueChange={setTab} className="w-full">
-        <TabsList variant="line" className="w-full justify-start gap-3 overflow-x-auto rounded-none border-b sm:gap-6">
-          <TabsTrigger value="info" className="flex-none px-1">{t("tabs.info")}</TabsTrigger>
-          <TabsTrigger value="pricing" className="flex-none px-1">{t("tabs.pricing")}</TabsTrigger>
-          <TabsTrigger value="performance" className="flex-none px-1">{t("tabs.performance")}</TabsTrigger>
-          <TabsTrigger value="accuracy" className="flex-none px-1">{t("tabs.accuracy")}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="performance" className="mt-4 space-y-4">
-          {tab === "performance" && <ModelLiveLatency key={summary.model_name} modelName={summary.model_name} />}
-          <Card>
-            <CardContent className="space-y-4">
-              <h3 className="text-base font-semibold">{t("latency.benchmark")}</h3>
-              <PerfDetailTab perf={summary.performance} />
-            </CardContent>
-          </Card>
-        </TabsContent>
-        <TabsContent value="accuracy" className="mt-4">
-          <Card>
-            <CardContent className="pt-6">
-              <AccuracyDetailTab acc={summary.accuracy} />
-            </CardContent>
-          </Card>
-        </TabsContent>
-        <TabsContent value="pricing" className="mt-4">
-          <Card>
-            <CardContent className="pt-6">
-              <PricingDetailTab summary={summary} />
-            </CardContent>
-          </Card>
-        </TabsContent>
-        <TabsContent value="info" className="mt-4">
-          <Card>
-            <CardContent className="pt-6">
-              <InfoDetailTab litellm={summary.litellm_info} />
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+      {tab === "performance" && <div className="space-y-4">
+        <ModelLiveLatency key={summary.model_name} modelName={summary.model_name} />
+        <Card>
+          <CardContent className="space-y-4">
+            <h3 className="text-base font-semibold">{t("latency.benchmark")}</h3>
+            <PerfDetailTab perf={summary.performance} />
+          </CardContent>
+        </Card>
+      </div>}
+      {tab === "accuracy" && (
+        <Card>
+          <CardContent className="pt-6">
+            <AccuracyDetailTab acc={summary.accuracy} />
+          </CardContent>
+        </Card>
+      )}
+      {tab === "pricing" && (
+        <Card>
+          <CardContent className="pt-6">
+            <PricingDetailTab summary={summary} />
+          </CardContent>
+        </Card>
+      )}
+      {tab === "info" && (
+        <Card>
+          <CardContent className="pt-6">
+            <InfoDetailTab litellm={summary.litellm_info} />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

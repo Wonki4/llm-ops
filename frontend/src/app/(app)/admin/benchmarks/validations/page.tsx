@@ -12,6 +12,8 @@ import { PORTAL_CLUSTER, scopeQuery } from "@/lib/serving-scope";
 import { VALIDATIONS } from "@/lib/recipe-validation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useBenchmarkTabs } from "@/components/benchmark-navigation";
+import { PageHead } from "@/components/page-head";
 import { StateBadge } from "@/components/state-badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
@@ -19,6 +21,7 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 export default function ValidationsPage() { return <Suspense><List /></Suspense>; }
 function List() {
   const t = useTranslations("recipeValidation"), router = useRouter(), clusterName = useClusterName();
+  const tabs = useBenchmarkTabs();
   const settings = useK8sClusterSettings();
   const [scope, setScope] = useServingScope(settings.data);
   const [q, setQ] = useState(""), [status, setStatus] = useState("");
@@ -31,9 +34,10 @@ function List() {
   const query = useRecipeValidations(params, !!settings.data);
   const rows = query.data?.items ?? [];
   function order(key: string) { setDirection(sort === key && direction === "desc" ? "asc" : "desc"); setSort(key); setOffset(0); }
-  return <div className="space-y-5">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold">{t("title")}</h1><p className="mt-1 text-muted-foreground">{t("subtitle")}</p></div>
-      <Button asChild><Link href={`${VALIDATIONS}/new${scopeQuery(scope)}`}><Plus />{t("new")}</Link></Button></header>
+  return <div className="space-y-6">
+    <PageHead menu="adminBenchmarks" tabs={tabs} tab="validations"
+      actions={<Button asChild><Link href={`${VALIDATIONS}/new${scopeQuery(scope)}`}><Plus />{t("new")}</Link></Button>} />
+    <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
     <div className="flex flex-wrap items-center gap-3">
       <ServingScopeFilter scope={scope} onChange={v => { setScope(v); setOffset(0); }} items={rows} settings={settings.data} />
       <Input aria-label={t("search")} placeholder={t("search")} className="max-w-64" value={q} onChange={e => { setQ(e.target.value); setOffset(0); }} />

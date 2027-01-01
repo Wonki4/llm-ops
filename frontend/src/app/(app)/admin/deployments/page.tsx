@@ -20,7 +20,8 @@ import { AdminDeployFromRecipeButton } from "@/components/deploy-from-recipe-dia
 import { DeploymentStatusBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { LiveChangedBadge } from "@/components/deployment-live-changes";
-import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
+import { PageHead } from "@/components/page-head";
+import { useServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { ServingRoleView, TeamServingHome } from "@/components/team-serving";
 import { RowArrow } from "@/components/row-arrow";
 import { Button } from "@/components/ui/button";
@@ -112,6 +113,7 @@ function DeploymentsList() {
   const ts = useTranslations("serving");
   const settings = useK8sClusterSettings();
   const [scope, setScope] = useServingScope(settings.data);
+  const tabs = useServingDeployTabs(scope);
   const clusterName = useClusterName();
   const { data: deployments, isLoading, error: deploymentsError } = useModelDeployments();
   // The release name is not on the deployment row; the release list is a database read.
@@ -147,16 +149,10 @@ function DeploymentsList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><Server className="size-5" />{t("pageTitle")}</h1>
-          <p className="text-muted-foreground mt-1">{t("pageDescription")}</p>
-        </div>
-        <AdminDeployFromRecipeButton scope={scope} />
-      </div>
+      <PageHead menu="adminDeployments" tabs={tabs} tab="deployments" actions={<AdminDeployFromRecipeButton scope={scope} />} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <ServingDeployTabs scope={scope} />
+        <p className="text-sm text-muted-foreground">{t("pageDescription")}</p>
         <ServingScopeFilter scope={scope} onChange={setScope} items={scopeItems} settings={settings.data} />
       </div>
 

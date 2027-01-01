@@ -10,6 +10,7 @@ import { useServingRecipes, useDeleteServingRecipe } from "@/hooks/use-api";
 import type { ServingRecipe } from "@/types";
 import { groupRecipes } from "@/lib/recipe-groups";
 import { shortImage } from "@/lib/short-text";
+import { PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { RecipeModelNavigation } from "@/components/recipe-model-navigation";
 import { Badge } from "@/components/ui/badge";
@@ -47,13 +48,8 @@ function RecipeLibrary() {
   }
 
   return <div className="space-y-6">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="mt-1 text-muted-foreground">{t("subtitle")}</p>
-      </div>
-      <Button asChild><Link href="/admin/recipes/new"><Plus />{t("newRecipe")}</Link></Button>
-    </header>
+    <PageHead menu="adminRecipes" description={t("subtitle")}
+      actions={<Button asChild><Link href="/admin/recipes/new"><Plus />{t("newRecipe")}</Link></Button>} />
     {validationIds.size > 0 && <div className="flex items-center justify-between rounded-md border bg-muted/20 p-3"><span className="text-sm">{tv("selectedCount", { count: validationIds.size })}</span><Button asChild><Link href={`/admin/benchmarks/validations/new?recipes=${[...validationIds].join(",")}`}>{tv("validateSelected")}</Link></Button></div>}
     {query.isPending ? <div className="h-32 animate-pulse rounded-lg bg-muted" />
       : query.isError ? <p role="alert" className="text-destructive">{query.error.message}</p>

@@ -315,7 +315,6 @@
     "removeScope": "{cluster} / {ns} 회수",
     "saveTeam": "팀 권한 저장",
     "events": "최근 배포 이벤트",
-    "title": "서빙 배포",
     "scope": "클러스터 / 네임스페이스",
     "portal": "포털 기본",
     "team": "팀",
@@ -550,6 +549,7 @@
     "delete": "삭제",
     "edit": "수정",
     "unknownError": "알 수 없는 오류",
+    "loadFailed": "불러오지 못했습니다",
     "language": "언어",
     "confirm": "확인",
     "add": "추가",
@@ -571,7 +571,6 @@
     "rpmLong": "RPM (분당 요청)"
   },
   "guide": {
-    "title": "시작 가이드",
     "subtitle": "팀 합류부터 사용액 확인까지 — 첫 호출에 필요한 모든 것.",
     "stepLabel": "{n}단계",
     "step1Title": "팀 합류 & API 키 발급",
@@ -643,7 +642,6 @@
     "system": "시스템"
   },
   "teams": {
-    "title": "내 팀",
     "subtitle": "소속된 팀 목록을 확인하세요",
     "loadError": "팀 목록을 불러오는 중 오류가 발생했습니다",
     "empty": "소속된 팀이 없습니다.",
@@ -680,7 +678,6 @@
     "copyError": "키 복사 실패",
     "successTitle": "API 키가 생성되었습니다",
     "successDescription": "내 전체키 탭에서 언제든지 키를 확인하고 복사할 수 있습니다.",
-    "back": "돌아가기",
     "createTitle": "API 키 생성",
     "createSubtitle": "팀에 새로운 API 키를 생성합니다.",
     "formTitle": "키 설정",
@@ -718,7 +715,6 @@
     "personalLimitsHint": "내 개인 키를 모두 합쳐서 적용됩니다. 팀 키는 세지 않습니다."
   },
   "personal": {
-    "title": "개인",
     "subtitle": "팀에 속하지 않은 내 개인 키의 예산과 사용량입니다.",
     "loadError": "개인 정보를 불러오는 중 오류가 발생했습니다:",
     "noAccess": "개인 키 권한이 없습니다. 관리자에게 모델 권한을 요청하세요.",
@@ -764,7 +760,6 @@
     "usageError": "사용량을 불러오지 못했습니다."
   },
   "requests": {
-    "title": "내 요청",
     "subtitle": "내가 보낸 팀 가입 및 예산 변경 요청 현황입니다",
     "loadError": "요청 목록을 불러오는 중 오류가 발생했습니다.",
     "searchPlaceholder": "팀명 검색...",
@@ -795,7 +790,6 @@
     "budgetDurationPermanent": "영구"
   },
   "adminRequests": {
-    "title": "요청 관리",
     "subtitle": "팀 가입 및 예산 변경 요청을 검토하세요",
     "loadError": "요청 목록을 불러오는 중 오류가 발생했습니다.",
     "searchPlaceholder": "요청자 / 팀명 검색...",
@@ -858,7 +852,6 @@
     "typePersonal": "개인 예산"
   },
   "modelsCalendar": {
-    "title": "모델 캘린더",
     "description": "모델의 상태 전환 예정일을 확인합니다",
     "today": "오늘",
     "allStatuses": "전체 상태",
@@ -915,7 +908,6 @@
     }
   },
   "modelsDashboard": {
-    "title": "모델 대시보드",
     "description": "전체 모델 현황을 한눈에 확인합니다",
     "unregistered": "미등록",
     "noModels": "등록된 모델이 없습니다",
@@ -1226,7 +1218,6 @@
       "empty": "변경 이력이 없습니다."
     },
     "personalUsable": "내 개인 키로 사용 가능",
-    "backToDashboard": "모델 대시보드",
     "loadError": "모델 정보를 불러오지 못했습니다.",
     "measuredAt": "측정 {time}",
     "tabs": {
@@ -1338,7 +1329,6 @@
     "deprecated": "지원 종료"
   },
   "budgets": {
-    "pageTitle": "예산 관리",
     "pageDescription": "LiteLLM 예산을 조회하고 연결된 멤버십/키/조직을 확인합니다",
     "totalBudgets": "전체 예산",
     "orphanBudgets": "미연결 예산",
@@ -1387,7 +1377,6 @@
     "colBudgetId": "예산 ID"
   },
   "adminUsage": {
-    "pageTitle": "사용량",
     "pageDescription": "일별 사용량을 사용자 → 키 → 모델 그룹 순으로 집계합니다. 삭제된 키의 사용량도 포함됩니다.",
     "searchPlaceholder": "사용자, 이메일로 검색...",
     "teamAll": "전체 팀",
@@ -1468,7 +1457,6 @@
     "routingPreview": "클러스터 경로 미리보기",
     "modelManagementHint": "LiteLLM 등록, 호출명, API 주소는 모델 관리에서 다룹니다.",
     "modelManagementLink": "모델 관리에서 연결 보기",
-    "pageTitle": "배포",
     "pageDescription": "포털이 Kubernetes에 띄워 관리하는 모델 서버입니다.",
     "listTitle": "배포 목록",
     "listHint": "상태가 정상인 배포만 벤치마크하거나 llm-d 라우터 뒤에 둘 수 있습니다.",
@@ -1480,7 +1468,6 @@
     "colGpu": "GPU",
     "colNamespace": "네임스페이스",
     "colImage": "이미지",
-    "backToList": "배포",
     "notFound": "배포를 찾을 수 없습니다.",
     "deleteButton": "삭제",
     "deleteTitle": "“{name}” 배포를 삭제할까요?",
@@ -1620,7 +1607,6 @@
     "liveChangesReapplyBlocked": "클러스터에서 직접 수정한 값이 있어 다시 적용할 수 없습니다. 배포 상세에서 가져오거나 되돌려 주세요."
   },
   "adminUsers": {
-    "pageTitle": "사용자 관리",
     "pageDescription": "포털에 등록된 전체 사용자를 사번 기준으로 조회합니다.",
     "searchPlaceholder": "사번, 이메일, 이름 검색...",
     "roleAll": "전체 역할",
@@ -1642,7 +1628,6 @@
     "perPage": "{size}개씩",
     "prev": "이전",
     "next": "다음",
-    "backToUsers": "사용자 목록",
     "userLoadError": "사용자를 불러올 수 없습니다.",
     "noName": "이름 없음",
     "statTotalUsage": "총 사용액",
@@ -1860,7 +1845,6 @@
     "personalKeysOff": "꺼짐"
   },
   "announcements": {
-    "title": "공지사항",
     "subtitle": "포털 업데이트, 정책 변경 등 중요한 소식을 확인하세요.",
     "create": "작성",
     "empty": "등록된 공지사항이 없습니다.",
@@ -1887,7 +1871,6 @@
     "previewPlaceholder": "왼쪽에 내용을 입력하면 여기에 미리보기가 표시됩니다."
   },
   "teamsDiscover": {
-    "title": "팀 탐색",
     "subtitle": "가입 가능한 팀을 찾아보세요",
     "searchPlaceholder": "팀 이름으로 검색...",
     "filterAll": "전체",
@@ -1911,9 +1894,6 @@
     "dialogSubmit": "요청 보내기"
   },
   "teamDetail": {
-    "backToMyTeams": "내 팀으로 돌아가기",
-    "backToMyTeams2": "내 팀",
-    "loadError": "팀 정보를 불러오는 중 오류가 발생했습니다:",
     "roleAdmin": "관리자",
     "roleMember": "팀원",
     "tabOverview": "개요",
@@ -2213,9 +2193,7 @@
         "legacy": "이 스택에는 아직 릴리스가 없습니다. 차트 {chart}, EPP {epp}로 돌고 있습니다. 옮기고 싶을 때만 릴리스를 고르세요. 고르지 않고 저장하면 아무것도 바뀌지 않습니다."
       }
     },
-    "title": "llm-d 스택",
     "description": "ArgoCD로 배포되는 prefix-cache-aware 서빙 스택.",
-    "backToList": "스택 목록으로",
     "pageTitle": "새 llm-d 스택",
     "pageDescription": "실행 중인 모델 앞에 Envoy + EPP 독립형 라우터(llm-d)를 ArgoCD로 배포합니다.",
     "create": "스택 생성",
@@ -2350,7 +2328,6 @@
     "raw": "실행 조건과 원본 결과"
   },
   "adminBenchmarks": {
-    "pageTitle": "벤치마크",
     "pageDescription": "모델별로 측정 조건과 결과를 모아 확인합니다.",
     "runBenchmark": "벤치마크 실행",
     "compareSelected": "비교 ({count})",
@@ -2372,7 +2349,6 @@
     "colDuration": "소요 시간",
     "colCreatedBy": "실행자",
     "colCreatedAt": "생성 시각",
-    "backToList": "목록으로",
     "overview": "개요",
     "createdBy": "실행자",
     "createdAt": "생성 시각",
@@ -2454,7 +2430,6 @@
   "benchmarkForm": {
     "pageTitle": "벤치마크 실행",
     "pageDescription": "API URL과 필요한 키를 입력하고 부하 조건에 따라 측정합니다.",
-    "backToList": "목록으로",
     "labelLabel": "라벨",
     "labelPlaceholder": "예: baseline-h100",
     "noteLabel": "메모",
@@ -2618,7 +2593,6 @@
   "benchmarkCompare": {
     "pageTitle": "벤치마크 비교",
     "pageDescription": "{count}개 실행을 나란히 비교합니다. 각 row에서 최고/최저 값이 강조됩니다.",
-    "backToList": "목록으로",
     "needAtLeastTwo": "비교하려면 목록에서 최소 두 개를 선택하세요.",
     "mixedKindsWarning": "선택된 실행에 성능과 정확도가 섞여있어 공통 항목(파라미터, 타임스탬프)만 비교됩니다.",
     "runs": "실행 목록",
@@ -2657,7 +2631,6 @@
     "unassignedModel": "모델 미지정",
     "recipeCount": "레시피 {count}개",
     "addForModel": "이 모델에 레시피 추가",
-    "title": "서빙 레시피",
     "subtitle": "재사용 가능한 vLLM / SGLang 서빙 설정",
     "newRecipe": "새 레시피",
     "empty": "레시피가 없습니다",
@@ -2708,7 +2681,6 @@
     "deployHold_checking": "배포할 내용을 확인하고 있습니다.",
     "deployError": "배포 생성에 실패했습니다",
     "deploySuccess": "배포가 생성되었습니다",
-    "backToList": "레시피 목록으로",
     "createDescription": "레시피 목록에서 바로 배포할 수 있는 vLLM 또는 SGLang 서빙 설정을 정의합니다.",
     "sectionBasic": "기본 정보",
     "sectionResources": "리소스",
@@ -3065,7 +3037,6 @@
     "deployment": "포털 배포",
     "upstream": "LiteLLM 대상 모델",
     "title": "라우팅 그래프",
-    "back": "서빙 개요",
     "group": "모델 호출명",
     "empty": "표시할 모델이 없습니다.",
     "refresh": "새로고침",
@@ -3259,7 +3230,6 @@
     "warn_pvc_read_only": "ReadOnlyMany PVC를 읽기/쓰기로 마운트합니다. 이 마운트를 읽기 전용으로 바꾸세요: {claim}"
   },
   "accessGroups": {
-    "pageTitle": "모델 접근 그룹",
     "pageDescription": "모델을 그룹으로 묶고 팀과 개인 사용자에게 호출 권한을 할당합니다. 팀·사용자 상세에서 편집한 권한도 이 화면에 함께 표시됩니다.",
     "newGroup": "새 그룹",
     "noGroups": "모델 접근 그룹이 없습니다.",
@@ -3502,7 +3472,6 @@
     "analysisPending": "아직 제출된 설명이 없습니다. MCP에서 시도 진단을 조회하고 설명·수정안을 기록할 수 있습니다.",
     "eventsLogs": "이벤트 · 직전 로그",
     "onlyAwaiting": "관리자 입력 대기 상태에서 후보를 추가할 수 있습니다.",
-    "backToJob": "검증 작업으로 돌아가기",
     "correctionHint": "변경 내용은 새 후보 스냅샷으로 저장합니다. 공용 레시피 변경은 기존 레시피 편집 화면에서 별도로 저장하세요.",
     "original": "원본 설정",
     "newCandidate": "새 후보 설정",
@@ -3589,7 +3558,6 @@
   },
   "portalNavigation": {
     "adminOnly": "포털 관리자만 사용할 수 있습니다.",
-    "infrastructure": "클러스터 관리",
     "clusters": "클러스터·ArgoCD",
     "storages": "스토리지",
     "gpu": "GPU 프로필",
@@ -3637,7 +3605,6 @@
     "deploymentRegisterShared": "이 이름을 쓰는 연결이 {count}개 있습니다. 등록하면 요청을 나눠 받습니다.",
     "deploymentRegisterGroups": "이전에 등록했을 때의 접근 그룹 {groups}에 다시 들어갑니다.",
     "deploymentRegisterWaits": "지금은 등록할 수 없습니다. {reason} 배포가 정상이 되면 등록됩니다.",
-    "title": "모델 등록·카탈로그",
     "model": "호출명",
     "total": "전체 모델",
     "shown": "총 {total, number}개 중 {from, number}–{to, number}",
@@ -3708,7 +3675,6 @@
     "viaAll": "모든 모델"
   },
   "portalTeams": {
-    "title": "팀",
     "team": "팀",
     "members": "팀원",
     "models": "모델 호출 권한",
@@ -3742,11 +3708,9 @@
     "users": "할당된 사용자"
   },
   "portalPolicies": {
-    "title": "기본 할당 정책",
     "teams": "신규 사용자·팀 정책",
     "keys": "API 키 기본값",
     "limits": "예산·한도",
-    "finance": "예산·사용량",
     "budget": "LiteLLM 예산",
     "usage": "사용량"
   },
@@ -3787,7 +3751,6 @@
     "deleteDefaultHint": "기본 프리셋을 삭제하려면 다른 프리셋을 기본으로 지정하세요.",
     "save": "저장",
     "accuracyHistory": "정확도 평가는 기존 결과만 조회할 수 있습니다.",
-    "back": "결과로 돌아가기",
     "workload": "입력 프리셋·측정 조건",
     "mode": "실행 방식",
     "mode_clone": "격리된 복제 서빙",
@@ -4368,8 +4331,6 @@
     "chartLabel": "{rate}, 시간마다 가장 바빴던 1분"
   },
   "modelBoard": {
-    "title": "모델 현황판",
-    "back": "모델 등록·카탈로그",
     "tab": {
       "board": "현황판",
       "routes": "연결 경로"

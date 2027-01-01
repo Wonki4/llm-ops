@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { useDebounced } from "@/hooks/use-debounced";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, FileCode2, Loader2, ScrollText } from "lucide-react";
+import { FileCode2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
@@ -81,25 +81,6 @@ function withListedArgs(input: ServingRecipeInput): ServingRecipeInput {
 function withPdDefaults(pool: PdRoleOverride, role: PdRole, pd: PdConfig): PdRoleOverride {
   const out = pool.pd_extras ? pool : { ...pool, pd_extras: defaultPdExtras(role, pd) };
   return role === "decode" && !out.sidecar ? { ...out, sidecar: defaultSidecar() } : out;
-}
-
-/** Page chrome shared by the create and edit routes. */
-export function RecipePageHeader({ title, description, backHref = RECIPES_HREF, badge }: {
-  title: string; description?: string; backHref?: string; badge?: React.ReactNode;
-}) {
-  const t = useTranslations("servingRecipes");
-  return (
-    <div>
-      <Link href={backHref} className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-        <ArrowLeft className="size-3.5" />{t("backToList")}
-      </Link>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h1 className="text-2xl font-bold flex items-center gap-2"><ScrollText className="size-5" />{title}</h1>
-        {badge}
-      </div>
-      {description && <p className="text-muted-foreground mt-1">{description}</p>}
-    </div>
-  );
 }
 
 /**

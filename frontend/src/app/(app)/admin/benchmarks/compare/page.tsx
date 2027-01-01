@@ -3,12 +3,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { useBenchmarkBulk } from "@/hooks/use-api";
 import { minute } from "@/lib/format";
 import type { BenchmarkRun, ServingSnapshot } from "@/types";
+import { PageHead } from "@/components/page-head";
 import { BenchmarkStatusBadge } from "@/components/state-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -59,16 +60,7 @@ function CompareInner() {
 
   if (ids.length < 2) {
     return (
-      <div className="space-y-4">
-        <Link
-          href="/admin/benchmarks"
-          className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-        >
-          <ArrowLeft className="size-3.5" />
-          {t("backToList")}
-        </Link>
-        <p className="text-sm text-muted-foreground">{t("needAtLeastTwo")}</p>
-      </div>
+      <PageHead title={t("pageTitle")} back={{ menu: "adminBenchmarks" }} description={t("needAtLeastTwo")} />
     );
   }
 
@@ -122,19 +114,7 @@ function CompareInner() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          href="/admin/benchmarks"
-          className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-        >
-          <ArrowLeft className="size-3.5" />
-          {t("backToList")}
-        </Link>
-        <h1 className="text-2xl font-bold mt-2">{t("pageTitle")}</h1>
-        <p className="text-muted-foreground mt-1">
-          {t("pageDescription", { count: ordered.length })}
-        </p>
-      </div>
+      <PageHead title={t("pageTitle")} back={{ menu: "adminBenchmarks" }} description={t("pageDescription", { count: ordered.length })} />
 
       {caches.length > 0 && <div className="grid gap-4 xl:grid-cols-2">{caches.map(run =>
         <section key={run.id} className="space-y-2"><Link className="font-medium hover:underline" href={`/admin/benchmarks/${run.id}`}>{run.label || run.model_name}</Link><CacheResults run={run}/></section>

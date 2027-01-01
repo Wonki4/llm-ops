@@ -1,14 +1,14 @@
 "use client";
 import { Suspense, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Loader2, Play } from "lucide-react";
+import { Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useCreateBenchmark, useK8sClusters, useBenchmark, useBenchmarkPresetSettings } from "@/hooks/use-api";
 import type { BenchmarkRun, BenchmarkPresetSettings, CreateBenchmarkRequest } from "@/types";
 import { apiFetch } from "@/lib/api";
 import { DEFAULT_PERF_PARAMS, applyPreset, restoreWorkload, endpointWorkloadParams, requestCount, matchedPresetKey } from "@/lib/benchmark-workload";
+import { PageError, PageHead } from "@/components/page-head";
 import { PerfWorkloadFields, RequestRateField } from "@/components/benchmark-workload-fields";
 import { BenchmarkPresetManager } from "@/components/benchmark-preset-manager";
 import { Button } from "@/components/ui/button";
@@ -20,10 +20,10 @@ import { FormSelect, FormSelectItem } from "@/components/ui/form-select";
 export default function NewBenchmarkPage() { return <Suspense><Load /></Suspense>; }
 function Load() {
   const params = useSearchParams(), source = useBenchmark(params.get("from") ?? ""), presets = useBenchmarkPresetSettings();
-  const t = useTranslations("benchmarkSimple");
-  if (presets.error || (params.has("from") && source.error)) return <p role="alert">{presets.error?.message ?? source.error?.message}</p>;
+  const t = useTranslations("benchmarkSimple"), tf = useTranslations("benchmarkForm");
+  if (presets.error || (params.has("from") && source.error)) return <PageError title={tf("pageTitle")} back={{ menu: "adminBenchmarks" }} message={presets.error?.message ?? source.error?.message} />;
   if (!presets.data || (params.has("from") && source.isPending)) return <Loader2 className="animate-spin" />;
-  if (source.data?.kind === "accuracy") return <p>{t("accuracyHistory")} <Link className="underline" href={`/admin/benchmarks/${source.data.id}`}>{t("back")}</Link></p>;
+  if (source.data?.kind === "accuracy") return <PageHead title={tf("pageTitle")} back={{ title: source.data.model_name, href: `/admin/benchmarks/${source.data.id}` }} description={t("accuracyHistory")} />;
   return <RunForm key={source.data?.id ?? "new"} presets={presets.data} source={source.data} initialCluster={params.get("cluster") ?? ""} initialNamespace={params.get("ns") ?? ""} />;
 }
 function RunForm({ presets, source, initialCluster, initialNamespace }: { presets: BenchmarkPresetSettings; source?: BenchmarkRun; initialCluster: string; initialNamespace: string }) {
@@ -77,9 +77,8 @@ function RunForm({ presets, source, initialCluster, initialNamespace }: { preset
     try { const run = await create.mutateAsync(requestBody(selected)); router.push(`/admin/benchmarks/${run.id}`); }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   }
-  return <div className="mx-auto max-w-4xl space-y-5">
-    <Link href="/admin/benchmarks" className="inline-flex items-center gap-1 text-sm text-muted-foreground"><ArrowLeft className="size-4" />{t("backToList")}</Link>
-    <div className="flex items-center justify-between gap-4"><h1 className="text-2xl font-bold">{t("pageTitle")}</h1><BenchmarkPresetManager /></div>
+  return <div className="max-w-4xl space-y-6">
+    <PageHead title={t("pageTitle")} back={{ menu: "adminBenchmarks" }} actions={<BenchmarkPresetManager />} />
     <form className="space-y-4" onSubmit={submit}>
       <Card><CardHeader><CardTitle className="text-base">1. {t("target")}</CardTitle></CardHeader><CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">{s("endpointHint")}</p>

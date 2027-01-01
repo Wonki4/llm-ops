@@ -1,4 +1,5 @@
 "use client";
+import { PageError, PageHead } from "@/components/page-head";
 import { KVObservations } from "@/components/kv-observations";
 import { Fragment, use, useState } from "react";
 import Link from "next/link";
@@ -25,7 +26,7 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [diagnostic, setDiagnostic] = useState<{ candidate: ValidationCandidate; attempt: ValidationAttempt } | null>(null);
   const [sort, setSort] = useState("position"), [ascending, setAscending] = useState(true);
-  if (query.error) return <p role="alert">{query.error.message}</p>;
+  if (query.error) return <PageError back={{ menu: "adminBenchmarks", href: VALIDATIONS }} message={query.error.message} />;
   if (!query.data) return <Loader2 className="animate-spin" />;
   const job = query.data, active = job.candidates.flatMap(c => c.attempts.map(a => ({ c, a }))).find(({ a }) => !a.finished_at);
   const last = (c: ValidationCandidate) => c.attempts.at(-1);
@@ -48,10 +49,10 @@ export default function ValidationDetail({ params }: { params: Promise<{ id: str
   const limitKey = active && ({ preflight: "assets", applying: "scheduling", scheduling: "scheduling", starting: "startup", smoke: "measurement", measuring: "measurement", publishing: "measurement" } as const)[active.a.status as "preflight"];
   const stageSeconds = active ? Math.max(0, Math.round((currentTime.getTime() - new Date(active.a.stage_started_at).getTime()) / 1000)) : 0;
   const winner = job.candidates.find(c => c.id === job.selected_candidate_id), final = winner?.attempts.find(a => a.state.publication);
-  return <div className="space-y-5">
-    <Link href={`${VALIDATIONS}${scopeQuery({ cluster: clusterKey(job.cluster_id), ns: job.namespace })}`} className="text-sm text-muted-foreground hover:underline">← {t("title")}</Link>
-    <header className="flex items-start justify-between gap-3"><div><h1 className="text-2xl font-bold">{job.name}</h1><p className="mt-1 text-muted-foreground">{job.model_name} · {clusterName(job.cluster_id)} / {job.namespace}</p></div>
-      {!validationTerminal(job.status) && <Button variant="outline" disabled={cancel.isPending || job.status === "cancelling"} onClick={() => cancel.mutate({}, { onError: e => toast.error(e.message) })}>{t("cancel")}</Button>}</header>
+  return <div className="space-y-6">
+    <PageHead title={job.name} description={`${job.model_name} · ${clusterName(job.cluster_id)} / ${job.namespace}`}
+      back={{ menu: "adminBenchmarks", href: `${VALIDATIONS}${scopeQuery({ cluster: clusterKey(job.cluster_id), ns: job.namespace })}` }}
+      actions={!validationTerminal(job.status) && <Button variant="outline" disabled={cancel.isPending || job.status === "cancelling"} onClick={() => cancel.mutate({}, { onError: e => toast.error(e.message) })}>{t("cancel")}</Button>} />
     <section className="rounded-lg border bg-card p-5" aria-live="polite"><dl className="grid gap-5 sm:grid-cols-4">
       <div><dt className="text-xs text-muted-foreground">{t("stage")}</dt><dd className="mt-1 font-semibold">{displayStatus(job.phase)}</dd></div>
       <div><dt className="text-xs text-muted-foreground">{t("activeCandidate")}</dt><dd className="mt-1">{active?.c.name ?? "-"}</dd></div>

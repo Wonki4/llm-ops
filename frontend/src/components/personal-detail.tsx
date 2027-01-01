@@ -14,6 +14,7 @@ import { countModels, usableFirst } from "@/lib/model-rows";
 import { expandPersonalScope } from "@/lib/personal-access";
 import { personalBudget, personalKeys, spendWindow, sumSpend, type SpendWindow } from "@/lib/personal-usage";
 import { useLocaleTag } from "@/lib/locale";
+import { PageHead } from "@/components/page-head";
 import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
 import { KeyLimitsHint, KeyLimitsRow, MyBudgets, MyRateLimits, useKeyLimits } from "@/components/my-limits";
 import { KeyUsageTable } from "@/components/key-usage-breakdown";
@@ -23,9 +24,7 @@ import { UsageRangeFilter, UsageTotals, useUsageRange } from "@/components/usage
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ApiKey, User } from "@/types";
 
 const TABS = ["overview", "keys", "models", "usage"] as const;
@@ -333,21 +332,12 @@ export default function PersonalDetail() {
   const me = useMe();
   const myKeys = useMyKeys();
 
-  const header = (
-    <div>
-      <div className="flex items-center gap-2">
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <Badge variant="outline">Beta</Badge>
-      </div>
-      <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
-    </div>
-  );
+  const head = { badge: <Badge variant="outline">Beta</Badge>, description: t("subtitle") };
 
   if (me.isLoading || myKeys.isLoading) {
     return (
       <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-muted" />
-        <div className="h-4 w-32 animate-pulse rounded bg-muted" />
+        <PageHead menu="myPersonal" {...head} />
         <div className="h-64 w-full animate-pulse rounded-xl bg-muted" />
       </div>
     );
@@ -357,7 +347,7 @@ export default function PersonalDetail() {
     const error = me.error ?? myKeys.error;
     return (
       <div className="space-y-6">
-        {header}
+        <PageHead menu="myPersonal" {...head} />
         <div className="flex flex-col items-center gap-4 rounded-xl border border-destructive/20 bg-destructive/5 p-8">
           <AlertCircle className="size-10 text-destructive" />
           <p className="text-sm text-destructive">
@@ -386,7 +376,7 @@ export default function PersonalDetail() {
   if (!granted && keys.length === 0) {
     return (
       <div className="space-y-6">
-        {header}
+        <PageHead menu="myPersonal" {...head} />
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-12" data-testid="personal-no-access">
           <Key className="size-10 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{t("noAccess")}</p>
@@ -397,28 +387,16 @@ export default function PersonalDetail() {
 
   return (
     <div className="space-y-6">
-      {header}
-      <Separator />
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="h-auto! max-w-full flex-wrap">
-          <TabsTrigger value="overview">{t("tabOverview")}</TabsTrigger>
-          <TabsTrigger value="keys">{t("tabKeys")}</TabsTrigger>
-          <TabsTrigger value="models">{t("tabModels")}</TabsTrigger>
-          <TabsTrigger value="usage">{t("tabUsage")}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="overview" className="mt-6">
-          <OverviewTab me={me.data} keys={keys} onShowModels={() => setActiveTab("models")} />
-        </TabsContent>
-        <TabsContent value="keys" className="mt-6">
-          <KeysTab keys={keys} canCreate={!!me.data.personal_keys_enabled} />
-        </TabsContent>
-        <TabsContent value="models" className="mt-6">
-          <ModelsTab me={me.data} />
-        </TabsContent>
-        <TabsContent value="usage" className="mt-6">
-          <UsageTab />
-        </TabsContent>
-      </Tabs>
+      <PageHead menu="myPersonal" {...head} tab={activeTab} tabs={[
+        { id: "overview", label: t("tabOverview"), href: "?tab=overview" },
+        { id: "keys", label: t("tabKeys"), href: "?tab=keys" },
+        { id: "models", label: t("tabModels"), href: "?tab=models" },
+        { id: "usage", label: t("tabUsage"), href: "?tab=usage" },
+      ]} />
+      {activeTab === "overview" && <OverviewTab me={me.data} keys={keys} onShowModels={() => setActiveTab("models")} />}
+      {activeTab === "keys" && <KeysTab keys={keys} canCreate={!!me.data.personal_keys_enabled} />}
+      {activeTab === "models" && <ModelsTab me={me.data} />}
+      {activeTab === "usage" && <UsageTab />}
     </div>
   );
 }

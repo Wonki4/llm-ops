@@ -13,12 +13,12 @@ import {
   useMe,
   useBulkReview,
 } from "@/hooks/use-api";
+import { PageError, PageHead } from "@/components/page-head";
 import { Button } from "@/components/ui/button";
 import { RequestStatusBadge } from "@/components/personal-budget-request";
 import { StateBadge } from "@/components/state-badge";
 import { Badge } from "@/components/ui/badge";
 import { SearchInput } from "@/components/search-input";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -171,7 +171,6 @@ function AdminRequestsPage() {
   // Typing replaces the address, a choice can be taken back.
   function change(updates:Record<string,string>,replace=false){const url=new URL(window.location.href);Object.entries(updates).forEach(([k,v])=>url.searchParams.set(k,v));window.history[replace?"replaceState":"pushState"](null,"",url);}
   const setStatusTab=(status:string)=>change({status,page:"1"});
-  const setTypeTab=(type:string)=>change({type,page:"1"});
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogAction, setDialogAction] = useState<"approve" | "reject">(
     "approve",
@@ -331,28 +330,24 @@ function AdminRequestsPage() {
     budget: t("typeBudget"),
   };
 
-  const header = (
-    <div>
-      <h1 className="text-2xl font-bold">{t("title")}</h1>
-      <p className="text-muted-foreground mt-1">
-        {t("subtitle")}
-      </p>
-    </div>
+  const typeHref = (type: string) => {
+    const query = new URLSearchParams(params.toString());
+    query.set("type", type);
+    query.set("page", "1");
+    return `?${query}`;
+  };
+  const head = (
+    <PageHead menu="adminRequests" description={t("subtitle")} tab={typeTab} tabs={[
+      { id: "join", label: <>{t("typeJoin")}<Waiting count={waiting("join")} /></>, href: typeHref("join") },
+      { id: "budget", label: <>{t("typeBudget")}<Waiting count={waiting("budget")} /></>, href: typeHref("budget") },
+      ...(isSuperUser ? [{ id: "personal", label: <>{t("typePersonal")}<PersonalWaiting /></>, href: typeHref("personal") }] : []),
+    ]} />
   );
-  const typeTabs = (
-    <Tabs value={typeTab} onValueChange={setTypeTab}>
-      <TabsList>
-        <TabsTrigger value="join">{t("typeJoin")}<Waiting count={waiting("join")} /></TabsTrigger>
-        <TabsTrigger value="budget">{t("typeBudget")}<Waiting count={waiting("budget")} /></TabsTrigger>
-        {isSuperUser && <TabsTrigger value="personal">{t("typePersonal")}<PersonalWaiting /></TabsTrigger>}
-      </TabsList>
-    </Tabs>
-  );
-  if (typeTab === "personal") return <div className="space-y-6">{header}<PersonalBudgetRequests tabs={typeTabs} /></div>;
+  if (typeTab === "personal") return <div className="space-y-6">{head}<PersonalBudgetRequests /></div>;
 
   return (
     <div className="space-y-6">
-      {header}
+      {head}
 
       {/* Error state */}
       {isError && (
@@ -373,9 +368,8 @@ function AdminRequestsPage() {
             className="pl-8 h-9"
           />
         </div>
-        {typeTabs}
-        {(searchQuery || typeTab !== "join") && (
-          <Button variant="ghost" size="sm" onClick={() => change({ q: "", type: "join", page: "1" })}>
+        {searchQuery && (
+          <Button variant="ghost" size="sm" onClick={() => change({ q: "", page: "1" })}>
             <X className="size-3.5 mr-1" />
             {t("clearSearch")}
           </Button>
@@ -884,4 +878,4 @@ function AdminRequestsPage() {
   );
 }
 
-export default function Page(){const me=useMe();const t=useTranslations("portalNavigation");if(me.isPending)return <p aria-busy="true">…</p>;if(me.data?.role!=="super_user"&&me.data?.role!=="team_admin")return <p role="alert">{t("adminOnly")}</p>;return <Suspense><AdminRequestsPage /></Suspense>;}
+export default function Page(){const me=useMe();const t=useTranslations("portalNavigation");if(me.isPending)return <p aria-busy="true">…</p>;if(me.data?.role!=="super_user"&&me.data?.role!=="team_admin")return <PageError menu="adminRequests" message={t("adminOnly")} />;return <Suspense><AdminRequestsPage /></Suspense>;}

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { DeleteKeyButton } from "@/components/key-actions";
 import { ModelDemandPanel } from "@/components/model-demand";
@@ -37,7 +38,6 @@ import { ModelStatusBadge } from "@/components/model-status-badge";
 import { Badge, BadgeButton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -57,7 +57,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { RowArrow } from "@/components/row-arrow";
-import { Separator } from "@/components/ui/separator";
 import {
   ArrowLeft,
   ArrowRight,
@@ -1627,6 +1626,11 @@ export function MembersTab({ teamId, teamName }: { teamId: string; teamName: str
   );
 }
 
+const TAB_NAMES: Record<string, string> = {
+  overview: "tabOverview", keys: "tabMyKeys", models: "tabModels", deployments: "tabDeployments",
+  usage: "tabUsage", members: "tabMembers", settings: "tabSettings",
+};
+
 export default function TeamDetailPage({
   params,
 }: {
@@ -1671,16 +1675,10 @@ export default function TeamDetailPage({
   if (isError) {
     return (
       <div className="space-y-6">
-        <Button variant="ghost" size="sm" asChild>
-          <Link href="/teams">
-            <ArrowLeft className="size-4" />
-            {t("backToMyTeams")}
-          </Link>
-        </Button>
+        <PageHead title={tc("loadFailed")} back={{ menu: "myTeams" }} />
         <div className="flex flex-col items-center gap-4 rounded-xl border border-destructive/20 bg-destructive/5 p-8">
           <AlertCircle className="size-10 text-destructive" />
           <p className="text-sm text-destructive">
-            {t("loadError")}{" "}
             {error?.message ?? tc("unknownError")}
           </p>
           <Button variant="outline" size="sm" onClick={() => refetch()}>
@@ -1703,205 +1701,173 @@ export default function TeamDetailPage({
 
   return (
     <div className="space-y-6">
-      <Button variant="ghost" size="sm" asChild>
-        <Link href="/teams">
-          <ArrowLeft className="size-4" />
-          {t("backToMyTeams2")}
-        </Link>
-      </Button>
+      <PageHead
+        title={team.team_alias || teamId}
+        back={{ menu: "myTeams" }}
+        badge={is_admin && (
+          <Badge variant="default" className="gap-1">
+            <Shield className="size-3" />
+            {t("roleAdmin")}
+          </Badge>
+        )}
+        description={team.description}
+        tab={activeTab}
+        tabs={allowedTabs.map((id) => ({ id, label: t(TAB_NAMES[id]), href: `?tab=${id}` }))}
+      />
 
-      <div className="flex items-center gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold">{team.team_alias}</h1>
-            {is_admin && (
-              <Badge variant="default" className="gap-1">
-                <Shield className="size-3" />
-                {t("roleAdmin")}
-              </Badge>
-            )}
-          </div>
-          {team.description && (
-            <p className="mt-1 text-sm text-muted-foreground whitespace-pre-line">{team.description}</p>
-          )}
+      {activeTab === "overview" && (
+        <OverviewTab
+          team={team}
+          isAdmin={is_admin}
+          myKeys={my_keys}
+          myMembership={my_membership}
+          modelRows={teamModelRows}
+          modelsMessage={modelsMessage}
+          assignedGroups={assignedGroups}
+          budgetRequestMaxAmount={data.budget_request_max_amount}
+          budgetRequestAllowedDays={data.budget_request_allowed_days}
+          onMoveToKeys={() => setActiveTab("keys")}
+          onMoveToModels={() => setActiveTab("models")}
+          onSelectModel={setDetailModel}
+        />
+      )}
+
+      {activeTab === "keys" && <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">{t("myApiKeys")}</h2>
+          <Button asChild size="sm">
+            <Link href={`/keys/new?team_id=${teamId}`}>
+              <Plus className="size-4" />
+              {t("createKey")}
+            </Link>
+          </Button>
         </div>
-      </div>
 
-      <Separator />
-
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="h-auto! max-w-full flex-wrap">
-          <TabsTrigger value="overview">{t("tabOverview")}</TabsTrigger>
-          <TabsTrigger value="keys">{t("tabMyKeys")}</TabsTrigger>
-          <TabsTrigger value="models">{t("tabModels")}</TabsTrigger>
-          <TabsTrigger value="deployments">{t("tabDeployments")}</TabsTrigger>
-          {is_admin && <TabsTrigger value="members">{t("tabMembers")}</TabsTrigger>}
-          <TabsTrigger value="usage">{t("tabUsage")}</TabsTrigger>
-          {is_admin && <TabsTrigger value="settings">{t("tabSettings")}</TabsTrigger>}
-        </TabsList>
-
-        <TabsContent value="overview" className="mt-6">
-          <OverviewTab
-            team={team}
-            isAdmin={is_admin}
-            myKeys={my_keys}
-            myMembership={my_membership}
-            modelRows={teamModelRows}
-            modelsMessage={modelsMessage}
-            assignedGroups={assignedGroups}
-            budgetRequestMaxAmount={data.budget_request_max_amount}
-            budgetRequestAllowedDays={data.budget_request_allowed_days}
-            onMoveToKeys={() => setActiveTab("keys")}
-            onMoveToModels={() => setActiveTab("models")}
-            onSelectModel={setDetailModel}
-          />
-        </TabsContent>
-
-        <TabsContent value="keys" className="mt-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">{t("myApiKeys")}</h2>
-            <Button asChild size="sm">
+        {my_keys.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8">
+            <p className="text-sm text-muted-foreground">{t("noKeysCreated")}</p>
+            <Button asChild variant="outline" size="sm">
               <Link href={`/keys/new?team_id=${teamId}`}>
                 <Plus className="size-4" />
-                {t("createKey")}
+                {t("createFirstKey")}
               </Link>
             </Button>
           </div>
-
-          {my_keys.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8">
-              <p className="text-sm text-muted-foreground">{t("noKeysCreated")}</p>
-              <Button asChild variant="outline" size="sm">
-                <Link href={`/keys/new?team_id=${teamId}`}>
-                  <Plus className="size-4" />
-                  {t("createFirstKey")}
-                </Link>
-              </Button>
-            </div>
-          ) : (
-            <div className="rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("colAlias")}</TableHead>
-                    <TableHead className="hidden md:table-cell">{t("colKey")}</TableHead>
-                    <TableHead className="hidden md:table-cell">{t("colExpiry")}</TableHead>
-                    <TableHead>{t("colModels")}</TableHead>
-                    <TableHead className="hidden md:table-cell">{t("colCreatedAt")}</TableHead>
-                    <TableHead className="w-12" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {my_keys.map((key) => {
-                    const limits = limitsOf(key);
-                    return (
-                      <Fragment key={key.token}>
-                        <TableRow className={limits ? "border-0 hover:bg-transparent" : undefined}>
-                          <TableCell className="font-medium">
-                            {key.key_alias || "-"}
-                          </TableCell>
-                          <TableCell className="hidden md:table-cell">
-                            <div className="flex items-center gap-1">
-                              <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
-                              <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={t("copyKey")}
-                                disabled={revealKeyMutation.isPending}
-                                onClick={() => {
-                                  revealKeyMutation.mutate(key.token, {
-                                    onSuccess: async (res) => {
-                                      // Copied after the reveal round trip, which the browser may refuse; report it honestly.
-                                      if (!(await copyText(res.key))) {
-                                        toast.error(t("keyCopyFail"));
-                                        return;
-                                      }
-                                      setCopiedKeyId(key.token);
-                                      toast.success(t("keyCopied"));
-                                      setTimeout(() => setCopiedKeyId(null), 2000);
-                                    },
-                                    onError: (err) => toast.error(err instanceof Error ? err.message : t("keyCopyFail")),
-                                  });
-                                }}
-                              >
-                                {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
-                              </Button>
-                            </div>
-                          </TableCell>
-                          <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                            {day(key.expires)}
-                          </TableCell>
-                          <TableCell>
-                            {key.models.length > 0 ? (
-                              <Badge variant="secondary" className="gap-1">
-                                <Boxes className="size-3" />
-                                {key.models.includes("all-proxy-models") ? t("allModels") : t("modelCount", { count: key.models.length })}
-                              </Badge>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">{t("allModels")}</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                            {day(key.created_at)}
-                          </TableCell>
-                          <TableCell>
-                            <DeleteKeyButton apiKey={key} />
-                          </TableCell>
-                        </TableRow>
-                        <KeyLimitsRow limits={limits} colSpan={6} />
-                      </Fragment>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          <KeyLimitsHint limits={my_keys.map(limitsOf)} />
-        </TabsContent>
-
-        <TabsContent value="models" className="mt-6 space-y-4">
-          <h2 className="text-lg font-semibold">{t("availableModelsTab")}</h2>
-          {teamModelRows.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8">
-              <Boxes className="size-8 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">{modelsMessage ?? t(assignedGroups.length || hasAllTeamModels(team) ? "noModelsToDisplay" : "noModelsAssigned")}</p>
-            </div>
-          ) : (
-            <div className="rounded-lg border">
-              <ModelTable rows={teamModelRows} showCopyName />
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="deployments" className="mt-6">
-          <TeamServingInventory teamId={teamId} />
-        </TabsContent>
-
-        {is_admin && (
-          <TabsContent value="members" className="mt-6">
-            <MembersTab teamId={teamId} teamName={team.team_alias} />
-          </TabsContent>
+        ) : (
+          <div className="rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("colAlias")}</TableHead>
+                  <TableHead className="hidden md:table-cell">{t("colKey")}</TableHead>
+                  <TableHead className="hidden md:table-cell">{t("colExpiry")}</TableHead>
+                  <TableHead>{t("colModels")}</TableHead>
+                  <TableHead className="hidden md:table-cell">{t("colCreatedAt")}</TableHead>
+                  <TableHead className="w-12" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {my_keys.map((key) => {
+                  const limits = limitsOf(key);
+                  return (
+                    <Fragment key={key.token}>
+                      <TableRow className={limits ? "border-0 hover:bg-transparent" : undefined}>
+                        <TableCell className="font-medium">
+                          {key.key_alias || "-"}
+                        </TableCell>
+                        <TableCell className="hidden md:table-cell">
+                          <div className="flex items-center gap-1">
+                            <span className="font-mono text-xs text-muted-foreground">{maskKey(key.token)}</span>
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={t("copyKey")}
+                              disabled={revealKeyMutation.isPending}
+                              onClick={() => {
+                                revealKeyMutation.mutate(key.token, {
+                                  onSuccess: async (res) => {
+                                    // Copied after the reveal round trip, which the browser may refuse; report it honestly.
+                                    if (!(await copyText(res.key))) {
+                                      toast.error(t("keyCopyFail"));
+                                      return;
+                                    }
+                                    setCopiedKeyId(key.token);
+                                    toast.success(t("keyCopied"));
+                                    setTimeout(() => setCopiedKeyId(null), 2000);
+                                  },
+                                  onError: (err) => toast.error(err instanceof Error ? err.message : t("keyCopyFail")),
+                                });
+                              }}
+                            >
+                              {copiedKeyId === key.token ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+                            </Button>
+                          </div>
+                        </TableCell>
+                        <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                          {day(key.expires)}
+                        </TableCell>
+                        <TableCell>
+                          {key.models.length > 0 ? (
+                            <Badge variant="secondary" className="gap-1">
+                              <Boxes className="size-3" />
+                              {key.models.includes("all-proxy-models") ? t("allModels") : t("modelCount", { count: key.models.length })}
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">{t("allModels")}</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                          {day(key.created_at)}
+                        </TableCell>
+                        <TableCell>
+                          <DeleteKeyButton apiKey={key} />
+                        </TableCell>
+                      </TableRow>
+                      <KeyLimitsRow limits={limits} colSpan={6} />
+                    </Fragment>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
         )}
+        <KeyLimitsHint limits={my_keys.map(limitsOf)} />
+      </div>}
 
-        <TabsContent value="usage" className="mt-6 space-y-4">
-          <ModelDemandPanel scope="team" subject={teamId} canSubmit={is_admin} />
-          <UsageTab teamId={teamId} />
-        </TabsContent>
-
-        {is_admin && (
-          <TabsContent value="settings" className="mt-6">
-            <TeamSettingsTab
-              teamId={teamId}
-              description={team.description ?? null}
-              membershipDuration={data.membership_duration ?? null}
-              defaultTpmLimit={data.default_tpm_limit ?? null}
-              defaultRpmLimit={data.default_rpm_limit ?? null}
-              budgetRequestMaxAmount={data.budget_request_max_amount}
-              budgetRequestAllowedDays={data.budget_request_allowed_days}
-            />
-          </TabsContent>
+      {activeTab === "models" && <div className="space-y-4">
+        <h2 className="text-lg font-semibold">{t("availableModelsTab")}</h2>
+        {teamModelRows.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8">
+            <Boxes className="size-8 text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">{modelsMessage ?? t(assignedGroups.length || hasAllTeamModels(team) ? "noModelsToDisplay" : "noModelsAssigned")}</p>
+          </div>
+        ) : (
+          <div className="rounded-lg border">
+            <ModelTable rows={teamModelRows} showCopyName />
+          </div>
         )}
-      </Tabs>
+      </div>}
+
+      {activeTab === "deployments" && <TeamServingInventory teamId={teamId} />}
+
+      {activeTab === "members" && <MembersTab teamId={teamId} teamName={team.team_alias} />}
+
+      {activeTab === "usage" && <div className="space-y-4">
+        <ModelDemandPanel scope="team" subject={teamId} canSubmit={is_admin} />
+        <UsageTab teamId={teamId} />
+      </div>}
+
+      {activeTab === "settings" && (
+        <TeamSettingsTab
+          teamId={teamId}
+          description={team.description ?? null}
+          membershipDuration={data.membership_duration ?? null}
+          defaultTpmLimit={data.default_tpm_limit ?? null}
+          defaultRpmLimit={data.default_rpm_limit ?? null}
+          budgetRequestMaxAmount={data.budget_request_max_amount}
+          budgetRequestAllowedDays={data.budget_request_allowed_days}
+        />
+      )}
 
       <ModelDetailSheet
         model={detailModel}

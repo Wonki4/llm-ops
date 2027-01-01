@@ -16,6 +16,7 @@ import { day } from "@/lib/format";
 import { money } from "@/lib/model-budgets";
 
 import { useAdminUsers } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,12 +56,7 @@ export default function AdminUsersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">{t("pageTitle")}</h1>
-        <p className="text-muted-foreground mt-1">
-          {t("pageDescription")}
-        </p>
-      </div>
+      <PageHead menu="adminUsers" description={t("pageDescription")} />
 
       <div className="flex items-center gap-3">
         <div className="relative flex-1 max-w-sm">

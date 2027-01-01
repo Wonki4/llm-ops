@@ -16,7 +16,7 @@ export const navigation: NavigationItem[] = [
   { key: "guide", href: "/guide", roles: everyone },
   { key: "announcements", href: "/announcements", roles: everyone },
   { key: "modelsCalendar", href: "/models/calendar", roles: everyone },
-  { key: "modelsDashboard", href: "/models/dashboard", roles: everyone },
+  { key: "modelsDashboard", href: "/models/dashboard", matches: ["/models"], roles: everyone },
   { key: "myTeams", href: "/teams", roles: everyone },
   { key: "discoverTeams", href: "/teams/discover", roles: everyone },
   // Users with a personal-key grant only: the personal counterpart of a team page.

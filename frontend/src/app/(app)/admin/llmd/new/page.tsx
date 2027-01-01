@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, Network, RotateCcw } from "lucide-react";
+import { Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
@@ -17,6 +17,7 @@ import {
   type CreateLlmdStackBody,
   type ExternalServing,
 } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -162,13 +163,7 @@ export default function NewLlmdStackPage() {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div>
-        <Link href="/admin/llmd" className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-          <ArrowLeft className="size-3.5" />{t("backToList")}
-        </Link>
-        <h1 className="text-2xl font-bold mt-2 flex items-center gap-2"><Network className="size-5" />{t("pageTitle")}</h1>
-        <p className="text-muted-foreground mt-1">{t("pageDescription")}</p>
-      </div>
+      <PageHead title={t("pageTitle")} back={{ menu: "adminDeployments", href: "/admin/llmd" }} description={t("pageDescription")} />
 
       <form onSubmit={handleSubmit}>
         <Card>

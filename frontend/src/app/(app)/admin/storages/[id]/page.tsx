@@ -10,6 +10,7 @@ import {
   useDeleteStorage, useDeleteStorageBinding, useStorage, useStorageBindingStatus, useUpdateStorage,
 } from "@/hooks/use-api";
 import type { StorageBinding, StorageDetail, StorageKind } from "@/types";
+import { PageError, PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { StorageBindingDialog } from "@/components/storage-binding-dialog";
 import { StateBadge, ToneBadge } from "@/components/state-badge";
@@ -25,7 +26,8 @@ const KINDS: StorageKind[] = ["weights", "cache", "data", "other"];
 
 export default function StorageDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { data, isLoading } = useStorage(id);
+  const { data, isLoading, error } = useStorage(id);
+  if (error) return <PageError back={{ menu: "infrastructure", href: "/admin/infrastructure?tab=storages" }} message={error.message} />;
   if (isLoading || !data) return <div className="h-32 animate-pulse rounded-lg bg-muted" />;
   return <StorageDetailView key={data.updated_at ?? data.id} storage={data} />;
 }
@@ -74,12 +76,11 @@ function StorageDetailView({ storage }: { storage: StorageDetail }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="font-mono text-2xl font-bold">{storage.name}</h1>
+      <PageHead title={storage.name} back={{ menu: "infrastructure", href: "/admin/infrastructure?tab=storages" }} actions={
         <Button variant="destructive" size="sm" onClick={del} disabled={inUse} title={inUse ? t("inUse") : undefined}>
           {t("delete")}
         </Button>
-      </div>
+      } />
 
       <Card>
         <CardContent className="grid grid-cols-1 gap-3 pt-6 sm:grid-cols-3">

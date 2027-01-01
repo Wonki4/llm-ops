@@ -38,10 +38,7 @@ export function StorageList() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
-      </div>
+      <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
 
       <div className="flex flex-wrap items-center gap-2">
         <Input className="w-64" aria-label={t("search")} placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />

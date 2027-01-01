@@ -360,16 +360,14 @@ export function TeamRoutingGraph({scope}: {scope: TeamScope}) {
     queryKey: ["team-topology", me.data?.user_id, scopeKey(scope)],
     queryFn: () => apiFetch<Graph>(`/api/serving/topology?${teamScopeParams(scope)}`),
   });
-  if (query.isError) return <p role="alert">{query.error.message}</p>;
+  if (query.isError) return <p role="alert" className="text-sm text-destructive">{query.error.message}</p>;
   if (!query.data) return <div aria-busy="true" className="h-32 animate-pulse bg-muted" />;
   const graph = query.data;
   const selection = teamServingScope(scope);
   const groups = groupModels(graph, "", selection);
   const internal = groupEntries(graph.entries, groups.cluster, "");
   const locationLabel = () => `${scope.cluster_name ?? ts("scopePortalCluster")} / ${scope.namespace}`;
-  return <section className="space-y-3">
-    <Link className="text-sm underline" href={`/admin/serving${scopeQuery(selection)}`}>{t("back")}</Link>
-    <h1 className="text-2xl font-bold">{t("title")}</h1>
+  return <section className="space-y-4">
     {!graph.litellm_available && <p role="status">{t("unavailable")}</p>}
     {!!graph.unavailable_scopes.length && <p role="status">{t("partial")} · {graph.unavailable_scopes.join(", ")}</p>}
     {internal.items.length ? <PagedList items={internal.items} size={10}>{items => items.map(item =>

@@ -9,7 +9,8 @@ import { useTranslations } from "next-intl";
 import { usePortalSettings, useUpdatePortalSettings, useDefaultTeamRules, useUpdateDefaultTeamRules, useDiscoverTeams } from "@/hooks/use-api";
 import { DefaultGroupCard } from "@/components/default-group-card";
 import { LegacyRedirect } from "@/components/legacy-redirect";
-import { PageTabs, usePageTab } from "@/components/page-tabs";
+import { PageError, PageHead } from "@/components/page-head";
+import { usePageTab } from "@/components/page-tabs";
 import type { PortalSettings, DefaultTeamRule } from "@/hooks/use-api";
 import { Badge, BadgeButton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,7 @@ export function AllocationPolicies() {
   const t = useTranslations("portalPolicies");
   const query = usePortalSettings();
   if (params.get("tab") === "limits") return <LegacyRedirect href="/admin/finance" />;
-  if (query.isError) return <p role="alert">{query.error.message}</p>;
+  if (query.isError) return <PageError menu="adminPolicies" message={query.error.message} />;
   if (!query.data) return <p aria-busy="true">…</p>;
   const href = (id: string) => {
     const q = new URLSearchParams(params.toString());
@@ -41,8 +42,7 @@ export function AllocationPolicies() {
   };
   return (
     <div className="max-w-3xl space-y-6">
-      <h1 className="text-2xl font-bold">{t("title")}</h1>
-      <PageTabs label={t("title")} active={tab} tabs={TABS.map((id) => ({ id, label: t(id), href: href(id) }))} />
+      <PageHead menu="adminPolicies" tab={tab} tabs={TABS.map((id) => ({ id, label: t(id), href: href(id) }))} />
       <PolicyFields key={`${tab}-${JSON.stringify(query.data)}`} tab={tab} settings={query.data} />
       {tab === "teams" && <DefaultGroupCard />}
     </div>

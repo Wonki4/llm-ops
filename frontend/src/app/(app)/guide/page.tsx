@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, BookOpen, Boxes, TerminalSquare, Users } from "lucide-react";
+import { BarChart3, Boxes, TerminalSquare, Users } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { PageHead } from "@/components/page-head";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/code-block";
 
@@ -38,14 +39,8 @@ export default function GuidePage() {
   ];
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6">
-      <div className="space-y-1">
-        <h1 className="flex items-center gap-2 text-2xl font-bold">
-          <BookOpen className="size-6" />
-          {t("title")}
-        </h1>
-        <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
-      </div>
+    <div className="max-w-3xl space-y-6">
+      <PageHead menu="guide" description={t("subtitle")} />
 
       {/* Step anchor nav */}
       <nav className="flex flex-wrap gap-2">

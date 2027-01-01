@@ -8,7 +8,8 @@ import { useTranslations } from "next-intl";
 
 import { useExternalRecipeDraft, useModelDeployment } from "@/hooks/use-api";
 import type { RecipeDraftWarning, ServingRecipeInput } from "@/types";
-import { RecipePageHeader, ServingRecipeForm } from "@/components/serving-recipe-form";
+import { PageHead } from "@/components/page-head";
+import { ServingRecipeForm } from "@/components/serving-recipe-form";
 import { normalizeDraft, recipeFromDeployment } from "@/lib/recipe-drafts";
 import { DEFAULT_EXTRA_ARGS } from "@/lib/serving-engines";
 
@@ -42,7 +43,7 @@ function NewRecipeRoute() {
   const pinned = from === "candidate" && repo && /^[a-z0-9_][a-z0-9._-]*\/[a-z0-9_][a-z0-9._-]*$/i.test(repo) && /^[a-f0-9]{40}$/.test(revision);
   return (
     <div className="space-y-6 max-w-4xl xl:max-w-none">
-      <RecipePageHeader title={t("createTitle")} description={t("createDescription")} />
+      <PageHead title={t("createTitle")} back={{ menu: "adminRecipes" }} description={t("createDescription")} />
       <ServingRecipeForm initialRepo={repo} initial={pinned ? {
         model_path: repo, vllm_extra_args: [...DEFAULT_EXTRA_ARGS.vllm, `--revision=${revision}`],
       } : undefined} />
@@ -66,7 +67,7 @@ function FromPortalDeployment({ id }: { id: string }) {
 
   return (
     <div className="space-y-6 max-w-4xl xl:max-w-none">
-      <RecipePageHeader title={t("importTitle")} description={t("importDescription")} />
+      <PageHead title={t("importTitle")} back={{ menu: "adminRecipes" }} description={t("importDescription")} />
       {isLoading ? (
         <Pulse />
       ) : !dep || !initial ? (
@@ -108,7 +109,7 @@ function FromExternalDeployment({
 
   return (
     <div className="space-y-6 max-w-4xl xl:max-w-none">
-      <RecipePageHeader title={t("importTitle")} description={t("importExternalDescription")} />
+      <PageHead title={t("importTitle")} back={{ menu: "adminRecipes" }} description={t("importExternalDescription")} />
       {isLoading ? (
         <Pulse />
       ) : error || !data || !prepared ? (

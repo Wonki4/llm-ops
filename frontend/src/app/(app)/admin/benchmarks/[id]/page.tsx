@@ -3,13 +3,14 @@
 import { use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, ArrowLeft, Ban, Trash2 } from "lucide-react";
+import { Loader2, Ban, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { elapsed, parseServerDate, second } from "@/lib/format";
 import { useLocaleTag } from "@/lib/locale";
 import { useBenchmark, useCancelBenchmark, useDeleteBenchmark } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { CacheResults, PerformanceResults, experimentOf } from "@/components/benchmark-cache";
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
@@ -85,30 +86,11 @@ export default function AdminBenchmarkDetailPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Link
-            href={listHref}
-            className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-          >
-            <ArrowLeft className="size-3.5" />
-            {t("backToList")}
-          </Link>
-          <h1 className="text-2xl font-bold mt-2 flex items-center gap-3">
-            {run.model_name}
-            <BenchmarkStatusBadge status={run.status} />
-          </h1>
-          {run.label && (
-            <p className="text-sm text-muted-foreground mt-1">
-              {t("colLabel")}: <span className="text-foreground font-medium">{run.label}</span>
-            </p>
-          )}
-          <p className="text-sm text-muted-foreground mt-1 font-mono">
-            {run.result?.runner === "portal" ? te("portalRunner") : run.tool} · {run.kind} · {run.id}
-          </p>
-          <div className="mt-3"><BenchmarkWorkloadSummary run={run} /></div>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHead
+        title={run.model_name}
+        back={{ menu: "adminBenchmarks", href: listHref }}
+        badge={<BenchmarkStatusBadge status={run.status} />}
+        actions={<>
           {run.kind !== "accuracy" && <Button asChild variant="outline" size="sm"><Link href={`/admin/benchmarks/new?from=${run.id}`}>{te("rerun")}</Link></Button>}
           {canCancel && (
             <Button
@@ -131,8 +113,18 @@ export default function AdminBenchmarkDetailPage({
             <Trash2 className="size-4 mr-1" />
             {t("delete")}
           </Button>
-        </div>
-      </div>
+        </>}
+      >
+        {run.label && (
+          <p className="text-sm text-muted-foreground">
+            {t("colLabel")}: <span className="text-foreground font-medium">{run.label}</span>
+          </p>
+        )}
+        <p className="text-sm text-muted-foreground font-mono">
+          {run.result?.runner === "portal" ? te("portalRunner") : run.tool} · {run.kind} · {run.id}
+        </p>
+        <div className="pt-2"><BenchmarkWorkloadSummary run={run} /></div>
+      </PageHead>
 
       {run.validation_id && <Link href={`/admin/benchmarks/validations/${run.validation_id}`} className="block rounded-md border p-3 text-sm underline">{tv("parentJob")}</Link>}
       {experimentOf(run) === "prefix_cache" && <CacheResults run={run}/>}

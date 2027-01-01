@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Layers, Lock, Pencil, Trash2 } from "lucide-react";
+import { Lock, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAsk } from "@/components/confirm-dialog";
@@ -13,6 +13,7 @@ import { AccessGroupList } from "@/components/access-group-list";
 import { AccessGroupUsers } from "@/components/access-group-users";
 import { AdminPage } from "@/components/admin-page";
 import { AdminTeamList } from "@/components/admin-team-list";
+import { PageHead } from "@/components/page-head";
 import { PageTabs, usePageTab } from "@/components/page-tabs";
 import { SubjectLimits } from "@/components/subject-limits";
 import { Badge } from "@/components/ui/badge";
@@ -46,13 +47,7 @@ function AccessGroupsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-bold">
-          <Layers className="size-5" />
-          {t("pageTitle")}
-        </h1>
-        <p className="mt-1 text-muted-foreground">{t("pageDescription")}</p>
-      </div>
+      <PageHead menu="adminAccessGroups" description={t("pageDescription")} />
 
       <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
         <AccessGroupList groups={groups} loading={isLoading} current={current?.name} onSelect={setSelected} onCreate={() => setCreating(true)} />

@@ -1,12 +1,12 @@
 "use client";
 import { Suspense, use, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useRecipeValidation, useValidationAction } from "@/hooks/use-recipe-validations";
 import { useServingRecipes } from "@/hooks/use-api";
+import { PageError, PageHead } from "@/components/page-head";
 import { ServingRecipeForm } from "@/components/serving-recipe-form";
 import { DeployRecipeBrowser } from "@/components/deploy-recipe-browser";
 import { ManifestDiffView } from "@/components/manifest-diff-view";
@@ -43,11 +43,11 @@ function Form({ id }: { id: string }) {
   const baseline = { ...original } as Record<string, unknown>;
   for (const key of ["id", "created_by", "updated_by", "created_at", "updated_at", "warnings"]) delete baseline[key];
   const proposed = attempt?.analysis?.proposed_patch;
-  if (query.error) return <p role="alert">{query.error.message}</p>;
-  if (!query.data) return <p>{t("loading")}</p>;
-  if (query.data.status !== "awaiting_input") return <p>{t("onlyAwaiting")} <Link className="underline" href={`${VALIDATIONS}/${id}`}>{t("backToJob")}</Link></p>;
-  return <div className="space-y-5"><Link className="text-sm text-muted-foreground hover:underline" href={`${VALIDATIONS}/${id}`}>← {t("backToJob")}</Link>
-    <h1 className="text-2xl font-bold">{t("addCorrection")}</h1><p className="text-muted-foreground">{t("correctionHint")}</p>
+  if (query.error) return <PageError title={t("addCorrection")} back={{ menu: "adminBenchmarks", href: VALIDATIONS }} message={query.error.message} />;
+  if (!query.data) return <p aria-busy="true">{t("loading")}</p>;
+  if (query.data.status !== "awaiting_input") return <PageHead title={t("addCorrection")} back={{ title: query.data.name, href: `${VALIDATIONS}/${id}` }} description={t("onlyAwaiting")} />;
+  return <div className="space-y-6">
+    <PageHead title={t("addCorrection")} back={{ title: query.data.name, href: `${VALIDATIONS}/${id}` }} description={t("correctionHint")} />
     {query.data.conditions.search && <label className="block space-y-2 text-sm">{t("searchHypothesis")}<Input value={hypothesis} onChange={e => setHypothesis(e.target.value)} required /></label>}
     {!original ? <DeployRecipeBrowser recipes={recipes.data ?? []} onSelect={setRecipe} /> : body && preview.data ? <>
       <ManifestDiffView diff={preview.data.diff} expandAll={false} leftLabel={t("original")} rightLabel={t("newCandidate")} />
