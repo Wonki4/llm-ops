@@ -41,9 +41,6 @@ backend:
     APP_PROMETHEUS_SHARED: "false"
     APP_PROMETHEUS_CLUSTER_LABEL: ""
     APP_PROMETHEUS_CLUSTER_VALUE: ""
-    # What the metrics of vLLM and SGLang call the namespace and the pod there. Empty: namespace and pod.
-    APP_PROMETHEUS_NAMESPACE_LABEL: ""
-    APP_PROMETHEUS_POD_LABEL: ""
     APP_SCHEDULE_TIMEZONE: "Asia/Seoul"
     APP_LITELLM_BASE_URL: ""
     APP_BENCHMARK_ACCURACY_IMAGE: "llmops-benchmark:portal-v1"

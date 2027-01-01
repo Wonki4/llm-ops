@@ -178,7 +178,6 @@ async def resolve_prometheus_connection(db: AsyncSession, cluster_id: uuid.UUID 
             settings.prometheus_cluster_label,
             settings.prometheus_cluster_value,
             settings.prometheus_bearer_token.get_secret_value(),
-            (settings.prometheus_namespace_label, settings.prometheus_pod_label),
         )
     else:
         cluster = await db.get(CustomK8sCluster, cluster_id)

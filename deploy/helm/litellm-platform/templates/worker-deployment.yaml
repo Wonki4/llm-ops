@@ -33,7 +33,7 @@ spec:
             - name: APP_LITELLM_DATABASE_URL
               value: {{ index .Values.backend.env "APP_LITELLM_DATABASE_URL" | quote }}
             # How busy the GPUs of the portal's own cluster are, for the model board.
-            {{- range $key := list "APP_PROMETHEUS_URL" "APP_PROMETHEUS_SHARED" "APP_PROMETHEUS_CLUSTER_LABEL" "APP_PROMETHEUS_CLUSTER_VALUE" "APP_PROMETHEUS_NAMESPACE_LABEL" "APP_PROMETHEUS_POD_LABEL" }}
+            {{- range $key := list "APP_PROMETHEUS_URL" "APP_PROMETHEUS_SHARED" "APP_PROMETHEUS_CLUSTER_LABEL" "APP_PROMETHEUS_CLUSTER_VALUE" }}
             {{- with index $.Values.backend.env $key }}
             - name: {{ $key }}
               value: {{ . | quote }}

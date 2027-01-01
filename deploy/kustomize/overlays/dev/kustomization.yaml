@@ -96,8 +96,6 @@ configMapGenerator:
       # The same value belongs in backend-config. Clusters registered in the portal have their own there.
       # If other clusters use that Prometheus too, also set APP_PROMETHEUS_SHARED=true and the label of this one:
       # APP_PROMETHEUS_CLUSTER_LABEL and APP_PROMETHEUS_CLUSTER_VALUE.
-      # If the metrics of vLLM and SGLang do not call the namespace and the pod "namespace" and "pod", set their
-      # names there: APP_PROMETHEUS_NAMESPACE_LABEL and APP_PROMETHEUS_POD_LABEL.
       - APP_PROMETHEUS_URL=
 
   - name: gateway-config

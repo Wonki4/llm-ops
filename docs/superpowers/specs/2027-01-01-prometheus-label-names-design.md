@@ -14,7 +14,7 @@
 
 ## 정한 것
 
-- **클러스터 관리**의 Prometheus 설정에 **네임스페이스 라벨 이름**과 **파드 라벨 이름**이 있다. 비우면 `namespace`와 `pod`다. 포털이 떠 있는 클러스터는 `APP_PROMETHEUS_NAMESPACE_LABEL`과 `APP_PROMETHEUS_POD_LABEL`로 정한다.
+- **클러스터 관리**의 Prometheus 설정에 **네임스페이스 라벨 이름**과 **파드 라벨 이름**이 있다. 비우면 `namespace`와 `pod`다. 설정하는 곳은 이 화면 하나다. 포털이 떠 있는 클러스터도 라벨 이름이 다르면 등록해서 쓴다. 등록하지 않고 `APP_PROMETHEUS_URL`로 연결한 곳은 계속 `namespace`와 `pod`로만 찾는다.
 - 이 이름은 **모델 서버(vLLM, SGLang)의 지표**에 쓴다. 실시간 메트릭과 모델 현황판의 사용량이 함께 따른다.
 - GPU 지표(DCGM)는 지금처럼 `exported_pod`와 `pod`를 모두 본다. 내보내는 프로그램이 직접 붙이는 라벨이라 수집 설정을 따라 바뀌지 않는다.
 - 지난 30분 그래프가 배포의 파드를 알아내는 데 쓰는 kube-state-metrics는 `namespace`와 `pod`로 먼저 묻고, 답이 없을 때만 정한 이름으로 묻는다.

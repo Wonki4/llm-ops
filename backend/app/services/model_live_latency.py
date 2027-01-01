@@ -505,8 +505,7 @@ async def model_live_latency(db, litellm, name, *, history=False, config_epoch=N
         "portal_scope": [settings.kubeconfig_path, settings.k8s_default_namespace],
         "prometheus": _connection_digest(
             settings.prometheus_url,
-            [settings.prometheus_shared, settings.prometheus_cluster_label, settings.prometheus_cluster_value,
-             settings.prometheus_namespace_label, settings.prometheus_pod_label],
+            [settings.prometheus_shared, settings.prometheus_cluster_label, settings.prometheus_cluster_value],
             settings.prometheus_bearer_token.get_secret_value(),
         ),
     }

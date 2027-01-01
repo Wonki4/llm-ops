@@ -82,8 +82,6 @@ class Settings(BaseSettings):
     prometheus_shared: bool = False
     prometheus_cluster_label: str = ""
     prometheus_cluster_value: str = ""
-    prometheus_namespace_label: str = ""  # empty: namespace
-    prometheus_pod_label: str = ""  # empty: pod
     prometheus_bearer_token: SecretStr = SecretStr("")
     # GPU profile node scan (LIST nodes + LIST pods in all namespaces); grows with cluster size.
     # Keep below the ingress read timeout (commonly 60s).

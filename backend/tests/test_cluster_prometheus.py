@@ -94,11 +94,13 @@ async def test_invalid_central_scope_blocks_reads_and_edits(label, value):
 
 async def test_portal_scope_uses_environment_independently_of_registered_default(monkeypatch):
     for name, value in fields(value="portal").items():
-        monkeypatch.setattr(settings, name, value)
+        if name not in ("prometheus_namespace_label", "prometheus_pod_label"):  # only a registered cluster has these
+            monkeypatch.setattr(settings, name, value)
     db = AsyncMock()
     registered = SimpleNamespace(id=uuid.uuid4(), is_default=True, **fields(), prometheus_token_encrypted=None)
     db.execute.return_value = [registered]
-    assert (await prom.resolve_prometheus_connection(db, None)).cluster_label == ("cluster", "portal")
+    portal = await prom.resolve_prometheus_connection(db, None)
+    assert portal.cluster_label == ("cluster", "portal") and portal.pod_labels == ("namespace", "pod")
     db.get.assert_not_awaited()
     db.get.return_value = registered
     db.execute.return_value = []
@@ -106,14 +108,6 @@ async def test_portal_scope_uses_environment_independently_of_registered_default
     monkeypatch.setattr(settings, "prometheus_cluster_value", "gpu-a")
     with pytest.raises(prom.PrometheusConfigError):
         await prom.resolve_prometheus_connection(db, registered.id)
-
-
-async def test_the_cluster_of_the_portal_has_its_label_names_from_the_environment(monkeypatch):
-    for name, value in fields(prometheus_namespace_label="ns", prometheus_pod_label="pod_name").items():
-        monkeypatch.setattr(settings, name, value)
-    db = AsyncMock()
-    db.execute.return_value = []
-    assert (await prom.resolve_prometheus_connection(db, None)).pod_labels == ("ns", "pod_name")
 
 
 @pytest.fixture
