@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
 import { useAsk } from "@/components/confirm-dialog";
 import { BenchmarkModelNavigation, benchmarkModelTitle } from "@/components/benchmark-model-navigation";
 import { useBenchmarks, useBenchmarkModelGroups, useDeleteBenchmark } from "@/hooks/use-api";
+import { useBenchmarkTabs } from "@/components/benchmark-navigation";
 import { BenchmarkPresetManager } from "@/components/benchmark-preset-manager";
+import { PageHead } from "@/components/page-head";
 import { BenchmarkWorkloadSummary } from "@/components/benchmark-workload-summary";
 import { experimentOf, ResultSummary } from "@/components/benchmark-cache";
 import type { BenchmarkRun } from "@/types";
@@ -36,6 +38,7 @@ function BenchmarkLibrary() {
   const ts = useTranslations("benchmarkStatus");
   const te = useTranslations("benchExperiment");
   const searchParams = useSearchParams();
+  const tabs = useBenchmarkTabs();
   const search = searchParams.get("q") || "";
   const experiment = searchParams.get("experiment") || "";
   const status = searchParams.get("status") || "";
@@ -87,16 +90,11 @@ function BenchmarkLibrary() {
   const error = groupsQuery.error || runsQuery.error;
 
   return <div className="space-y-6">
-    <header className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-bold">{t("pageTitle")}</h1>
-        <p className="mt-1 text-muted-foreground">{t("pageDescription")}</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <BenchmarkPresetManager />
-        <Button asChild><Link href="/admin/benchmarks/new"><Plus className="size-4" />{t("runBenchmark")}</Link></Button>
-      </div>
-    </header>
+    <PageHead menu="adminBenchmarks" tabs={tabs} tab="runs" actions={<>
+      <BenchmarkPresetManager />
+      <Button asChild><Link href="/admin/benchmarks/new"><Plus className="size-4" />{t("runBenchmark")}</Link></Button>
+    </>} />
+    <p className="text-sm text-muted-foreground">{t("pageDescription")}</p>
 
     <div className="flex flex-wrap items-center gap-3">
       <div className="relative min-w-[240px] max-w-sm flex-1">

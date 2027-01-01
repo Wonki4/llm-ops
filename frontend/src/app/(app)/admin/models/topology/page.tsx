@@ -1,13 +1,12 @@
 "use client";
 
 import { Suspense } from "react";
-import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { ArrowLeft } from "lucide-react";
 
 import { AdminPage } from "@/components/admin-page";
 import { ModelBoard } from "@/components/model-board/board";
-import { PageTabs, usePageTab } from "@/components/page-tabs";
+import { PageHead } from "@/components/page-head";
+import { usePageTab } from "@/components/page-tabs";
 import { RoutingGraph } from "@/components/routing-graph";
 import { isUnknownAddress, useModelBoard } from "@/hooks/use-model-board";
 
@@ -21,9 +20,7 @@ function Board() {
   const tab = tabs.includes(wanted) ? wanted : "routes";
   return (
     <div className="space-y-5">
-      <Link href="/admin/models" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"><ArrowLeft className="size-4" />{t("back")}</Link>
-      <h1 className="text-2xl font-bold">{t("title")}</h1>
-      <PageTabs label={t("title")} active={tab} tabs={tabs.map((id) => ({ id, label: t(`tab.${id}`), href: `/admin/models/topology?tab=${id}` }))} />
+      <PageHead menu="routingGraph" tab={tab} tabs={tabs.map((id) => ({ id, label: t(`tab.${id}`), href: `/admin/models/topology?tab=${id}` }))} />
       {tab === "routes" ? <RoutingGraph /> : (
         <>
           {board.isError && <p role="alert">{board.error.message}</p>}

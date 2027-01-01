@@ -8,7 +8,8 @@ import { useModelConnections } from "@/hooks/use-model-connections";
 import { ModelUsers } from "@/components/access-group-users";
 import { AdminTeamList } from "@/components/admin-team-list";
 import { AdminPage } from "@/components/admin-page";
-import { PageTabs, usePageTab } from "@/components/page-tabs";
+import { PageError, PageHead } from "@/components/page-head";
+import { usePageTab } from "@/components/page-tabs";
 import { ModelStatusHistorySection } from "@/components/model-status-history-section";
 import { ModelCapacity } from "@/components/model-capacity";
 import { ModelCatalogEditor } from "@/components/model-catalog-editor";
@@ -42,13 +43,12 @@ function Detail() {
   const params = useSearchParams(); const [tab] = usePageTab(tabs, "connections");
   const query = useModels(); const model = query.data?.find(m => m.model_name === name);
   if (query.isPending) return <p aria-busy="true">{t("loading")}</p>;
-  if (query.isError) return <p role="alert">{query.error.message}</p>;
+  if (query.isError) return <PageError title={name} back={{menu: "adminModels"}} message={query.error.message} />;
   // A rule stays when its model is gone, and the pages of the models it calls lead here.
-  if (!model) return <div className="space-y-6"><p>{t("notFound")}</p>{tab === "inputs" && <ModelInputRules key={name} modelName={name} />}</div>;
+  if (!model) return <div className="space-y-6"><PageHead title={name} back={{menu: "adminModels"}} description={t("notFound")} />{tab === "inputs" && <ModelInputRules key={name} modelName={name} />}</div>;
   const base = `/admin/models/detail/${modelName.map(encodeURIComponent).join("/")}`;
-  return <div className="space-y-6"><Link className="text-sm underline" href="/admin/models">← {t("title")}</Link>
-    <div><h1 className="text-2xl font-bold">{model.catalog?.display_name || name}</h1><p className="font-mono text-sm text-muted-foreground">{name}</p></div>
-    <PageTabs label={t("title")} active={tab} tabs={tabs.map(id => {const q = new URLSearchParams(params.toString());q.set("tab",id);return {id,label:t(id),href:`${base}?${q}`};})} />
+  return <div className="space-y-6">
+    <PageHead title={model.catalog?.display_name || name} back={{menu: "adminModels"}} description={<span className="font-mono">{name}</span>} tab={tab} tabs={tabs.map(id => {const q = new URLSearchParams(params.toString());q.set("tab",id);return {id,label:t(id),href:`${base}?${q}`};})} />
     {tab === "connections" && <ModelConnectionList modelName={name} />}
     {tab === "catalog" && (
       <div className="max-w-2xl space-y-6">

@@ -2,7 +2,6 @@
 
 import { use, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { useMyTeams, useCreateKey, usePortalSettings, useTeamDetail, useModels, useMe } from "@/hooks/use-api";
 import { buildAccessGroupIndex, expandModelGrants, grantEntries, hasAllTeamModels } from "@/lib/access-groups";
 import { expandPersonalScope, grantState } from "@/lib/personal-access";
@@ -14,6 +13,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
+import { PageHead } from "@/components/page-head";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,7 +34,6 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import {
-  ArrowLeft,
   Copy,
   Check,
   Loader2,
@@ -204,23 +203,16 @@ export default function CreateKeyPage({
     setSelectedTeamId(teamId);
   };
 
+  // The page this one was opened from, whatever is chosen in the form since.
+  const openedFor = teams?.find((x) => x.team_id === params.team_id)?.team_alias;
+  const above = params.type === "personal" ? { menu: "myPersonal" }
+    : !params.team_id ? { menu: "myKeys" }
+    : openedFor ? { title: openedFor, href: `/teams/${params.team_id}` }
+    : { menu: "myTeams", href: `/teams/${params.team_id}` };
+
   return (
     <div className="space-y-6 max-w-2xl">
-      {/* Back button */}
-      <Button variant="ghost" size="sm" asChild>
-        <Link href={personal ? "/keys" : selectedTeamId ? `/teams/${selectedTeamId}` : "/teams"}>
-          <ArrowLeft className="size-4" />
-          {t("back")}
-        </Link>
-      </Button>
-
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">{t("createTitle")}</h1>
-        <p className="text-muted-foreground mt-1">
-          {t("createSubtitle")}
-        </p>
-      </div>
+      <PageHead title={t("createTitle")} back={above} description={t("createSubtitle")} />
 
       {/* Form */}
       <Card>

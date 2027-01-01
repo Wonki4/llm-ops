@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Loader2, Pencil, Trash2, Save, X, Network, AlertTriangle } from "lucide-react";
+import { Loader2, Pencil, Trash2, Save, X, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { minute } from "@/lib/format";
@@ -18,6 +18,7 @@ import {
   useLlmdReleases,
 } from "@/hooks/use-api";
 import type { LlmdAppliedResource } from "@/types";
+import { PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 import { DeploymentStatusBadge } from "@/components/state-badge";
@@ -151,14 +152,7 @@ export default function LlmdDetailPage() {
     return <div className="flex justify-center py-16"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
   }
   if (!stack) {
-    return (
-      <div className="space-y-4">
-        <Link href="/admin/llmd" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />{t("backToList")}
-        </Link>
-        <p className="text-sm text-muted-foreground">{t("notFound")}</p>
-      </div>
-    );
+    return <PageHead title={t("notFound")} back={{ menu: "adminDeployments", href: "/admin/llmd" }} />;
   }
 
   const clusterName = stack.cluster_id
@@ -167,29 +161,24 @@ export default function LlmdDetailPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="space-y-3">
-        <Link href="/admin/llmd" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />{t("backToList")}
-        </Link>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Network className="size-5" />
-            <h1 className="text-2xl font-bold">{stack.name}</h1>
-            <SyncBadge status={stack.sync_status} />
-            <HealthBadge status={stack.health_status} />
-          </div>
-          <div className="flex items-center gap-2">
-            {!editing && (
-              <Button variant="outline" size="sm" onClick={startEdit}><Pencil className="size-3.5" />{t("editButton")}</Button>
-            )}
-            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={handleDelete}>
-              <Trash2 className="size-3.5" />{t("deleteButton")}
-            </Button>
-          </div>
-        </div>
+      <PageHead
+        title={stack.name}
+        back={{ menu: "adminDeployments", href: "/admin/llmd" }}
+        badge={<div className="flex flex-wrap items-center gap-2">
+          <SyncBadge status={stack.sync_status} />
+          <HealthBadge status={stack.health_status} />
+        </div>}
+        actions={<>
+          {!editing && (
+            <Button variant="outline" size="sm" onClick={startEdit}><Pencil className="size-3.5" />{t("editButton")}</Button>
+          )}
+          <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={handleDelete}>
+            <Trash2 className="size-3.5" />{t("deleteButton")}
+          </Button>
+        </>}
+      >
         {stack.status_message && <RouterMessage health={stack.health_status} sync={stack.sync_status} className="text-sm">{stack.status_message}</RouterMessage>}
-      </div>
+      </PageHead>
 
       {/* Configuration */}
       <Card>

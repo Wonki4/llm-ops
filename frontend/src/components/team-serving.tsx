@@ -1,5 +1,6 @@
 "use client";
 
+import { PageError, PageHead } from "@/components/page-head";
 import { KVObservations } from "@/components/kv-observations";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -137,7 +138,7 @@ export function TeamServingInventory({ teamId }: { teamId: string }) {
 export function TeamServingHome() {
   const t = useTranslations("teamServing");
   return <div className="space-y-5">
-    <h1 className="text-2xl font-bold">{t("title")}</h1>
+    <PageHead menu="servingHome" />
     <TeamScopeView>{scope => <div key={scopeKey(scope)} className="space-y-4">
       <div className="flex flex-wrap items-center gap-4">
         <Link className="text-sm underline" href={`/admin/serving/topology${scopeQuery(teamServingScope(scope))}`}>{t("graph")}</Link>
@@ -159,15 +160,13 @@ export function TeamDeploymentDetail({ id }: { id: string }) {
     refetchInterval: 15000,
   });
   const scopes = useTeamScopes();
-  if (detail.isError || scopes.isError) return <p role="alert">{detail.error?.message ?? scopes.error?.message}</p>;
+  if (detail.isError || scopes.isError) return <PageError back={{ menu: "servingHome" }} message={detail.error?.message ?? scopes.error?.message} />;
   const d = detail.data;
   if (!d || !scopes.data) return <div aria-busy="true" className="h-24 animate-pulse bg-muted" />;
   const scope = scopes.data.find(s => s.cluster_id === d.cluster_id && s.namespace === d.namespace);
-  if (!scope) return <p>{t("noScopes")}</p>;
-  return <div className="space-y-4"><Link className="text-sm underline" href="/admin/serving">{t("title")}</Link>
-    <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">{d.model_name}
-      {d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} />}
-    </h1>
+  if (!scope) return <PageError title={d.model_name} back={{ menu: "servingHome" }} message={t("noScopes")} />;
+  return <div className="space-y-4">
+    <PageHead title={d.model_name} back={{ menu: "servingHome" }} badge={d.live_changed_at && <LiveChangedBadge label={t("liveChangedBadge")} />} />
     <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-8 gap-y-3 rounded-lg border bg-card p-5">
       {Object.entries({scope: (scope.cluster_name ?? t("portal")) + " / " + scope.namespace, alias: d.litellm_model_name ?? d.model_name,
         registration: t(registrationLabels[d.registration_state]),

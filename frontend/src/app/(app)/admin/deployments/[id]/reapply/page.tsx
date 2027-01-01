@@ -3,13 +3,14 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { useWarningText } from "@/hooks/use-warning-text";
 import { useModelDeployment, useReapplyDeployment, useRecipeDiff, useServingRecipes } from "@/hooks/use-api";
 import type { ManifestDiff } from "@/types";
+import { PageHead } from "@/components/page-head";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -57,14 +58,7 @@ function ReapplyFromRecipe() {
 
   if (isLoading) return <Spinner />;
   if (!dep) {
-    return (
-      <div className="space-y-4">
-        <Link href="/admin/deployments" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />{t("backToList")}
-        </Link>
-        <p className="text-sm text-muted-foreground">{t("notFound")}</p>
-      </div>
-    );
+    return <PageHead title={t("notFound")} back={{ menu: "adminDeployments" }} />;
   }
 
   const detailHref = `/admin/deployments/${id}`;
@@ -100,15 +94,11 @@ function ReapplyFromRecipe() {
 
   return (
     <div className="space-y-4">
-      <div className="space-y-3">
-        <Link href={detailHref} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />{dep.model_name}
-        </Link>
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-bold">{t("reapplyTitle")}</h1>
-            <p className="max-w-3xl text-sm text-muted-foreground">{t("reapplyDesc")}</p>
-          </div>
+      <PageHead
+        title={t("reapplyTitle")}
+        back={{ title: dep.model_name, href: detailHref }}
+        description={t("reapplyDesc")}
+        actions={
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
               <Label htmlFor="reapply-recipe" className="text-xs text-muted-foreground">{t("reapplyRecipe")}</Label>
@@ -133,8 +123,8 @@ function ReapplyFromRecipe() {
               {reapply.isPending && <Loader2 className="size-3.5 animate-spin" />}{t("reapplySubmit")}
             </Button>
           </div>
-        </div>
-      </div>
+        }
+      />
 
       {dep.live_changes && (
         <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm" data-testid="reapply-live-changes">

@@ -9,6 +9,7 @@ import { useModelsWithInputRule } from "@/hooks/use-input-rules";
 import { useModelConnections } from "@/hooks/use-model-connections";
 import { modelPath } from "@/lib/input-rules";
 import { pageOf } from "@/lib/model-rows";
+import { PageHead } from "@/components/page-head";
 import { ModelConnectionDialog } from "@/components/model-connection-dialog";
 import { NumberStrip } from "@/components/number-strip";
 import { AdminPage } from "@/components/admin-page";
@@ -43,7 +44,7 @@ function Models() {
     (status === "all" || m.catalog?.status === status) && (source === "all" || (source === "document" ? !m.litellm_info : origins.get(m.model_name)?.has(source))));
   const { page, items } = pageOf(rows, Number(params.get("page") ?? 1), PAGE_SIZE);
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">{t("title")}</h1><div className="flex gap-2"><Button onClick={()=>setConnecting(true)}>{t("newConnection")}</Button><Button variant="outline" onClick={() => setCreating(true)}>{t("newDocument")}</Button></div></div>
+    <PageHead menu="adminModels" actions={<><Button onClick={()=>setConnecting(true)}>{t("newConnection")}</Button><Button variant="outline" onClick={() => setCreating(true)}>{t("newDocument")}</Button></>} />
     <NumberStrip cells={([
       ["total", models.length],
       ["registered", models.filter(m=>m.litellm_info).length],

@@ -315,7 +315,6 @@
     "removeScope": "Revoke {cluster} / {ns}",
     "saveTeam": "Save team access",
     "events": "Recent deployment events",
-    "title": "Serving deployments",
     "scope": "Cluster / namespace",
     "portal": "Portal default",
     "team": "Team",
@@ -550,6 +549,7 @@
     "delete": "Delete",
     "edit": "Edit",
     "unknownError": "Unknown error",
+    "loadFailed": "Could not be loaded",
     "language": "Language",
     "confirm": "Confirm",
     "add": "Add",
@@ -571,7 +571,6 @@
     "rpmLong": "RPM (requests per minute)"
   },
   "guide": {
-    "title": "Getting started",
     "subtitle": "From joining a team to tracking your spend — everything you need for your first call.",
     "stepLabel": "Step {n}",
     "step1Title": "Join a team & issue an API key",
@@ -643,7 +642,6 @@
     "system": "System"
   },
   "teams": {
-    "title": "My Teams",
     "subtitle": "View the teams you belong to",
     "loadError": "Failed to load your teams",
     "empty": "You aren't a member of any team yet.",
@@ -680,7 +678,6 @@
     "copyError": "Failed to copy key",
     "successTitle": "API Key Created",
     "successDescription": "You can view and copy this key anytime from the My Keys tab.",
-    "back": "Go back",
     "createTitle": "Create API Key",
     "createSubtitle": "Create a new API key for your team.",
     "formTitle": "Key Settings",
@@ -718,7 +715,6 @@
     "personalLimitsHint": "Counted over all my personal keys together. Team keys do not count."
   },
   "personal": {
-    "title": "Personal",
     "subtitle": "Budget and usage of your personal keys, the ones without a team.",
     "loadError": "Failed to load your personal page:",
     "noAccess": "You have no personal-key access. Ask an administrator for a model grant.",
@@ -764,7 +760,6 @@
     "usageError": "Could not load usage."
   },
   "requests": {
-    "title": "My Requests",
     "subtitle": "View the status of your team join and budget change requests",
     "loadError": "Failed to load request list.",
     "searchPlaceholder": "Search by team name...",
@@ -795,7 +790,6 @@
     "budgetDurationPermanent": "Permanent"
   },
   "adminRequests": {
-    "title": "Request Management",
     "subtitle": "Review team join and budget change requests",
     "loadError": "Failed to load request list.",
     "searchPlaceholder": "Search by requester / team name...",
@@ -858,7 +852,6 @@
     "typePersonal": "Personal budget"
   },
   "modelsCalendar": {
-    "title": "Model Calendar",
     "description": "View scheduled model status transition dates",
     "today": "Today",
     "allStatuses": "All Statuses",
@@ -915,7 +908,6 @@
     }
   },
   "modelsDashboard": {
-    "title": "Model Dashboard",
     "description": "Overview of all models at a glance",
     "unregistered": "Unregistered",
     "noModels": "No models registered",
@@ -1226,7 +1218,6 @@
       "empty": "No change history."
     },
     "personalUsable": "Usable with my personal key",
-    "backToDashboard": "Model Dashboard",
     "loadError": "Could not load the model.",
     "measuredAt": "Measured {time}",
     "tabs": {
@@ -1338,7 +1329,6 @@
     "deprecated": "Deprecated"
   },
   "budgets": {
-    "pageTitle": "Budget Management",
     "pageDescription": "View LiteLLM budgets and check linked memberships, keys, and organizations",
     "totalBudgets": "Total Budgets",
     "orphanBudgets": "Unlinked Budgets",
@@ -1387,7 +1377,6 @@
     "colBudgetId": "Budget ID"
   },
   "adminUsage": {
-    "pageTitle": "Usage",
     "pageDescription": "Daily spend broken down by user → key → model group, including usage of deleted keys.",
     "searchPlaceholder": "Search by user or email...",
     "teamAll": "All Teams",
@@ -1468,7 +1457,6 @@
     "routingPreview": "Cluster route preview",
     "modelManagementHint": "LiteLLM registration, the call name and the API base are handled in model management.",
     "modelManagementLink": "Open connections in model management",
-    "pageTitle": "Deployments",
     "pageDescription": "Model servers the portal runs on Kubernetes.",
     "listTitle": "All deployments",
     "listHint": "Only Ready deployments can be benchmarked or fronted by an llm-d router.",
@@ -1480,7 +1468,6 @@
     "colGpu": "GPU",
     "colNamespace": "Namespace",
     "colImage": "Image",
-    "backToList": "Deployments",
     "notFound": "Deployment not found.",
     "deleteButton": "Delete",
     "deleteTitle": "Delete the deployment “{name}”?",
@@ -1620,7 +1607,6 @@
     "liveChangesReapplyBlocked": "This deployment was changed in the cluster. Import or discard those changes on its detail page first."
   },
   "adminUsers": {
-    "pageTitle": "User Management",
     "pageDescription": "Browse all users registered in the portal by user ID.",
     "searchPlaceholder": "Search by ID, email, name...",
     "roleAll": "All Roles",
@@ -1642,7 +1628,6 @@
     "perPage": "{size} / page",
     "prev": "Previous",
     "next": "Next",
-    "backToUsers": "User List",
     "userLoadError": "Could not load user.",
     "noName": "No name",
     "statTotalUsage": "Total spend",
@@ -1860,7 +1845,6 @@
     "personalKeysOff": "Off"
   },
   "announcements": {
-    "title": "Announcements",
     "subtitle": "Stay up to date with portal updates, policy changes, and other important news.",
     "create": "New",
     "empty": "No announcements yet.",
@@ -1887,7 +1871,6 @@
     "previewPlaceholder": "Enter content on the left to see a preview here."
   },
   "teamsDiscover": {
-    "title": "Discover Teams",
     "subtitle": "Find teams you can join",
     "searchPlaceholder": "Search by team name...",
     "filterAll": "All",
@@ -1911,9 +1894,6 @@
     "dialogSubmit": "Send request"
   },
   "teamDetail": {
-    "backToMyTeams": "Back to my teams",
-    "backToMyTeams2": "My teams",
-    "loadError": "An error occurred while loading team info:",
     "roleAdmin": "Admin",
     "roleMember": "Member",
     "tabOverview": "Overview",
@@ -2213,9 +2193,7 @@
         "legacy": "This stack has no release yet. It runs chart {chart} with EPP {epp}. Pick a release only if you want to move it; saving without a pick changes nothing."
       }
     },
-    "title": "llm-d stacks",
     "description": "Prefix-cache-aware serving stacks deployed via ArgoCD.",
-    "backToList": "Back to stacks",
     "pageTitle": "New llm-d stack",
     "pageDescription": "Deploy an Envoy + EPP standalone router (llm-d) in front of a running model via ArgoCD.",
     "create": "Create stack",
@@ -2350,7 +2328,6 @@
     "raw": "Parameters and raw result"
   },
   "adminBenchmarks": {
-    "pageTitle": "Benchmarks",
     "pageDescription": "Browse measurement conditions and results grouped by model.",
     "runBenchmark": "Run benchmark",
     "compareSelected": "Compare ({count})",
@@ -2372,7 +2349,6 @@
     "colDuration": "Duration",
     "colCreatedBy": "Created by",
     "colCreatedAt": "Created at",
-    "backToList": "Back to list",
     "overview": "Overview",
     "createdBy": "Created by",
     "createdAt": "Created at",
@@ -2454,7 +2430,6 @@
   "benchmarkForm": {
     "pageTitle": "Run a benchmark",
     "pageDescription": "Enter an API URL and any required key, then measure the selected workload.",
-    "backToList": "Back to list",
     "labelLabel": "Label",
     "labelPlaceholder": "e.g. baseline-h100",
     "noteLabel": "Note",
@@ -2618,7 +2593,6 @@
   "benchmarkCompare": {
     "pageTitle": "Compare benchmarks",
     "pageDescription": "Side-by-side metrics across {count} runs. Best and worst values are highlighted per row.",
-    "backToList": "Back to list",
     "needAtLeastTwo": "Select at least two benchmarks from the list to compare.",
     "mixedKindsWarning": "Selected runs mix performance and accuracy kinds — only shared fields (params, timestamps) are compared.",
     "runs": "Runs",
@@ -2657,7 +2631,6 @@
     "unassignedModel": "Unassigned model",
     "recipeCount": "{count, plural, one {# recipe} other {# recipes}}",
     "addForModel": "Add recipe for this model",
-    "title": "Serving Recipes",
     "subtitle": "Reusable vLLM / SGLang serving configurations",
     "newRecipe": "New recipe",
     "empty": "No recipes yet",
@@ -2708,7 +2681,6 @@
     "deployHold_checking": "Checking what will be deployed.",
     "deployError": "Failed to create deployment",
     "deploySuccess": "Deployment created",
-    "backToList": "Back to recipes",
     "createDescription": "Define a reusable vLLM or SGLang serving configuration you can deploy from the recipe list.",
     "sectionBasic": "Basics",
     "sectionResources": "Resources",
@@ -3065,7 +3037,6 @@
     "deployment": "Portal deployment",
     "upstream": "LiteLLM upstream model",
     "title": "Routing graph",
-    "back": "Serving overview",
     "group": "Model group",
     "empty": "No models to display.",
     "refresh": "Refresh",
@@ -3259,7 +3230,6 @@
     "warn_pvc_read_only": "PVC is ReadOnlyMany but mounted read-write: turn on read-only for this mount: {claim}"
   },
   "accessGroups": {
-    "pageTitle": "Model Access Groups",
     "pageDescription": "Group models and assign access to teams and individual users. Grants edited on team and user pages appear here as well.",
     "newGroup": "New group",
     "noGroups": "No model access groups.",
@@ -3502,7 +3472,6 @@
     "analysisPending": "No diagnosis submitted yet. An MCP client can inspect the attempt and record an explanation and proposed patch.",
     "eventsLogs": "Events · recent logs",
     "onlyAwaiting": "Candidates can be added while awaiting administrator input.",
-    "backToJob": "Back to validation",
     "correctionHint": "Changes become a new candidate snapshot. Save shared recipe changes separately in the existing recipe editor.",
     "original": "Original configuration",
     "newCandidate": "New candidate configuration",
@@ -3589,7 +3558,6 @@
   },
   "portalNavigation": {
     "adminOnly": "Portal administrator access is required.",
-    "infrastructure": "Cluster management",
     "clusters": "Clusters & ArgoCD",
     "storages": "Storage",
     "gpu": "GPU profiles",
@@ -3637,7 +3605,6 @@
     "deploymentRegisterShared": "{count} connection(s) already use this name. Once registered, requests are shared with them.",
     "deploymentRegisterGroups": "It goes back into the access groups it had before: {groups}.",
     "deploymentRegisterWaits": "Cannot register right now. {reason} It registers when the deployment is Ready.",
-    "title": "Models & catalog",
     "model": "Model alias",
     "total": "All models",
     "shown": "{from, number}–{to, number} of {total, number}",
@@ -3708,7 +3675,6 @@
     "viaAll": "All models"
   },
   "portalTeams": {
-    "title": "Teams",
     "team": "Team",
     "members": "Members",
     "models": "Model access",
@@ -3742,11 +3708,9 @@
     "users": "Assigned users"
   },
   "portalPolicies": {
-    "title": "Default allocation policies",
     "teams": "New user and team policies",
     "keys": "API key defaults",
     "limits": "Budgets and limits",
-    "finance": "Budgets and usage",
     "budget": "LiteLLM budgets",
     "usage": "Usage"
   },
@@ -3787,7 +3751,6 @@
     "deleteDefaultHint": "Select another default before deleting the default preset.",
     "save": "Save",
     "accuracyHistory": "Accuracy evaluation is available as historical results only.",
-    "back": "Back to results",
     "workload": "Input preset and workload",
     "mode": "Execution mode",
     "mode_clone": "Isolated clone serving",
@@ -4368,8 +4331,6 @@
     "chartLabel": "{rate}, the busiest minute of every hour"
   },
   "modelBoard": {
-    "title": "Model board",
-    "back": "Models & catalog",
     "tab": {
       "board": "Board",
       "routes": "Routes"

@@ -4,6 +4,7 @@
 import { Fragment, useState, useMemo } from "react";
 import Link from "next/link";
 import { useMyKeys, useMyTeams } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { CopyKeyButton, DeleteKeyButton, maskKey } from "@/components/key-actions";
 import { NumberStrip } from "@/components/number-strip";
 import { KeyLimitsHint, KeyLimitsRow, useKeyLimits, useMyTotalRate } from "@/components/my-limits";
@@ -87,8 +88,7 @@ export default function AllKeysPage() {
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-muted" />
-        <div className="h-4 w-32 animate-pulse rounded bg-muted" />
+        <PageHead menu="myKeys" description={t("subtitle")} />
         <div className="h-64 w-full animate-pulse rounded-xl bg-muted" />
       </div>
     );
@@ -97,7 +97,7 @@ export default function AllKeysPage() {
   if (isError) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
+        <PageHead menu="myKeys" description={t("subtitle")} />
         <div className="flex flex-col items-center gap-4 rounded-xl border border-destructive/20 bg-destructive/5 p-8">
           <AlertCircle className="size-10 text-destructive" />
           <p className="text-sm text-destructive">
@@ -118,29 +118,24 @@ export default function AllKeysPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Key className="size-6" />
-            {t("title")}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {t("subtitle")}
+      <PageHead
+        menu="myKeys"
+        description={t("subtitle")}
+        actions={
+          <Button asChild>
+            <Link href="/keys/new">
+              <Plus className="size-4" />
+              {t("createKey")}
+            </Link>
+          </Button>
+        }
+      >
+        {rateText(myRate) && (withTeamKeys || hasPersonal) && (
+          <p className="text-xs text-muted-foreground" data-testid="user-limits" title={t(withTeamKeys ? "userLimitsHint" : "personalLimitsHint")}>
+            {t(withTeamKeys ? "userLimitsTitle" : "personalLimitsTitle")}: {rateText(myRate)}
           </p>
-          {rateText(myRate) && (withTeamKeys || hasPersonal) && (
-            <p className="mt-1 text-xs text-muted-foreground" data-testid="user-limits" title={t(withTeamKeys ? "userLimitsHint" : "personalLimitsHint")}>
-              {t(withTeamKeys ? "userLimitsTitle" : "personalLimitsTitle")}: {rateText(myRate)}
-            </p>
-          )}
-        </div>
-        <Button asChild size="sm">
-          <Link href="/keys/new">
-            <Plus className="size-4" />
-            {t("createKey")}
-          </Link>
-        </Button>
-      </div>
+        )}
+      </PageHead>
 
       <NumberStrip cells={[{ label: t("allKeys"), value: allKeys.length }, { label: t("teamCount"), value: keyTeamIds.length }]} />
 

@@ -29,6 +29,7 @@ import {
   useUpdateAnnouncement,
 } from "@/hooks/use-api";
 import type { Announcement } from "@/types";
+import { PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -205,20 +206,16 @@ function AnnouncementsPageInner() {
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] gap-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">{t("title")}</h1>
-          <p className="text-muted-foreground mt-1 text-sm">
-            {t("subtitle")}
-          </p>
-        </div>
-        {isAdmin && !isEditing && (
+      <PageHead
+        menu="announcements"
+        description={t("subtitle")}
+        actions={isAdmin && !isEditing && (
           <Button onClick={startCreate}>
             <Plus className="size-4 mr-1" />
             {t("create")}
           </Button>
         )}
-      </div>
+      />
 
       {isLoading ? (
         <div className="flex items-center justify-center flex-1">

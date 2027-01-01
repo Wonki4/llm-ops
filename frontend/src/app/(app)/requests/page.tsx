@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useMemo, useState } from "react";
+import { PageHead } from "@/components/page-head";
 import { usePageTab } from "@/components/page-tabs";
 import { Inbox, Search, X, ArrowLeft, ArrowRight } from "lucide-react";
 
@@ -109,12 +110,7 @@ function MyRequestsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">
-          {t("subtitle")}
-        </p>
-      </div>
+      <PageHead menu="myRequests" description={t("subtitle")} />
 
       {isError && (
         <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">

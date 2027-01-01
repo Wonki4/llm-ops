@@ -1,6 +1,5 @@
 "use client";
 import { Suspense, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { ArrowUp, ArrowDown, X, Loader2 } from "lucide-react";
@@ -10,6 +9,7 @@ import { useCreateValidation, useValidationPreview } from "@/hooks/use-recipe-va
 import { scopeFromParams, PORTAL_CLUSTER, type ServingScope } from "@/lib/serving-scope";
 import { VALIDATIONS, publication, type ValidationConditions, type ValidationCreate } from "@/lib/recipe-validation";
 import { createRequestKey } from "@/lib/request-key";
+import { PageError, PageHead } from "@/components/page-head";
 import { DeployRecipeBrowser } from "@/components/deploy-recipe-browser";
 import { DeploymentScopeFields } from "@/components/deployment-scope-fields";
 import { useClusterName } from "@/components/serving-scope-filter";
@@ -27,8 +27,8 @@ import { LlmdReleasePicker } from "@/components/llmd-release-picker";
 export default function NewValidationPage() { return <Suspense><Load /></Suspense>; }
 function Load() {
   const settings = useK8sClusterSettings(), params = useSearchParams(), presetSettings = useBenchmarkPresetSettings();
-  if (settings.error) return <p role="alert">{settings.error.message}</p>;
-  if (presetSettings.error) return <p role="alert">{presetSettings.error.message}</p>;
+  const t = useTranslations("recipeValidation"), error = settings.error ?? presetSettings.error;
+  if (error) return <PageError title={t("new")} back={{ menu: "adminBenchmarks", href: VALIDATIONS }} message={error.message} />;
   if (!settings.data || !presetSettings.data) return <Loader2 className="animate-spin" />;
   return <Form presetSettings={presetSettings.data} initialScope={scopeFromParams(params, settings.data)} initialIds={(params.get("recipes") ?? "").split(",").filter(Boolean)} />;
 }
@@ -76,9 +76,8 @@ function Form({ initialScope, initialIds, presetSettings }: { initialScope: Serv
       else { const job = await create.mutateAsync(body); router.push(`${VALIDATIONS}/${job.id}`); }
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
   }
-  return <form className="mx-auto max-w-5xl space-y-5" onSubmit={next}>
-    <Link className="text-sm text-muted-foreground hover:underline" href={VALIDATIONS}>← {t("title")}</Link>
-    <h1 className="text-2xl font-bold">{t("new")}</h1>
+  return <form className="max-w-5xl space-y-6" onSubmit={next}>
+    <PageHead title={t("new")} back={{ menu: "adminBenchmarks", href: VALIDATIONS }} />
     <ol className="grid grid-cols-3 gap-2">{["choose", "conditions", "confirm"].map((s, i) => <li key={s} aria-current={step === i ? "step" : undefined} className={`rounded-md border px-3 py-3 text-sm ${step === i ? "border-primary bg-primary/5 font-semibold" : "text-muted-foreground"}`}>{i + 1}. {t(s)}</li>)}</ol>
     {step === 0 && <>
       <div className="grid gap-3 sm:grid-cols-2">{[true, false].map(mode => <button key={String(mode)} type="button" aria-pressed={automatic === mode} className={`rounded-lg border p-4 text-left ${automatic === mode ? "border-primary bg-primary/5" : ""}`} onClick={() => setAutomatic(mode)}><span className="font-semibold">{t(mode ? "searchMode" : "compareMode")}</span><span className="mt-2 block text-sm text-muted-foreground">{t(mode ? "searchModeHint" : "chooseHint")}</span></button>)}</div>

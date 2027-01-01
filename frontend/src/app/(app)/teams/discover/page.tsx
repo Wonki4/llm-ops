@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 
 import { useDiscoverTeams, useCreateJoinRequest } from "@/hooks/use-api";
 import { grantEntries, hasAllTeamModels } from "@/lib/access-groups";
+import { PageHead } from "@/components/page-head";
 import { Input } from "@/components/ui/input";
 import { ClampedDescription } from "@/components/clamped-description";
 import { Button } from "@/components/ui/button";
@@ -97,11 +98,7 @@ export default function TeamDiscoveryPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
-      </div>
+      <PageHead menu="discoverTeams" description={t("subtitle")} />
 
       {/* Search */}
       <div className="flex items-center gap-3 max-w-lg">

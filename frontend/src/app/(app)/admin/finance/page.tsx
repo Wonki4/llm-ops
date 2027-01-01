@@ -7,7 +7,8 @@ import { useTranslations } from "next-intl";
 import { AdminPage } from "@/components/admin-page";
 import { BudgetManagement } from "@/components/budgets-management";
 import { DefaultLimits } from "@/components/default-limits";
-import { PageTabs, usePageTab } from "@/components/page-tabs";
+import { PageHead } from "@/components/page-head";
+import { usePageTab } from "@/components/page-tabs";
 import { UsageManagement } from "@/components/usage-management";
 
 const TABS = ["limits", "usage", "budget"] as const;
@@ -23,10 +24,9 @@ function Finance() {
   };
   return (
     <div className="space-y-6">
-      <PageTabs label={t("finance")} active={tab} tabs={TABS.map((id) => ({ id, label: t(id), href: href(id) }))} />
+      <PageHead menu="adminFinance" tab={tab} tabs={TABS.map((id) => ({ id, label: t(id), href: href(id) }))} />
       {tab === "limits" ? (
-        <div className="max-w-5xl space-y-6">
-          <h1 className="text-2xl font-bold">{t("limits")}</h1>
+        <div className="max-w-5xl">
           <DefaultLimits />
         </div>
       ) : tab === "usage" ? (

@@ -346,8 +346,7 @@ function Row({ request, checked, onCheck, onOpen }: { request: AskedRequest; che
   );
 }
 
-/** `tabs` choose between the kinds of requests. */
-export function PersonalBudgetRequests({ tabs }: { tabs: React.ReactNode }) {
+export function PersonalBudgetRequests() {
   const t = useTranslations("personalRequests");
   const ta = useTranslations("adminRequests");
   const asked = requestsAsked(new URLSearchParams(useSearchParams().toString()));
@@ -382,7 +381,6 @@ export function PersonalBudgetRequests({ tabs }: { tabs: React.ReactNode }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <SearchPeople value={asked.search} onSearch={(search) => ask({ search }, true)} />
-        {tabs}
         <FormSelect aria-label={t("status")} value={asked.status || "all"} className="w-36" onValueChange={(x) => ask({ status: STATUSES.find((status) => status === x) ?? "" })}>
           <FormSelectItem value="all">{t("everyStatus")}</FormSelectItem>
           {STATUSES.map((status) => (

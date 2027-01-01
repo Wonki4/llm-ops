@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 import { useLocaleTag } from "@/lib/locale";
 
 import { useModelCatalog } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { ModelIcon } from "@/components/model-icon";
 import { MODEL_STAGE_STYLES, ModelStatusBadge } from "@/components/model-status-badge";
 import { NumberStrip } from "@/components/number-strip";
@@ -272,12 +273,7 @@ export default function ModelCalendarPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">
-          {t("description")}
-        </p>
-      </div>
+      <PageHead menu="modelsCalendar" description={t("description")} />
 
       <NumberStrip
         cells={[

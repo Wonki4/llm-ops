@@ -19,7 +19,6 @@ const jetbrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "LLM Ops",
   description: "LLM Ops Team and Model Management",
 };
 
@@ -30,6 +29,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={locale} suppressHydrationWarning>
       <body className={`${inter.className} ${inter.variable} ${jetbrainsMono.variable}`}>
+        {/* Before the page: of several titles the browser shows the one that came last, which is the page's. */}
+        <title>LLM Ops</title>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <Providers>
             {children}

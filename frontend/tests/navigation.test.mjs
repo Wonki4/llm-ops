@@ -32,6 +32,7 @@ test("nested and sibling routes select exactly their owning menu", () => {
   const items = visibleNavigation("super_user", false);
   for (const [path, key] of [["/teams/discover", "discoverTeams"], ["/keys/new", "myKeys"],
     ["/admin/serving/topology", "routingGraph"], ["/admin/models/topology", "routingGraph"], ["/admin/serving", "adminDeployments"], ["/models/calendar", "modelsCalendar"],
+    ["/models/org/model", "modelsDashboard"],
     ["/admin/models/detail/org/model", "adminModels"],
     ["/admin/llmd/123", "adminDeployments"], ["/admin/benchmarks/validations/123", "adminBenchmarks"]]) {
     assert.equal(activeNavigation(path, items), key, path);

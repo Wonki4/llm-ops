@@ -7,12 +7,13 @@ import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { DeploymentScopeFields } from "@/components/deployment-scope-fields";
-import { PageTabs, usePageTab } from "@/components/page-tabs";
+import { PageError, PageHead } from "@/components/page-head";
+import { usePageTab } from "@/components/page-tabs";
 import { RecipeKvCapacity, useRecipeCapacityScenario } from "@/components/recipe-kv-capacity";
 import { RecipeMeasuredThroughput } from "@/components/recipe-measured-throughput";
 import { RecipeThroughput } from "@/components/recipe-throughput";
 import { RecipeValidatedBadge } from "@/components/recipe-validated-badge";
-import { RecipePageHeader, ServingRecipeForm } from "@/components/serving-recipe-form";
+import { ServingRecipeForm } from "@/components/serving-recipe-form";
 import { useClusterName } from "@/components/serving-scope-filter";
 import { Button } from "@/components/ui/button";
 import { useK8sClusterSettings, useRecipeDefaultTarget, useSavedRecipeCapacity, useServingRecipe } from "@/hooks/use-api";
@@ -37,7 +38,7 @@ function RecipeDetail() {
   const [tab] = usePageTab(["capacity", "edit"], "capacity");
   const query = useServingRecipe(id);
   if (query.isPending) return <Loading />;
-  if (query.isError) return <p role="alert" className="text-destructive">{query.error.message}</p>;
+  if (query.isError) return <PageError back={{ menu: "adminRecipes" }} message={query.error.message} />;
   const recipe = query.data;
   const tabs = ["capacity", "edit"].map(value => {
     const next = new URLSearchParams(params.toString());
@@ -45,9 +46,8 @@ function RecipeDetail() {
     return { id: value, label: t(value === "capacity" ? "capacityAndThroughput" : value), href: `${pathname}?${next}` };
   });
   return <div className="space-y-5">
-    <RecipePageHeader title={recipe.name} description={recipe.description ?? undefined}
-      badge={<RecipeValidatedBadge mark={recipe.validation} />} />
-    <PageTabs label={recipe.name} tabs={tabs} active={tab} />
+    <PageHead title={recipe.name} back={{ menu: "adminRecipes" }} description={recipe.description}
+      badge={<RecipeValidatedBadge mark={recipe.validation} />} tabs={tabs} tab={tab} />
     {tab === "edit" && recipe.validation && <p data-testid="recipe-validated-edit-note"
       className="rounded-md border border-emerald-600/30 bg-emerald-600/5 px-3 py-2 text-sm">{tr("validatedEditNote")}</p>}
     {tab === "edit"

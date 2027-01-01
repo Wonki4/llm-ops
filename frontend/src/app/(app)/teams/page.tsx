@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useMyTeams, useMyTeamSpend, useMe } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { MyTeamCard } from "@/components/my-team-card";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,10 +45,7 @@ export default function MyTeamsPage() {
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold">{t("title")}</h1>
-          <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
-        </div>
+        <PageHead menu="myTeams" description={t("subtitle")} />
         <SkeletonCards />
       </div>
     );
@@ -56,10 +54,7 @@ export default function MyTeamsPage() {
   if (isError) {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold">{t("title")}</h1>
-          <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
-        </div>
+        <PageHead menu="myTeams" description={t("subtitle")} />
         <div className="flex flex-col items-center gap-4 rounded-xl border border-destructive/20 bg-destructive/5 p-8">
           <AlertCircle className="size-10 text-destructive" />
           <p className="text-sm text-destructive">
@@ -78,10 +73,7 @@ export default function MyTeamsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">{t("subtitle")}</p>
-      </div>
+      <PageHead menu="myTeams" description={t("subtitle")} />
 
       {spend.isError && !isEmpty && (
         <p role="alert" className="text-sm text-destructive">

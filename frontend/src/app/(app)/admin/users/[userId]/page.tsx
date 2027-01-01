@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHead } from "@/components/page-head";
 import { useAsk } from "@/components/confirm-dialog";
 import { ModelDemandPanel } from "@/components/model-demand";
 
@@ -7,7 +8,6 @@ import { Suspense, use, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
-  ArrowLeft,
   Loader2,
   ShieldCheck,
   Mail,
@@ -53,14 +53,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 function AdminUserDetailPage({
   params,
 }: {
   params: Promise<{ userId: string }>;
 }) {
-  const [tab,setTab]=usePageTab(["teams","personal","keys"],"teams");
+  const [tab] = usePageTab(["teams", "personal", "keys"], "teams");
   const t = useTranslations("adminUsers");
   const tc = useTranslations("common");
   const tl = useTranslations("subjectLimits");
@@ -116,13 +115,8 @@ function AdminUserDetailPage({
 
   if (error || !data) {
     return (
-      <div className="space-y-4">
-        <Link href="/admin/users">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="size-4 mr-1" />
-            {t("backToUsers")}
-          </Button>
-        </Link>
+      <div className="space-y-6">
+        <PageHead title={userId} back={{ menu: "adminUsers" }} />
         <div className="rounded-lg border border-dashed p-8 text-center">
           <p className="text-muted-foreground">
             {error instanceof Error ? error.message : t("userLoadError")}
@@ -136,41 +130,42 @@ function AdminUserDetailPage({
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link href="/admin/users">
-          <Button variant="ghost" size="sm" className="-ml-2 mb-2">
-            <ArrowLeft className="size-4 mr-1" />
-            {t("backToUsers")}
-          </Button>
-        </Link>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold font-mono">{user.user_id}</h1>
-            <p className="text-muted-foreground mt-1">
-              {user.display_name || t("noName")}
-              {user.email && (
-                <>
-                  <span className="mx-2">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Mail className="size-3.5" />
-                    {user.email}
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-          {user.global_role === "super_user" ? (
-            <Badge className="bg-purple-100 text-purple-700 hover:bg-purple-100">
-              <ShieldCheck className="size-3 mr-1" />
-              {t("badgeAdmin")}
-            </Badge>
-          ) : (
-            <Badge variant="outline">{t("badgeUser")}</Badge>
+      <PageHead
+        title={user.user_id}
+        back={{ menu: "adminUsers" }}
+        badge={user.global_role === "super_user" ? (
+          <Badge className="bg-purple-100 text-purple-700 hover:bg-purple-100">
+            <ShieldCheck className="size-3 mr-1" />
+            {t("badgeAdmin")}
+          </Badge>
+        ) : (
+          <Badge variant="outline">{t("badgeUser")}</Badge>
+        )}
+        description={<>
+          {user.display_name || t("noName")}
+          {user.email && (
+            <>
+              <span className="mx-2">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Mail className="size-3.5" />
+                {user.email}
+              </span>
+            </>
           )}
-        </div>
-      </div>
-
-      <ModelDemandPanel scope="user" subject={user.litellm_user_id ?? userId} admin keys={keys}/>
+        </>}
+        actions={
+          <Button onClick={() => setAssignOpen(true)}>
+            <UserPlus className="size-4" />
+            {t("addToTeamButton")}
+          </Button>
+        }
+        tab={tab}
+        tabs={[
+          { id: "teams", label: t("tabTeams", { count: teams.length }), href: "?tab=teams" },
+          { id: "personal", label: t("tabPersonal"), href: "?tab=personal" },
+          { id: "keys", label: t("tabKeys", { count: keys.length }), href: "?tab=keys" },
+        ]}
+      />
 
       <NumberStrip
         cells={[
@@ -181,130 +176,117 @@ function AdminUserDetailPage({
         ]}
       />
 
-      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList>
-            <TabsTrigger value="teams">{t("tabTeams", { count: teams.length })}</TabsTrigger>
-            <TabsTrigger value="personal">{t("tabPersonal")}</TabsTrigger>
-            <TabsTrigger value="keys">{t("tabKeys", { count: keys.length })}</TabsTrigger>
-          </TabsList>
-          <Button size="sm" onClick={() => setAssignOpen(true)}>
-            <UserPlus className="size-3.5 mr-1" />
-            {t("addToTeamButton")}
-          </Button>
-        </div>
-
-        <TabsContent value="personal" className="space-y-4">
-          <PersonalAccessCard userId={user.user_id} profile={user} personalKeyCount={keys.filter((k) => k.personal).length} />
-          <SubjectLimits path={`/api/admin/limits/users/${encodeURIComponent(user.user_id)}`} title={tl("ofPerson")} hint={tl("personHint")} />
-        </TabsContent>
-        <TabsContent value="teams" className="space-y-2">
-          {teams.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-8 text-center">
-              <p className="text-sm text-muted-foreground">{t("noTeams")}</p>
-            </div>
-          ) : (
-            <UserTeams teams={teams} userId={user.litellm_user_id ?? user.user_id} onRemove={removeFromTeam} />
-          )}
-        </TabsContent>
-
-        <TabsContent value="keys" className="space-y-2">
-          {keys.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-8 text-center">
-              <p className="text-sm text-muted-foreground">{t("noKeys")}</p>
-            </div>
-          ) : (
-            <div className="rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("colAlias")}</TableHead>
-                    <TableHead>{t("colTeam")}</TableHead>
-                    <TableHead>{t("colModel")}</TableHead>
-                    <TableHead className="text-right">{t("colUsage")}</TableHead>
-                    <TableHead className="text-right">{t("colOwnBudget")}</TableHead>
-                    <TableHead className="text-right">TPM</TableHead>
-                    <TableHead className="text-right">RPM</TableHead>
-                    <TableHead>{t("colCreatedAt")}</TableHead>
-                    <TableHead className="w-16 text-right" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {keys.map((k) => (
-                    <TableRow key={k.token}>
-                      <TableCell>
-                        <div className="font-medium">
-                          {k.key_alias || k.key_name || "-"}
-                        </div>
-                        <div className="font-mono text-xs text-muted-foreground">
-                          {k.token.slice(0, 12)}...
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {k.team_id ? (
-                          <Link
-                            href={`/teams/${k.team_id}`}
-                            className="font-mono text-xs hover:underline"
-                          >
-                            {k.team_id}
-                          </Link>
-                        ) : (
-                          <span className="text-muted-foreground">-</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {k.models.length === 0 ? (
-                          <span className="text-xs text-muted-foreground">{t("modelAll")}</span>
-                        ) : (
-                          <div className="flex flex-wrap gap-1">
-                            {k.models.slice(0, 3).map((m) => (
-                              <Badge key={m} variant="outline" className="text-xs">
-                                {m}
-                              </Badge>
-                            ))}
-                            {k.models.length > 3 && (
-                              <Badge variant="outline" className="text-xs">
-                                +{k.models.length - 3}
-                              </Badge>
-                            )}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {money(k.spend)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {k.max_budget == null ? "-" : money(k.max_budget)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {k.tpm_limit?.toLocaleString() ?? "-"}
-                        <ModelLimitOverrides limits={k.model_tpm_limit} inherited={k.model_tpm_inherited} />
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {k.rpm_limit?.toLocaleString() ?? "-"}
-                        <ModelLimitOverrides limits={k.model_rpm_limit} inherited={k.model_rpm_inherited} />
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {minute(k.created_at)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setEditingKey(k)}
+      {tab === "personal" && <div className="space-y-4">
+        <PersonalAccessCard userId={user.user_id} profile={user} personalKeyCount={keys.filter((k) => k.personal).length} />
+        <SubjectLimits path={`/api/admin/limits/users/${encodeURIComponent(user.user_id)}`} title={tl("ofPerson")} hint={tl("personHint")} />
+      </div>}
+      {tab === "teams" && (
+        teams.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-8 text-center">
+            <p className="text-sm text-muted-foreground">{t("noTeams")}</p>
+          </div>
+        ) : (
+          <UserTeams teams={teams} userId={user.litellm_user_id ?? user.user_id} onRemove={removeFromTeam} />
+        )
+      )}
+      {tab === "keys" && (
+        keys.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-8 text-center">
+            <p className="text-sm text-muted-foreground">{t("noKeys")}</p>
+          </div>
+        ) : (
+          <div className="rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("colAlias")}</TableHead>
+                  <TableHead>{t("colTeam")}</TableHead>
+                  <TableHead>{t("colModel")}</TableHead>
+                  <TableHead className="text-right">{t("colUsage")}</TableHead>
+                  <TableHead className="text-right">{t("colOwnBudget")}</TableHead>
+                  <TableHead className="text-right">TPM</TableHead>
+                  <TableHead className="text-right">RPM</TableHead>
+                  <TableHead>{t("colCreatedAt")}</TableHead>
+                  <TableHead className="w-16 text-right" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {keys.map((k) => (
+                  <TableRow key={k.token}>
+                    <TableCell>
+                      <div className="font-medium">
+                        {k.key_alias || k.key_name || "-"}
+                      </div>
+                      <div className="font-mono text-xs text-muted-foreground">
+                        {k.token.slice(0, 12)}...
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {k.team_id ? (
+                        <Link
+                          href={`/teams/${k.team_id}`}
+                          className="font-mono text-xs hover:underline"
                         >
-                          <Pencil className="size-3.5 mr-1" />
-                          {tc("edit")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
+                          {k.team_id}
+                        </Link>
+                      ) : (
+                        <span className="text-muted-foreground">-</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {k.models.length === 0 ? (
+                        <span className="text-xs text-muted-foreground">{t("modelAll")}</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {k.models.slice(0, 3).map((m) => (
+                            <Badge key={m} variant="outline" className="text-xs">
+                              {m}
+                            </Badge>
+                          ))}
+                          {k.models.length > 3 && (
+                            <Badge variant="outline" className="text-xs">
+                              +{k.models.length - 3}
+                            </Badge>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {money(k.spend)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">
+                      {k.max_budget == null ? "-" : money(k.max_budget)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">
+                      {k.tpm_limit?.toLocaleString() ?? "-"}
+                      <ModelLimitOverrides limits={k.model_tpm_limit} inherited={k.model_tpm_inherited} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">
+                      {k.rpm_limit?.toLocaleString() ?? "-"}
+                      <ModelLimitOverrides limits={k.model_rpm_limit} inherited={k.model_rpm_inherited} />
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {minute(k.created_at)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setEditingKey(k)}
+                      >
+                        <Pencil className="size-3.5 mr-1" />
+                        {tc("edit")}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )
+      )}
+
+      <ModelDemandPanel scope="user" subject={user.litellm_user_id ?? userId} admin keys={keys}/>
 
       {editingKey && <KeyLimitsDialog userId={userId} apiKey={editingKey} onClose={() => setEditingKey(null)} />}
 

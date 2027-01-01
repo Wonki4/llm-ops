@@ -4,12 +4,13 @@ import { DeploymentCapacityCard } from "@/components/deployment-capacity";
 import { DeleteDeploymentDialog, StopPodsDialog } from "@/components/deployment-confirm";
 import { LiveChangesCard } from "@/components/deployment-live-changes";
 import { KVObservations } from "@/components/kv-observations";
-import { PageTabs, usePageTab } from "@/components/page-tabs";
+import { PageHead } from "@/components/page-head";
+import { usePageTab } from "@/components/page-tabs";
 import { Suspense, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ServingRoleView, TeamDeploymentDetail } from "@/components/team-serving";
 import Link from "next/link";
-import { ArrowLeft, Loader2, RefreshCw, ScrollText, Trash2, Server, AlertTriangle } from "lucide-react";
+import { Loader2, RefreshCw, ScrollText, Trash2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { deploymentProblems, isValidationAttempt } from "@/lib/deployment-detail";
@@ -448,14 +449,7 @@ function AdminDeploymentDetail() {
 
   if (isLoading) return <Spinner />;
   if (!dep) {
-    return (
-      <div className="space-y-4">
-        <Link href="/admin/deployments" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />{t("backToList")}
-        </Link>
-        <p className="text-sm text-muted-foreground">{t("notFound")}</p>
-      </div>
-    );
+    return <PageHead title={t("notFound")} back={{ menu: "adminDeployments" }} />;
   }
 
   const attempt = isValidationAttempt(dep);
@@ -465,50 +459,44 @@ function AdminDeploymentDetail() {
 
   return (
     <div className="space-y-5">
-      <div className="space-y-3">
-        <Link href="/admin/deployments" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />{t("backToList")}
-        </Link>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Server className="size-5 shrink-0" />
-            <h1 className="text-2xl font-bold [overflow-wrap:anywhere]">{dep.model_name}</h1>
-            {dep.validation_id && <Link className="text-sm underline" href={`/admin/benchmarks/validations/${dep.validation_id}`}>{tv("parentJob")}</Link>}
-            <DeploymentStatusBadge status={dep.status} />
-            <Badge variant="secondary" className="font-mono uppercase">{dep.engine}</Badge>
-            {dep.serving_mode === "pd" && <Badge variant="outline" data-testid="pd-badge">{t("pdBadge")}</Badge>}
-            {dep.gpu_type && <Badge variant="outline" className="font-mono">{dep.gpu_type}</Badge>}
-            {dep.recipe_id && (
-              <Badge asChild variant="outline" className="gap-1">
-                <Link href={`/admin/recipes/${dep.recipe_id}`} title={t("recipeLinkedHint")}>
-                  <ScrollText className="size-3" />{dep.recipe_name ?? t("recipeLabel")}
-                </Link>
-              </Badge>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {!attempt && <Button asChild variant="outline" size="sm" data-testid="reapply-button">
-              <Link href={`/admin/deployments/${dep.id}/reapply`}>
-                <RefreshCw className="size-3.5" />{t("reapplyButton")}
+      <PageHead
+        title={dep.model_name}
+        back={{ menu: "adminDeployments" }}
+        badge={<div className="flex flex-wrap items-center gap-2">
+          <DeploymentStatusBadge status={dep.status} />
+          <Badge variant="secondary" className="font-mono uppercase">{dep.engine}</Badge>
+          {dep.serving_mode === "pd" && <Badge variant="outline" data-testid="pd-badge">{t("pdBadge")}</Badge>}
+          {dep.gpu_type && <Badge variant="outline" className="font-mono">{dep.gpu_type}</Badge>}
+          {dep.recipe_id && (
+            <Badge asChild variant="outline" className="gap-1">
+              <Link href={`/admin/recipes/${dep.recipe_id}`} title={t("recipeLinkedHint")}>
+                <ScrollText className="size-3" />{dep.recipe_name ?? t("recipeLabel")}
               </Link>
-            </Button>}
-            <Button asChild variant="outline" size="sm">
-              <Link href={`/admin/recipes/new?from=deployment&id=${dep.id}`}>
-                <ScrollText className="size-3.5" />{t("saveAsRecipe")}
-              </Link>
-            </Button>
-            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => { deleteMut.reset(); setDeleting(true); }} disabled={deleteMut.isPending || attempt}>
-              {deleteMut.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}{t("deleteButton")}
-            </Button>
-            {deleting && <DeleteDeploymentDialog dep={dep} pending={deleteMut.isPending || deleteMut.isSuccess} error={deleteMut.error}
-              onConfirm={handleDelete} onClose={() => setDeleting(false)} />}
-          </div>
-        </div>
-        <Problems dep={dep} />
-      </div>
-
-      <PageTabs label={dep.model_name} active={tab}
-        tabs={TABS.map((value) => ({ id: value, label: labels[value], href: `/admin/deployments/${dep.id}?tab=${value}` }))} />
+            </Badge>
+          )}
+          {dep.validation_id && <Link className="text-sm underline" href={`/admin/benchmarks/validations/${dep.validation_id}`}>{tv("parentJob")}</Link>}
+        </div>}
+        actions={<>
+          {!attempt && <Button asChild variant="outline" size="sm" data-testid="reapply-button">
+            <Link href={`/admin/deployments/${dep.id}/reapply`}>
+              <RefreshCw className="size-3.5" />{t("reapplyButton")}
+            </Link>
+          </Button>}
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/admin/recipes/new?from=deployment&id=${dep.id}`}>
+              <ScrollText className="size-3.5" />{t("saveAsRecipe")}
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => { deleteMut.reset(); setDeleting(true); }} disabled={deleteMut.isPending || attempt}>
+            {deleteMut.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}{t("deleteButton")}
+          </Button>
+        </>}
+        tab={tab}
+        tabs={TABS.map((value) => ({ id: value, label: labels[value], href: `/admin/deployments/${dep.id}?tab=${value}` }))}
+      />
+      {deleting && <DeleteDeploymentDialog dep={dep} pending={deleteMut.isPending || deleteMut.isSuccess} error={deleteMut.error}
+        onConfirm={handleDelete} onClose={() => setDeleting(false)} />}
+      <Problems dep={dep} />
       {tab === "overview" && <Overview dep={dep} />}
       {tab === "settings" && <Settings dep={dep} />}
       {/* Read from the cluster, so only when this tab is opened. */}

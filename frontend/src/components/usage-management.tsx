@@ -111,10 +111,7 @@ export function UsageManagement() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">{t("pageTitle")}</h1>
-        <p className="text-muted-foreground mt-1">{t("pageDescription")}</p>
-      </div>
+      <p className="text-sm text-muted-foreground">{t("pageDescription")}</p>
 
       {/* View toggle */}
       <div className="flex items-center gap-1">

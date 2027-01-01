@@ -13,6 +13,7 @@ import {
 import { useTranslations } from "next-intl";
 
 import { useModels, useMyTeams, useMe } from "@/hooks/use-api";
+import { PageHead } from "@/components/page-head";
 import { useMyTotalRate } from "@/components/my-limits";
 import { ModelTable } from "@/components/model-table";
 import { Button } from "@/components/ui/button";
@@ -159,11 +160,7 @@ export default function ModelDashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">{t("title")}</h1>
-        <p className="text-muted-foreground mt-1">{t("byTeam.description")}</p>
-      </div>
+      <PageHead menu="modelsDashboard" description={t("byTeam.description")} />
 
       {teamsLoading || modelsLoading ? (
         <div className="flex items-center justify-center py-16">

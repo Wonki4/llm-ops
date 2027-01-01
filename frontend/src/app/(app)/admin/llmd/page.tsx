@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import Link from "next/link";
-import { Loader2, Plus, Trash2, Network, ChevronRight } from "lucide-react";
+import { Loader2, Plus, Trash2, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
@@ -12,7 +12,8 @@ import { useAsk } from "@/components/confirm-dialog";
 import { HealthBadge, RouterMessage, SyncBadge } from "@/components/router-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ServingDeployTabs } from "@/components/serving-deploy-tabs";
+import { PageHead } from "@/components/page-head";
+import { useServingDeployTabs } from "@/components/serving-deploy-tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LlmdReleasesTab } from "@/components/llmd-releases-tab";
@@ -45,6 +46,7 @@ function LlmdStacks() {
   const settings = useK8sClusterSettings();
   const [scope, setScope] = useServingScope(settings.data);
   const clusterName = useClusterName();
+  const tabs = useServingDeployTabs(scope);
   const stacks = allStacks?.filter((s) => inScope(scope, s));
   const deleteMut = useDeleteLlmdStack();
   const ask = useAsk();
@@ -65,15 +67,9 @@ function LlmdStacks() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><Network className="size-5" />{t("title")}</h1>
-          <p className="text-muted-foreground mt-1">{t("description")}</p>
-        </div>
-        <Button asChild size="sm">
-          <Link href="/admin/llmd/new"><Plus className="size-4" />{t("addButton")}</Link>
-        </Button>
-      </div>
+      <PageHead menu="adminDeployments" tabs={tabs} tab="llmd"
+        actions={<Button asChild><Link href="/admin/llmd/new"><Plus className="size-4" />{t("addButton")}</Link></Button>} />
+      <p className="text-sm text-muted-foreground">{t("description")}</p>
 
       <Tabs defaultValue="stacks">
         <TabsList>
@@ -81,10 +77,7 @@ function LlmdStacks() {
           <TabsTrigger value="releases">{tr("tabReleases")}</TabsTrigger>
         </TabsList>
         <TabsContent value="stacks" className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <ServingDeployTabs scope={scope} />
-        <ServingScopeFilter scope={scope} onChange={setScope} items={allStacks ?? []} settings={settings.data} />
-      </div>
+      <ServingScopeFilter scope={scope} onChange={setScope} items={allStacks ?? []} settings={settings.data} />
 
       <Card>
         <CardContent className="pt-6">
