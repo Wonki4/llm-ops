@@ -281,7 +281,8 @@ def test_extra_values_cannot_set_what_a_feature_sets(llmd_trial):
 
 
 def test_extra_values_still_set_what_the_feature_leaves_alone(llmd_trial):
-    extra = yaml.safe_dump({"router": {"latencyPredictor": {"trainingServer": {"resources": {"requests": {"cpu": "1"}}}}}})
+    sized = {"trainingServer": {"resources": {"requests": {"cpu": "1"}}}}
+    extra = yaml.safe_dump({"router": {"latencyPredictor": sized}})
     predictor = _values({**TRIAL_ROUTER, "extra_values": extra}, _release(BOTH))["router"]["latencyPredictor"]
     assert predictor["trainingServer"]["resources"] == {"requests": {"cpu": "1"}}
     assert predictor["trainingServer"]["image"]["repository"] == "llm-d-latency-predictor-training-server"
