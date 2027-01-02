@@ -1,9 +1,13 @@
 """What a router feature can declare beyond EPP plugins: plugin names, a picker, a minimum chart
 version, images and chart values. Tried with a feature that exists only here (tests/llmd_trial.py)."""
 
+import uuid
+
 import pytest
 import yaml
+from fastapi import HTTPException
 
+from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.services import llmd_features
 from app.services.llmd_features.model import Feature, FeatureSet, RenderCtx
 from app.services.llmd_features.router_v09 import ROUTER_V09
@@ -43,6 +47,21 @@ schedulingProfiles:
 """
 
 TRIAL_ROUTER = {"features": {"predicted_latency": {}}}
+
+TRAIN = {"registry": "ghcr.io/llm-d", "repository": "llm-d-latency-predictor-training-server", "tag": "v1.1.0"}
+PREDICT = {"registry": "ghcr.io/llm-d", "repository": "llm-d-latency-predictor-prediction-server", "tag": "v1.1.0"}
+BOTH = {"latency_training": TRAIN, "latency_prediction": PREDICT}
+
+
+def _release(extra_images: dict | None = None, chart_version: str = "v1.1.0") -> CustomLlmdRelease:
+    return CustomLlmdRelease(
+        id=uuid.uuid4(), name="llm-d-v1.1.0", chart_repo="oci://ghcr.io/llm-d/charts",
+        chart_name="llm-d-router-standalone", chart_version=chart_version, feature_set="router-v1",
+        epp_registry="ghcr.io", epp_repository="llm-d/llm-d-router-endpoint-picker", epp_tag="v1.1.0",
+        envoy_repository="docker.io/envoyproxy/envoy", envoy_tag="distroless-v1.40.2",
+        sidecar_repository="ghcr.io/llm-d/llm-d-router-disagg-sidecar", sidecar_tag="v1.1.0",
+        sidecar_args=["--port=8000"], is_default=False, archived=False, extra_images=extra_images,
+    )
 
 
 def test_the_trial_feature_writes_the_predictor_config(llmd_trial):
@@ -110,3 +129,65 @@ def test_the_catalog_tells_what_a_feature_needs(llmd_trial):
 def test_every_feature_names_only_images_its_set_declares(fs):
     for feature in fs.features.values():
         assert set(feature.images) <= set(fs.images), feature.key
+
+
+# --- a feature the release cannot take is refused at deploy ---
+
+
+def _check(chart_version: str, release_images=()) -> None:
+    llmd_features.check_release(
+        TRIAL_ROUTER, mode="aggregated", feature_set="router-v1", chart_version=chart_version,
+        release_images=release_images,
+    )
+
+
+def test_a_feature_is_refused_on_a_chart_older_than_it_needs(llmd_trial):
+    with pytest.raises(ValueError) as refused:
+        _check("v1.0.0", BOTH)
+    assert str(refused.value) == "predicted_latency needs chart version v1.1.0 or newer (release is v1.0.0)"
+
+
+def test_a_feature_is_refused_on_a_release_without_its_image(llmd_trial):
+    with pytest.raises(ValueError) as refused:
+        _check("v1.1.0")
+    assert str(refused.value) == "predicted_latency needs the image 'latency_training', which the release does not have"
+    with pytest.raises(ValueError) as refused:
+        _check("v1.1.0", {"latency_training": TRAIN})
+    assert str(refused.value) == (
+        "predicted_latency needs the image 'latency_prediction', which the release does not have"
+    )
+    _check("v1.1.0", BOTH)
+
+
+def test_the_default_router_needs_no_extra_image(llmd_trial):
+    router = llmd_features.default_router("aggregated", "router-v1")
+    llmd_features.check_release(router, mode="aggregated", feature_set="router-v1", chart_version="v1.0.0")
+
+
+def test_a_changed_deployment_is_checked_against_the_images_of_its_release(llmd_trial):
+    from app.api.model_deployments import _checked_router
+
+    with pytest.raises(ValueError, match="needs the image 'latency_training', which the release does not have"):
+        _checked_router(TRIAL_ROUTER, mode="aggregated", engine="vllm", release=_release())
+    router = _checked_router(TRIAL_ROUTER, mode="aggregated", engine="vllm", release=_release(BOTH))
+    assert router["features"] == {"predicted_latency": {}}
+
+
+async def test_a_new_deployment_is_checked_against_the_images_of_its_release(
+    mock_db, db_rows, default_release_v11, llmd_trial
+):
+    from app.api.model_deployments import CreateDeploymentRequest, _resolve_router
+    from tests.test_storage_recipes_deployments import DEPLOY
+
+    body = CreateDeploymentRequest(**DEPLOY, router=TRIAL_ROUTER)
+    with pytest.raises(HTTPException) as refused:
+        await _resolve_router(mock_db, body)
+    assert (refused.value.status_code, refused.value.detail) == (
+        400, "predicted_latency needs the image 'latency_training', which the release does not have",
+    )
+
+    default_release_v11.extra_images = dict(BOTH)
+    router, release, tags = await _resolve_router(mock_db, body)
+    assert router["features"] == {"predicted_latency": {}}
+    assert release is default_release_v11
+    assert tags["latency_training"] == "v1.1.0"

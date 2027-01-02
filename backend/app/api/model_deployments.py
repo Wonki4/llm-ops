@@ -982,7 +982,10 @@ async def _resolve_router(
             router = llmd_features.default_router(mode, feature_set)
         tags = llmd_releases.image_tags(release, body.llmd_image_tags, pd=mode == "pd")
         router = llmd_features.normalize_router(router, mode=mode, engine=body.engine, feature_set=feature_set)
-        llmd_features.check_release(router, mode=mode, feature_set=feature_set, chart_version=release.chart_version)
+        llmd_features.check_release(
+            router, mode=mode, feature_set=feature_set, chart_version=release.chart_version,
+            release_images=llmd_releases.extra_images(release),
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return router, release, tags
@@ -1266,7 +1269,10 @@ def _checked_router(router: dict | None, *, mode: str, engine: str | None, relea
     router = llmd_features.normalize_router(
         router, mode=mode, engine=engine or "vllm", feature_set=release.feature_set
     )
-    llmd_features.check_release(router, mode=mode, feature_set=release.feature_set, chart_version=release.chart_version)
+    llmd_features.check_release(
+        router, mode=mode, feature_set=release.feature_set, chart_version=release.chart_version,
+        release_images=llmd_releases.extra_images(release),
+    )
     return router
 
 

@@ -10,6 +10,7 @@ Pure Python, no I/O and no DB. Router dict shape::
 from __future__ import annotations
 
 import copy
+from collections.abc import Collection
 from typing import Any
 
 import yaml
@@ -35,6 +36,7 @@ __all__ = [
     "get",
     "normalize_router",
     "render",
+    "require_images",
     "render_epp_config",
     "version_tuple",
 ]
@@ -222,8 +224,20 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
     }
 
 
-def check_release(router: dict, *, mode: str, feature_set: str, chart_version: str) -> None:
-    """Deploy-time compatibility check of a router against a registered release."""
+def require_images(feature: Feature, release_images: Collection[str]) -> None:
+    """ValueError naming the first image ``feature`` needs that is not among ``release_images``."""
+    for slot in feature.images:
+        if slot not in release_images:
+            raise ValueError(f"{feature.key} needs the image '{slot}', which the release does not have")
+
+
+def check_release(
+    router: dict, *, mode: str, feature_set: str, chart_version: str, release_images: Collection[str] = ()
+) -> None:
+    """Deploy-time compatibility check of a router against a registered release.
+
+    ``release_images`` are the slots of the release's extra images (``llmd_releases.extra_images``).
+    """
     fs = get(feature_set)
     features = router.get("features") or {}
     for key, values in features.items():
@@ -232,6 +246,11 @@ def check_release(router: dict, *, mode: str, feature_set: str, chart_version: s
             raise ValueError(f"Unknown router feature '{key}' in feature set '{fs.name}'")
         if mode not in feature.modes:
             raise ValueError(f"{key} is not available in {mode} mode")
+        if feature.min_chart_version and version_tuple(chart_version) < version_tuple(feature.min_chart_version):
+            raise ValueError(
+                f"{key} needs chart version {feature.min_chart_version} or newer (release is {chart_version})"
+            )
+        require_images(feature, release_images)
         for spec in feature.fields:
             if spec.min_chart_version is None:
                 continue
