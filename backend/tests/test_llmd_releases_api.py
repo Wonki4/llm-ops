@@ -206,6 +206,7 @@ def test_images_shape():
     assert out["epp"] == {"registry": "ghcr.io", "repository": "llm-d/llm-d-router", "tag": "e1"}
     assert out["envoy"] == "docker.io/envoyproxy/envoy:v3"
     assert out["sidecar"] == "ghcr.io/llm-d/llm-d-routing-sidecar:v1.1.0"
+    assert out["extra"] == {}
     no_envoy = _release(envoy_repository=None, envoy_tag=None)
     assert llmd_releases.images(no_envoy, {"epp": "e"})["envoy"] is None
 
@@ -338,3 +339,150 @@ async def test_release_used_only_by_a_stack_or_validation_is_locked(admin_client
     ok = await admin_client.put(f"/api/admin/llmd/releases/{rel.id}", json={**_as_body(rel), "description": "d"})
     assert ok.status_code == 200
     assert ok.json()["used_by"] == 1
+
+
+# --- images beyond the EPP, Envoy and sidecar ones (the slots a feature set declares) ---
+
+TRAIN = {"registry": "ghcr.io/llm-d", "repository": "llm-d-latency-predictor-training-server", "tag": "v1.1.0"}
+PREDICT = {"registry": "ghcr.io/llm-d", "repository": "llm-d-latency-predictor-prediction-server", "tag": "v1.1.0"}
+BOTH = {"latency_training": TRAIN, "latency_prediction": PREDICT}
+IN_USE = "Release is in use; register a new release to change chart or images"
+
+
+def _found(mock_db, rel, *, used: int):
+    """The database finds ``rel``, and ``used`` rows refer to it."""
+    rows = [(rel.id, used)] if used else []
+    mock_db.get = AsyncMock(return_value=rel)
+    mock_db.execute = AsyncMock(
+        side_effect=lambda stmt, *a, **k: _rows(rows) if "count" in str(stmt).lower() else _scalar(None)
+    )
+    return rel
+
+
+def _url(rel) -> str:
+    return f"/api/admin/llmd/releases/{rel.id}"
+
+
+async def test_a_release_is_created_with_its_extra_images(admin_client, db_releases, llmd_trial):
+    r = await admin_client.post("/api/admin/llmd/releases", json={**BODY, "extra_images": BOTH})
+    assert r.status_code == 201
+    assert r.json()["extra_images"] == BOTH
+    assert db_releases.add.call_args.args[0].extra_images == BOTH
+
+
+async def test_a_release_created_without_extra_images_has_none(admin_client, db_releases):
+    r = await admin_client.post("/api/admin/llmd/releases", json=BODY)
+    assert r.status_code == 201
+    assert r.json()["extra_images"] == {}
+    assert db_releases.add.call_args.args[0].extra_images == {}
+
+
+async def test_an_image_the_feature_set_does_not_declare_is_refused(admin_client, llmd_trial):
+    r = await admin_client.post("/api/admin/llmd/releases", json={**BODY, "extra_images": {"nope": TRAIN}})
+    assert r.status_code == 422
+    assert "Unknown image 'nope' for feature set 'router-v1'" in r.text
+    blank = {"latency_training": {**TRAIN, "tag": " "}}
+    partial = {"latency_training": {"registry": "ghcr.io/llm-d", "tag": "v1.1.0"}}
+    for wrong in (blank, partial):
+        r = await admin_client.post("/api/admin/llmd/releases", json={**BODY, "extra_images": wrong})
+        assert r.status_code == 422, wrong
+
+
+async def test_a_feature_set_without_image_slots_takes_no_extra_image(admin_client):
+    r = await admin_client.post("/api/admin/llmd/releases", json={**BODY, "extra_images": {"latency_training": TRAIN}})
+    assert r.status_code == 422
+
+
+async def test_the_parts_of_an_extra_image_are_stripped(admin_client, db_releases, llmd_trial):
+    spaced = {"latency_training": {"registry": " ghcr.io/llm-d ", "repository": TRAIN["repository"], "tag": " v1.1.0 "}}
+    r = await admin_client.post("/api/admin/llmd/releases", json={**BODY, "extra_images": spaced})
+    assert r.json()["extra_images"] == {"latency_training": TRAIN}
+
+
+async def test_the_form_of_today_keeps_the_extra_images(admin_client, mock_db, llmd_trial):
+    rel = _found(mock_db, _release(extra_images=dict(BOTH)), used=2)
+    r = await admin_client.put(_url(rel), json={**_as_body(rel), "name": "renamed"})
+    assert r.status_code == 200
+    assert r.json()["extra_images"] == BOTH
+    assert rel.extra_images == BOTH
+
+
+async def test_a_used_release_takes_a_new_image_and_keeps_the_old(admin_client, mock_db, llmd_trial):
+    rel = _found(mock_db, _release(extra_images={"latency_training": TRAIN}), used=2)
+
+    added = await admin_client.put(_url(rel), json={**_as_body(rel), "extra_images": BOTH})
+    assert added.status_code == 200
+    assert rel.extra_images == BOTH
+
+    moved = {**BOTH, "latency_training": {**TRAIN, "tag": "v9"}}
+    changed = await admin_client.put(_url(rel), json={**_as_body(rel), "extra_images": moved})
+    assert (changed.status_code, changed.json()["detail"]) == (409, IN_USE)
+    emptied = await admin_client.put(_url(rel), json={**_as_body(rel), "extra_images": {}})
+    assert (emptied.status_code, emptied.json()["detail"]) == (409, IN_USE)
+    assert rel.extra_images == BOTH
+
+
+async def test_an_unused_release_replaces_its_extra_images(admin_client, mock_db, llmd_trial):
+    rel = _found(mock_db, _release(extra_images=dict(BOTH)), used=0)
+    only = {"latency_training": {**TRAIN, "tag": "v2"}}
+    r = await admin_client.put(_url(rel), json={**_as_body(rel), "extra_images": only})
+    assert r.status_code == 200
+    assert r.json()["extra_images"] == only
+    assert rel.extra_images == only
+
+
+async def test_a_release_cannot_keep_an_image_its_new_feature_set_does_not_declare(admin_client, mock_db, llmd_trial):
+    rel = _found(mock_db, _release(extra_images=dict(BOTH)), used=0)
+    r = await admin_client.put(_url(rel), json={**_as_body(rel), "feature_set": "router-v0.9"})
+    assert r.status_code == 422
+    assert "Unknown image 'latency_training' for feature set 'router-v0.9'" in r.text
+    assert rel.feature_set == "router-v1"
+
+
+def test_a_release_from_before_has_no_extra_image():
+    rel = _release()  # a row read before the column existed, or built without it
+    assert rel.extra_images is None
+    assert llmd_releases.images(rel, {})["extra"] == {}
+    assert llmd_releases.image_tags(rel, None, pd=False) == {"epp": "v1.1.0", "envoy": "distroless-v1.40.2"}
+    assert llmd_releases.serialize(rel, 0)["extra_images"] == {}
+
+
+def test_tags_stored_before_the_extra_image_leave_it_at_the_releases_tag():
+    rel = _release(extra_images={"latency_training": TRAIN})
+    assert llmd_releases.images(rel, {"epp": "x"})["extra"] == {"latency_training": TRAIN}
+
+
+def test_a_deployment_sets_the_tag_of_an_extra_image():
+    rel = _release(extra_images={"latency_training": TRAIN})
+    assert llmd_releases.image_tags(rel, None, pd=False)["latency_training"] == "v1.1.0"
+    tags = llmd_releases.image_tags(rel, {"latency_training": " v9 "}, pd=False)
+    assert tags["latency_training"] == "v9"
+    assert llmd_releases.images(rel, tags)["extra"] == {"latency_training": {**TRAIN, "tag": "v9"}}
+    assert rel.extra_images == {"latency_training": TRAIN}  # the release itself is not written to
+    with pytest.raises(ValueError, match="release 'v1-test' has no image 'latency_training'"):
+        llmd_releases.image_tags(_release(), {"latency_training": "v9"}, pd=False)
+
+
+def test_a_moving_tag_of_an_extra_image_is_warned_about():
+    rel = _release(extra_images={"latency_training": {**TRAIN, "tag": "main"}, "latency_prediction": PREDICT})
+    assert llmd_releases.serialize(rel, 0)["warnings"] == ["latency_training"]
+
+
+def test_a_deployment_may_name_the_tag_of_an_image_slot(llmd_trial):
+    from app.api.model_deployments import _check_tag_keys
+
+    _check_tag_keys({"epp": "x", "latency_training": "x"})
+    with pytest.raises(HTTPException) as refused:
+        _check_tag_keys({"nope": "x"})
+    assert refused.value.status_code == 400
+    assert "latency_training" in refused.value.detail  # the keys it lists
+
+
+def test_without_image_slots_the_tag_keys_are_those_of_today():
+    from app.api.model_deployments import _check_tag_keys
+
+    with pytest.raises(HTTPException) as refused:
+        _check_tag_keys({"latency_training": "x"})
+    assert refused.value.detail == (
+        "Unknown llm-d image tag key(s): latency_training; the keys are epp, envoy, sidecar"
+    )

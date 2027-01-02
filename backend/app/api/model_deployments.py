@@ -1546,11 +1546,15 @@ IMAGE_TAG_KEYS = ("epp", "envoy", "sidecar")
 
 
 def _check_tag_keys(tags: dict | None) -> None:
-    """400 for an image tag override of an image the llm-d releases do not have."""
-    unknown = sorted(set(tags or {}) - set(IMAGE_TAG_KEYS))
+    """400 for an image tag override of an image no llm-d release can have: the three every release
+    has and the slots the feature sets declare. Whether this release holds the image is checked
+    once the release is read (``llmd_releases.image_tags``)."""
+    slots = sorted({key for fs in llmd_features.FEATURE_SETS.values() for key in fs.images})
+    keys = (*IMAGE_TAG_KEYS, *slots)
+    unknown = sorted(set(tags or {}) - set(keys))
     if unknown:
         raise HTTPException(
-            400, f"Unknown llm-d image tag key(s): {', '.join(unknown)}; the keys are {', '.join(IMAGE_TAG_KEYS)}"
+            400, f"Unknown llm-d image tag key(s): {', '.join(unknown)}; the keys are {', '.join(keys)}"
         )
 
 
