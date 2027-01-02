@@ -284,6 +284,18 @@ def default_release_v11(monkeypatch, db_rows):
 
 
 @pytest.fixture
+def llmd_trial(monkeypatch):
+    """``router-v1`` holds, for this test, a feature that exists only in the tests (tests/llmd_trial.py):
+    it adds chart values, needs two images and chart v1.1.0, names plugins and sets the picker."""
+    from app.services import llmd_features
+    from tests.llmd_trial import trial_set
+
+    fs = trial_set()
+    monkeypatch.setitem(llmd_features.FEATURE_SETS, fs.name, fs)
+    return fs
+
+
+@pytest.fixture
 def no_llmd_conversion():
     """Saving an edit or an admin's re-apply of a recipe also moves a single-pool deployment without
     a router onto llm-d (tests/test_router_convert.py). Put it on a single test, with

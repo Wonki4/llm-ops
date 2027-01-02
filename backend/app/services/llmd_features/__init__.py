@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from .model import Feature, FeatureSet, InputField, version_tuple
+from .model import Feature, FeatureSet, ImageSlot, InputField, ValuesCtx, version_tuple
 from .router_v09 import ROUTER_V09
 from . import render
 from .render import render_epp_config
@@ -25,7 +25,9 @@ __all__ = [
     "FEATURE_SETS",
     "Feature",
     "FeatureSet",
+    "ImageSlot",
     "InputField",
+    "ValuesCtx",
     "apply_serving_requirements",
     "check_release",
     "default_router",
@@ -277,6 +279,8 @@ def feature_sets_payload() -> list[dict]:
                 "single_epp": feature.single_epp,
                 "serving_change": feature.serving_change,
                 "mandatory_in": sorted(feature.mandatory_in),
+                "min_chart_version": feature.min_chart_version,
+                "images": list(feature.images),
             })
         payload.append({
             "name": fs.name,
@@ -284,5 +288,6 @@ def feature_sets_payload() -> list[dict]:
             "default_sidecar_args": list(fs.default_sidecar_args),
             "mode_defaults": copy.deepcopy(fs.mode_defaults),
             "features": features,
+            "images": [{"key": slot.key, "label_key": slot.label_key} for slot in fs.images.values()],
         })
     return payload
