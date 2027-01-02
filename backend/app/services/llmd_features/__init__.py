@@ -21,6 +21,7 @@ from . import render
 from .render import render_epp_config
 from .router_v1 import ROUTER_V1
 from .serving import apply_serving_requirements
+from .values import feature_values, owned_by_features
 
 __all__ = [
     "FEATURE_SETS",
@@ -33,8 +34,10 @@ __all__ = [
     "check_release",
     "default_router",
     "feature_sets_payload",
+    "feature_values",
     "get",
     "normalize_router",
+    "owned_by_features",
     "render",
     "require_images",
     "render_epp_config",
@@ -205,6 +208,11 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
 
     proxy = _normalize_mapping_section("proxy", router.get("proxy"), _PROXY_KEYS)
 
+    # Also without extra values: two features that write one key differently show here, at save.
+    feature_paths = owned_by_features(
+        {"features": features, "epp": epp}, mode=mode, engine=engine, feature_set=fs.name
+    )
+
     extra_values = router.get("extra_values")
     if extra_values is not None and not isinstance(extra_values, str):
         raise ValueError("extra_values must be a string")
@@ -213,7 +221,7 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
     if extra_values is not None:
         from app.services import llmd_render  # llmd_render imports this package
 
-        llmd_render.check_extra_values(llmd_render.parse_extra_values(extra_values))
+        llmd_render.check_extra_values(llmd_render.parse_extra_values(extra_values), feature_paths)
 
     return {
         "features": features,

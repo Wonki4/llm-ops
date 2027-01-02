@@ -96,8 +96,14 @@ def images(release: CustomLlmdRelease, tags: dict) -> dict:
         "envoy": _ref(release.envoy_repository, tags.get("envoy") or release.envoy_tag)
         if release.envoy_repository else None,
         "sidecar": _ref(release.sidecar_repository, tags.get("sidecar") or release.sidecar_tag),
+        # In the chart's order, whatever order the stored JSON comes back in.
         "extra": {
-            key: {**image, "tag": tags.get(key) or image["tag"]} for key, image in extra_images(release).items()
+            key: {
+                "registry": image["registry"],
+                "repository": image["repository"],
+                "tag": tags.get(key) or image["tag"],
+            }
+            for key, image in extra_images(release).items()
         },
     }
 

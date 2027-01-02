@@ -1,10 +1,12 @@
 """Render the llm-d router Helm values from a release, the recipe's router and its extra values.
 
-Order (spec): bundle skeleton, recipe epp/proxy sizing, EPP config, release images, the
-user's extra values, then the portal-owned keys last so nothing can beat them.
+Order (spec): bundle skeleton, recipe epp/proxy sizing, EPP config, release images, what the
+switched-on features add (their chart values and the images they need), the user's extra
+values, then the portal-owned keys last so nothing can beat them.
 """
 
 import copy
+from collections.abc import Mapping, Sequence
 
 import yaml
 
@@ -51,19 +53,32 @@ def parse_extra_values(text: str | None, model_label: str = "model") -> dict:
         raise
 
 
-def check_extra_values(extra: dict) -> None:
-    """Refuse extra values that set a portal-owned key, or hide one under a non-mapping."""
+def _sets(extra: dict, parts: Sequence[str]) -> bool:
+    """True when ``extra`` sets the key at ``parts``, something under it, or a non-mapping above it."""
+    node = extra
+    for depth, key in enumerate(parts):
+        if not isinstance(node, dict) or key not in node:
+            return False
+        if depth == len(parts) - 1:
+            return True
+        node = node[key]
+        if not isinstance(node, dict):
+            return True
+    return False
+
+
+def check_extra_values(extra: dict, feature_paths: Mapping[tuple[str, ...], str] | None = None) -> None:
+    """Refuse extra values that set a portal-owned key, or hide one under a non-mapping.
+
+    ``feature_paths`` (``llmd_features.owned_by_features``) are the keys the router's switched-on
+    features set; they are refused the same way, and the message names the feature.
+    """
     for path in OWNED_PATHS:
-        parts = path.split(".")
-        node = extra
-        for depth, key in enumerate(parts):
-            if not isinstance(node, dict) or key not in node:
-                break
-            if depth == len(parts) - 1:
-                raise ValueError(f"extra_values cannot set {path}; the portal owns it")
-            node = node[key]
-            if not isinstance(node, dict):
-                raise ValueError(f"extra_values cannot set {path}; the portal owns it")
+        if _sets(extra, path.split(".")):
+            raise ValueError(f"extra_values cannot set {path}; the portal owns it")
+    for parts, feature in (feature_paths or {}).items():
+        if _sets(extra, parts):
+            raise ValueError(f"extra_values cannot set {'.'.join(parts)}; the feature {feature} sets it")
 
 
 def _aggregated_skeleton(ha_mode: bool) -> dict:
@@ -133,8 +148,18 @@ def router_values(*, router: dict | None, mode: str, release, tags: dict, model_
     images = llmd_releases.images(release, tags)
     _set_images(section, images)
 
+    # What the switched-on features add: their chart values, then the release's images at the
+    # places of the slots they need. A feature never writes an image address itself.
+    feature_images = _feature_images(fs, router, images["extra"])
+    values = deep_merge(
+        values, llmd_features.feature_values(router, mode=mode, engine=engine, feature_set=feature_set)
+    )
+    _set_feature_images(values, feature_images)
+
     extra = parse_extra_values(router.get("extra_values"), label)
-    check_extra_values(extra)
+    check_extra_values(
+        extra, llmd_features.owned_by_features(router, mode=mode, engine=engine, feature_set=feature_set)
+    )
     values = deep_merge(values, extra)
     section = values["router"]
 
@@ -146,6 +171,7 @@ def router_values(*, router: dict | None, mode: str, release, tags: dict, model_
     }
     section["inferencePool"] = {**section.get("inferencePool", {}), "create": False}
     _set_images(section, images)
+    _set_feature_images(values, feature_images)
     return values
 
 
@@ -154,6 +180,32 @@ def _set_images(section: dict, images: dict) -> None:
     if images["envoy"]:
         proxy = section.setdefault("proxy", {})
         proxy.setdefault("presets", {}).setdefault("envoy", {})["image"] = images["envoy"]
+
+
+def _feature_images(fs, router: dict, available: dict) -> dict[str, dict]:
+    """Where in the values each image of a switched-on feature goes, and the image as the chart
+    takes it. ValueError when the release has no image for a slot such a feature needs."""
+    switched_on = router.get("features") or {}
+    placed: dict[str, dict] = {}
+    for key, feature in fs.features.items():
+        if key not in switched_on:
+            continue
+        llmd_features.require_images(feature, available)
+        for slot in feature.images:
+            placed[fs.images[slot].values_path] = {**available[slot], "pullPolicy": "IfNotPresent"}
+    return placed
+
+
+def _set_feature_images(values: dict, placed: dict[str, dict]) -> None:
+    for path, image in placed.items():
+        *parents, last = path.split(".")
+        node = values
+        for key in parents:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = node[key] = {}
+            node = child
+        node[last] = dict(image)
 
 
 def render_preview(router: dict | None, *, mode: str, engine: str, release, tags: dict | None = None) -> dict:

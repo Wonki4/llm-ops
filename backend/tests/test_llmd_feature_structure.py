@@ -8,8 +8,8 @@ import yaml
 from fastapi import HTTPException
 
 from app.db.models.custom_llmd_release import CustomLlmdRelease
-from app.services import llmd_features
-from app.services.llmd_features.model import Feature, FeatureSet, RenderCtx
+from app.services import llmd_features, llmd_releases, llmd_render
+from app.services.llmd_features.model import Feature, FeatureSet, ImageSlot, InputField, RenderCtx
 from app.services.llmd_features.router_v09 import ROUTER_V09
 from app.services.llmd_features.router_v1 import ROUTER_V1
 from tests.llmd_trial import trial_set
@@ -191,3 +191,212 @@ async def test_a_new_deployment_is_checked_against_the_images_of_its_release(
     assert router["features"] == {"predicted_latency": {}}
     assert release is default_release_v11
     assert tags["latency_training"] == "v1.1.0"
+
+
+# --- a feature's chart values and images reach the router values ---
+
+
+def _values(router, release, tags=None, engine="vllm"):
+    return llmd_render.router_values(
+        router=router, mode="aggregated", release=release,
+        tags=tags if tags is not None else llmd_releases.image_tags(release, None, pd=False),
+        model_name="Qwen/Qwen3", engine=engine, port=8000, served_model="qwen",
+    )
+
+
+def _normalized(extra_values: str, feature_set: str = "router-v1", features: dict | None = None) -> dict:
+    router = {"features": features or TRIAL_ROUTER["features"], "extra_values": extra_values}
+    return llmd_features.normalize_router(router, mode="aggregated", engine="vllm", feature_set=feature_set)
+
+
+def _writes(key: str, values: dict, **kw) -> Feature:
+    """A made-up feature that adds ``values`` to the chart values."""
+    modes = frozenset({"aggregated"})
+    return Feature(key=key, label_key=key, modes=modes, fields=(), chart_values=lambda inputs, ctx: values, **kw)
+
+
+def _made_up(monkeypatch, *features: Feature, images: dict | None = None) -> str:
+    """A feature set named ``made-up`` that holds ``features``, for one test."""
+    made_up = FeatureSet(
+        name="made-up", api_version="llm-d.ai/v1", features={f.key: f for f in features}, default_sidecar_args=(),
+        images=images or {},
+    )
+    monkeypatch.setitem(llmd_features.FEATURE_SETS, made_up.name, made_up)
+    return made_up.name
+
+
+def test_a_feature_adds_its_values_and_its_images(llmd_trial):
+    release = _release(BOTH)
+    assert _values(TRIAL_ROUTER, release)["router"]["latencyPredictor"] == {
+        "enabled": True,
+        "trainingServer": {"image": {
+            "registry": "ghcr.io/llm-d", "repository": "llm-d-latency-predictor-training-server", "tag": "v1.1.0",
+            "pullPolicy": "IfNotPresent",
+        }},
+        "predictionServers": {"image": {
+            "registry": "ghcr.io/llm-d", "repository": "llm-d-latency-predictor-prediction-server", "tag": "v1.1.0",
+            "pullPolicy": "IfNotPresent",
+        }},
+    }
+
+
+def test_a_deployments_tag_reaches_the_features_image(llmd_trial):
+    release = _release(BOTH)
+    tags = llmd_releases.image_tags(release, {"latency_training": "v9"}, pd=False)
+    predictor = _values(TRIAL_ROUTER, release, tags)["router"]["latencyPredictor"]
+    assert predictor["trainingServer"]["image"]["tag"] == "v9"
+    assert predictor["predictionServers"]["image"]["tag"] == "v1.1.0"
+
+
+def test_an_image_is_written_in_the_charts_order_whatever_order_it_is_stored_in(llmd_trial):
+    stored = {slot: dict(sorted(image.items(), reverse=True)) for slot, image in BOTH.items()}  # as JSONB may return
+    image = _values(TRIAL_ROUTER, _release(stored))["router"]["latencyPredictor"]["trainingServer"]["image"]
+    assert list(image) == ["registry", "repository", "tag", "pullPolicy"]
+
+
+def test_a_router_without_the_feature_gets_neither_its_values_nor_its_images(llmd_trial):
+    router = llmd_features.default_router("aggregated", "router-v1")
+    assert "latencyPredictor" not in _values(router, _release(BOTH))["router"]
+
+
+def test_the_render_refuses_a_feature_whose_image_the_release_lacks(llmd_trial):
+    with pytest.raises(ValueError) as refused:
+        _values(TRIAL_ROUTER, _release())
+    assert str(refused.value) == "predicted_latency needs the image 'latency_training', which the release does not have"
+
+
+def test_extra_values_cannot_set_what_a_feature_sets(llmd_trial):
+    with pytest.raises(ValueError) as refused:
+        _normalized("router:\n  latencyPredictor:\n    enabled: false\n")
+    assert str(refused.value) == (
+        "extra_values cannot set router.latencyPredictor.enabled; the feature predicted_latency sets it"
+    )
+    above = "router:\n  latencyPredictor: null\n"
+    image_tag = "router:\n  latencyPredictor:\n    trainingServer:\n      image:\n        tag: mine\n"
+    for extra in (above, image_tag):
+        with pytest.raises(ValueError, match="the feature predicted_latency sets it$"):
+            _normalized(extra)
+    with pytest.raises(ValueError, match="router.latencyPredictor.trainingServer.image; the feature predicted_latency"):
+        _values({**TRIAL_ROUTER, "extra_values": image_tag}, _release(BOTH))
+
+
+def test_extra_values_still_set_what_the_feature_leaves_alone(llmd_trial):
+    extra = yaml.safe_dump({"router": {"latencyPredictor": {"trainingServer": {"resources": {"requests": {"cpu": "1"}}}}}})
+    predictor = _values({**TRIAL_ROUTER, "extra_values": extra}, _release(BOTH))["router"]["latencyPredictor"]
+    assert predictor["trainingServer"]["resources"] == {"requests": {"cpu": "1"}}
+    assert predictor["trainingServer"]["image"]["repository"] == "llm-d-latency-predictor-training-server"
+    assert predictor["enabled"] is True
+
+
+def test_with_the_feature_off_extra_values_set_its_keys_as_today(llmd_trial):
+    router = llmd_features.default_router("aggregated", "router-v1")
+    router["extra_values"] = "router:\n  latencyPredictor:\n    enabled: true\n"
+    assert _values(router, _release(BOTH))["router"]["latencyPredictor"] == {"enabled": True}
+
+
+def test_an_advanced_epp_config_keeps_the_features_values(llmd_trial):
+    config = "apiVersion: llm-d.ai/v1\nkind: EndpointPickerConfig\nplugins: []\n"
+    router = {**TRIAL_ROUTER, "advanced": {"feature_set": "router-v1", "epp_config": config}}
+    values = _values(router, _release(BOTH))["router"]
+    assert values["latencyPredictor"]["enabled"] is True
+    assert values["latencyPredictor"]["trainingServer"]["image"]["tag"] == "v1.1.0"
+    assert values["latencyPredictor"]["predictionServers"]["image"]["tag"] == "v1.1.0"
+    assert values["epp"]["pluginsCustomConfig"] == {"epp-config.yaml": config}
+
+
+def test_a_list_or_an_empty_mapping_is_one_value(monkeypatch):
+    feature = _writes("shaped", {"router": {"epp": {"tolerations": [{"key": "a"}], "extraEnv": {}}}})
+    name = _made_up(monkeypatch, feature)
+    for extra, path in (
+        ("router:\n  epp:\n    tolerations: []\n", "router.epp.tolerations"),
+        ("router:\n  epp:\n    extraEnv:\n      X: '1'\n", "router.epp.extraEnv"),
+    ):
+        with pytest.raises(ValueError) as refused:
+            _normalized(extra, name, {"shaped": {}})
+        assert str(refused.value) == f"extra_values cannot set {path}; the feature shaped sets it"
+
+
+def test_a_key_with_a_dot_in_it_is_one_key(monkeypatch):
+    feature = _writes("dotted", {"router": {"epp": {"nodeSelector": {"kubernetes.io/arch": "arm64"}}}})
+    name = _made_up(monkeypatch, feature)
+    with pytest.raises(ValueError, match="the feature dotted sets it$"):
+        _normalized("router:\n  epp:\n    nodeSelector:\n      kubernetes.io/arch: amd64\n", name, {"dotted": {}})
+    other = _normalized("router:\n  epp:\n    nodeSelector:\n      kubernetes.io/os: linux\n", name, {"dotted": {}})
+    assert other["extra_values"] is not None
+
+
+def test_two_features_cannot_set_one_key_differently(monkeypatch):
+    both_on = {"a": {}, "b": {}}
+    name = _made_up(monkeypatch, _writes("a", {"router": {"x": 1}}), _writes("b", {"router": {"x": 2}}))
+    with pytest.raises(ValueError) as refused:
+        llmd_features.normalize_router({"features": both_on}, mode="aggregated", engine="vllm", feature_set=name)
+    assert str(refused.value) == "a and b both set router.x"
+
+    name = _made_up(monkeypatch, _writes("a", {"router": {"x": 1}}), _writes("b", {"router": {"x": {"y": 1}}}))
+    with pytest.raises(ValueError) as refused:
+        llmd_features.normalize_router({"features": both_on}, mode="aggregated", engine="vllm", feature_set=name)
+    assert str(refused.value) == "a and b both set router.x.y"
+
+    name = _made_up(monkeypatch, _writes("a", {"router": {"x": 1}}), _writes("b", {"router": {"x": 1, "z": 3}}))
+    release = _release()
+    release.feature_set = name
+    assert {k: _values({"features": both_on}, release)["router"][k] for k in ("x", "z")} == {"x": 1, "z": 3}
+
+
+@pytest.mark.parametrize(
+    "written, owner",
+    [
+        ({"router": {"epp": {"image": {"tag": "mine"}}}}, "router.epp.image.tag; the portal owns it"),
+        ({"router": {"modelServers": {"type": "x"}}}, "router.modelServers.type; the portal owns it"),
+        ({"router": {"slot": {"image": {"tag": "mine"}}}}, "router.slot.image.tag; the portal owns it"),
+        ({"router": {"slot": "x"}}, "router.slot; the portal owns it"),
+        ({"router": {"epp": {"replicas": 3}}}, "router.epp.replicas; the recipe's router sizes own it"),
+        (
+            {"router": {"epp": {"resources": {"requests": {"cpu": "1"}}}}},
+            "router.epp.resources.requests.cpu; the recipe's router sizes own it",
+        ),
+        ({"router": {"proxy": {"resources": {}}}}, "router.proxy.resources; the recipe's router sizes own it"),
+    ],
+)
+def test_a_feature_cannot_set_what_others_own(monkeypatch, written, owner):
+    slot = ImageSlot("slot", "x", "router.slot.image")
+    name = _made_up(monkeypatch, _writes("bad", written), images={"slot": slot})
+    with pytest.raises(ValueError) as refused:
+        llmd_features.normalize_router({"features": {"bad": {}}}, mode="aggregated", engine="vllm", feature_set=name)
+    assert str(refused.value) == f"bad cannot set {owner}"
+
+
+def test_a_feature_may_change_a_value_of_the_skeleton(monkeypatch):
+    name = _made_up(monkeypatch, _writes("mode", {"router": {"proxy": {"mode": "standalone"}}}))
+    release = _release()
+    release.feature_set = name
+    proxy = _values({"features": {"mode": {}}}, release)["router"]["proxy"]
+    assert proxy["mode"] == "standalone"
+    assert proxy["enabled"] is True  # the rest of the skeleton stays
+
+
+def test_chart_values_get_the_inputs_the_mode_the_engine_and_the_replicas(monkeypatch):
+    def _seen(inputs, ctx):
+        return {"router": {"seen": {
+            "inputs": dict(inputs), "mode": ctx.mode, "engine": ctx.engine, "replicas": ctx.epp_replicas,
+        }}}
+
+    feature = Feature(
+        key="look", label_key="x", modes=frozenset({"aggregated"}), fields=(InputField("depth", "int", 4),),
+        chart_values=_seen,
+    )
+    release = _release()
+    release.feature_set = _made_up(monkeypatch, feature)
+    router = {"features": {"look": {"depth": 7}}, "epp": {"replicas": 2}}
+    assert _values(router, release, engine="sglang")["router"]["seen"] == {
+        "inputs": {"depth": 7}, "mode": "aggregated", "engine": "sglang", "replicas": 2,
+    }
+
+
+def test_the_values_a_feature_returns_are_not_written_to(monkeypatch):
+    constant = {"router": {"slot": {"enabled": True}}}
+    slot = ImageSlot("slot", "x", "router.slot.image")
+    release = _release({"slot": TRAIN})
+    release.feature_set = _made_up(monkeypatch, _writes("const", constant, images=("slot",)), images={"slot": slot})
+    assert _values({"features": {"const": {}}}, release)["router"]["slot"]["image"]["tag"] == "v1.1.0"
+    assert constant == {"router": {"slot": {"enabled": True}}}
