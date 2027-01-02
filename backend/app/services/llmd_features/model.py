@@ -65,6 +65,7 @@ class RenderCtx:
         self.served_model = served_model
         self.precise = False
         self.plugins: list[tuple[int, dict]] = []
+        self.picker: tuple[str, dict | None] | None = None
         self.data_layer: dict | None = None
         names = ("prefill", "decode") if mode == "pd" else ("default",)
         self.profiles: dict[str, list[tuple[int, dict]]] = {name: [] for name in names}
@@ -79,19 +80,51 @@ class RenderCtx:
         """Parameters pointing a consumer at the precise producer, or none."""
         return {"prefixMatchInfoProducerName": "precise-prefix-cache-producer"} if self.precise else {}
 
-    def add_plugin(self, stage: int, type_: str, parameters: dict | None = None) -> None:
-        if any(p["type"] == type_ for _, p in self.plugins):
+    def add_plugin(self, stage: int, type_: str, parameters: dict | None = None, *, name: str | None = None) -> None:
+        """Add a plugin once. A plugin is told apart by its name, or by its type when it has none,
+        so one type can be used twice under two names. Profile entries refer to the same word."""
+        identity = name or type_
+        if any((p.get("name") or p["type"]) == identity for _, p in self.plugins):
             return
-        plugin: dict = {"type": type_}
+        plugin: dict = {"name": name, "type": type_} if name else {"type": type_}
         if parameters:
             plugin["parameters"] = parameters
         self.plugins.append((stage, plugin))
+
+    def set_picker(self, type_: str, parameters: dict | None = None) -> None:
+        """The picker that ends every profile, in place of the mode's own (none when aggregated)."""
+        picker = (type_, parameters or None)
+        if self.picker is not None and self.picker != picker:
+            raise ValueError(f"two features set different pickers: {self.picker[0]}, {type_}")
+        self.picker = picker
 
     def add_entry(self, profile: str, stage: int, ref: str, weight: int | None = None) -> None:
         entry: dict = {"pluginRef": ref}
         if weight is not None:
             entry["weight"] = weight
         self.profiles[profile].append((stage, entry))
+
+
+@dataclass(frozen=True)
+class ImageSlot:
+    """An image a release can hold besides the EPP, Envoy and sidecar ones.
+
+    ``values_path`` is the dotted place where the chart takes it, as ``registry``, ``repository``
+    and ``tag``. The address is the release's; a feature only names the slot it needs.
+    """
+
+    key: str
+    label_key: str
+    values_path: str
+
+
+@dataclass(frozen=True)
+class ValuesCtx:
+    """What a feature's ``chart_values`` may depend on besides its own inputs."""
+
+    mode: str
+    engine: str
+    epp_replicas: int
 
 
 @dataclass(frozen=True)
@@ -106,6 +139,13 @@ class Feature:
     serving_change: bool = False
     mandatory_in: frozenset[str] = frozenset()
     contribute: Callable[[dict, RenderCtx], None] | None = field(default=None, compare=False, repr=False)
+    # Oldest chart that can run the feature; a release with an older chart is refused at deploy.
+    min_chart_version: str | None = None
+    # Keys of the feature set's image slots the feature needs; the release must hold each.
+    images: tuple[str, ...] = ()
+    # Chart values the feature adds, shaped like the chart's own (``{"router": {...}}``). Never an
+    # image address: the portal writes the release's image at the slot's place.
+    chart_values: Callable[[dict, ValuesCtx], dict] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -116,3 +156,4 @@ class FeatureSet:
     default_sidecar_args: tuple[str, ...]
     mode_defaults: dict[str, dict[str, dict]] = field(default_factory=dict)
     ha_mode: bool = False
+    images: dict[str, ImageSlot] = field(default_factory=dict)

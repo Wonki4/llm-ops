@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from app.services import llmd_chart_check as check
-from app.services.llmd_features.model import Feature, InputField
+from app.services.llmd_features.model import Feature, InputField, version_tuple
 
 # What `helm template` gives for one router, cut down to the fields the check reads.
 RENDERED = """
@@ -363,6 +363,14 @@ def _case(cases, name):
     return next(case for case in cases if case.name == name)
 
 
+# The P/D routers, the same for both feature sets.
+PD_NAMES = [
+    "pd, default features", "pd, with load_balance", "pd, with prefix_cache",
+    "pd, load_balance with other inputs", "pd, prefix_cache with other inputs",
+    "pd, prefix_affinity with other inputs", "pd, pd_disagg with decider prefix",
+    "pd, mirror images and own sizes",
+]
+
 @pytest.mark.parametrize(
     ("feature_set", "names"),
     [
@@ -371,10 +379,7 @@ def _case(cases, name):
             "aggregated, load_balance with other inputs", "aggregated, prefix_cache with other inputs",
             "aggregated, prefix_affinity with other inputs",
             "aggregated, two router replicas", "aggregated, mirror images and own sizes",
-            "pd, default features", "pd, with load_balance", "pd, with prefix_cache",
-            "pd, load_balance with other inputs", "pd, prefix_cache with other inputs",
-            "pd, prefix_affinity with other inputs", "pd, pd_disagg with decider prefix",
-            "pd, mirror images and own sizes",
+            *PD_NAMES,
         ]),
         # router-v1 adds the precise prefix cache, which only an aggregated serving can take.
         ("router-v1", [
@@ -383,10 +388,7 @@ def _case(cases, name):
             "aggregated, load_balance with other inputs", "aggregated, prefix_cache with other inputs",
             "aggregated, prefix_affinity with other inputs", "aggregated, precise_prefix_cache with other inputs",
             "aggregated, two router replicas", "aggregated, mirror images and own sizes",
-            "pd, default features", "pd, with load_balance", "pd, with prefix_cache",
-            "pd, load_balance with other inputs", "pd, prefix_cache with other inputs",
-            "pd, prefix_affinity with other inputs", "pd, pd_disagg with decider prefix",
-            "pd, mirror images and own sizes",
+            *PD_NAMES,
         ]),
     ],
 )
@@ -886,3 +888,216 @@ def test_the_real_chart_takes_the_portals_default_router_and_a_broken_one_is_cau
     broken = copy.deepcopy(case.values)
     del broken["router"]["modelServers"]["matchLabels"]
     assert not check.run_case(dataclasses.replace(case, name="broken", values=broken), **run).ok
+
+
+# ── a feature that adds chart values and needs images of its own (tests/llmd_trial.py) ─────
+
+EPP_V11 = "ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0"
+ENVOY_V11 = "docker.io/envoyproxy/envoy:distroless-v1.40.2"
+TRAIN = "ghcr.io/llm-d/llm-d-latency-predictor-training-server:v1.1.0"
+PREDICT = "ghcr.io/llm-d/llm-d-latency-predictor-prediction-server:v1.1.0"
+BOTH = {"latency_training": TRAIN, "latency_prediction": PREDICT}
+TRAIN_MIRRORED = "mirror.example:5000/ghcr.io/llm-d/llm-d-latency-predictor-training-server:v1.1.0-mirror"
+PREDICT_MIRRORED = "mirror.example:5000/ghcr.io/llm-d/llm-d-latency-predictor-prediction-server:v1.1.0-mirror"
+TODAYS_V1_NAMES = [
+    "aggregated, default features", "aggregated, with prefix_affinity", "aggregated, with precise_prefix_cache",
+    "aggregated, load_balance with other inputs", "aggregated, prefix_cache with other inputs",
+    "aggregated, prefix_affinity with other inputs", "aggregated, precise_prefix_cache with other inputs",
+    "aggregated, two router replicas", "aggregated, mirror images and own sizes",
+    *PD_NAMES,
+]
+NO_TRAINING_IMAGE = "the release has no image 'latency_training'"
+
+
+def _release_v11(extra_images=None, chart_version="v1.1.0"):
+    return check.release_for(
+        feature_set="router-v1", chart_version=chart_version, epp_image=EPP_V11, envoy_image=ENVOY_V11,
+        extra_images=extra_images,
+    )
+
+
+def test_an_extra_image_is_split_like_the_epp_image(llmd_trial):
+    assert _release_v11(BOTH).extra_images == {
+        "latency_training": {
+            "registry": "ghcr.io", "repository": "llm-d/llm-d-latency-predictor-training-server", "tag": "v1.1.0",
+        },
+        "latency_prediction": {
+            "registry": "ghcr.io", "repository": "llm-d/llm-d-latency-predictor-prediction-server", "tag": "v1.1.0",
+        },
+    }
+    assert _release_v11().extra_images == {}
+
+
+@pytest.mark.parametrize(
+    ("extra_images", "message"),
+    [
+        ({"nope": TRAIN}, "has no image 'nope'"),
+        ({"latency_training": "ghcr.io/llm-d/llm-d-latency-predictor-training-server"}, "needs a tag"),
+        ({"latency_training": "training-server:v1.1.0"}, "needs a registry"),
+    ],
+)
+def test_an_extra_image_the_release_cannot_hold_is_refused(llmd_trial, extra_images, message):
+    with pytest.raises(ValueError, match=message):
+        _release_v11(extra_images)
+
+
+def test_a_feature_with_images_gets_a_router_and_a_mirror_router(llmd_trial):
+    assert [case.name for case in check.cases(_release_v11(BOTH))] == [
+        "aggregated, default features", "aggregated, with prefix_affinity", "aggregated, with precise_prefix_cache",
+        "aggregated, with predicted_latency",
+        "aggregated, load_balance with other inputs", "aggregated, prefix_cache with other inputs",
+        "aggregated, prefix_affinity with other inputs", "aggregated, precise_prefix_cache with other inputs",
+        "aggregated, two router replicas", "aggregated, mirror images and own sizes",
+        "aggregated, mirror images and own sizes, with predicted_latency",
+        *PD_NAMES,
+    ]
+
+
+def test_the_router_of_the_feature_expects_its_images(llmd_trial):
+    cases = check.cases(_release_v11(BOTH))
+
+    case = _case(cases, "aggregated, with predicted_latency")
+    assert case.expected.extra_images == (TRAIN, PREDICT)
+    assert case.values["router"]["latencyPredictor"]["enabled"] is True
+    assert case.skip_epp is None
+    # What it cannot be combined with is out, so the config is the feature's own.
+    assert "predicted-latency-producer" in case.expected.epp_config
+    assert "queue-scorer" not in case.expected.epp_config
+
+    mirror = _case(cases, "aggregated, mirror images and own sizes, with predicted_latency")
+    assert mirror.expected.extra_images == (TRAIN_MIRRORED, PREDICT_MIRRORED)
+    assert mirror.values["router"]["latencyPredictor"]["trainingServer"]["image"] == {
+        "registry": "mirror.example:5000", "repository": "ghcr.io/llm-d/llm-d-latency-predictor-training-server",
+        "tag": "v1.1.0-mirror", "pullPolicy": "IfNotPresent",
+    }
+    assert mirror.expected.epp_resources == {"requests": {"cpu": "3", "memory": "5Gi"}, "limits": {"memory": "6Gi"}}
+    assert "made-up" in mirror.skip_epp
+
+    # A router without the feature uses none of them, and that is no failure.
+    assert _case(cases, "aggregated, default features").expected.extra_images == ()
+    assert _case(cases, "aggregated, mirror images and own sizes").expected.extra_images == ()
+
+
+def _with_training_server(docs):
+    _pod(docs)["containers"].append({"name": "training-server", "image": TRAIN})
+    return docs
+
+
+def test_an_extra_image_of_the_release_may_run_and_one_that_does_not_run_fails():
+    with_it = dataclasses.replace(EXPECTED, extra_images=(TRAIN,))
+
+    ran = {f.check: f for f in check.compare(_with_training_server(_rendered()), with_it)}["images"]
+    assert ran.ok is True and TRAIN in ran.detail
+
+    outside = {f.check: f for f in check.compare(_with_training_server(_rendered()), EXPECTED)}["images"]
+    assert (outside.ok, outside.detail) == (False, f"not in the release: {TRAIN}")
+
+    unused = {f.check: f for f in check.compare(_rendered(), with_it)}["images"]
+    assert (unused.ok, unused.detail) == (False, f"not used: {TRAIN}")
+
+
+def test_a_feature_the_release_cannot_take_gets_no_router(llmd_trial):
+    without = _release_v11()
+    assert check.unavailable(without) == {"predicted_latency": NO_TRAINING_IMAGE}
+    assert [case.name for case in check.cases(without)] == TODAYS_V1_NAMES
+
+    one = _release_v11({"latency_training": TRAIN})
+    assert check.unavailable(one) == {"predicted_latency": "the release has no image 'latency_prediction'"}
+
+    old = _release_v11(BOTH, chart_version="v1.0.0")
+    assert check.unavailable(old) == {"predicted_latency": "needs chart version v1.1.0 or newer"}
+    assert [case.name for case in check.cases(old)] == TODAYS_V1_NAMES
+
+    assert check.unavailable(_release_v11(BOTH)) == {}
+
+
+def test_a_release_of_today_can_take_every_feature_of_its_set():
+    assert check.unavailable(_release()) == {}
+    assert check.unavailable(_release("router-v1", "v1.0.0", EPP_V11, ENVOY_V11)) == {}
+
+
+def test_the_report_tells_which_feature_was_not_rendered():
+    lines = check.report([], {"predicted_latency": NO_TRAINING_IMAGE}).splitlines()
+    assert lines[-2:] == [f"not rendered: predicted_latency, {NO_TRAINING_IMAGE}", "all 0 routers pass"]
+    assert "not rendered" not in check.report([])
+
+
+ARGS_V11 = [
+    "--chart", "/charts/router.tgz", "--chart-version", "v1.1.0", "--feature-set", "router-v1",
+    "--epp-image", EPP_V11, "--envoy-image", ENVOY_V11,
+]
+IMAGE_ARGS = ["--image", f"latency_training={TRAIN}", "--image", f"latency_prediction={PREDICT}"]
+
+
+def test_the_command_takes_the_extra_images_of_the_release(tmp_path, llmd_trial):
+    programs = _Programs()
+
+    _, text = _main([*ARGS_V11, *IMAGE_ARGS], programs, tmp_path)
+
+    assert len([command for command in programs.commands if command[0] == "helm"]) == 19
+    assert "aggregated, mirror images and own sizes, with predicted_latency" in text
+    assert "not rendered" not in text
+    sent = yaml.safe_load((tmp_path / "aggregated-with-predicted-latency" / "values.yaml").read_text())
+    assert sent["router"]["latencyPredictor"]["trainingServer"]["image"]["tag"] == "v1.1.0"
+
+
+def test_the_command_tells_which_feature_the_release_cannot_take(tmp_path, llmd_trial):
+    programs = _Programs()
+
+    _, text = _main(ARGS_V11, programs, tmp_path)
+
+    assert len([command for command in programs.commands if command[0] == "helm"]) == 17
+    assert f"not rendered: predicted_latency, {NO_TRAINING_IMAGE}" in text
+
+
+@pytest.mark.parametrize(
+    ("image", "message"),
+    [
+        ("nonsense", "--image nonsense must be NAME=IMAGE"),
+        (f"nope={TRAIN}", "has no image 'nope'"),
+        ("latency_training=", "must be NAME=IMAGE"),
+    ],
+)
+def test_the_command_refuses_an_extra_image_it_cannot_read(tmp_path, llmd_trial, image, message):
+    programs = _Programs()
+
+    code, text = _main([*ARGS_V11, "--image", image], programs, tmp_path)
+
+    assert code == 2
+    assert message in text
+    assert programs.commands == []
+
+
+def test_a_feature_set_without_image_slots_takes_no_extra_image(tmp_path):
+    code, text = _main([*ARGS_V11, "--image", f"latency_training={TRAIN}"], _Programs(), tmp_path)
+
+    assert code == 2
+    assert "has no image 'latency_training'" in text
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("LLMD_CHART_CHECK_ARGS") and shutil.which("helm")),
+    reason="set LLMD_CHART_CHECK_ARGS to the check's own arguments (and install helm) to render a real chart",
+)
+def test_the_real_chart_takes_a_feature_with_values_and_images(tmp_path, llmd_trial):
+    """The trial feature switches on the chart's own latency predictor: the chart must add the two
+    containers with the release's images, and the release's EPP must accept the config."""
+    options = check.parse_args(shlex.split(os.environ["LLMD_CHART_CHECK_ARGS"]))
+    if options.feature_set != "router-v1" or version_tuple(options.chart_version) < (1, 1, 0):
+        pytest.skip("the trial feature needs the router-v1 feature set and chart v1.1.0 or newer")
+    release = check.release_for(
+        feature_set=options.feature_set, chart_version=options.chart_version,
+        epp_image=options.epp_image, envoy_image=options.envoy_image, extra_images=BOTH,
+    )
+    cases = check.cases(release)
+    run = {"chart": options.chart, "chart_version": options.chart_version, "workdir": tmp_path}
+
+    for name in (
+        "aggregated, with predicted_latency", "aggregated, mirror images and own sizes, with predicted_latency",
+    ):
+        result = check.run_case(_case(cases, name), **run)
+
+        assert result.error is None, name
+        assert _failed(result.findings) == set(), (name, [f for f in result.findings if f.ok is False])
+        if result.note is None:  # the EPP image is in Docker and was asked
+            assert {f.check: f.ok for f in result.findings}["epp_accepts"] is True, name

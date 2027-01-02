@@ -1,0 +1,903 @@
+aggregated, default features: |
+  router:
+    epp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: '8'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: prefix-cache-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: prefix-cache-scorer
+              weight: 3
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+      resources:
+        requests:
+          cpu: '4'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+aggregated, with prefix_affinity: |
+  router:
+    epp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: '8'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131072
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 1
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: token-load-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: token-load-scorer
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+      resources:
+        requests:
+          cpu: '4'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+aggregated, load_balance with other inputs: |
+  router:
+    epp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: '8'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: prefix-cache-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: queue-scorer
+              weight: 3
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 3
+            - pluginRef: prefix-cache-scorer
+              weight: 3
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+      resources:
+        requests:
+          cpu: '4'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+aggregated, prefix_cache with other inputs: |
+  router:
+    epp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: '8'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: prefix-cache-scorer
+          - type: no-hit-lru-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: prefix-cache-scorer
+              weight: 4
+            - pluginRef: no-hit-lru-scorer
+              weight: 3
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+      resources:
+        requests:
+          cpu: '4'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+aggregated, prefix_affinity with other inputs: |
+  router:
+    epp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: '8'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131073
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 2
+              affinityThreshold: 0.4
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: token-load-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: token-load-scorer
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+      resources:
+        requests:
+          cpu: '4'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+aggregated, two router replicas: |
+  router:
+    epp:
+      replicas: 2
+      resources:
+        requests:
+          cpu: '8'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: prefix-cache-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: prefix-cache-scorer
+              weight: 3
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+      resources:
+        requests:
+          cpu: '4'
+          memory: 8Gi
+        limits:
+          memory: 16Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+aggregated, mirror images and own sizes: |
+  router:
+    epp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: '3'
+          memory: 5Gi
+        limits:
+          memory: 6Gi
+      pluginsConfigFile: epp-config.yaml
+      pluginsCustomConfig:
+        epp-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: prefix-cache-scorer
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: prefix-cache-scorer
+              weight: 3
+      image:
+        registry: mirror.example:5000
+        repository: ghcr.io/llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0-mirror
+        pullPolicy: IfNotPresent
+    modelServers:
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+      targetPorts:
+      - number: 8000
+      type: vllm
+    inferencePool:
+      create: false
+    proxy:
+      enabled: true
+      proxyType: envoy
+      mode: sidecar
+      presets:
+        envoy:
+          image: mirror.example:5000/docker.io/envoyproxy/envoy:distroless-v1.33.2-mirror
+      resources:
+        requests:
+          cpu: '1'
+          memory: 2Gi
+        limits:
+          memory: 3Gi
+      configMap:
+        name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+      volumes:
+      - name: config
+        configMap:
+          name: llmd-qwen-qwen3-code-603ae3f88e-router-envoy
+pd, default features: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131072
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 33821
+          - type: token-load-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: token-load-scorer
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, with load_balance: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131072
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 33821
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: token-load-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: queue-scorer
+              weight: 2
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 2
+            - pluginRef: token-load-scorer
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, with prefix_cache: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: prefix-cache-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-scorer
+              weight: 3
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, load_balance with other inputs: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131072
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 33821
+          - type: queue-scorer
+          - type: kv-cache-utilization-scorer
+          - type: token-load-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: queue-scorer
+              weight: 3
+            - pluginRef: kv-cache-utilization-scorer
+              weight: 3
+            - pluginRef: token-load-scorer
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, prefix_cache with other inputs: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: prefix-cache-scorer
+          - type: no-hit-lru-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-scorer
+              weight: 4
+            - pluginRef: no-hit-lru-scorer
+              weight: 3
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, prefix_affinity with other inputs: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131073
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 2
+              affinityThreshold: 0.4
+          - type: token-load-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: token-load-scorer
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, pd_disagg with decider prefix: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: prefix-based-pd-decider
+            parameters:
+              nonCachedTokens: 1
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: prefix-based-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131072
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 33821
+          - type: token-load-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: token-load-scorer
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+              weight: 2
+            - pluginRef: max-score-picker
+      image:
+        registry: ghcr.io
+        repository: llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      presets:
+        envoy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+pd, mirror images and own sizes: |
+  router:
+    epp:
+      replicas: 1
+      pluginsConfigFile: pd-config.yaml
+      pluginsCustomConfig:
+        pd-config.yaml: |
+          apiVersion: llm-d.ai/v1alpha1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: always-disagg-pd-decider
+          - type: disagg-profile-handler
+            parameters:
+              deciders:
+                prefill: always-disagg-pd-decider
+          - type: prefill-filter
+          - type: decode-filter
+          - type: approx-prefix-cache-producer
+            parameters:
+              maxPrefixTokensToMatch: 131072
+          - type: inflight-load-producer
+          - type: prefix-cache-affinity-filter
+            parameters:
+              peakPrefillThroughput: 33821
+          - type: token-load-scorer
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: prefill
+            plugins:
+            - pluginRef: prefill-filter
+            - pluginRef: prefix-cache-affinity-filter
+            - pluginRef: token-load-scorer
+            - pluginRef: max-score-picker
+          - name: decode
+            plugins:
+            - pluginRef: decode-filter
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+      resources:
+        requests:
+          cpu: '3'
+          memory: 5Gi
+        limits:
+          memory: 6Gi
+      image:
+        registry: mirror.example:5000
+        repository: ghcr.io/llm-d/llm-d-router-endpoint-picker
+        tag: v0.9.0-mirror
+        pullPolicy: IfNotPresent
+    modelServers:
+      type: vllm
+      targetPorts:
+      - number: 8000
+      matchLabels:
+        llm-d.ai/model: qwen-qwen3-coder-480b-a35b-instruct-fp8-603ae3f88e
+    inferencePool:
+      create: false
+    proxy:
+      resources:
+        requests:
+          cpu: '1'
+          memory: 2Gi
+        limits:
+          memory: 3Gi
+      presets:
+        envoy:
+          image: mirror.example:5000/docker.io/envoyproxy/envoy:distroless-v1.33.2-mirror

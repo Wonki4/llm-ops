@@ -982,7 +982,10 @@ async def _resolve_router(
             router = llmd_features.default_router(mode, feature_set)
         tags = llmd_releases.image_tags(release, body.llmd_image_tags, pd=mode == "pd")
         router = llmd_features.normalize_router(router, mode=mode, engine=body.engine, feature_set=feature_set)
-        llmd_features.check_release(router, mode=mode, feature_set=feature_set, chart_version=release.chart_version)
+        llmd_features.check_release(
+            router, mode=mode, feature_set=feature_set, chart_version=release.chart_version,
+            release_images=llmd_releases.extra_images(release),
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return router, release, tags
@@ -1266,7 +1269,10 @@ def _checked_router(router: dict | None, *, mode: str, engine: str | None, relea
     router = llmd_features.normalize_router(
         router, mode=mode, engine=engine or "vllm", feature_set=release.feature_set
     )
-    llmd_features.check_release(router, mode=mode, feature_set=release.feature_set, chart_version=release.chart_version)
+    llmd_features.check_release(
+        router, mode=mode, feature_set=release.feature_set, chart_version=release.chart_version,
+        release_images=llmd_releases.extra_images(release),
+    )
     return router
 
 
@@ -1546,11 +1552,15 @@ IMAGE_TAG_KEYS = ("epp", "envoy", "sidecar")
 
 
 def _check_tag_keys(tags: dict | None) -> None:
-    """400 for an image tag override of an image the llm-d releases do not have."""
-    unknown = sorted(set(tags or {}) - set(IMAGE_TAG_KEYS))
+    """400 for an image tag override of an image no llm-d release can have: the three every release
+    has and the slots the feature sets declare. Whether this release holds the image is checked
+    once the release is read (``llmd_releases.image_tags``)."""
+    slots = sorted({key for fs in llmd_features.FEATURE_SETS.values() for key in fs.images})
+    keys = (*IMAGE_TAG_KEYS, *slots)
+    unknown = sorted(set(tags or {}) - set(keys))
     if unknown:
         raise HTTPException(
-            400, f"Unknown llm-d image tag key(s): {', '.join(unknown)}; the keys are {', '.join(IMAGE_TAG_KEYS)}"
+            400, f"Unknown llm-d image tag key(s): {', '.join(unknown)}; the keys are {', '.join(keys)}"
         )
 
 

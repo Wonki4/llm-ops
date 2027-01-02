@@ -38,10 +38,13 @@ def render_epp_config(router: dict, *, mode: str, feature_set: str, served_model
         if key in features and feature.contribute is not None:
             feature.contribute(features[key], ctx)
 
-    if mode == "pd":
-        ctx.add_plugin(RenderCtx.PICKER, "max-score-picker")
+    # The picker ends every profile: the one a feature set, else the mode's own (none when aggregated).
+    picker = ctx.picker or (("max-score-picker", None) if mode == "pd" else None)
+    if picker:
+        picker_type, picker_parameters = picker
+        ctx.add_plugin(RenderCtx.PICKER, picker_type, picker_parameters)
         for name in ctx.profiles:
-            ctx.add_entry(name, RenderCtx.PICKER, "max-score-picker")
+            ctx.add_entry(name, RenderCtx.PICKER, picker_type)
 
     config: dict = {
         "apiVersion": fs.api_version,

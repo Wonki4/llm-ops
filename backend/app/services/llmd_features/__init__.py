@@ -10,29 +10,36 @@ Pure Python, no I/O and no DB. Router dict shape::
 from __future__ import annotations
 
 import copy
+from collections.abc import Collection
 from typing import Any
 
 import yaml
 
-from .model import Feature, FeatureSet, InputField, version_tuple
+from .model import Feature, FeatureSet, ImageSlot, InputField, ValuesCtx, version_tuple
 from .router_v09 import ROUTER_V09
 from . import render
 from .render import render_epp_config
 from .router_v1 import ROUTER_V1
 from .serving import apply_serving_requirements
+from .values import feature_values, owned_by_features
 
 __all__ = [
     "FEATURE_SETS",
     "Feature",
     "FeatureSet",
+    "ImageSlot",
     "InputField",
+    "ValuesCtx",
     "apply_serving_requirements",
     "check_release",
     "default_router",
     "feature_sets_payload",
+    "feature_values",
     "get",
     "normalize_router",
+    "owned_by_features",
     "render",
+    "require_images",
     "render_epp_config",
     "version_tuple",
 ]
@@ -201,6 +208,11 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
 
     proxy = _normalize_mapping_section("proxy", router.get("proxy"), _PROXY_KEYS)
 
+    # Also without extra values: two features that write one key differently show here, at save.
+    feature_paths = owned_by_features(
+        {"features": features, "epp": epp}, mode=mode, engine=engine, feature_set=fs.name
+    )
+
     extra_values = router.get("extra_values")
     if extra_values is not None and not isinstance(extra_values, str):
         raise ValueError("extra_values must be a string")
@@ -209,7 +221,7 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
     if extra_values is not None:
         from app.services import llmd_render  # llmd_render imports this package
 
-        llmd_render.check_extra_values(llmd_render.parse_extra_values(extra_values))
+        llmd_render.check_extra_values(llmd_render.parse_extra_values(extra_values), feature_paths)
 
     return {
         "features": features,
@@ -220,8 +232,20 @@ def normalize_router(router: dict | None, *, mode: str, engine: str, feature_set
     }
 
 
-def check_release(router: dict, *, mode: str, feature_set: str, chart_version: str) -> None:
-    """Deploy-time compatibility check of a router against a registered release."""
+def require_images(feature: Feature, release_images: Collection[str]) -> None:
+    """ValueError naming the first image ``feature`` needs that is not among ``release_images``."""
+    for slot in feature.images:
+        if slot not in release_images:
+            raise ValueError(f"{feature.key} needs the image '{slot}', which the release does not have")
+
+
+def check_release(
+    router: dict, *, mode: str, feature_set: str, chart_version: str, release_images: Collection[str] = ()
+) -> None:
+    """Deploy-time compatibility check of a router against a registered release.
+
+    ``release_images`` are the slots of the release's extra images (``llmd_releases.extra_images``).
+    """
     fs = get(feature_set)
     features = router.get("features") or {}
     for key, values in features.items():
@@ -230,6 +254,11 @@ def check_release(router: dict, *, mode: str, feature_set: str, chart_version: s
             raise ValueError(f"Unknown router feature '{key}' in feature set '{fs.name}'")
         if mode not in feature.modes:
             raise ValueError(f"{key} is not available in {mode} mode")
+        if feature.min_chart_version and version_tuple(chart_version) < version_tuple(feature.min_chart_version):
+            raise ValueError(
+                f"{key} needs chart version {feature.min_chart_version} or newer (release is {chart_version})"
+            )
+        require_images(feature, release_images)
         for spec in feature.fields:
             if spec.min_chart_version is None:
                 continue
@@ -277,6 +306,8 @@ def feature_sets_payload() -> list[dict]:
                 "single_epp": feature.single_epp,
                 "serving_change": feature.serving_change,
                 "mandatory_in": sorted(feature.mandatory_in),
+                "min_chart_version": feature.min_chart_version,
+                "images": list(feature.images),
             })
         payload.append({
             "name": fs.name,
@@ -284,5 +315,6 @@ def feature_sets_payload() -> list[dict]:
             "default_sidecar_args": list(fs.default_sidecar_args),
             "mode_defaults": copy.deepcopy(fs.mode_defaults),
             "features": features,
+            "images": [{"key": slot.key, "label_key": slot.label_key} for slot in fs.images.values()],
         })
     return payload

@@ -31,6 +31,29 @@ _LOCKED_FIELDS = (
 )
 
 
+class ExtraImage(BaseModel):
+    """An image in one of the feature set's slots, in the three parts the chart takes."""
+
+    registry: str
+    repository: str
+    tag: str
+
+    @field_validator("registry", "repository", "tag")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        return v.strip()
+
+
+def _check_image_slots(feature_set: str, keys) -> None:
+    """ValueError for an image the feature set has no slot for."""
+    slots = llmd_features.get(feature_set).images
+    for key in keys:
+        if key not in slots:
+            raise ValueError(f"Unknown image '{key}' for feature set '{feature_set}'")
+
+
 class ReleaseInput(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     chart_repo: str
@@ -45,6 +68,8 @@ class ReleaseInput(BaseModel):
     sidecar_repository: str
     sidecar_tag: str
     sidecar_args: list[str] | None = None
+    # By slot of the feature set. Left out on an update: the stored images stay as they are.
+    extra_images: dict[str, ExtraImage] | None = None
     description: str | None = None
 
     @field_validator("feature_set")
@@ -70,7 +95,18 @@ class ReleaseInput(BaseModel):
             raise ValueError("envoy_repository must not be blank")
         if self.sidecar_args is None:
             self.sidecar_args = list(llmd_features.get(self.feature_set).default_sidecar_args)
+        _check_image_slots(self.feature_set, self.extra_images or {})
         return self
+
+    def columns(self) -> dict:
+        """The body as release columns, less ``extra_images``: create and update set it themselves."""
+        return self.model_dump(exclude={"extra_images"})
+
+    def images_sent(self) -> dict[str, dict] | None:
+        """The extra images as stored, or None when the body left them out."""
+        if self.extra_images is None:
+            return None
+        return {key: image.model_dump() for key, image in self.extra_images.items()}
 
 
 class ArchiveRequest(BaseModel):
@@ -130,7 +166,8 @@ async def create_release(
     now = _now()
     release = CustomLlmdRelease(
         id=uuid.uuid4(),
-        **body.model_dump(),
+        **body.columns(),
+        extra_images=body.images_sent() or {},
         is_default=False,
         archived=False,
         created_by=user.user_id,
@@ -152,12 +189,27 @@ async def update_release(
 ) -> dict:
     release = await _get_or_404(db, release_id)
     used = (await llmd_releases.usage_counts(db)).get(release.id, 0)
-    if used and any(getattr(body, f) != getattr(release, f) for f in _LOCKED_FIELDS):
+    stored = llmd_releases.extra_images(release)
+    sent = body.images_sent()
+    extra = stored if sent is None else sent
+    if sent is None:
+        # Kept as stored, so the body's own check has not seen them: the feature set may have changed.
+        try:
+            _check_image_slots(body.feature_set, extra)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    # A used release may fill an empty slot: that changes no deployed router. A filled slot is
+    # locked like the other images.
+    if used and (
+        any(getattr(body, f) != getattr(release, f) for f in _LOCKED_FIELDS)
+        or any(extra.get(key) != image for key, image in stored.items())
+    ):
         raise HTTPException(status.HTTP_409_CONFLICT, IN_USE_MESSAGE)
     if body.name != release.name and await _name_taken(db, body.name, exclude=release.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Release '{body.name}' already exists")
     for field in ("name", "description", *_LOCKED_FIELDS):
         setattr(release, field, getattr(body, field))
+    release.extra_images = extra
     release.updated_by = user.user_id
     release.updated_at = _now()
     await _flush_unique(db, body.name)

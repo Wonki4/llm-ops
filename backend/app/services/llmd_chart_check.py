@@ -14,7 +14,9 @@ It runs on the developer's machine only: no cluster, no Argo CD, no database. Fr
         --epp-image ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0 \
         --envoy-image docker.io/envoyproxy/envoy:distroless-v1.40.2
 
-The arguments are the fields of an llm-d release. ``--chart`` is a registry reference (helm
+The arguments are the fields of an llm-d release. A release that holds more images than the EPP
+and Envoy ones names each with ``--image NAME=registry/repository:tag``, NAME being the slot of
+the feature set. ``--chart`` is a registry reference (helm
 fetches the chart) or a chart file or folder on disk (nothing is fetched). Each router the
 release can produce is rendered and compared; then the release's EPP image, when Docker has
 it, is started in its config check mode (``--validate-config``, EPP v1.1.0 and later) with the
@@ -26,8 +28,12 @@ feature with inputs that are not its defaults, so that the plugins and parameter
 leave out reach the EPP; two replicas; and one router with mirrored images and sizes of its
 own. The last one is what shows that the chart reads the portal's keys: a chart's own defaults
 are the upstream images and sizes, so a router that sends those passes even when the chart
-ignores what it was sent. The routers are read from the feature set, so a new feature is
-covered without a change here.
+ignores what it was sent. A feature that brings images of its own gets one more such router
+with the feature switched on, as its images are in the values only then. The routers are read
+from the feature set, so a new feature is covered without a change here.
+
+A feature the release cannot take (its chart is too old, or it lacks an image the feature
+needs) gets no router: a deploy of it would be refused. The report names it and says why.
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,7 +57,7 @@ from app.db.models.custom_llmd_release import CustomLlmdRelease
 from app.db.models.custom_llmd_stack import CustomLlmdStack
 from app.db.models.custom_model_deployment import CustomModelDeployment
 from app.services import aggregated_router, llmd_features, llmd_releases, llmd_render, pd_router
-from app.services.llmd_features.model import Feature, InputField
+from app.services.llmd_features.model import Feature, InputField, version_tuple
 from app.services.llmd_features.render import EPP_CONFIG_FILE
 from app.services.llmd_manifests import LLMD_EPP_HTTP_PORT, argo_app_name_for, llmd_service_name
 from app.services.model_deployment_manifests import LABEL_LLMD_MODEL, pod_labels
@@ -109,6 +116,8 @@ class Expected:
     replicas: int
     epp_resources: dict | None  # None: the portal sends no size, the chart's own applies
     proxy_resources: dict | None
+    # The release's other images the router must run: those of its switched-on features.
+    extra_images: tuple[str, ...] = ()
 
 
 # Kinds that belong to no namespace. An Argo CD project makes them only where it is told it may.
@@ -145,21 +154,60 @@ def _split_image(image: str) -> tuple[str, str]:
     return name, tag
 
 
-def release_for(*, feature_set: str, chart_version: str, epp_image: str, envoy_image: str) -> CustomLlmdRelease:
-    """An llm-d release as an admin would register it, from the image names a person types."""
-    llmd_features.get(feature_set)
-    epp, epp_tag = _split_image(epp_image)
-    registry, _, repository = epp.partition("/")
+def _three_parts(image: str) -> dict[str, str]:
+    """``registry/repository:tag`` in the three parts the chart takes the EPP image in."""
+    name, tag = _split_image(image)
+    registry, _, repository = name.partition("/")
     if not repository:
-        raise ValueError(f"{epp_image} needs a registry before the repository")
+        raise ValueError(f"{image} needs a registry before the repository")
+    return {"registry": registry, "repository": repository, "tag": tag}
+
+
+def _reference(image: dict) -> str:
+    return "{registry}/{repository}:{tag}".format(**image)
+
+
+def release_for(
+    *, feature_set: str, chart_version: str, epp_image: str, envoy_image: str,
+    extra_images: dict[str, str] | None = None,
+) -> CustomLlmdRelease:
+    """An llm-d release as an admin would register it, from the image names a person types.
+    ``extra_images`` are the release's other images, by the slot of the feature set."""
+    slots = llmd_features.get(feature_set).images
+    epp = _three_parts(epp_image)
     envoy_repository, envoy_tag = _split_image(envoy_image)
+    extra = {}
+    for slot, image in (extra_images or {}).items():
+        if slot not in slots:
+            raise ValueError(
+                f"feature set {feature_set} has no image '{slot}'; its images are {', '.join(slots) or 'none'}"
+            )
+        extra[slot] = _three_parts(image)
     return CustomLlmdRelease(
         id=uuid.uuid4(), name=f"chart-check-{chart_version}", chart_repo="", chart_name="",
-        chart_version=chart_version, feature_set=feature_set, epp_registry=registry,
-        epp_repository=repository, epp_tag=epp_tag, envoy_repository=envoy_repository, envoy_tag=envoy_tag,
+        chart_version=chart_version, feature_set=feature_set, epp_registry=epp["registry"],
+        epp_repository=epp["repository"], epp_tag=epp["tag"], envoy_repository=envoy_repository,
+        envoy_tag=envoy_tag,
         # The sidecar runs in the decode pods: the router chart never sees it.
-        sidecar_repository="", sidecar_tag="", sidecar_args=[],
+        sidecar_repository="", sidecar_tag="", sidecar_args=[], extra_images=extra,
     )
+
+
+def unavailable(release: CustomLlmdRelease) -> dict[str, str]:
+    """Feature to reason, for the features of the set that ``release`` cannot take: its chart is
+    too old, or it lacks an image the feature needs. Such a feature gets no router here, as a
+    deploy of it would be refused."""
+    held = llmd_releases.extra_images(release)
+    reasons = {}
+    for feature in llmd_features.get(release.feature_set).features.values():
+        oldest = feature.min_chart_version
+        if oldest and version_tuple(release.chart_version) < version_tuple(oldest):
+            reasons[feature.key] = f"needs chart version {oldest} or newer"
+            continue
+        missing = next((slot for slot in feature.images if slot not in held), None)
+        if missing:
+            reasons[feature.key] = f"the release has no image '{missing}'"
+    return reasons
 
 
 def _moved(spec: InputField):
@@ -204,18 +252,22 @@ def _with(base: dict, feature: Feature, inputs: dict) -> dict:
     return router
 
 
-def _routers(mode: str, feature_set: str) -> list[tuple[str, dict]]:
+def _needed(feature: Feature) -> dict:
+    """The inputs ``feature`` cannot be switched on without, at their smallest."""
+    return {f.name: f.minimum for f in feature.fields if f.required and f.default is None}
+
+
+def _routers(mode: str, feature_set: str, skip: Collection[str] = ()) -> list[tuple[str, dict]]:
     """(label, router) of every router worth rendering in ``mode``: the defaults, each other
     feature of the set switched on, each feature with inputs that are not its defaults, and
-    two replicas where the features allow them."""
+    two replicas where the features allow them. The features in ``skip`` are left out."""
     fs = llmd_features.get(feature_set)
     base = llmd_features.default_router(mode, feature_set)
-    offered = [feature for feature in fs.features.values() if mode in feature.modes]
+    offered = [feature for feature in fs.features.values() if mode in feature.modes and feature.key not in skip]
     routers = [("default features", base)]
     for feature in offered:
         if feature.key not in base["features"]:
-            needed = {f.name: f.minimum for f in feature.fields if f.required and f.default is None}
-            routers.append((f"with {feature.key}", _with(base, feature, needed)))
+            routers.append((f"with {feature.key}", _with(base, feature, _needed(feature))))
     for feature in offered:
         for label, inputs in input_sets(feature):
             routers.append((f"{feature.key} {label}", _with(base, feature, inputs)))
@@ -226,28 +278,35 @@ def _routers(mode: str, feature_set: str) -> list[tuple[str, dict]]:
 
 def _mirrored(release: CustomLlmdRelease) -> CustomLlmdRelease:
     """``release`` as an air-gapped site registers it: every image behind a registry of its own."""
+    extra = {
+        slot: {"registry": MIRROR, "repository": f"{image['registry']}/{image['repository']}", "tag": image["tag"]}
+        for slot, image in llmd_releases.extra_images(release).items()
+    }
     return CustomLlmdRelease(
         id=release.id, name=release.name, chart_repo=release.chart_repo, chart_name=release.chart_name,
         chart_version=release.chart_version, feature_set=release.feature_set,
         epp_registry=MIRROR, epp_repository=f"{release.epp_registry}/{release.epp_repository}",
         epp_tag=release.epp_tag, envoy_repository=f"{MIRROR}/{release.envoy_repository}",
         envoy_tag=release.envoy_tag, sidecar_repository=release.sidecar_repository,
-        sidecar_tag=release.sidecar_tag, sidecar_args=release.sidecar_args,
+        sidecar_tag=release.sidecar_tag, sidecar_args=release.sidecar_args, extra_images=extra,
     )
 
 
-def _not_the_charts_own(mode: str, release: CustomLlmdRelease) -> Case:
+def _not_the_charts_own(mode: str, release: CustomLlmdRelease, feature: Feature | None = None) -> Case:
     """A router whose images and sizes no chart defaults to: if the chart ignored one of the
-    keys the portal writes them to, its own default would show."""
+    keys the portal writes them to, its own default would show. With ``feature`` switched on,
+    the same for the images that feature brings: they are in the values only then."""
     base = llmd_features.default_router(mode, release.feature_set)
+    label = "mirror images and own sizes"
+    if feature is not None:
+        base = _with(base, feature, _needed(feature))
+        label = f"{label}, with {feature.key}"
     router = {
         **base, "epp": {"replicas": 1, "resources": OWN_SIZES["epp"]}, "proxy": {"resources": OWN_SIZES["proxy"]},
     }
     tags = {"epp": f"{release.epp_tag}-mirror", "envoy": f"{release.envoy_tag}-mirror"}
-    return _case(
-        mode, "mirror images and own sizes", router, _mirrored(release), tags=tags,
-        skip_epp="a made-up image: nothing to start",
-    )
+    tags.update({slot: f"{image['tag']}-mirror" for slot, image in llmd_releases.extra_images(release).items()})
+    return _case(mode, label, router, _mirrored(release), tags=tags, skip_epp="a made-up image: nothing to start")
 
 
 def _case(
@@ -280,11 +339,16 @@ def _case(
     images = llmd_releases.images(release, tags)
     sent = stack.values_snapshot["router"]
     file = EPP_CONFIG_FILE[mode]
+    # The release's other images that this router's features bring; those of a feature that is
+    # off are not in the values and must not run.
+    features = llmd_features.get(release.feature_set).features
+    slots = dict.fromkeys(slot for key in router["features"] for slot in features[key].images)
     expected = Expected(
         release=stack.argo_app_name,
         service=llmd_service_name(stack),
-        epp_image="{registry}/{repository}:{tag}".format(**images["epp"]),
+        epp_image=_reference(images["epp"]),
         envoy_image=images["envoy"],
+        extra_images=tuple(_reference(images["extra"][slot]) for slot in slots),
         selector=f"{LABEL_LLMD_MODEL}={pod_labels(dep)[LABEL_LLMD_MODEL]}",
         target_port=port,
         config_file=file,
@@ -300,11 +364,19 @@ def _case(
 
 
 def cases(release: CustomLlmdRelease) -> list[Case]:
-    """The routers to render for ``release``, each built the way a deployment builds its own."""
+    """The routers to render for ``release``, each built the way a deployment builds its own.
+    A feature the release cannot take (``unavailable``) gets none."""
+    skip = unavailable(release)
+    features = llmd_features.get(release.feature_set).features.values()
     found = []
     for mode in ("aggregated", "pd"):
-        found += [_case(mode, label, router, release) for label, router in _routers(mode, release.feature_set)]
+        found += [_case(mode, label, router, release) for label, router in _routers(mode, release.feature_set, skip)]
         found.append(_not_the_charts_own(mode, release))
+        found += [
+            _not_the_charts_own(mode, release, feature)
+            for feature in features
+            if feature.images and mode in feature.modes and feature.key not in skip
+        ]
     return found
 
 
@@ -391,7 +463,7 @@ def _entry_service(docs: list[dict], expected: Expected) -> Finding:
 
 def _images(docs: list[dict], expected: Expected) -> Finding:
     used = sorted({str(container.get("image")) for _, pod in _pods(docs) for container in _containers(pod)})
-    allowed = {expected.epp_image, expected.envoy_image}
+    allowed = {expected.epp_image, expected.envoy_image, *expected.extra_images}
     outside = [image for image in used if image not in allowed]
     unused = sorted(allowed - set(used))
     if not outside and not unused:
@@ -633,7 +705,8 @@ def run_case(
     return Result(case, None, [*findings, *([accepted] if accepted else [])], note)
 
 
-def report(results: list[Result]) -> str:
+def report(results: list[Result], not_rendered: dict[str, str] | None = None) -> str:
+    """The findings of every router, then the features that got no router (``unavailable``) and why."""
     lines = []
     for result in results:
         lines += ["", f"{result.case.name}  ({result.case.expected.release})"]
@@ -645,7 +718,9 @@ def report(results: list[Result]) -> str:
         if result.note is not None:
             lines.append(f"  {'skip':<5} {LABELS['epp_accepts']:<24} {result.note}")
     failed = sum(1 for result in results if not result.ok)
-    lines += ["", f"{failed} of {len(results)} routers fail" if failed else f"all {len(results)} routers pass"]
+    lines.append("")
+    lines += [f"not rendered: {feature}, {reason}" for feature, reason in (not_rendered or {}).items()]
+    lines.append(f"{failed} of {len(results)} routers fail" if failed else f"all {len(results)} routers pass")
     return "\n".join(lines)
 
 
@@ -663,6 +738,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--feature-set", required=True, choices=sorted(llmd_features.FEATURE_SETS))
     parser.add_argument("--epp-image", required=True, help="registry/repository:tag")
     parser.add_argument("--envoy-image", required=True, help="repository:tag")
+    parser.add_argument(
+        "--image", action="append", default=[], metavar="NAME=IMAGE",
+        help="another image of the release, by the slot of its feature set, as registry/repository:tag; repeatable",
+    )
     parser.add_argument("--kube-version", help="the cluster's Kubernetes version, when the chart depends on it")
     parser.add_argument("--skip-epp", action="store_true", help="do not start the EPP image")
     parser.add_argument("--keep", metavar="DIR", help="keep the values sent and the objects rendered in DIR")
@@ -673,10 +752,17 @@ def main(argv: list[str] | None = None, *, run=subprocess.run, out=None) -> int:
     out = out or sys.stdout
     options = parse_args(argv)
     try:
+        extra_images = {}
+        for given in options.image:
+            slot, _, image = given.partition("=")
+            if not slot or not image:
+                raise ValueError(f"--image {given} must be NAME=IMAGE")
+            extra_images[slot] = image
         release = release_for(
             feature_set=options.feature_set, chart_version=options.chart_version,
-            epp_image=options.epp_image, envoy_image=options.envoy_image,
+            epp_image=options.epp_image, envoy_image=options.envoy_image, extra_images=extra_images,
         )
+        not_rendered = unavailable(release)
         with contextlib.ExitStack() as stack:
             workdir = Path(options.keep or stack.enter_context(tempfile.TemporaryDirectory()))
             results = [
@@ -694,7 +780,7 @@ def main(argv: list[str] | None = None, *, run=subprocess.run, out=None) -> int:
         f"feature set {options.feature_set})",
         file=out,
     )
-    print(report(results), file=out)
+    print(report(results, not_rendered), file=out)
     if options.keep:
         print(f"values and rendered objects: {workdir}", file=out)
     return exit_code(results)

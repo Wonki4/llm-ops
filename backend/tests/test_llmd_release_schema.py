@@ -20,6 +20,19 @@ def test_columns_exist():
     assert "sidecar_args" in CustomLlmdRelease.__table__.c
 
 
+def test_a_release_has_a_column_for_more_images():
+    column = CustomLlmdRelease.__table__.c["extra_images"]
+    assert not column.nullable
+    path = Path(__file__).parents[1] / "migrations/versions/088_llmd_release_extra_images.py"
+    spec = importlib.util.spec_from_file_location("m088", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert (migration.revision, migration.down_revision) == (
+        "088_llmd_release_extra_images",
+        "087_prometheus_label_names",
+    )
+
+
 def test_seed_rows_defaults():
     rows = {r["name"]: r for r in _migration().seed_rows({})}
     assert set(rows) == {"env-v0.9.0", "v1.0.0", "v1.1.0"}

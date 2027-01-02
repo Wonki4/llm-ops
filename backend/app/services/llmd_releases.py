@@ -46,9 +46,24 @@ async def resolve(
     return release
 
 
+# The images every release has fields for. Any other image is one of its ``extra_images``.
+OWN_IMAGES = ("epp", "envoy", "sidecar")
+
+
+def extra_images(release: CustomLlmdRelease) -> dict[str, dict]:
+    """The release's images beyond the EPP, Envoy and sidecar ones, by slot. A row built or read
+    without the column has none."""
+    stored = getattr(release, "extra_images", None)
+    return dict(stored) if isinstance(stored, dict) else {}
+
+
 def image_tags(release: CustomLlmdRelease, overrides: dict | None, *, pd: bool) -> dict[str, str]:
     """Effective tag per image. Blank overrides fall back to the release tag."""
     overrides = overrides or {}
+    extra = extra_images(release)
+    for key in overrides:
+        if key not in OWN_IMAGES and key not in extra:
+            raise ValueError(f"release '{release.name}' has no image '{key}'")
     sidecar_override = overrides.get("sidecar")
     if isinstance(sidecar_override, str) and sidecar_override.strip() and not pd:
         raise ValueError("sidecar tag only applies to prefill/decode serving")
@@ -62,6 +77,8 @@ def image_tags(release: CustomLlmdRelease, overrides: dict | None, *, pd: bool) 
         tags["envoy"] = pick("envoy", release.envoy_tag or "")
     if pd:
         tags["sidecar"] = pick("sidecar", release.sidecar_tag)
+    for key, image in extra.items():
+        tags[key] = pick(key, image["tag"])
     return tags
 
 
@@ -80,6 +97,15 @@ def images(release: CustomLlmdRelease, tags: dict) -> dict:
         "envoy": _ref(release.envoy_repository, tags.get("envoy") or release.envoy_tag)
         if release.envoy_repository else None,
         "sidecar": _ref(release.sidecar_repository, tags.get("sidecar") or release.sidecar_tag),
+        # In the chart's order, whatever order the stored JSON comes back in.
+        "extra": {
+            key: {
+                "registry": image["registry"],
+                "repository": image["repository"],
+                "tag": tags.get(key) or image["tag"],
+            }
+            for key, image in extra_images(release).items()
+        },
     }
 
 
@@ -128,6 +154,8 @@ def serialize(release: CustomLlmdRelease, used: int) -> dict:
     if release.envoy_tag:
         own_tags["envoy"] = release.envoy_tag
     own_tags["sidecar"] = release.sidecar_tag
+    extra = extra_images(release)
+    own_tags.update({key: image["tag"] for key, image in extra.items()})
     return {
         "id": str(release.id),
         "name": release.name,
@@ -143,6 +171,7 @@ def serialize(release: CustomLlmdRelease, used: int) -> dict:
         "sidecar_repository": release.sidecar_repository,
         "sidecar_tag": release.sidecar_tag,
         "sidecar_args": list(release.sidecar_args or []),
+        "extra_images": {key: dict(image) for key, image in extra.items()},
         "is_default": release.is_default,
         "archived": release.archived,
         "description": release.description,

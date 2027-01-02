@@ -37,6 +37,9 @@ class CustomLlmdRelease(CustomBase):
     sidecar_repository: Mapped[str] = mapped_column(String(512), nullable=False)
     sidecar_tag: Mapped[str] = mapped_column(String(128), nullable=False)
     sidecar_args: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    # Images beyond the three above, by the slot the feature set declares:
+    # {slot: {"registry": ..., "repository": ..., "tag": ...}}. A feature that needs one names the slot.
+    extra_images: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
