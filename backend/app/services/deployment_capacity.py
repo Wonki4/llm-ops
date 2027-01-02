@@ -16,7 +16,7 @@ from app.db.models.custom_benchmark_run import CustomBenchmarkRun as Run
 from app.db.models.custom_model_deployment import CustomModelDeployment as Deployment
 from app.db.models.custom_recipe_validation import CustomValidationAttempt as Attempt
 from app.db.models.custom_recipe_validation import CustomValidationCandidate as Candidate
-from app.services import aggregated_router, pd_serving
+from app.services import aggregated_router, llmd_releases, pd_serving
 from app.services.benchmark_credentials import public_snapshot
 from app.services.capacity_identity import (
     deployment_identity,
@@ -150,9 +150,23 @@ def _release_change(measurement, dep) -> dict | None:
     current = dep.llmd_release_id
     if not measured or not current:
         return None
-    # Without tags on the row the release's own are used.
-    same_tags = not tags or not dep.llmd_image_tags or tags == dep.llmd_image_tags
-    return None if str(measured) == str(current) and same_tags else {"measured": str(measured), "current": str(current)}
+    same = str(measured) == str(current) and _same_tags(tags, dep.llmd_image_tags)
+    return None if same else {"measured": str(measured), "current": str(current)}
+
+
+def _same_tags(measured: dict | None, current: dict | None) -> bool:
+    """Whether two rows of one release name the same image tags. Without tags on a row the
+    release's own are used.
+
+    The EPP, Envoy and sidecar tags are compared whole. A release's other images are compared
+    only where both rows name them: a release in use may be given an image it did not have, and
+    a row whose tags were settled before that does not name it. Nothing it runs changed."""
+    if not measured or not current:
+        return True
+    own = llmd_releases.OWN_IMAGES
+    if {key: measured[key] for key in own if key in measured} != {key: current[key] for key in own if key in current}:
+        return False
+    return all(current[key] == tag for key, tag in measured.items() if key not in own and key in current)
 
 
 def measured_counts(run) -> dict[str, int | None]:

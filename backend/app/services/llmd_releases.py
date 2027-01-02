@@ -46,7 +46,8 @@ async def resolve(
     return release
 
 
-_OWN_IMAGES = ("epp", "envoy", "sidecar")
+# The images every release has fields for. Any other image is one of its ``extra_images``.
+OWN_IMAGES = ("epp", "envoy", "sidecar")
 
 
 def extra_images(release: CustomLlmdRelease) -> dict[str, dict]:
@@ -61,7 +62,7 @@ def image_tags(release: CustomLlmdRelease, overrides: dict | None, *, pd: bool) 
     overrides = overrides or {}
     extra = extra_images(release)
     for key in overrides:
-        if key not in _OWN_IMAGES and key not in extra:
+        if key not in OWN_IMAGES and key not in extra:
             raise ValueError(f"release '{release.name}' has no image '{key}'")
     sidecar_override = overrides.get("sidecar")
     if isinstance(sidecar_override, str) and sidecar_override.strip() and not pd:

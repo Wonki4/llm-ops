@@ -2,13 +2,14 @@
 version, images and chart values. Tried with a feature that exists only here (tests/llmd_trial.py)."""
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from fastapi import HTTPException
 
 from app.db.models.custom_llmd_release import CustomLlmdRelease
-from app.services import llmd_features, llmd_releases, llmd_render
+from app.services import deployment_capacity, llmd_features, llmd_releases, llmd_render
 from app.services.llmd_features.model import Feature, FeatureSet, ImageSlot, InputField, RenderCtx
 from app.services.llmd_features.router_v09 import ROUTER_V09
 from app.services.llmd_features.router_v1 import ROUTER_V1
@@ -401,3 +402,51 @@ def test_the_values_a_feature_returns_are_not_written_to(monkeypatch):
     release.feature_set = _made_up(monkeypatch, _writes("const", constant, images=("slot",)), images={"slot": slot})
     assert _values({"features": {"const": {}}}, release)["router"]["slot"]["image"]["tag"] == "v1.1.0"
     assert constant == {"router": {"slot": {"enabled": True}}}
+
+
+# ── a release in use gets an image: what was measured before still counts ──────────────────
+
+
+def _measured(release, tags):
+    return SimpleNamespace(configurations=[{"llmd_release_id": str(release.id), "llmd_image_tags": tags}])
+
+
+def _deployed(release, tags):
+    return SimpleNamespace(llmd_release_id=release.id, llmd_image_tags=tags)
+
+
+def test_filling_an_image_of_a_used_release_leaves_its_measurements_standing(llmd_trial):
+    before, after = _release(), _release(BOTH)
+    after.id = before.id
+    old = llmd_releases.image_tags(before, None, pd=False)
+    new = llmd_releases.image_tags(after, None, pd=False)
+    assert set(new) - set(old) == {"latency_training", "latency_prediction"}
+
+    # The deployment's tags were settled again after the fill, or the measurement is the newer one.
+    assert deployment_capacity._release_change(_measured(before, old), _deployed(after, new)) is None
+    assert deployment_capacity._release_change(_measured(after, new), _deployed(before, old)) is None
+
+
+def test_another_tag_of_an_image_both_rows_name_is_a_change(llmd_trial):
+    release = _release(BOTH)
+    own = llmd_releases.image_tags(release, None, pd=False)
+    change = {"measured": str(release.id), "current": str(release.id)}
+
+    predictor = llmd_releases.image_tags(release, {"latency_training": "v1.1.1"}, pd=False)
+    assert deployment_capacity._release_change(_measured(release, own), _deployed(release, predictor)) == change
+    epp = llmd_releases.image_tags(release, {"epp": "v1.1.1"}, pd=False)
+    assert deployment_capacity._release_change(_measured(release, own), _deployed(release, epp)) == change
+    assert deployment_capacity._release_change(_measured(release, own), _deployed(release, dict(own))) is None
+
+
+def test_the_releases_own_images_are_compared_as_before():
+    release = _release()
+    tags = llmd_releases.image_tags(release, None, pd=False)
+    change = {"measured": str(release.id), "current": str(release.id)}
+
+    # A row that names one of the three and a row that does not are still two sets of images.
+    with_sidecar = {**tags, "sidecar": "v1.1.0"}
+    assert deployment_capacity._release_change(_measured(release, tags), _deployed(release, with_sidecar)) == change
+    # Without tags on a row the release's own are used.
+    assert deployment_capacity._release_change(_measured(release, None), _deployed(release, with_sidecar)) is None
+    assert deployment_capacity._release_change(_measured(release, tags), _deployed(release, None)) is None
